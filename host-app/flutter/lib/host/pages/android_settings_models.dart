@@ -114,7 +114,7 @@ extension _ModelSettings on _SettingsState {
         for (final key in ['profile.api', 'profile.lexicon'])
           if (!b.supports('hostPreferences') || b.supports(key))
             ListTile(
-              title: Text(_titles[key]!),
+              title: Text(context.tr(_titles[key]!)),
               trailing: const Icon(Icons.chevron_right),
               onTap: working
                   ? null
@@ -128,7 +128,9 @@ extension _ModelSettings on _SettingsState {
   }
 
   Widget cloudGroup({required bool voice, bool working = false}) {
-    final selected = voice ? data['mode'] == 'PHUB' : data['engine'] == 'cloud';
+    final selected = voice
+        ? b.speech.active(SpeechKind.tts) == null && data['mode'] == 'PHUB'
+        : data['engine'] == 'cloud';
     final items = rows('cloudModels');
     final background = data.containsKey('cloudRefresh');
     return group(context.tr('PHub 云端'), [
@@ -361,122 +363,162 @@ extension _ModelSettings on _SettingsState {
   List<Widget> voices() {
     final entries = rows('voices');
     final selected = entries.where((v) => v['id'] == data['mode']).firstOrNull;
-    final sample = selected?['sample'] == true;
+    final samples = rows('samples');
+    final chosen = samples.where((v) => v['id'] == data['sample']).firstOrNull;
+    final custom = b.speech.active(SpeechKind.tts);
+    final cloud = custom == null && data['mode'] == 'PHUB';
+    final label = cloud
+        ? "${data['label'] ?? data['selected']}-${context.tr('默认音色')}"
+        : selected == null || selected['id'] == 'CLOUD'
+        ? data['label'] ?? ''
+        : voiceName(context, selected, chosen?['name']);
     final canPreview = data['mode'] != 'CLOUD' || data['online'] == true;
     return [
       group(context.tr('当前声音'), [
         ListTile(
-          title: Text(data['label'] ?? ''),
-          trailing: TextButton(
-            onPressed: canPreview
-                ? () => run(data['playing'] == true ? 'stop' : 'preview')
-                : null,
-            child: Text(
-              data['playing'] == true ? context.tr('停止试听') : context.tr('试听'),
-            ),
-          ),
+          title: Text(custom?.label ?? label),
+          trailing: custom != null
+              ? TextButton(
+                  onPressed: () => previewCustom(custom),
+                  child: Text(context.tr(playingCustom ? '停止试听' : '试听')),
+                )
+              : TextButton(
+                  onPressed: canPreview
+                      ? () => run(data['playing'] == true ? 'stop' : 'preview')
+                      : null,
+                  child: Text(
+                    data['playing'] == true
+                        ? context.tr('停止试听')
+                        : context.tr('试听'),
+                  ),
+                ),
         ),
       ]),
-      if (data.containsKey('cloud')) cloudGroup(voice: true),
-      group(context.tr('本地语音'), [
-        for (final v in entries.where((v) => v['id'] != 'CLOUD'))
-          if (v['installed'] == true)
-            choice(
-              '${v["title"]} · ${v["label"]}',
-              v['id'] == data['mode'],
-              () => run(
-                'select',
-                args: {
-                  'id': v['id'],
-                  if (sample && v['sample'] == true) 'sample': data['sample'],
-                },
-              ),
-            )
-          else if (entries.firstWhere((item) => item['title'] == v['title']) ==
-              v)
+      if (widget.cloudVoice)
+        cloudGroup(voice: true)
+      else ...[
+        customSpeech(SpeechKind.tts),
+        if (data.containsKey('cloud'))
+          ProfileGroup([
             ListTile(
-              title: Text(v['title']),
-              subtitle: Text(v['status']),
-              trailing: TextButton(
-                onPressed: () => run(
-                  v['downloading'] == true ? 'cancel' : 'download',
-                  args: {'id': v['id']},
-                ),
-                child: Text(
-                  v['downloading'] == true
-                      ? context.tr('取消')
-                      : context.tr('下载'),
-                ),
-              ),
+              leading: const Icon(Icons.cloud_outlined),
+              title: Text(context.tr('PHub 云端')),
+              subtitle: cloud ? Text(label) : null,
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                poll?.cancel();
+                if (playingCustom) b.playback.stop();
+                if (data['playing'] == true) await run('stop');
+                if (!mounted || scope != b.scope) return;
+                await pushProfilePage<void>(
+                  context,
+                  'profile.voice.cloud',
+                  (_) => _SettingsPage(b, page, cloudVoice: true),
+                );
+                if (mounted) await run('read');
+              },
             ),
-      ]),
-      if (sample) ...[
-        group(context.tr('ZipVoice 音色'), [
-          choice(
-            context.tr('内置女声'),
-            data['sample'] == null,
-            () => run('select', args: {'id': data['mode']}),
-          ),
-          for (final item in rows('samples'))
-            ListTile(
-              title: Text(item['name']),
-              selected: item['id'] == data['sample'],
-              onTap: () => run(
-                'select',
-                args: {'id': data['mode'], 'sample': item['id']},
+          ]),
+        group(context.tr('本地语音'), [
+          for (final v in entries.where((v) => v['id'] != 'CLOUD'))
+            if (v['installed'] == true) ...[
+              choice(
+                voiceName(context, v),
+                custom == null &&
+                    v['id'] == data['mode'] &&
+                    data['sample'] == null,
+                () => run('select', args: {'id': v['id']}),
               ),
-              trailing: IconButton(
-                tooltip: context.tr('删除音色'),
-                onPressed: () => confirm(
-                  context.tr('删除音色'),
-                  context.tr('仅删除本机音色「{0}」。', [item["name"]]),
-                  'delete',
-                  {'id': item['id']},
+              if (v['sample'] == true)
+                for (final item in samples)
+                  ListTile(
+                    title: Text(voiceName(context, v, item['name'])),
+                    selected:
+                        custom == null &&
+                        v['id'] == data['mode'] &&
+                        item['id'] == data['sample'],
+                    onTap: () => run(
+                      'select',
+                      args: {'id': v['id'], 'sample': item['id']},
+                    ),
+                    trailing: IconButton(
+                      tooltip: context.tr('删除音色'),
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => confirm(
+                        context.tr('删除音色'),
+                        context.tr('仅删除本机音色「{0}」。', [item['name']]),
+                        'delete',
+                        {'id': item['id']},
+                      ),
+                    ),
+                  ),
+            ] else if (entries.firstWhere(
+                  (item) => item['title'] == v['title'],
+                ) ==
+                v)
+              ListTile(
+                title: Text(v['id'] == 'MALE' ? 'MeloTTS-AISHELL' : v['title']),
+                subtitle: Text(v['status']),
+                trailing: TextButton(
+                  onPressed: () => run(
+                    v['downloading'] == true ? 'cancel' : 'download',
+                    args: {'id': v['id']},
+                  ),
+                  child: Text(
+                    v['downloading'] == true
+                        ? context.tr('取消')
+                        : context.tr('下载'),
+                  ),
                 ),
-                icon: const Icon(Icons.delete_outline),
               ),
+          if (selected?['sample'] == true)
+            ExpansionTile(
+              title: Text(context.tr('导入声音')),
+              children: [
+                note(context.tr('请选择获准使用的清晰单人录音。导入后会用作默认音色。')),
+                field(sampleName, context.tr('音色名称'), limit: 24),
+                field(
+                  transcript,
+                  context.tr('逐字填写录音内容'),
+                  limit: 300,
+                  multiline: true,
+                ),
+                button(context.tr('选择 WAV / MP3 并导入'), () {
+                  final name = sampleName.text.trim();
+                  if (name.isEmpty ||
+                      samples.any((s) => s['name'] == name) ||
+                      name == context.tr('女声')) {
+                    changePlan(() => message = context.tr('请输入不重复的音色名称'));
+                    return;
+                  }
+                  run(
+                    'import',
+                    args: {
+                      'name': sampleName.text.trim(),
+                      'transcript': transcript.text.trim(),
+                    },
+                  );
+                }),
+              ],
             ),
-          ExpansionTile(
-            title: Text(context.tr('导入声音')),
-            children: [
-              note(context.tr('请选择获准使用的清晰单人录音。导入后会用作默认音色。')),
-              field(sampleName, context.tr('音色名称'), limit: 24),
-              field(
-                transcript,
-                context.tr('逐字填写录音内容'),
-                limit: 300,
-                multiline: true,
-              ),
-              button(
-                context.tr('选择 WAV / MP3 并导入'),
-                () => run(
-                  'import',
-                  args: {
-                    'name': sampleName.text.trim(),
-                    'transcript': transcript.text.trim(),
-                  },
-                ),
-              ),
-            ],
-          ),
         ]),
+        if (data['systemOnly'] != true)
+          group(context.tr('系统在线语音'), [
+            if (data['online'] == true)
+              choice(
+                context.tr('使用在线语音'),
+                custom == null && data['mode'] == 'CLOUD',
+                () => run('select', args: {'id': 'CLOUD'}),
+                subtitle: context.tr('朗读文本将发送给系统语音服务。'),
+              )
+            else
+              note(
+                data['online'] == null
+                    ? context.tr('正在检查系统语音服务…')
+                    : context.tr('此语言没有可用的在线声音。'),
+              ),
+          ]),
       ],
-      if (data['systemOnly'] != true)
-        group(context.tr('系统在线语音'), [
-          if (data['online'] == true)
-            choice(
-              context.tr('使用在线语音'),
-              data['mode'] == 'CLOUD',
-              () => run('select', args: {'id': 'CLOUD'}),
-              subtitle: context.tr('朗读文本将发送给系统语音服务。'),
-            )
-          else
-            note(
-              data['online'] == null
-                  ? context.tr('正在检查系统语音服务…')
-                  : context.tr('此语言没有可用的在线声音。'),
-            ),
-        ]),
     ];
   }
 }

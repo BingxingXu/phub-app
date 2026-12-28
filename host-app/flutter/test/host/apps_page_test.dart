@@ -242,10 +242,13 @@ void main() {
     expect(find.byType(BottomSheet), findsOneWidget);
     await t.tap(find.text('取消'));
     await t.pumpAndSettle();
-    final list = find.byType(ListView).first;
+    final list = find.byType(ListView).last;
+    expect(find.byType(ListView), findsNWidgets(2));
+    final before = t.getTopLeft(downloaded);
     await t.drag(list, const Offset(0, -1500));
     await t.pumpAndSettle();
     expect(find.text('ICE-X · row-17'), findsOneWidget);
+    expect(t.getTopLeft(downloaded), before);
     await t.drag(list, const Offset(0, 1800));
     await t.pumpAndSettle();
     await t.drag(list, const Offset(0, 380));

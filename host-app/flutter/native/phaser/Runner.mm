@@ -1,3 +1,4 @@
+#import "../apple/PHDesktopPetMenu.h"
 #import <AVFoundation/AVFoundation.h>
 #import <Cocoa/Cocoa.h>
 #import "../distribution/generated/Engines.h"
@@ -331,6 +332,7 @@ static void play(void *opaque, const char *path, double rate) {
   NSMenuItem *close = [commands addItemWithTitle:@"关闭窗口" action:@selector(performClose:) keyEquivalent:@"w"];
   [commands addItemWithTitle:@"退出游戏" action:@selector(terminate:) keyEquivalent:@"q"];
   NSApp.mainMenu = menu;
+  [PHDesktopPetMenu install:^(NSString *line) { report(line.UTF8String); }];
   NSRect screen = NSScreen.mainScreen.visibleFrame;
   CGFloat width = MIN(840, NSWidth(screen) * .66);
   _host = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, width * _canvas.height / _canvas.width)

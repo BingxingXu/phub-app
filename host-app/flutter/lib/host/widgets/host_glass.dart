@@ -150,28 +150,56 @@ const homeWidth = BoxConstraints(maxWidth: 980);
 EdgeInsets homeInsets(BuildContext context) =>
     EdgeInsets.fromLTRB(18, 16, 18, 20 + MediaQuery.paddingOf(context).bottom);
 
-class HomeSections extends StatelessWidget {
-  const HomeSections({super.key, required this.first, required this.second});
+bool wideHome(BuildContext context) =>
+    MediaQuery.orientationOf(context) == Orientation.landscape;
 
-  final Widget first;
-  final Widget second;
+class HomeSections extends StatelessWidget {
+  const HomeSections({
+    super.key,
+    required this.header,
+    required this.first,
+    required this.second,
+    this.controller,
+  });
+  final Widget header, first, second;
+  final ScrollController? controller;
 
   @override
   Widget build(BuildContext context) {
-    final landscape =
-        MediaQuery.orientationOf(context) == Orientation.landscape;
-    // Keep both subtrees mounted when rotating. Vertical lists size by content.
-    return Flex(
-      direction: landscape ? Axis.horizontal : Axis.vertical,
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: landscape
-          ? CrossAxisAlignment.start
-          : CrossAxisAlignment.stretch,
-      spacing: 16,
-      children: [
-        Expanded(flex: landscape ? 1 : 0, child: first),
-        Expanded(flex: landscape ? 1 : 0, child: second),
-      ],
+    final inset = homeInsets(context);
+    if (!wideHome(context)) {
+      return ListView(
+        controller: controller,
+        primary: false,
+        padding: inset,
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [header, first, const SizedBox(height: 16), second],
+      );
+    }
+    Widget pane(Widget content, bool recent) => Expanded(
+      child: ListView(
+        key: PageStorageKey(('home-pane', key, recent)),
+        controller: recent ? controller : null,
+        primary: false,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.only(bottom: inset.bottom),
+        children: [content],
+      ),
+    );
+    return Padding(
+      padding: inset.copyWith(bottom: 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          Expanded(
+            child: Row(
+              spacing: 16,
+              children: [pane(first, false), pane(second, true)],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -277,7 +305,14 @@ class HomeEmpty extends StatelessWidget {
 }
 
 class HomeHeader extends StatelessWidget {
-  const HomeHeader(this.title, this.market, this.open, {super.key});
+  const HomeHeader(
+    this.title,
+    this.market,
+    this.open, {
+    super.key,
+    this.downloads,
+  });
+  final VoidCallback? downloads;
   final String title, market;
   final VoidCallback? open;
 
@@ -295,6 +330,18 @@ class HomeHeader extends StatelessWidget {
             ),
           ),
         ),
+        if (downloads != null) ...[
+          HostPanel(
+            shape: const LiquidOval(),
+            child: IconButton(
+              tooltip: context.tr('下载管理'),
+              onPressed: downloads,
+              color: Theme.of(context).colorScheme.primary,
+              icon: const Icon(Icons.download_done_rounded),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
         if (open != null)
           HostPanel(
             shape: const LiquidOval(),

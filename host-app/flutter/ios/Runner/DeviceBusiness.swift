@@ -49,6 +49,14 @@ import FoundationModels
 @MainActor
 final class DeviceBusiness {
   private(set) var scope = UUID().uuidString
+  func runtimeAvatar(_ app: String) -> [String: Any]? {
+    let selected = store.companionApps(ReviewedApp.companions).first { $0["entryId"] == app }?["roleId"]
+    let id = selected ?? MacRole.xiaopi.id
+    guard let data = try? store.avatar(["action": "read", "id": id]),
+          let bytes = data["zip"] as? Data else { return nil }
+    return ["zip": FlutterStandardTypedData(bytes: bytes), "motion": data["motion"] ?? 1.0, "scale": data["scale"] ?? 1.0]
+  }
+
   private var store: MacConversations
   private let auth: MacAccount?
   var delta: (([String: Any]) -> Void)?
@@ -898,7 +906,7 @@ final class DeviceBusiness {
         }
         guard pending == nil else { return fail("busy") }
         speaker.stop()
-        let autoVoice = foreground && store.preferences.voice ? speaker.generation : nil
+        let autoVoice = foreground && store.preferences.voice && args["externalSpeech"] as? Bool != true ? speaker.generation : nil
         let hosted = engine == "cloud"
         let custom = engine == "custom" ? HostCustomModel.read(Self.account(auth)) : nil
         let remote = engine != "local"

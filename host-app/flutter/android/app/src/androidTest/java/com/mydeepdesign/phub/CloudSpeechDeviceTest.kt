@@ -56,6 +56,17 @@ class CloudSpeechDeviceTest {
             assertEquals(24000,decoded.sampleRate)
             assertEquals(bytes/2,decoded.samples.size)
             assertTrue(decoded.samples.any { it > 0f })
+            // Preserve the provider's rate and mix both PCM channels before playback.
+            val stereo = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN)
+            stereo.position(22)
+            stereo.putShort(2).putInt(22050).putInt(88200).putShort(4)
+            stereo.position(44)
+            repeat(bytes / 4) { stereo.putShort(8192).putShort(0) }
+            tmp.writeBytes(wav)
+            val mixed = decodeCloudSpeech(tmp, call)
+            assertEquals(22050, mixed.sampleRate)
+            assertEquals(bytes / 4, mixed.samples.size)
+            assertEquals(.125f, mixed.samples.first(), .0001f)
             call.cancel()
             assertTrue(runCatching { decodeCloudSpeech(tmp,call) }.isFailure)
         } finally { tmp.delete() }

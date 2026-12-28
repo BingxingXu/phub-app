@@ -15,6 +15,7 @@ void main() {
   late Map<String, Object?> result;
   late bool web, signedIn, resume, installed, localRole, localService;
   late String owner;
+  String? companionRole;
   Completer<Map>? pending, resolving;
   const app = '01234567-0123-4123-8123-0123456789ab';
   const service = '98765432-0123-4123-8123-0123456789ab';
@@ -25,6 +26,7 @@ void main() {
   ];
 
   setUp(() {
+    companionRole = null;
     web = true;
     calls.clear();
     installed = resume = localRole = localService = false;
@@ -59,6 +61,7 @@ void main() {
         case 'state':
           return {
             'scope': owner,
+            'companionRole': ?companionRole,
             'signedIn': signedIn,
             'language': 'zh',
             'name': '访客',
@@ -76,6 +79,7 @@ void main() {
               'newThread',
               'roles',
               'role.directory',
+              if (companionRole != null) 'role.edit',
               'market',
               'downloads',
               'services',
@@ -107,6 +111,20 @@ void main() {
             },
           ];
         case 'hostRoles':
+          if (args['action'] == 'begin') {
+            return {
+              'draft': 'role-draft',
+              'name': '私有示例',
+              'prompt': '原始设定',
+              'original': '原始设定',
+              'voice': '',
+              'defaultVoice': '默认声音',
+              'voices': [],
+              'scale': .78,
+              'motion': 1.0,
+              'live': true,
+            };
+          }
           if (args['action'] == 'list') return {'rows': []};
           if (args['action'] == 'select') {
             return {'id': 'author-only', 'name': '私有示例', 'local': localRole};
@@ -173,6 +191,21 @@ void main() {
     ('应用', '应用市场', 'apps'),
     ('设备', '服务市场', 'devices'),
   ]) {
+    testWidgets('Companion launch opens the selected role editor directly', (
+      tester,
+    ) async {
+      companionRole = 'author-only';
+      localRole = true;
+      await mount(tester);
+      final begin = arguments(
+        'hostRoles',
+      ).singleWhere((a) => a['action'] == 'begin');
+      expect(begin['page'], 'role.edit');
+      expect(begin['id'], companionRole);
+      expect(find.text('编辑角色'), findsOneWidget);
+      expect(arguments('webMarket'), isEmpty);
+    });
+
     testWidgets('without the web capability $target opens the scoped catalog', (
       t,
     ) async {
@@ -214,22 +247,22 @@ void main() {
     });
   }
 
-  testWidgets(
-    'profile and download manager use the web market while downloads remain local',
-    (t) async {
-      await mount(t);
-      await tab(t, '我的');
-      await tap(t, find.text('应用市场'));
-      expect(arguments('webMarket'), hasLength(1));
-      await tap(t, find.text('下载管理'));
-      expect(arguments('downloads'), hasLength(1));
-      await tap(t, find.byTooltip('应用市场'));
-      expect(arguments('webMarket').map((a) => a['tab']), ['apps', 'apps']);
-      expect(arguments('downloads'), hasLength(2));
-      expect(find.text('还没有下载的应用'), findsOneWidget);
-      expect(arguments('market'), isEmpty);
-    },
-  );
+  testWidgets('market and downloads stay on the apps tab', (t) async {
+    await mount(t);
+    await tab(t, '我的');
+    expect(find.text('应用市场'), findsNothing);
+    expect(find.text('下载管理'), findsNothing);
+    await tab(t, '应用');
+    await tap(t, find.byTooltip('应用市场'));
+    expect(arguments('webMarket'), hasLength(1));
+    await tap(t, find.byTooltip('下载管理'));
+    expect(arguments('downloads'), hasLength(1));
+    await tap(t, find.byTooltip('应用市场'));
+    expect(arguments('webMarket').map((a) => a['tab']), ['apps', 'apps']);
+    expect(arguments('downloads'), hasLength(2));
+    expect(find.text('还没有下载的应用'), findsOneWidget);
+    expect(arguments('market'), isEmpty);
+  });
 
   testWidgets(
     'role management keeps its local list and opens the online directory',

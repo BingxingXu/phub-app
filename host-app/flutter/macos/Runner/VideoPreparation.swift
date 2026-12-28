@@ -302,6 +302,7 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
       return false
     #endif
   }
+  var asrDirectory: URL?
   init(_ key: String, endpoint: HostCustomModel, search: RigSearch? = nil) {
     self.search = search
     self.key = key
@@ -453,7 +454,7 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         duration: CMTime(value: Int64(duration), timescale: 1000))
     }
 
-    private func scan(_ asset: AVAsset, asr: UnsafeMutableRawPointer?, audio: Bool) throws -> [Int]
+    private func scan(_ asset: AVAsset, audio: Bool) throws -> [Int]
     {
       guard let track = asset.tracks(withMediaType: audio ? .audio : .video).first else {
         if audio { return [] }
@@ -531,23 +532,21 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
       }
       guard reader.status == .completed else { throw BusinessError("failed") }
       if audio {
-        guard
-          phub_transcript_read(
-            asr, pcm, Int32(pcm.count),
-            { opaque, start, end, text in
-              guard let opaque else { return 0 }
-              let job = Unmanaged<VideoPreparation>.fromOpaque(opaque).takeUnretainedValue()
-              do { try job.check() } catch { return 0 }
-              if let text,
-                let line = String(validatingUTF8: text)?.trimmingCharacters(
-                  in: .whitespacesAndNewlines),
-                line.rangeOfCharacter(from: .alphanumerics) != nil
-              {
-                job.lines.append([Int(start), Int(end), line])
-              }
-              return 1
-            }, Unmanaged.passUnretained(self).toOpaque()) == 1
+        guard let dir = asrDirectory else { throw BusinessError("invalid") }
+        try check()
+        try pcm.withUnsafeBytes { try Data($0).write(to: dir.appendingPathComponent("input.pcm"), options: .atomic) }
+        let result = dir.appendingPathComponent("result.json")
+        let deadline = ProcessInfo.processInfo.systemUptime + 240
+        while !FileManager.default.fileExists(atPath: result.path) {
+          try check()
+          guard FileManager.default.fileExists(atPath: dir.path),
+            ProcessInfo.processInfo.systemUptime < deadline else { throw BusinessError("failed") }
+          Thread.sleep(forTimeInterval: 0.1)
+        }
+        guard let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: result)) as? [[Any]]
         else { throw BusinessError("failed") }
+        try FileManager.default.removeItem(at: result)
+        lines = rows
       } else if count == 0 {
         throw BusinessError("failed")
       }
@@ -629,23 +628,8 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         guard length.isFinite, (10...86400).contains(length) else { return }
         let total = Int(length * 1000)
         let count = (total + 89999) / 90000
-        error = "语音模型下载或校验失败"
+        error = "语音识别失败，请检查 ASR 设置"
         try check("检查语音模型")
-        if !Self.cached {
-          try VoiceModels.download("VIDEO_ASR", cancel: false)
-          while true {
-            let state = phub_voice_state(VoiceModels.root.path, "VIDEO_ASR")
-            if state.downloading == 0 { break }
-            do { try check("准备语音模型 · \(state.percent)%") } catch {
-              phub_voice_cancel("VIDEO_ASR")
-              throw error
-            }
-            Thread.sleep(forTimeInterval: 0.2)
-          }
-        }
-        try check()
-        guard let asr = phub_transcript_open(VoiceModels.root.path) else { return }
-        defer { phub_transcript_close(asr) }
         var previous = ""
         background = [:]
         let sourceInfo = video.deletingLastPathComponent().appendingPathComponent("background.json")
@@ -673,9 +657,9 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
             error = "无法识别对白或解码画面"
             try check(progress + " · 本地识别对白")
             lines.removeAll()
-            _ = try scan(sound, asr: asr, audio: true)
+            _ = try scan(sound, audio: true)
             try check(progress + " · 分析镜头")
-            let shots = try scan(source, asr: nil, audio: false)
+            let shots = try scan(source, audio: false)
             error = "请检查网络及模型是否支持图片和工具调用"
             previous = try chunk(shots, previous: previous, notes: &notes)
           }

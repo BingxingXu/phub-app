@@ -19,7 +19,10 @@ typedef _Int = ffi.Int32;
 typedef _Real = ffi.Float;
 
 class _Engine {
-  static final _library = Platform.isWindows
+  static final _library =
+      Platform.isAndroid && const bool.fromEnvironment('overlay.avatar')
+      ? ffi.DynamicLibrary.open('libphub_probe.so')
+      : Platform.isWindows
       ? ffi.DynamicLibrary.executable()
       : ffi.DynamicLibrary.process();
   static final open = _library

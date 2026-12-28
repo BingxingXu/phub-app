@@ -1,6 +1,7 @@
 {
   "name": "phub-sdk-tools",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "sdk:sync": "bun tools/sync-sdk.ts",

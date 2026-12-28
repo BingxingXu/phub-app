@@ -41,6 +41,29 @@ Future<void> openAndroidRoles(
   );
 }
 
+Future<void> importRole(BuildContext context, Business b) async {
+  final bridge = _RoleBridge(b, 'role.create');
+  final file = await b.pickManifest(role: true);
+  if (!context.mounted || !bridge.current || file == null) return;
+  final row = file['data'] is Map ? file['data'] as Map : file;
+  final fields = {
+    'name': row['name'],
+    'prompt': row['prompt'] ?? row['systemPrompt'] ?? row['description'],
+    'scenario': row['scenario'] ?? '',
+    'greeting': row['greeting'] ?? row['first_mes'] ?? '',
+  };
+  if (fields.values.any((v) => v is! String) ||
+      fields['name'].trim().isEmpty ||
+      fields['prompt'].trim().isEmpty) {
+    throw PlatformException(code: 'invalid_role_file');
+  }
+  await Navigator.push<void>(
+    context,
+    MaterialPageRoute(builder: (_) => _Editor(bridge, null, imported: fields)),
+  );
+  if (bridge.current) await b.refresh();
+}
+
 /// A late file picker, network or preview result must never apply to a replacement account.
 class _RoleBridge {
   _RoleBridge(this.b, this.page) : scope = b.scope;

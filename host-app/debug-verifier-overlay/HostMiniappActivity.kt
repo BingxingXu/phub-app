@@ -629,7 +629,7 @@ open class HostMiniappActivity : ComponentActivity() {
                     updateChrome(name, kind) {
                         HostGameMenu(this@HostMiniappActivity, info, avatar, scope.unrestrictedNetwork,
                             permissions = { scope.showPermissions() },
-                            controls = listOfNotNull(appCompanion?.let { tr(R.string.game_companion_settings) to it })).show()
+                            companionSettings = appCompanion).show()
                     }
                     status.visibility = View.GONE
                     status.removeAllViews()
@@ -1106,7 +1106,7 @@ open class HostMiniappActivity : ComponentActivity() {
                     val button = companionButton(open)
                     buddy = button
                     refreshBuddy()
-                    addView(button,FrameLayout.LayoutParams(dp(GAME_BAR_DP),-1,Gravity.START).apply {
+                    addView(button,FrameLayout.LayoutParams(dp(COMPANION_WIDTH_DP),-1,Gravity.START).apply {
                         marginStart = dp(8)
                     })
                 }
@@ -1412,6 +1412,7 @@ internal fun Activity.hostActionCapsule(
     return LinearLayout(this@hostActionCapsule).apply {
         gravity = Gravity.CENTER_VERTICAL
         if (more != null) {
+            post { if (isAttachedToWindow) RuntimeOverlay.find(this@hostActionCapsule)?.buttons(this, more, onClose) }
             background = InsetDrawable(GradientDrawable().apply {
                 cornerRadius = theme.dp(18).toFloat()
                 setColor(if (dark) 0xb3222222.toInt() else 0xbfffffff.toInt())

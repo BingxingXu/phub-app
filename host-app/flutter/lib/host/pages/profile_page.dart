@@ -4,8 +4,10 @@ import '../widgets/host_glass.dart';
 import 'package:flutter/material.dart';
 
 import '../services/business.dart';
+import '../services/speech_api.dart';
 
 import 'proxy_page.dart';
+import 'android_settings.dart';
 import 'profile_route.dart';
 
 class ProfilePage extends StatefulWidget {
@@ -331,6 +333,9 @@ class _ProfilePageState extends State<ProfilePage> {
   ]) {
     if (!b.supports(page)) return null;
     final value =
+        (page == 'profile.voice'
+            ? b.speech.active(SpeechKind.tts)?.label
+            : null) ??
         b.profileDetails[page] ??
         switch (page) {
           _ when !b.supports('hostPreferences') => detail,
@@ -435,6 +440,8 @@ class _ProfilePageState extends State<ProfilePage> {
                   Icons.language_rounded,
                   teal,
                 ),
+              ]),
+              group([
                 ?native(
                   'profile.model',
                   context.tr('对话模型'),
@@ -447,6 +454,18 @@ class _ProfilePageState extends State<ProfilePage> {
                   context.tr('语音模型'),
                   Icons.graphic_eq_rounded,
                   pink,
+                ),
+                tile(
+                  context.tr('语音识别模型'),
+                  Icons.mic_none_rounded,
+                  blue,
+                  () =>
+                      act(() => openAndroidSettings(context, b, 'profile.asr')),
+                  detail:
+                      b.speech.active(SpeechKind.asr)?.label ??
+                      (b.speech.language == 'en'
+                          ? 'TinyASR · English'
+                          : 'TinyASR · 中文'),
                 ),
                 if (!hasModels)
                   tile(
@@ -465,15 +484,6 @@ class _ProfilePageState extends State<ProfilePage> {
                   teal,
                 ),
                 ?native(
-                  'profile.api',
-                  context.tr('自定义 API'),
-                  Icons.code_rounded,
-                  purple,
-                  context.tr('配置对话服务'),
-                ),
-              ]),
-              group([
-                ?native(
                   'profile.videos',
                   context.tr('下载与分析'),
                   Icons.play_circle_outline_rounded,
@@ -482,6 +492,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       ? context.tr('离线播放、陪看备课与声音分析')
                       : context.tr('视频下载、离线播放与本地分析'),
                 ),
+              ]),
+              group([
                 ?native(
                   'profile.storage',
                   context.tr('数据与缓存'),
@@ -502,28 +514,12 @@ class _ProfilePageState extends State<ProfilePage> {
                     teal,
                     openProxy,
                   ),
-              ]),
-              group([
                 ?native(
                   'apps.scan',
                   context.tr('扫一扫'),
                   Icons.qr_code_scanner_rounded,
                   blue,
                 ),
-                if (b.supports('market'))
-                  tile(
-                    context.tr('应用市场'),
-                    Icons.storefront_outlined,
-                    orange,
-                    () => widget.store(false),
-                  ),
-                if (b.supports('downloads'))
-                  tile(
-                    context.tr('下载管理'),
-                    Icons.download_outlined,
-                    blue,
-                    () => widget.store(true),
-                  ),
                 if (!b.supports('profile.account'))
                   ?native(
                     'settings',

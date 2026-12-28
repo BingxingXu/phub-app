@@ -332,7 +332,11 @@ extension _VideoSettings on _SettingsState {
     final rigWatch = data['rigWatch'] == true;
     final error = prep['error'];
     final destination = data['destination'];
-    final cached = data['speechCached'] == true;
+    final asr = b.speech.active(SpeechKind.asr);
+    final language = b.speech.language;
+    final recognition = asr == null
+        ? '本机 TinyASR · ${language == 'en' ? 'English' : '中文'}'
+        : '将视频音轨分段发送给 ${asr.base}（${asr.model}）识别';
     final blocked = !local || active || prep['occupied'] == true;
     final supported = data['prepSupported'] == true;
     final label = ready
@@ -439,21 +443,23 @@ extension _VideoSettings on _SettingsState {
           if (destination == null)
             button(context.tr('配置备课模型'), configure)
           else ...[
-            if (!cached)
-              note(
-                context.tr('首次使用需从 Hugging Face 下载约 240 MB 语音模型，建议使用 Wi-Fi。'),
-              ),
+            note(recognition),
             TextButton.icon(
               icon: Icon(ready ? Icons.refresh : Icons.auto_awesome),
               label: Text(label),
               onPressed: () => confirm(
                 label,
-                '${cached ? "" : context.tr('将从 Hugging Face 下载语音模型（约 240 MB）。\n\n')}'
-                    '${context.tr('本机识别对白后，将对白、关键帧、摘要以及可用的片名、简介、评论、弹幕和字幕发送给 {0}，可能产生 API 费用。', [destination])}'
+                '$recognition。\n\n'
+                    '${context.tr('识别后，将对白、关键帧、摘要以及可用的片名、简介、评论、弹幕和字幕发送给 {0}，可能产生 API 费用。', [destination])}'
                     '${context.tr('若已开启外部搜索，还会用片名向 SearXNG 查询背景。')}'
                     '${context.tr('\n\n请保持应用在前台。{0}', [ready ? context.tr('成功后会替换旧解说。') : ""])}',
                 'prepare',
-                {...args, 'destination': destination},
+                {
+                  ...args,
+                  'destination': destination,
+                  'asrConfig': asr,
+                  'language': language,
+                },
               ),
             ),
           ],

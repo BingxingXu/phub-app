@@ -40,7 +40,72 @@ extension HostTranslation on BuildContext {
   }
 }
 
+String voiceName(
+  BuildContext context,
+  Map voice, [
+  String? sample,
+]) => switch (voice['id']) {
+  'LTVOX' => "LtVox-${context.tr('内置女声')}",
+  'MALE' => 'MeloTTS-AISHELL',
+  'ZIP_FAST' || 'ZIP_QUALITY' =>
+    "ZipVoice${context.tr('{0}步', [voice['id'] == 'ZIP_FAST' ? 4 : 8])}-${sample ?? context.tr('女声')}",
+  _ => "${voice['title']}-${voice['label']}",
+};
+
 const _english = <String, String>{
+  '请填写 HTTPS 地址、模型和所需的音色 ID。':
+      'Enter an HTTPS URL, a model, and the required voice ID.',
+  '请填写 API 密钥，更换地址时必须重新输入。': 'Enter the API key again when changing the URL.',
+  '无法访问设备的安全存储。': 'Secure storage is unavailable.',
+  '语音服务拒绝了密钥，请检查权限。':
+      'The speech service rejected the API key. Check its permissions.',
+  '语音服务额度不足或请求过于频繁。':
+      'The speech service quota or rate limit has been reached.',
+  '请选择不超过 25 MB 的音频文件。': 'Choose an audio file up to 25 MB.',
+  '语音服务请求或播放失败，请检查地址、模型和网络。':
+      'Speech request or playback failed. Check the URL, model and network.',
+  '自定义语音合成 API': 'Custom speech synthesis API',
+  '自定义语音识别 API': 'Custom speech recognition API',
+  '启用后，试听和聊天朗读的文本将发送至此服务，可能产生费用。':
+      'Previews and spoken chat replies send text to this service. Charges may apply.',
+  '在聊天输入栏选择音频并确认后，文件将发送至此服务，可能产生费用。识别结果会填入草稿。':
+      'Select an audio file in chat and confirm the upload to this service. Charges may apply. The transcript goes into your draft.',
+  '服务地址': 'Service URL',
+  '音色 ID': 'Voice ID',
+  '保存并启用': 'Save and enable',
+  '停用自定义 API': 'Disable custom API',
+  '删除此服务的配置和密钥？': 'Delete the settings and key for this service?',
+  '删除配置': 'Delete settings',
+  '今天终于等到你了，我们一起去看海吧。': 'Good to see you. Let’s take a walk by the sea.',
+  '音频转文字': 'Transcribe audio',
+  '将「{0}」上传至 {1} 进行识别？结果将填入聊天草稿。':
+      'Upload “{0}” to {1} for transcription? The text will go into your draft.',
+  '确认上传': 'Upload',
+  '已关闭自动登录，市场将以访客身份打开。':
+      'Automatic sign-in is off. The market opens as a guest.',
+  '请先在账号管理的应用授权管理中开启市场登录。':
+      'Enable market sign-in under Account → App permissions.',
+
+  '首次需下载约 240 MB 的 SenseVoice。':
+      'SenseVoice requires a download of about 240 MB.',
+  '请选择包含角色名称和提示词的 JSON 文件。':
+      'Choose a JSON file containing a character name and prompt.',
+  '请选择含有效服务 ID 的服务清单 JSON 文件。':
+      'Choose a JSON manifest with a valid service ID.',
+  '将按本地清单下载并安装已验证的服务。':
+      'Download and install the verified service specified by the local manifest.',
+  '导入角色': 'Import character',
+  '语音识别模型': 'Speech recognition model',
+  '首次陪看备课时自动下载': 'Downloads automatically on first video preparation',
+  '当前设备暂不支持陪看语音识别': 'Video speech recognition is unavailable on this device',
+  '女声': 'Female',
+  '默认音色': 'Default voice',
+  '请输入不重复的音色名称': 'Enter a unique voice name',
+  '{0}步': ' {0} steps',
+  '内嵌应用市场': 'Embedded app market',
+  '打开市场时使用当前账号登录，关闭市场时清除登录会话。':
+      'Uses your account when opened. Closing the market clears its session.',
+
   '登录 PHub': 'Sign in to PHub',
   '账号管理': 'Account',
   '应用授权管理': 'App permissions',

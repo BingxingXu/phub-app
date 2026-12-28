@@ -8,6 +8,7 @@ struct MacRuntimeError: Error {
 // Process creation and reaping run off the main queue. The session index,
 // state transitions and nonblocking pipe handlers are main-queue confined.
 final class RuntimeManager {
+  var onPet: ((String) -> Void)?
   var gameWeight: (() -> String?)?
   func refreshGameWeight() {
     for s in latest.values where s.state == .ready && s.entry.game {
@@ -546,6 +547,10 @@ final class RuntimeManager {
   private func consume(_ event: String, _ s: Session) {
     guard latest[s.id] === s else { return }
     if event == "error" || event.hasPrefix("error ") { return stop(s, failure: "runtime_failed") }
+    if ["pet show", "pet hide", "pet reset"].contains(event) {
+      if s.state == .ready && s.process.isRunning { onPet?(String(event.dropFirst(4))) }
+      return
+    }
     if event.hasPrefix("progress ") {
       let frame = String(event.dropFirst(9))
       guard let owner, ["Lynx", "Godot", "Web", "Phaser"].contains(s.entry.helper), s.state.live,

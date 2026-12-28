@@ -4,6 +4,7 @@ import 'android_device.dart';
 import 'service_detail.dart';
 import '../widgets/host_glass.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/business.dart';
 
@@ -36,6 +37,108 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       setState(() => _deviceRevision++);
+    }
+  }
+
+  Future<void> _importService() async {
+    final b = widget.business;
+    final scope = b.scope;
+    bool active() => mounted && b.scope == scope;
+    Future<Map<String, dynamic>> request(
+      String action, [
+      String? id,
+      String? version,
+    ]) => b.androidCall('hostManagement', {
+      'page': 'serviceCatalog',
+      'action': action,
+      'id': ?id,
+      'version': ?version,
+    });
+    void notify(String message) {
+      if (!active()) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.tr(message))));
+    }
+
+    bool reviewing = false;
+    try {
+      final row = await b.pickManifest(role: false);
+      if (row == null || !active()) return;
+      final id = row['serviceId'], version = row['version'];
+      if (id is! String ||
+          !RegExp(
+            r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
+          ).hasMatch(id) ||
+          (version != null &&
+              (version is! String ||
+                  !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)))) {
+        throw PlatformException(code: 'invalid_service_file');
+      }
+      if (!b.signedIn) {
+        notify('请先登录或重新授权。');
+        return;
+      }
+      // A local manifest selects a published release. Never trust its permissions or executable paths.
+      reviewing = true;
+      Map offer;
+      if (b.usesServiceInventory) {
+        var page = await request('catalog');
+        while (active() && !(page['items'] as List).any((v) => v['id'] == id)) {
+          if (page['more'] != true) {
+            throw PlatformException(code: 'service_invalid');
+          }
+          page = await request('more');
+        }
+        if (!mounted || !active()) return;
+        offer = await request('resolve', id);
+      } else {
+        offer = await request('resolveMarket', id, version);
+      }
+      if (!mounted || !active()) return;
+      if (offer['serviceId'] != id ||
+          (version != null && offer['version'] != version)) {
+        throw PlatformException(code: 'service_invalid');
+      }
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(c.tr('安装服务')),
+          scrollable: true,
+          content: Text(
+            "${c.tr('将按本地清单下载并安装已验证的服务。')}\n\n${serviceInstallSummary(c, offer)}",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text(c.tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(c.tr('确认')),
+            ),
+          ],
+        ),
+      );
+      if (!active() || ok != true) return;
+      final result = await request('install', offer['ticket']);
+      if (!mounted || !active()) return;
+      _refresh();
+      notify(context.tr('已安装 v{0}', [result['version']]));
+    } catch (e) {
+      notify(
+        e is PlatformException && e.code == 'invalid_service_file'
+            ? businessError(e)
+            : deviceError(e),
+      );
+    } finally {
+      if (reviewing && active()) {
+        try {
+          await request('cancel');
+        } on PlatformException {
+          /* Account closed. */
+        }
+      }
     }
   }
 
@@ -93,7 +196,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
                 : _deviceRevision,
             services: services,
             business: b,
-            market: services ? market : null,
+            market: services && market != null ? _importService : null,
             readable: list,
           );
         }
@@ -104,26 +207,33 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
             constraints: homeWidth,
             child: RefreshIndicator(
               onRefresh: () async => _refresh(),
-              child: ListView(
+              child: HomeSections(
                 key: ValueKey(('devices', b.scope)),
-                primary: false,
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: homeInsets(context),
-                children: [
-                  HomeHeader(context.tr('设备'), context.tr('服务市场'), market),
-                  HomeSections(first: panel(true), second: panel(false)),
-                  if (readable)
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(6, 16, 6, 0),
-                      child: Text(
-                        context.tr('这里显示上次记录的状态。刷新列表不会搜索附近的设备。'),
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          fontSize: 13,
+                header: HomeHeader(
+                  context.tr('设备'),
+                  context.tr('服务市场'),
+                  market,
+                ),
+                first: panel(true),
+                second: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    panel(false),
+                    if (readable)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(6, 16, 6, 0),
+                        child: Text(
+                          context.tr('这里显示上次记录的状态。刷新列表不会搜索附近的设备。'),
+                          style: TextStyle(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -331,20 +441,63 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _description(complete ? '$count  ·  $status' : count),
-                  for (final row in rows) ...[
-                    const Divider(color: Color(0x19374a88), height: 16),
-                    _Entry(
-                      key: ValueKey(row['id'] ?? row),
-                      row: row,
-                      services: services,
-                      canManage: available,
-                      onManage: services
-                          ? () => _detail(row)
-                          : _opening
-                          ? null
-                          : _open,
-                    ),
-                  ],
+                  if (services && !wideHome(context))
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final row in rows)
+                            InkWell(
+                              onTap: () => _detail(row),
+                              borderRadius: BorderRadius.circular(14),
+                              child: SizedBox(
+                                width: 88,
+                                child: Column(
+                                  children: [
+                                    const SizedBox(height: 10),
+                                    CircleAvatar(
+                                      radius: 24,
+                                      child: Icon(
+                                        row['device'] == true
+                                            ? Icons.bluetooth
+                                            : Icons.extension_outlined,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      serviceLabel(context, row, 'title'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if (row['version'] is String)
+                                      Text(
+                                        'v${row['version']}',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    )
+                  else
+                    for (final row in rows) ...[
+                      const Divider(color: Color(0x19374a88), height: 16),
+                      _Entry(
+                        key: ValueKey(row['id'] ?? row),
+                        row: row,
+                        services: services,
+                        canManage: available,
+                        onManage: services
+                            ? () => _detail(row)
+                            : _opening
+                            ? null
+                            : _open,
+                      ),
+                    ],
                 ],
               );
             },

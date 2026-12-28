@@ -317,7 +317,35 @@ class _AccountPageState extends State<_AccountPage> {
           ),
         ],
       ),
-      if (rows.isEmpty)
+      if (b.signedIn && b.supports('webMarket'))
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.storefront_outlined),
+          title: Text(context.tr('内嵌应用市场')),
+          subtitle: Text(
+            context.tr(
+              data!['marketLogin'] == false
+                  ? '已关闭自动登录，市场将以访客身份打开。'
+                  : '打开市场时使用当前账号登录，关闭市场时清除登录会话。',
+            ),
+          ),
+          trailing: data!['marketLogin'] is bool
+              ? Switch(
+                  value: data!['marketLogin'],
+                  onChanged: busy
+                      ? null
+                      : (enabled) => run(() async {
+                          final response = await call('marketLogin', {
+                            'enabled': enabled,
+                          });
+                          if (current) {
+                            data!['marketLogin'] = response['marketLogin'];
+                          }
+                        }),
+                )
+              : null,
+        ),
+      if (rows.isEmpty && !b.supports('webMarket'))
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 20),
           child: Text(context.tr('暂无已授权的应用。')),

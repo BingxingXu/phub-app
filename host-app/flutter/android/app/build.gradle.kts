@@ -228,6 +228,8 @@ android {
     }
 
     defaultConfig {
+        buildConfigField("boolean", "RUNTIME_OVERLAY", (!providers.gradleProperty("overlayProbe").isPresent ||
+            providers.gradleProperty("overlayIntegrated").isPresent).toString())
         clientConfig.forEach { (key, value) ->
             buildConfigField("String", key, "\"$value\"")
         }
@@ -248,8 +250,8 @@ android {
         val retiredId = providers.gradleProperty("phubRetiredDeviceId").orElse("").get()
         require(retiredId.isEmpty() || retiredId.matches(Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")))
         buildConfigField("String", "RETIRED_DEVICE_ID", "\"$retiredId\"")
-        versionCode = 57
-        versionName = "1.1.31"
+        versionCode = 58
+        versionName = "1.1.32"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -286,7 +288,10 @@ android {
     buildTypes {
         debug {
             if (useSharedDebugKey) signingConfig = signingConfigs.getByName("phubShared")
-            if (qualitySandbox) {
+            if (providers.gradleProperty("overlayProbe").isPresent) {
+                applicationIdSuffix = ".overlay.minigametest"
+                manifestPlaceholders["hostAppLabel"] = "PHub 覆盖层验证"
+            } else if (qualitySandbox) {
                 applicationIdSuffix = ".quality.minigametest"
                 manifestPlaceholders["hostAppLabel"] = "phub 视频测试"
             } else if (providers.gradleProperty("videoSandbox").isPresent) {
@@ -303,8 +308,15 @@ android {
         }
 
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            val probe = providers.gradleProperty("overlayProbe").isPresent
+            if (probe) {
+                require(gradle.startParameter.taskNames.all { it.endsWith("assembleCommunityRelease") || it.endsWith("assembleCommunityDebug") })
+                applicationIdSuffix = ".overlay.minigametest"
+                manifestPlaceholders["hostAppLabel"] = "PHub 覆盖层验证"
+                signingConfig = signingConfigs.getByName("debug")
+            }
+            isMinifyEnabled = !probe
+            isShrinkResources = !probe
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -351,6 +363,18 @@ android {
                 }
             }
             getByName("debug").jniLibs.srcDir(godotLibs)
+        }
+        providers.gradleProperty("overlayProbe").orNull?.let { root ->
+            require(providers.gradleProperty("target").orNull == if (providers.gradleProperty("overlayIntegrated").isPresent)
+                "lib/main.dart" else "lib/overlay_probe.dart")
+            val aot = gradle.startParameter.taskNames.any { it.endsWith("assembleCommunityRelease") }
+            getByName(if (aot) "release" else "debug").apply {
+                if (aot) assets.srcDir(demoAssets)
+                manifest.srcFile("src/overlayProbe/AndroidManifest.xml")
+                java.srcDir("src/overlayProbe/java")
+                jniLibs.srcDir(file(root).resolve("lib"))
+                assets.srcDir(file(root).resolve("assets"))
+            }
         }
         maybeCreate("communityDebug").assets.srcDir(layout.buildDirectory.dir("generated/community-demo"))
         run {

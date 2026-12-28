@@ -47,6 +47,9 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
     visited?(id, instance, progress[id])
   }
   var tasksRequested: (() -> Void)?
+  // Standalone UIKit builds retain their navigation bar without linking Flutter.
+  var attachOverlay: ((UIViewController, String, String, [[String: Any]], @escaping (String) -> Void) -> (() -> Void)?)?
+  private var detachOverlay: (() -> Void)?
   private var home: UIViewController?
   private weak var example: PHLynxController?
 
@@ -315,11 +318,35 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
 
   private func showCard(_ page: UIViewController) {
     if mediaPages.contains(where: { $0.1 === page }) { preferredMedia = page }
+    if topViewController === page && detachOverlay != nil { return }
+    detachOverlay?()
+    detachOverlay = nil
     setNavigationBarHidden(false, animated: false)
     setViewControllers([page], animated: false)
+    guard let id = cards.first(where: { $0.value === page })?.key,
+          let session = instances[id] else { return }
+    var actions: [[String: Any]] = [
+      ["id": "home", "label": "主页", "group": 1],
+      ["id": "tasks", "label": "任务", "group": 1],
+    ]
+    let mayRevoke = page is PHLynxController && (DeviceMarket.storageIDs.contains(id) || PHHasVision())
+    if mayRevoke { actions.append(["id": "revoke", "label": "撤权", "group": 1]) }
+    detachOverlay = attachOverlay?(page, id, session, actions) { [weak self, weak page] action in
+      guard let self, let page, self.topViewController === page, self.instances[id] == session else { return }
+      switch action {
+      case "home": self.showHome()
+      case "tasks": self.showTasks()
+      case "close": self.closeCurrent()
+      case "revoke" where mayRevoke: (page as? PHLynxController)?.pauseAgent()
+      default: break
+      }
+    }
+    if detachOverlay != nil { setNavigationBarHidden(true, animated: false) }
   }
 
   @objc private func showHome() {
+    detachOverlay?()
+    detachOverlay = nil
     if let home {
       setNavigationBarHidden(true, animated: false)
       setViewControllers([home], animated: false)

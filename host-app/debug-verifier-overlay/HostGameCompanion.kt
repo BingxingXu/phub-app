@@ -254,7 +254,10 @@ internal class HostGameCompanion(
         clearTools()
         if (role?.id == selected.id) agentContext.clearDynamic()
         recentLines.clear()
-        transcript.clear()
+        if (role?.id != selected.id) {
+            (activity as? MiniGameActivity)?.setHelping(false)
+            transcript.clear()
+        }
         role = selected
         agentContext.setRole(selected.id, selected)
         onActiveChanged?.invoke()
@@ -273,8 +276,6 @@ internal class HostGameCompanion(
     private fun settings(cards: List<HostCharacter>, cb: LynxCallback) {
         val saved = choices.getString(key, null)
         val initial = role ?: cards.firstOrNull { it.id == saved } ?: cards.first()
-        val profiles = activity.getSharedPreferences("home_role_profiles", 0)
-        var chooseStep = false
         fun audio() = choices.getBoolean("$key/audio", false)
         val menu = CompanionMenu(activity, cards, initial, { role != null },
             enable = { enabled, card ->
@@ -303,25 +304,43 @@ internal class HostGameCompanion(
             },
             reactions = { choices.getBoolean("$key/avatar", true) },
             setReactions = { choices.edit().putBoolean("$key/avatar", it).apply() },
-            prompt = { card -> PromptRole.load(activity, account, card).let { it.override ?: it.persona } },
-            edit = { card, value ->
-                profiles.edit().putString("prompt:$account:${card.id}", value).apply()
-                invalidate()
-            },
+            account = account,
             chat = {
-                showHistory(transcript.joinToString("\n\n").ifEmpty { "本次陪伴暂无回复" })
+                val selected = role ?: return@CompanionMenu
+                val recent = transcript.joinToString("\n\n")
+                val panel = this
+                Thread({
+                    val savedReplies = runCatching {
+                        HostChatStore.get(activity).history(account, HostChatLimits.scopeForApp(appId), selected.id, 120)
+                            .filter { it.role == "assistant" }
+                            .joinToString("\n\n") { "${selected.name} · ${it.content}" }
+                    }
+                    main.post {
+                        if (!panel.sheet.isShowing || !visible() || selected !== role) return@post
+                        val lines = buildList {
+                            if (recent.isNotEmpty()) add("本次陪玩\n$recent")
+                            val saved = savedReplies.getOrNull()
+                            if (!saved.isNullOrEmpty()) add("应用内角色回复\n$saved")
+                            if (savedReplies.isFailure) add("暂时无法读取应用内角色回复")
+                        }
+                        panel.showHistory(lines.joinToString("\n\n").ifEmpty { "本次陪伴暂无回复" })
+                    }
+                }, "companion-history").start()
             },
             disclosure = if (local == null) "开启后在前台向云端角色发送应用事件和状态，关闭后隐藏 Live2D" else null,
             extra = {
                 val game = activity as? MiniGameActivity
-                if (game?.canChooseStep == true) row("让角色操作", "确认后仅选择一步") {
-                    chooseStep = true
-                    dismiss()
-                }
-                if (local == null && HostBootstrap.serviceTools != null) {
-                    row("使用服务工具", "仅本次陪伴有效，逐项授权后将结果发给云端角色") {
-                        clearTools()
-                        requestTools()
+                card {
+                    if (game != null && (game.canChooseStep || game.autoPlay)) {
+                        toggle("让角色操作", "持续选择游戏提供的动作，切到后台或更换角色后停止", game.autoPlay) {
+                            game.setHelping(it)
+                        }
+                    }
+                    if (local == null && HostBootstrap.serviceTools != null) {
+                        row("使用服务工具", "仅本次陪伴有效，逐项授权后将结果发给云端角色") {
+                            clearTools()
+                            requestTools()
+                        }
                     }
                 }
                 if (local != null) note("本机推理 · ${local.model}。仅在前台回应应用事件，每分钟最多 8 次。")
@@ -335,9 +354,7 @@ internal class HostGameCompanion(
             if (prompt === sheet && waiting === cb) {
                 waiting = null
                 prompt = null
-                // Transfer the existing pause to the confirmation sheet before any resume.
                 val result = JSONObject().put("active", role != null)
-                if (chooseStep) result.put("chooseStep", true)
                 HostCapabilityJson.success(cb, result)
             }
         }
@@ -450,6 +467,27 @@ internal class HostGameCompanion(
                 return Decision(input, ids, labels.joinToString("、"))
             }
         }
+    }
+
+    // Only the foreground Godot host can enter this path. Public bridge calls
+    // still go through their own single-use or seat authorization.
+    fun help(state: JSONObject, cb: LynxCallback) {
+        val selected = role
+        val game = activity as? GodotGameActivity
+        val decision = runCatching { Decision.parse(godotDecisionInput(state)) }.getOrNull()
+        if (game?.autoPlay != true || local !is GameInference || selected == null ||
+            !visible() || waiting != null || decision == null || !state.optBoolean("paused")) {
+            HostCapabilityJson.error(cb, "inactive", "当前无法操作")
+            return
+        }
+        waiting = cb
+        decide(selected, decision, cb)
+    }
+
+    fun recordAction(label: String) {
+        val selected = role ?: return
+        transcript.addLast("${selected.name} · 选择了「$label」")
+        if (transcript.size > 60) transcript.removeFirst()
     }
 
     private fun decide(selected: HostCharacter, decision: Decision, cb: LynxCallback) {
@@ -668,6 +706,7 @@ internal class HostGameCompanion(
     }
 
     private fun deactivate() {
+        (activity as? MiniGameActivity)?.setHelping(false)
         avatar()?.activate(false)
         recentLines.clear()
         transcript.clear()
@@ -718,9 +757,9 @@ internal class GameViewport(context: android.content.Context, private val page: 
     }
 }
 
-// Leave the 48dp buddy and both capsule actions reachable in either orientation.
+// Leave the buddy and both capsule actions reachable in either orientation.
 internal fun companionSlot(theme: HostTheme) = FrameLayout.LayoutParams(-1, -1).apply {
-    marginStart = theme.dp(60)
+    marginStart = theme.dp(COMPANION_WIDTH_DP + 12)
     marginEnd = theme.dp(112)
 }
 

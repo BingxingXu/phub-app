@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'channel.dart';
+import 'speech_api.dart' show audioExtensions;
 
 const _main = 'main.lynx.bundle';
 const _maxBytes = 128 << 20;
@@ -55,15 +56,36 @@ class LocalApps {
     );
   }
 
-  static Future<String> select() async {
+  static Future<String> selectAudio() async {
     final file = await FileSelectorPlatform.instance.openFile(
       acceptedTypeGroups: const [
         XTypeGroup(
-          label: 'Lynx',
-          extensions: ['zip', 'bundle'],
-          uniformTypeIdentifiers: ['public.data'],
+          label: 'Audio',
+          extensions: audioExtensions,
+          uniformTypeIdentifiers: ['public.audio', 'public.mpeg-4'],
         ),
       ],
+    );
+    return file?.path ?? '';
+  }
+
+  static Future<String> select({bool json = false}) async {
+    final file = await FileSelectorPlatform.instance.openFile(
+      acceptedTypeGroups: json
+          ? const [
+              XTypeGroup(
+                label: 'JSON',
+                extensions: ['json'],
+                uniformTypeIdentifiers: ['public.json'],
+              ),
+            ]
+          : const [
+              XTypeGroup(
+                label: 'Lynx',
+                extensions: ['zip', 'bundle'],
+                uniformTypeIdentifiers: ['public.data'],
+              ),
+            ],
     );
     return file?.path ?? '';
   }

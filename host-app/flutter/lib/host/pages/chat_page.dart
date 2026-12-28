@@ -380,6 +380,51 @@ class _ChatPageState extends State<ChatPage> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
+        IconButton(
+          tooltip: context.tr('音频转文字'),
+          icon: b.transcribing
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.audio_file_outlined),
+          onPressed: b.busy || b.transcribing || b.roleId.isEmpty
+              ? null
+              : () => b.transcribeAudio((file, destination) async {
+                  if (!mounted) return false;
+                  return await showDialog<bool>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: Text(c.tr('音频转文字')),
+                          scrollable: true,
+                          content: Text(
+                            destination.isEmpty
+                                ? c.tr(
+                                    '用 TinyASR 在本机识别「{0}」并填入草稿？支持 16 位 PCM WAV，无需联网。',
+                                    [file],
+                                  )
+                                : c.tr('将「{0}」上传至 {1} 进行识别？结果将填入聊天草稿。', [
+                                    file,
+                                    destination,
+                                  ]),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: Text(c.tr('取消')),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: Text(
+                                c.tr(destination.isEmpty ? '本地识别' : '确认上传'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ) ??
+                      false;
+                }),
+        ),
         if (b.supports('pickChatImage') || b.supports('modelInstall'))
           IconButton(
             tooltip: context.tr('添加图片'),

@@ -249,7 +249,8 @@ class EntryIcon extends StatelessWidget {
 }
 
 class MarketIcon extends StatelessWidget {
-  const MarketIcon(this.url, this.fallback, {super.key});
+  const MarketIcon(this.url, this.fallback, {super.key, this.cover = false});
+  final bool cover;
   final String? url;
   final Widget fallback;
   @override
@@ -258,7 +259,7 @@ class MarketIcon extends StatelessWidget {
     if (uri == null ||
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
-        !uri.path.startsWith('/market-icons/')) {
+        !uri.path.startsWith(cover ? '/market-covers/' : '/market-icons/')) {
       return fallback;
     }
     return Image(

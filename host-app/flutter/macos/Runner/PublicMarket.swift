@@ -72,6 +72,7 @@ final class PublicMarket {
     let app: String, release: String, build: String, target: String
     let manifest: URL, asset: URL
     let icon: String?
+    let cover: String?
     var approval: LynxApproval? = nil
   }
 
@@ -88,9 +89,9 @@ final class PublicMarket {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 
-  private static func icon(_ item: Row, origin: URL, app: String) -> String? {
-    let prefix = origin.appendingPathComponent("market-icons/" + app).absoluteString + "/"
-    guard let url = item["iconUrl"] as? String, url.hasPrefix(prefix),
+  private static func icon(_ item: Row, origin: URL, app: String, cover: Bool = false) -> String? {
+    let prefix = origin.appendingPathComponent((cover ? "market-covers/" : "market-icons/") + app).absoluteString + "/"
+    guard let url = item[cover ? "coverUrl" : "iconUrl"] as? String, url.hasPrefix(prefix),
           url.dropFirst(prefix.count).range(of: #"^[0-9]{1,20}\.jpg\z"#, options: .regularExpression) != nil
     else { return nil }
     return url
@@ -103,7 +104,7 @@ final class PublicMarket {
     guard current() else { return finish(.failure(BusinessError("account_changed"))) }
     let ids = Set(local.compactMap { $0["installed"] as? Bool == true ? $0["id"] as? String : nil })
     if iconOwner != scope { iconOwner = scope; iconCache.removeAll(); iconRevision = UUID() }
-    iconCache = iconCache.filter { ids.contains($0.key) }
+    iconCache = iconCache.filter { ids.contains($0.key.hasPrefix("cover:") ? String($0.key.dropFirst(6)) : $0.key) }
     guard refresh, !ids.isEmpty, origin != nil else { return finish(.success(iconCache)) }
     let revision = UUID()
     iconRevision = revision
@@ -113,6 +114,9 @@ final class PublicMarket {
       if case .failure(let error) = result { return finish(.failure(error)) }
       let matches = Dictionary(grouping: directory.offers.values, by: \.target)
       self.iconCache = matches.filter { ids.contains($0.key) && $0.value.count == 1 }.compactMapValues { $0.first?.icon }
+      for (key, entries) in matches where ids.contains(key) && entries.count == 1 {
+        self.iconCache["cover:" + key] = entries.first?.cover
+      }
       finish(.success(self.iconCache))
     }
   }
@@ -150,7 +154,8 @@ final class PublicMarket {
           app: id, release: release, build: build, target: target,
           manifest: manifest,
           asset: root.appendingPathComponent("assets/" + release + "/" + profile.entrypoint),
-          icon: Self.icon(item, origin: origin, app: id))
+          icon: Self.icon(item, origin: origin, app: id),
+          cover: Self.icon(item, origin: origin, app: id, cover: true))
         row["target"] = target
         row["available"] = true
         row["installed"] = builtin["installed"]

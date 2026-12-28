@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 
 import '../services/business.dart';
 import 'profile_route.dart';
+import '../services/speech_api.dart';
+import '../services/video_asr.dart';
+import 'speech_api_page.dart';
 
 part 'android_settings_models.dart';
 part 'android_settings_videos.dart';
@@ -17,6 +20,7 @@ const _titles = {
   'profile.language': '语言',
   'profile.model': '对话模型',
   'profile.voice': '语音模型',
+  'profile.asr': '语音识别模型',
   'profile.lexicon': '陪玩词典',
   'profile.api': '自定义 API',
   'profile.videos': '下载与分析',
@@ -34,7 +38,13 @@ Future<void> openAndroidSettings(
 }
 
 class _SettingsPage extends StatefulWidget {
-  const _SettingsPage(this.business, this.page, {this.videoId});
+  const _SettingsPage(
+    this.business,
+    this.page, {
+    this.videoId,
+    this.cloudVoice = false,
+  });
+  final bool cloudVoice;
   final String? videoId;
   final Business business;
   final String page;
@@ -60,6 +70,78 @@ class _SettingsState extends State<_SettingsPage> {
   String? message;
   bool busy = false, reading = false, networkEnabled = false;
   Timer? poll;
+  bool tinyBusy = false;
+  String? tinyResult;
+  Future<void> tinyAction(String language, bool test) async {
+    if (tinyBusy || scope != b.scope) return;
+    setState(() {
+      tinyBusy = true;
+      tinyResult = null;
+    });
+    try {
+      if (test) {
+        final result = await b.tryTinyAsr();
+        if (mounted && scope == b.scope) tinyResult = result;
+      } else {
+        await b.selectAsrLanguage(language);
+      }
+    } catch (e) {
+      if (mounted && scope == b.scope) {
+        tinyResult = test ? b.tinyMessage(e) : '无法保存识别语言，请重试。';
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          tinyBusy = false;
+        });
+      }
+    }
+  }
+
+  bool playingCustom = false;
+  Widget customSpeech(SpeechKind kind) {
+    final active = b.speech.active(kind);
+    return ProfileGroup([
+      ListTile(
+        leading: Icon(
+          active == null ? Icons.api_rounded : Icons.check_circle_rounded,
+        ),
+        title: Text(context.tr('自定义 API')),
+        subtitle: active == null ? null : Text(active.label),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () async {
+          if (playingCustom) b.playback.stop();
+          await pushProfilePage<void>(
+            context,
+            'profile.${kind.name}.api',
+            (_) => SpeechApiPage(b, kind),
+          );
+          if (mounted && scope == b.scope) changePlan(() {});
+        },
+      ),
+    ]);
+  }
+
+  Future<void> previewCustom(SpeechConfig config) async {
+    if (playingCustom) {
+      b.playback.stop();
+      return;
+    }
+    changePlan(() {
+      playingCustom = true;
+      message = null;
+    });
+    final text = context.tr('今天终于等到你了，我们一起去看海吧。');
+    try {
+      await b.stopVoice();
+      if (mounted && scope == b.scope) await b.playback.play(config, text);
+    } catch (e) {
+      if (mounted) message = businessError(e);
+    } finally {
+      if (mounted) changePlan(() => playingCustom = false);
+    }
+  }
+
   bool checkingCloud = false, checkedCloud = false, cloudFailed = false;
 
   Future<void> refreshCloud() async {
@@ -105,12 +187,18 @@ class _SettingsState extends State<_SettingsPage> {
   void initState() {
     super.initState();
     scope = b.scope;
-    run('read');
+    if (page == 'profile.asr' && !b.supports('profile.videos')) {
+      data = {'prepSupported': false};
+    } else {
+      run('read');
+    }
   }
 
   @override
   void dispose() {
+    videoAsr?.close();
     poll?.cancel();
+    if (playingCustom && b.scope == scope) b.playback.stop();
     if (page == 'profile.voice' && b.scope == scope) unawaited(_stopVoice());
     for (final c in [
       address,
@@ -135,6 +223,7 @@ class _SettingsState extends State<_SettingsPage> {
 
   void _pollWhenActive() {
     final active = switch (page) {
+      'profile.asr' => data['speechModel']?['downloading'] == true,
       'profile.model' => data['working'] == true,
       'profile.videos' =>
         data['audioModel']?['downloading'] == true ||
@@ -157,6 +246,7 @@ class _SettingsState extends State<_SettingsPage> {
     }
   }
 
+  VideoAsr? videoAsr;
   Future<void> run(
     String action, {
     _Data args = const {},
@@ -196,9 +286,35 @@ class _SettingsState extends State<_SettingsPage> {
         }
       }
       if (action == 'preview') await b.stopVoice();
+      if (page == 'profile.voice' && playingCustom && action != 'read') {
+        b.playback.stop();
+      }
       if (!mounted || scope != b.scope) return;
+      if (action == 'cancelPrep') {
+        videoAsr?.close();
+      }
+      if (action == 'prepare') {
+        final config = b.speech.active(SpeechKind.asr);
+        final language = b.speech.language;
+        if (args['asrConfig'] != config || args['language'] != language) return;
+        videoAsr?.close();
+        videoAsr = VideoAsr(
+          config,
+          language,
+          () =>
+              mounted &&
+              scope == b.scope &&
+              b.speech.active(SpeechKind.asr) == config &&
+              b.speech.language == language,
+        );
+        args = {
+          'id': args['id'],
+          'destination': args['destination'],
+          'asrDir': videoAsr!.start(),
+        };
+      }
       final result = await b.androidCall('hostSettings', {
-        'page': page,
+        'page': page == 'profile.asr' ? 'profile.videos' : page,
         'action': action,
         ...args,
       });
@@ -214,8 +330,27 @@ class _SettingsState extends State<_SettingsPage> {
               action == 'import' ||
               action == 'delete') &&
           result['working'] != true;
+      if (page == 'profile.voice' &&
+          const {'select', 'cloud', 'import'}.contains(action) &&
+          result['error'] == null) {
+        final config = b.speech.active(SpeechKind.tts);
+        if (config != null) {
+          await b.saveSpeech(SpeechKind.tts, config, enabled: false);
+        }
+        if (!mounted || scope != b.scope) return;
+      }
       data = result;
+      if (page == 'profile.videos' &&
+          action == 'read' &&
+          !rows('videos').any(
+            (v) =>
+                v['prep']?['stage'] != null || v['prep']?['occupied'] == true,
+          )) {
+        videoAsr?.close();
+        videoAsr = null;
+      }
       if (!checkedCloud &&
+          (page != 'profile.voice' || widget.cloudVoice) &&
           data['cloud'] == true &&
           data['cloudRefresh'] == true) {
         unawaited(refreshCloud());
@@ -268,6 +403,7 @@ class _SettingsState extends State<_SettingsPage> {
       }
       if (mounted && scope == b.scope) _pollWhenActive();
     } catch (e) {
+      if (action == 'prepare') videoAsr?.close();
       if (mounted && scope == b.scope) message = businessError(e);
     } finally {
       reading = false;
@@ -635,6 +771,63 @@ class _SettingsState extends State<_SettingsPage> {
             'profile.lexicon' => lexicon(),
             'profile.storage' => storage(),
             'profile.model' => models(),
+            'profile.asr' => [
+              group(context.tr('音频转文字'), [
+                for (final language in ['zh-Hans', 'en'])
+                  ListTile(
+                    leading: Icon(
+                      b.speech.language == language &&
+                              b.speech.active(SpeechKind.asr) == null
+                          ? Icons.check_circle_rounded
+                          : Icons.mic_none_rounded,
+                    ),
+                    title: Text(
+                      language == 'en' ? 'TinyASR · English' : 'TinyASR · 中文',
+                    ),
+                    subtitle: Text(context.tr('内置 · 离线识别 · 16 位 PCM WAV')),
+                    trailing: tinyBusy
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : TextButton(
+                            onPressed: () => tinyAction(
+                              language,
+
+                              b.speech.language == language &&
+                                  b.speech.active(SpeechKind.asr) == null,
+                            ),
+                            child: Text(
+                              context.tr(
+                                b.speech.language == language &&
+                                        b.speech.active(SpeechKind.asr) == null
+                                    ? '测试识别'
+                                    : '使用',
+                              ),
+                            ),
+                          ),
+                  ),
+                if (tinyResult != null)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: SelectableText(tinyResult!),
+                  ),
+              ]),
+              customSpeech(SpeechKind.asr),
+              if (b.supports('profile.videos'))
+                group(context.tr('视频陪看'), [
+                  ListTile(title: Text(context.tr('备课使用上方选中的识别模型'))),
+                  if (b.supports('profile.videos'))
+                    ListTile(
+                      title: Text(context.tr('下载与分析')),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        await openAndroidSettings(context, b, 'profile.videos');
+                        if (mounted) await run('read');
+                      },
+                    ),
+                ]),
+            ],
             'profile.voice' => voices(),
             'profile.videos' => videos(),
             _ => throw StateError(page),
@@ -642,7 +835,9 @@ class _SettingsState extends State<_SettingsPage> {
     return Scaffold(
       appBar: HostAppBar(
         title: Text(
-          widget.videoId == null
+          widget.cloudVoice
+              ? context.tr('PHub 云端')
+              : widget.videoId == null
               ? context.tr(_titles[page]!)
               : context.tr('视频详情'),
         ),

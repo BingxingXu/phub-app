@@ -23,9 +23,9 @@ iOS、macOS 和 Windows 共用 speech.h。内置 LtVox 直接使用 Android 的�
 
 ## 可选视频备课
 
-启用 BiliLite 后，Windows 的 PHUB_SHERPA_ROOT 配置同时启用备课。Apple 在 Runner 的 GCC_PREPROCESSOR_DEFINITIONS 中额外设置 PHUB_VIDEO_PREP=1，并把包含 video_page 的同架构 libphub_rig_runtime.a 链接到编译 speech.cpp 的目标。只给独立的 PHubRig 进程链接无法启用此能力。两端都需要 Sherpa C API 的离线 SenseVoice 和 Silero VAD 接口。缺少备课开关时仍可预览已有解说和离线播放视频。
+启用 BiliLite 后，Windows 的 PHUB_SHERPA_ROOT 配置同时启用备课。Apple 在 Runner 的 GCC_PREPROCESSOR_DEFINITIONS 中额外设置 PHUB_VIDEO_PREP=1，并把包含 video_page 的同架构 libphub_rig_runtime.a 链接到编译 speech.cpp 的目标。只给独立的 PHubRig 进程链接无法启用此能力。macOS 可通过环境变量 PHUB_VIDEO_PREP=YES 和 PHUB_VIDEO_RIG_LIB 指定静态库。备课识别不再依赖 Sherpa。
 
-用户在 Flutter 视频详情页确认后，原生层按需下载并校验 VIDEO_ASR 文件。每段最长 90 秒，语音识别和切镜在本地完成。Rig 调用用户指定的兼容模型，先发送对白、镜头时间和前段摘要，再附加最多 18 张图片。模型须支持工具调用与图片输入。模型密钥、JPEG 和原始文件路径不交给 Flutter。切换账号、修改模型配置或应用失去前台时取消任务，已经发出的请求仍可能计费。只在全部片段成功后替换旧解说。
+用户在视频详情页确认后，原生层按最长 90 秒的窗口解码音轨。宿主用应用私有临时目录交换 16 kHz PCM 和对白时间轴，默认使用内置 TinyASR 中文模型，可选英文。选择自定义 ASR 时，确认界面会显示接收音频的服务地址，按 10 秒分段发送。Rig 调用用户指定的兼容模型，先发送对白、镜头时间和前段摘要，再附加最多 18 张图片。模型须支持工具调用与图片输入。模型密钥、JPEG 和原始文件路径不交给 Flutter。切换账号、修改模型配置或应用失去前台时取消任务，已经发出的请求仍可能计费。只在全部片段成功后替换旧解说。
 
 ## 安装与账号
 

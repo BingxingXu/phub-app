@@ -6,6 +6,17 @@ class AppDelegate: FlutterAppDelegate {
   static let runtimes = RuntimeManager(contents: Bundle.main.bundleURL.appendingPathComponent("Contents"))
   static var home: MainFlutterWindow?
   private var quitting = false
+  private let desktopPet = DesktopPet()
+
+  override func applicationDidFinishLaunching(_ notification: Notification) {
+    super.applicationDidFinishLaunching(notification)
+    Self.runtimes.onPet = { [weak self] action in self?.desktopPet.command(action) }
+    desktopPet.install()
+  }
+
+  @IBAction func showDesktopPet(_ sender: Any?) { desktopPet.show() }
+  @IBAction func hideDesktopPet(_ sender: Any?) { desktopPet.hide() }
+  @IBAction func resetDesktopPet(_ sender: Any?) { desktopPet.reset() }
 
   override init() {
     super.init()
@@ -13,7 +24,7 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    !Self.runtimes.hasActive
+    !Self.runtimes.hasActive && !desktopPet.visible
   }
 
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

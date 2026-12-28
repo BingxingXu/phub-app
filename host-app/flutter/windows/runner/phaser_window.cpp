@@ -1,4 +1,5 @@
 #include "../helpers/packages.h"
+#include "../helpers/pet_menu.h"
 #include "phaser_window.h"
 
 #include <mmsystem.h>
@@ -27,6 +28,7 @@ PhaserWindow::~PhaserWindow() { Destroy(); }
 bool PhaserWindow::Open() {
   if (worker_ || !Create(title_, {60, 60}, {1100, 600})) return false;
   target_ = GetHandle();
+  phub::pet::Install(target_);
   progressSlot_.AttachInherited();
   active_ = paused_ = resizing_ = dragging_ = false;
   stopping_ = visible_ = hide_pending_ = false;
@@ -245,6 +247,7 @@ void PhaserWindow::Input(int action, UINT id, int x, int y) {
 
 LRESULT PhaserWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam,
                                      LPARAM lparam) noexcept {
+  if (phub::pet::Forward(hwnd, message, wparam)) return 0;
   switch (message) {
     case WM_PAINT:
       Paint(hwnd);

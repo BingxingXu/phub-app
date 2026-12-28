@@ -184,6 +184,8 @@ internal class BusinessChannel(
             "appearance" to HostEnvironment.appearance(activity),
             "language" to HostLanguage.selection(activity),
             "customReady" to withContext(Dispatchers.IO) { HostCustomModel(activity, owner.local).saved != null },
+            "companionRole" to (activity.intent.getStringExtra("companionRole")
+                ?.takeIf { activity.intent.getStringExtra("companionOwner") == (owner.signedIn ?: HOST_GUEST) }.orEmpty()),
             "profileDetails" to withContext(Dispatchers.IO) { profileDetails() },
             "capabilities" to capabilities.toList()
         )
@@ -217,7 +219,7 @@ internal class BusinessChannel(
             try {
                 val value: Any = when (call.method) {
                     "state" -> state()
-                    "localApps.pick" -> localApps.pick()
+                    "localApps.pick" -> localApps.pick(args["json"] == true, args["audio"] == true)
                     "localApps.open" -> localApps.open(args)
                     "hostAvatar" -> avatar(args)
                     "logout" -> signOut()

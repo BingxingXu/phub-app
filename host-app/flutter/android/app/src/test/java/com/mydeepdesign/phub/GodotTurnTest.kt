@@ -21,36 +21,39 @@ class GodotTurnTest {
         .put("seq",seq).put("score",1).put("paused",true)
         .put("actions",JSONArray().apply { ids.forEach { put(JSONObject().put("id",it)) } })
 
-    @Test fun settingsHandsPausedGuideToConfirmationWithoutResumeOrSecondPause() {
-        val paused = state(7, "guide")
-        assertTrue(turn.accept(paused))
-        val settings = JSONObject().put("ok", true).put("chooseStep", true)
-        val events = mutableListOf<String>()
-        fun resume() { events.add("resume"); turn.resume() }
-        finishCompanionPanel(settings, paused, true, { events.add("confirm") }, ::resume)
-        assertEquals(listOf("confirm"), events)
-        // A separate user confirmation and inference result arrive later.
-        assertTrue(turn.consume(7, "guide"))
-        assertFalse(turn.consume(7, "guide"))
-        finishCompanionPanel(null, paused, true, { fail() }, ::resume)
-        assertEquals(listOf("confirm", "resume"), events)
+    @Test fun helpingRequiresFreshPauseAndOnlyOneChoicePerTurn() {
+        val moves = CompanionMoves()
+        assertFalse(moves.requestPause())
+        moves.interrupt(true)
+        for (seq in 1L..3L) {
+            assertTrue(moves.requestPause())
+            assertFalse(moves.requestPause())
+            assertNull(moves.paused(state(seq).put("paused", false)))
+            val paused = state(seq, "guide")
+            assertTrue(turn.accept(paused))
+            val ticket = requireNotNull(moves.paused(paused))
+            assertNull(moves.paused(paused))
+            assertTrue(moves.complete(ticket))
+            assertFalse(moves.complete(ticket))
+            assertTrue(turn.consume(seq, "guide"))
+            assertFalse(turn.consume(seq, "guide"))
+            turn.resume()
+        }
     }
 
-    @Test fun cancelBackgroundAndStaleGuideCannotAct() {
-        val paused = state(7, "guide")
-        val settings = JSONObject().put("ok", true).put("chooseStep", true)
-        assertTrue(turn.accept(paused))
-        finishCompanionPanel(settings, paused, true, { }, { fail() })
-        assertTrue(turn.accept(state(8, "guide")))
-        assertFalse(turn.consume(7, "guide"))
-        var resumes = 0
-        fun resume() { resumes++; turn.resume() }
-        finishCompanionPanel(null, paused, true, { fail() }, ::resume)
-        finishCompanionPanel(JSONObject().put("ok", true), paused, true, { fail() }, ::resume)
-        finishCompanionPanel(settings, paused, false, { fail() }, ::resume)
-        finishCompanionPanel(settings, paused.put("paused", false), true, { fail() }, ::resume)
-        assertEquals(4, resumes)
-        assertFalse(turn.consume(8, "guide"))
+    @Test fun openingSettingsInvalidatesPendingMoveAndBackgroundRevokesHelping() {
+        val moves = CompanionMoves()
+        moves.interrupt(true)
+        assertTrue(moves.requestPause())
+        val old = requireNotNull(moves.paused(state(1, "guide")))
+        assertTrue(moves.interrupt())
+        assertTrue(moves.requestPause())
+        val current = requireNotNull(moves.paused(state(2, "guide")))
+        assertFalse(moves.complete(old))
+        assertTrue(moves.interrupt(false))
+        assertFalse(moves.complete(current))
+        assertFalse(moves.requestPause())
+        assertFalse(moves.busy)
     }
 
     @Test fun onlyOneCurrentLegalActionDuringPause() {

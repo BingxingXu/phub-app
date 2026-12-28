@@ -125,6 +125,7 @@ struct Job {
   std::string persona, scene, searchOwner;
   uint64_t revision = 0;
   uint64_t voice_generation = 0;
+  bool externalSpeech = false;
   local::Path source;
   std::atomic<bool> cancelled{false};
   std::mutex mutex;
@@ -1633,7 +1634,7 @@ struct WindowsBusiness::Impl {
       return result->Error("failed");
     }
     result->Success(Value(Map{{Value("text"), Value(completed->answer)}}));
-    if (voice && selected == completed->target && Foreground() &&
+    if (voice && !completed->externalSpeech && selected == completed->target && Foreground() &&
         completed->voice_generation == speaker.playback.Generation()) {
       // Speech failure must not turn a committed chat into a failed request.
       try {
@@ -2538,8 +2539,9 @@ struct WindowsBusiness::Impl {
           changed=true;
         }
 #endif
-        const bool model = action == "audioInstall" || action == "audioCancel";
-        if (model) speaker.Download("VIDEO_AUDIO",action == "audioCancel");
+        const bool speech = action == "speechInstall" || action == "speechCancel";
+        const bool model = speech || action == "audioInstall" || action == "audioCancel";
+        if (model) speaker.Download(speech ? "VIDEO_ASR" : "VIDEO_AUDIO",action == "audioCancel" || action == "speechCancel");
         auto id = model || changed || action == "read" ? std::string{} : Text(args, "id");
         const bool restricted=action=="download" && args.count(Value("wifi")) && Argument<bool>(args,"wifi");
         const auto operation=(model || changed) ? "read" : restricted ? "downloadUnmetered" : action;
@@ -2548,7 +2550,8 @@ struct WindowsBusiness::Impl {
                                             action=="redo" && args.count(Value("continueAnalysis")) &&
                                                 Argument<bool>(args,"continueAnalysis"),
                                             action == "prepare" || action == "playPrepared"
-                                                ? Text(args, "destination") : std::string{}));
+                                                ? Text(args, "destination") : std::string{},
+                                            action=="prepare" ? Text(args,"asrDir") : std::string{}));
       }
 #endif
       if (Text(args, "page") == "profile.voice") {
@@ -3023,6 +3026,7 @@ struct WindowsBusiness::Impl {
       }
       speaker.Stop();
       next->voice_generation = speaker.playback.Generation();
+      next->externalSpeech = args.count(Value("externalSpeech")) && Argument<bool>(args,"externalSpeech");
       return Start(std::move(next), reply);
     }
     if (method == "installModel" || method == "installVision") {

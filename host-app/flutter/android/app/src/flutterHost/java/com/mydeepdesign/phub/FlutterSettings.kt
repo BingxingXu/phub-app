@@ -31,6 +31,8 @@ internal class FlutterSettings(
     private var playing = false
     private var voiceError: String? = null
     private var closePlayback: (() -> Unit)? = null
+    @Volatile private var speechDownload: HostChatCall? = null
+    @Volatile private var speechFailed = false
     private var modelJob: Job? = null
     private var speedCall: HostChatCall? = null
     @Volatile private var progress = 0
@@ -85,6 +87,7 @@ internal class FlutterSettings(
         speaker?.shutdown()
         probe?.shutdown()
         closePlayback?.invoke()
+        speechDownload?.cancel()
         speedCall?.cancel()
         modelJob?.cancel()
     }
@@ -93,6 +96,24 @@ internal class FlutterSettings(
         checkOwner()
         val page = args.string("page")
         val action = args.string("action")
+        if (page == "profile.videos" && action == "speechInstall") {
+            if (!VideoPrepAgent.available) throw BusinessFailure("unavailable")
+            if (speechDownload != null) throw BusinessFailure("busy")
+            val download = HostChatCall()
+            speechDownload = download
+            speechFailed = false
+            activity.lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    checkOwner()
+                    VideoPrepAgent.models(activity, download)
+                } catch (e: Exception) {
+                    speechFailed = !download.isCancelled
+                } finally {
+                    speechDownload = null
+                }
+            }
+        }
+        if (page == "profile.videos" && action == "speechCancel") speechDownload?.cancel()
         // Catalog I/O must not prevent selecting cached rows, polling or stopping a preview.
         if (action == "cloudList" && page in setOf("profile.model", "profile.voice")) {
             if (!refreshing.add(page)) throw BusinessFailure("busy")
@@ -152,12 +173,13 @@ internal class FlutterSettings(
                     "profile.api" -> api(action, args)
                     "profile.model" -> model(action, args, uri)
                     "profile.voice" -> voice(action, args, uri)
-                    "profile.videos" -> videoSettings(activity, owner.local, action, args, uri, prep) { id, title, track ->
+                    "profile.videos" -> videoSettings(activity, owner.local,
+                        if (action == "speechInstall" || action == "speechCancel") "read" else action, args, uri, prep) { id, title, track ->
                         checkOwner()
                         if (activity.lifecycle.currentState != Lifecycle.State.RESUMED) throw BusinessFailure("foreground_required")
                         closePlayback?.invoke()
                         closePlayback = playSettingsVideo(activity, id, title, track)
-                    }
+                    } + ("speechModel" to mapOf("downloading" to (speechDownload != null), "failed" to speechFailed))
                     else -> throw BusinessFailure("invalid")
                 }
             }.also { checkOwner() }

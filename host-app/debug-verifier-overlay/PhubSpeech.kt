@@ -1,6 +1,9 @@
 package __PACKAGE__
 
 import android.content.Context
+import android.media.AudioFormat
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import java.io.File
@@ -47,6 +50,36 @@ internal fun decodeCloudSpeech(tmp: File, call: HostChatCall): SpeechAudio {
         val format = extractor.getTrackFormat(0)
         require(format.getString(MediaFormat.KEY_MIME) in setOf("audio/raw", "audio/mpeg"))
         extractor.selectTrack(0)
+        // A PCM WAV is already decoded. Some devices have no MediaCodec for audio/raw.
+        val pcm = !format.containsKey(MediaFormat.KEY_PCM_ENCODING) ||
+            format.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_16BIT
+        if (format.getString(MediaFormat.KEY_MIME) == "audio/raw" && pcm) {
+            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val hz = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            require(channels in 1..2 && hz in 8000..96000)
+            val frame = ByteBuffer.allocateDirect(256 * 1024).order(ByteOrder.LITTLE_ENDIAN)
+            var samples = FloatArray(hz * 4)
+            var count = 0
+            while (true) {
+                check(!call.isCancelled)
+                frame.clear()
+                val length = extractor.readSampleData(frame, 0)
+                if (length < 0) break
+                require(length > 0 && length % (2 * channels) == 0)
+                frame.position(0)
+                frame.limit(length)
+                val end = count + length / (2 * channels)
+                require(end <= hz * 120)
+                if (end > samples.size) samples = samples.copyOf(minOf(hz * 120, maxOf(end, samples.size * 2)))
+                while (count < end) {
+                    val left = frame.short.toInt()
+                    samples[count++] = if (channels == 1) left / 32768f else (left + frame.short) / 65536f
+                }
+                if (!extractor.advance()) break
+            }
+            require(count > 0)
+            return SpeechAudio(samples.copyOf(count), hz)
+        }
         val rate = 24000
         var samples = FloatArray(rate * 4)
         var count = 0

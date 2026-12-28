@@ -582,7 +582,7 @@ internal class BusinessChat(
         val scene = args["scene"] as? String ?: ""
         if (scene.isNotBlank()) HostChatLimits.requireText("场景", scene)
         stop()
-        val turn = Turn(id)
+        val turn = Turn(id).apply { muted = args["externalSpeech"] == true }
         active = turn
         try {
             val (reply, speaker, enabled) = withContext(Dispatchers.IO) {

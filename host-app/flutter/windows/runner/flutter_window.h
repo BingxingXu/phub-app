@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "runtime_manager.h"
+#include "desktop_pet.h"
 #include "helpers/business/business.h"
 #include "win32_window.h"
 
@@ -36,6 +37,7 @@ class FlutterWindow : public Win32Window {
   void Announce();
   void Detach();
   bool detached_ = false;
+  phub::pet::DesktopPet pet_;
   phub::RuntimeManager& runtimes_;
   std::unique_ptr<phub::WindowsBusiness> business_;
   std::unique_ptr<flutter::EventChannel<flutter::EncodableValue>> events_;

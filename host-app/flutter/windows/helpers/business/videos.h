@@ -260,7 +260,7 @@ class Library {
     analysis_.reset();
   }
   V Handle(HWND parent,const std::string& owner,const std::vector<Record*>& records,const std::string& action,const std::string& key,
-           const std::string& root,bool frames,bool sound,const std::set<std::string>& external,bool resume,const std::string& destination) {
+           const std::string& root,bool frames,bool sound,const std::set<std::string>& external,bool resume,const std::string& destination,const std::string& asrDir={}) {
     auto model=phub_voice_state(root.c_str(),"VIDEO_AUDIO");
     using media::Require;
     Require(action=="read" || ValidKey(key));
@@ -320,7 +320,7 @@ class Library {
       } else if (action=="prepare") {
         Require(!preparing && !busy && supported && !config.revision.empty() && destination==target);
         auto task=std::make_shared<Preparation>(owner,config.revision,key);
-        Preparation::Start(task,path,root);
+        Preparation::Start(task,path,asrDir);
         prep_=std::move(task);
       } else if (action=="deletePrep") {
         Require(!selected || !preparing);
@@ -391,7 +391,11 @@ class Library {
     result[V("rigWatch")]=V(true);
     result[V("prepSupported")]=V(supported);
     if (supported) {
-      result[V("speechCached")]=V(phub_voice_state(root.c_str(),"VIDEO_ASR").installed!=0);
+      const auto speech=phub_voice_state(root.c_str(),"VIDEO_ASR");
+      result[V("speechCached")]=V(speech.installed!=0);
+      if (speech.enabled) result[V("speechModel")]=V(Map{
+          {V("installed"),V(speech.installed!=0)},{V("downloading"),V(speech.downloading!=0)},
+          {V("failed"),V(speech.failed!=0)},{V("percent"),V(speech.percent)}});
       if (!config.revision.empty()) result[V("destination")]=V(target);
     }
     bool running=prep_ && prep_->active;

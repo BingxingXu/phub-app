@@ -65,6 +65,9 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  phub::pet::Install(GetHandle());
+  runtimes_.onPet = [this](unsigned id) { pet_.Command(id); };
+  pet_.Restore();
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -219,6 +222,7 @@ void FlutterWindow::Detach() {
 
 void FlutterWindow::OnDestroy() {
   if (GetHandle()) {
+    runtimes_.onPet = nullptr;
     KillTimer(GetHandle(), kSessionTimer);
     Detach();
   }
@@ -229,6 +233,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_COMMAND && phub::pet::IsCommand(wparam)) {
+    pet_.Command(static_cast<UINT>(wparam));
+    return 0;
+  }
   if (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE && business_)
     business_->CheckAccount();
   if (message == WM_TIMER && wparam == kSessionTimer) {

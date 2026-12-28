@@ -191,7 +191,7 @@ internal class WatchPreparation(
             if(VideoPrepAgent.available && data.video==null) {
                 val endpoint=HostCustomModel(owner,account).saved
                 sheet.section("视频服务 · 多轮备课")
-                sheet.note("暂停播放，优先用已有缓存。临时下载上限 512 MB，用后删除。首次需下载约 240 MB 的 SenseVoice。")
+                sheet.note("暂停播放，优先用已有缓存。临时下载上限 512 MB，用后删除。对白识别使用当前 ASR 设置。")
                 sheet.note(if(endpoint==null)"请先配置支持图片和工具调用的自定义 API（推荐 GPT-6 Luna）。"
                     else "将对白、抽帧、角色提示和可用的简介、评论、弹幕、字幕发送至 ${endpoint.url.host} 的 ${endpoint.model}，分段处理，每段不超过 90 秒和 18 张图，可能产生费用。开启外部搜索后会用片名查询背景。完成后替换旧轨道。")
                 if(endpoint!=null)sheet.action("开始多轮备课",primary=true) { sheet.dismiss(); startVideo(view,data,endpoint) }
@@ -267,13 +267,41 @@ internal class WatchPreparation(
         call=request
         view.pause()
         job=owner.lifecycleScope.launch {
-            var failure="SenseVoice 下载失败，请检查网络和存储空间"
+            var failure="无法启动选中的语音识别模型"
+            var engine:io.flutter.embedding.engine.FlutterEngine?=null
+            var mailbox:java.io.File?=null
             try {
                 report("读取整集弹幕和字幕")
                 val meta = view.prepInfo()
                 checkActiveEpisode(request,who,data)
                 report("检查语音模型")
-                val models=withContext(Dispatchers.IO) { VideoPrepAgent.models(owner,request) }
+                val worker=io.flutter.embedding.engine.FlutterEngine(owner)
+                engine=worker
+                val ready=CompletableDeferred<java.io.File>()
+                io.flutter.plugin.common.MethodChannel(worker.dartExecutor.binaryMessenger,"phub/watch-asr")
+                    .setMethodCallHandler { event,result ->
+                        if(event.method!="ready"){ result.notImplemented(); return@setMethodCallHandler }
+                        val dir=java.io.File(requireNotNull(event.argument<String>("asrDir")))
+                        mailbox=dir
+                        result.success(null)
+                        val service=event.argument<String>("service")
+                        if(service==null)ready.complete(dir)
+                        else if(call===request && allowed()){
+                            val dialog=android.app.AlertDialog.Builder(owner)
+                                .setTitle("使用自定义语音识别")
+                                .setMessage("将本集音轨分段发送至 $service 识别，可能产生费用。")
+                                .setPositiveButton("确认"){_,_->ready.complete(dir)}
+                                .setNegativeButton("取消"){_,_->ready.cancel()}
+                                .setOnCancelListener{ready.cancel()}.show()
+                            ready.invokeOnCompletion { owner.runOnUiThread { dialog.dismiss() } }
+                        }else ready.cancel()
+                    }
+                val bundle=io.flutter.FlutterInjector.instance().flutterLoader().findAppBundlePath()
+                worker.dartExecutor.executeDartEntrypoint(
+                    io.flutter.embedding.engine.dart.DartExecutor.DartEntrypoint(bundle,"watchAsrMain"),
+                    listOf(HostMediaFiles.digest(HostOwner.read(owner).local)))
+                val models=try { withTimeout(120000) { ready.await() } } finally { ready.cancel() }
+                checkActiveEpisode(request,who,data)
                 failure="请检查视频来源和模型配置"
                 val track=withContext(Dispatchers.IO) {
                     val work=java.nio.file.Files.createTempDirectory(owner.cacheDir.toPath(),"video-prep-").toFile()
@@ -306,7 +334,11 @@ internal class WatchPreparation(
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
                 if(call===request && allowed())notify(if(e is VideoFailure)e.reason else failure)
-            } finally { if(call===request){ call=null;report("") } }
+            } finally {
+                engine?.destroy()
+                mailbox?.deleteRecursively()
+                if(call===request){ call=null;report("") }
+            }
         }
     }
 

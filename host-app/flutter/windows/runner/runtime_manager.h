@@ -32,6 +32,7 @@ class RuntimeManager {
   std::function<std::string(const std::string&, const std::string&, const std::string&)> onVisit;
   std::function<void(const std::string&, const std::string&, const std::string&)> onProgress;
   std::function<bool(const std::string&, const std::string&)> resumeGame;
+  std::function<void(unsigned)> onPet;
   void ChangeOwner(const std::string& owner);
   std::vector<Entry> Catalog() const;
   std::vector<Snapshot> Sessions() const;

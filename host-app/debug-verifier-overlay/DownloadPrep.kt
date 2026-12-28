@@ -59,7 +59,7 @@ internal class DownloadPrep(private val activity: HostFlutterActivity, private v
             "occupied" to (current != null), "error" to failures[id]) + summary(id)
     }
 
-    @Synchronized fun start(id: String, endpoint: HostCustomModel.Endpoint, meta: JSONObject?, owner: String) {
+    @Synchronized fun start(id: String, endpoint: HostCustomModel.Endpoint, meta: JSONObject?, owner: String, models: java.io.File) {
         checkOwner()
         check(task == null && VideoPrepAgent.available)
         val work = Task(id)
@@ -80,8 +80,7 @@ internal class DownloadPrep(private val activity: HostFlutterActivity, private v
                 }.getOrDefault(meta) else meta
                 val plan = WatchPlan(duration)
                 work.stage = "检查语音模型"
-                failure = "模型下载或校验失败，请检查 Hugging Face 连接和可用空间"
-                val models = VideoPrepAgent.models(activity, call) { work.stage = it }
+                check(models.isDirectory && models.name.startsWith("phub-asr-"))
                 failure = "生成失败，请检查网络及模型是否支持图片和工具调用"
                 val agent = VideoPrepAgent(activity, call, { work.stage = it }) { body ->
                     checkOwner()

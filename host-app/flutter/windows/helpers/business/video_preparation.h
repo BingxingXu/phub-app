@@ -8,6 +8,8 @@
 #include <mferror.h>
 #include <mutex>
 #include <map>
+#include <filesystem>
+#include <fstream>
 
 namespace phub::video {
 using media::Require;
@@ -157,7 +159,7 @@ class Preparation {
   std::string owner_,revision_;
   std::mutex mutex_;
   std::atomic<bool> cancelled_{false};
-  bool installing_=false;
+
   std::string stage_="正在准备";
   Json dialogue_;
   PrepTrack* picture_=nullptr;
@@ -305,21 +307,8 @@ class Preparation {
     picture_=&picture;
     bool split=HasAudio(path);
     PrepTrack audio(split ? AudioPath(path) : path,false,!split);
-    if (!phub_voice_state(root.c_str(),"VIDEO_ASR").installed) {
-      Stage("正在下载语音识别模型");
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        Require(!cancelled_ && phub_voice_start("VIDEO_ASR")==1);
-        installing_=true;
-      }
-      phub_voice_install(root.c_str(),"VIDEO_ASR",local::FetchVoice);
-      std::lock_guard<std::mutex> lock(mutex_);
-      installing_=false;
-      Require(phub_voice_state(root.c_str(),"VIDEO_ASR").installed);
-    }
-    Stage("加载语音识别模型");
-    std::unique_ptr<void,decltype(&phub_transcript_close)> asr(phub_transcript_open(root.c_str()),phub_transcript_close);
-    Require(bool(asr));
+    const auto dir=std::filesystem::u8path(root);
+    Require(dir.filename().wstring().find(L"phub-asr-")==0 && std::filesystem::is_directory(dir));
     const auto background=Background(path);
     local::RigSearch search;
     int count=(picture.duration+89999)/90000;
@@ -343,7 +332,25 @@ class Preparation {
         return false;
       });
       dialogue_=Json::array();
-      Require(phub_transcript_read(asr.get(),pcm.data(),static_cast<int>(pcm.size()),Dialogue,this));
+      const auto tmp=dir/L"input.tmp", result=dir/L"result.json";
+      {
+        std::ofstream out(tmp,std::ios::binary);
+        out.write(reinterpret_cast<const char*>(pcm.data()),static_cast<std::streamsize>(pcm.size()*2));
+        out.close();
+        Require(bool(out));
+      }
+      std::filesystem::rename(tmp,dir/L"input.pcm");
+      const auto deadline=GetTickCount64()+240000;
+      while (!std::filesystem::exists(result)) {
+        Require(!cancelled_ && GetTickCount64()<deadline && std::filesystem::is_directory(dir));
+        Sleep(100);
+      }
+      {
+        std::ifstream in(result,std::ios::binary);
+        in>>dialogue_;
+        Require(dialogue_.is_array());
+      }
+      Require(std::filesystem::remove(result));
       Stage("分析画面并生成解说 "+part);
       images_.clear();
       std::string web;
@@ -405,7 +412,7 @@ class Preparation {
   void Cancel() {
     std::lock_guard<std::mutex> lock(mutex_);
     cancelled_=true;
-    if (installing_) phub_voice_cancel("VIDEO_ASR");
+
   }
   std::string Status(bool running) {
     std::lock_guard<std::mutex> lock(mutex_);

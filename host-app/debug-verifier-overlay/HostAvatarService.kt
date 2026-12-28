@@ -30,6 +30,9 @@ internal class HostAvatarService(
                     throw HostServiceException("unavailable", "no local model")
                 val view = AvatarLayer(surface.context,scene,binding.defaults.scale,binding)
                 if(surface is AvatarMount) view.doubleTap = surface.onAvatarDoubleTap
+                if (surface is AvatarMount && surface.gameOverlay) {
+                    (surface.context as? android.app.Activity)?.let { RuntimeOverlay.find(it)?.attach(view.player) }
+                }
                 layer = view
                 surface.addView(view,FrameLayout.LayoutParams(-1,-1))
                 view.player.status = {
@@ -63,6 +66,7 @@ internal class HostAvatarService(
     override fun shutdown() {
         val view = layer ?: return
         layer = null
+        view.player.stopExternal()
         view.player.running = false
         view.player.status = {}
         surface.removeView(view)
@@ -72,6 +76,7 @@ internal class HostAvatarService(
 /** One attachment per page. Preferences survive page replacement, handles and GL resources do not. */
 internal class AvatarMount(context: Context, private val scene: String,
     initial: RoleAvatar = RoleAvatar(AvatarTexture.model(context))) : FrameLayout(context), DefaultLifecycleObserver {
+    val gameOverlay = scene.startsWith("lynx:") || context is MiniGameActivity
     var onAvatarDoubleTap: (() -> Boolean)? = null
         set(value) {
             field=value
@@ -147,7 +152,7 @@ internal class AvatarMount(context: Context, private val scene: String,
 
     fun command(method: String) {
         if (method == "reset" && sessionId == null) {
-            preferences.edit().remove("$key.x").remove("$key.y").remove("$key.size").apply()
+            preferences.edit().remove("$key.x").remove("$key.y").remove("$key.size").remove("$key.free").apply()
         }
         val id = sessionId ?: return
         page?.dispatch(scope.id,"invoke",JSONObject().put("sessionId",id)

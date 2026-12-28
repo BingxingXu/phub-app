@@ -3,6 +3,7 @@
 #include "../helpers/recent_progress_win.h"
 
 #include <windows.h>
+#include "../helpers/pet_menu.h"
 #include <bcrypt.h>
 #include "../helpers/lynx_approval_win.h"
 #include "../helpers/video_transfer.h"
@@ -595,6 +596,12 @@ bool RuntimeManager::Poll() {
   bool changed = false;
   for (auto& task : tasks_) {
     const bool moved = task->Poll();
+    if (onPet && task->snapshot.state == "ready") {
+      if (HWND window = task->WindowHandle()) {
+        const auto id = reinterpret_cast<UINT_PTR>(RemovePropW(window, pet::kRequest));
+        if (pet::IsCommand(id)) onPet(static_cast<unsigned>(id));
+      }
+    }
     phub::RecentProgress value;
     bool received = task->progressSlot.Take(value);
 #ifdef PHUB_GODOT_BRIDGE

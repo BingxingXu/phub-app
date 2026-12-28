@@ -33,14 +33,18 @@ internal class FlutterLocalApps(
             throw BusinessFailure("foreground_required")
     }
 
-    private suspend fun copy(uri: Uri, parent: File): File {
+    private suspend fun copy(uri: Uri, parent: File, json: Boolean, audio: Boolean): File {
         require(uri.scheme == "content")
         val resolver = activity.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: throw BusinessFailure("invalid")
         val extension = name.substringAfterLast('.', "").lowercase()
-        require(extension == "zip" || extension == "bundle")
+        require(when {
+            json -> extension == "json"
+            audio -> extension in setOf("mp3", "wav", "m4a", "mp4", "webm", "ogg", "flac", "mpeg", "mpga")
+            else -> extension == "zip" || extension == "bundle"
+        })
         val stem = name.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N}_. -]"), "_")
             .trim(' ', '.').take(56).ifBlank { "app" }
         val file = File(parent, "$stem.$extension")
@@ -54,7 +58,7 @@ internal class FlutterLocalApps(
                     val read = input.read(buffer)
                     if (read < 0) break
                     bytes += read
-                    require(bytes <= MAX_BYTES)
+                    require(bytes <= (if (json) 262144L else if (audio) 25L * 1024 * 1024 else MAX_BYTES))
                     output.write(buffer, 0, read)
                 }
                 require(bytes > 0L)
@@ -63,7 +67,7 @@ internal class FlutterLocalApps(
         return file
     }
 
-    suspend fun pick(): String {
+    suspend fun pick(json: Boolean = false, audio: Boolean = false): String {
         checkForeground()
         if (pending != null) throw BusinessFailure("busy")
         val selection = CompletableDeferred<Uri?>()
@@ -75,7 +79,7 @@ internal class FlutterLocalApps(
             picker.launch(arrayOf("*/*"))
             val uri = selection.await() ?: return ""
             if (!active()) throw BusinessFailure("account_changed")
-            val file = withContext(Dispatchers.IO) { copy(uri, parent) }
+            val file = withContext(Dispatchers.IO) { copy(uri, parent, json, audio) }
             if (!active()) throw BusinessFailure("account_changed")
             delivered = true
             return file.absolutePath

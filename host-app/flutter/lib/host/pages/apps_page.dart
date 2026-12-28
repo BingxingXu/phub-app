@@ -458,7 +458,14 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
   Widget _shortcuts() {
     if (widget.embedded) {
-      return HomeHeader(context.tr('应用'), context.tr('应用市场'), _openMarket);
+      return HomeHeader(
+        context.tr('应用'),
+        context.tr('应用市场'),
+        _openMarket,
+        downloads: widget.onDownloads == null
+            ? null
+            : () => _visit(widget.onDownloads!),
+      );
     }
     Widget action(String title, IconData icon, VoidCallback open) {
       return Tooltip(
@@ -705,6 +712,20 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     });
   }
 
+  Widget? _cover(HostEntry entry) {
+    final id = _supports('entryIcons') ? entry.id : entry.downloadId;
+    final url = _icons['cover:$id'];
+    if (url == null || url.isEmpty) return null;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: SizedBox(
+        width: 78,
+        height: 50,
+        child: MarketIcon(url, const SizedBox.shrink(), cover: true),
+      ),
+    );
+  }
+
   Widget _home(List<HostEntry> entries) {
     final byId = {for (final app in entries) app.id: app};
     final visits = (_stored ? _history.take(_visible) : _history).where(
@@ -717,7 +738,11 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     final business = widget.business;
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n.depth == 0 &&
+        if ((!wideHome(context) ||
+                _scroll.positions.any(
+                  (p) => p.context.notificationContext == n.context,
+                )) &&
+            n.depth == 0 &&
             n.metrics.axis == Axis.vertical &&
             n.metrics.extentAfter < 120 &&
             ((n is ScrollUpdateNotification && (n.scrollDelta ?? 0) > 0) ||
@@ -728,105 +753,127 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       },
       child: RefreshIndicator(
         onRefresh: _refresh,
-        child: ListView(
+        child: HomeSections(
+          key: ValueKey(('apps', business?.scope)),
           controller: _scroll,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: homeInsets(context),
-          children: [
-            _shortcuts(),
-            HomeSections(
-              first: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+          header: _shortcuts(),
+          first: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              HomeCard(
+                title: context.tr('已下载'),
+                icon: Icons.download_done_rounded,
+                inset: false,
+                addLabel: context.tr('添加应用'),
+                onAdd: business == null
+                    ? null
+                    : () => _visit(business.installLocalApp),
                 children: [
-                  HomeCard(
-                    title: context.tr('已下载'),
-                    icon: Icons.download_done_rounded,
-                    inset: false,
-                    addLabel: context.tr('添加应用'),
-                    onAdd: business == null
-                        ? null
-                        : () => _visit(business.installLocalApp),
-                    children: [
-                      if (entries.isEmpty)
-                        HomeEmpty(context.tr('暂无应用'))
-                      else
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Row(
-                            children: [
-                              for (final entry in entries)
-                                InkWell(
-                                  onLongPress: _canRemove(entry)
-                                      ? () => _removeDownload(entry)
-                                      : null,
-                                  onTap: _pending.contains(entry.id)
-                                      ? null
-                                      : () => _listing(entry),
-                                  borderRadius: BorderRadius.circular(16),
-                                  child: SizedBox(
-                                    width: 88,
-                                    child: Column(
-                                      children: [
-                                        _icon(entry),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          entry.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                  if (entries.isEmpty)
+                    HomeEmpty(context.tr('暂无应用'))
+                  else if (wideHome(context))
+                    for (final (index, entry) in entries.indexed) ...[
+                      if (index > 0)
+                        const Divider(height: 1, indent: 68, endIndent: 16),
+                      ListTile(
+                        leading: _icon(entry),
+                        title: Text(
+                          entry.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      if (_showGrants) ...[
-                        const Divider(height: 16, indent: 16, endIndent: 16),
-                        _grantTile(),
-                      ],
-                    ],
-                  ),
-                  if (_stored && tasks.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    HomeCard(
-                      title: context.tr('应用任务'),
-                      icon: Icons.layers_outlined,
-                      inset: false,
-                      children: [for (final task in tasks) _tile(task)],
+                        subtitle: Text(
+                          [
+                            entry.runtime,
+                            entry.description,
+                          ].where((v) => v.isNotEmpty).join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: _cover(entry),
+                        onTap: _pending.contains(entry.id)
+                            ? null
+                            : () => _listing(entry),
+                        onLongPress: _canRemove(entry)
+                            ? () => _removeDownload(entry)
+                            : null,
+                      ),
+                    ]
+                  else
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          for (final entry in entries)
+                            InkWell(
+                              onLongPress: _canRemove(entry)
+                                  ? () => _removeDownload(entry)
+                                  : null,
+                              onTap: _pending.contains(entry.id)
+                                  ? null
+                                  : () => _listing(entry),
+                              borderRadius: BorderRadius.circular(16),
+                              child: SizedBox(
+                                width: 88,
+                                child: Column(
+                                  children: [
+                                    _icon(entry),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      entry.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
+                  if (_showGrants) ...[
+                    const Divider(height: 16, indent: 16, endIndent: 16),
+                    _grantTile(),
                   ],
                 ],
               ),
-              second: HomeCard(
-                title: context.tr('最近使用'),
-                icon: Icons.history_rounded,
-                inset: false,
-                children: [
-                  if (visits.isEmpty && !_historyFailed)
-                    HomeEmpty(context.tr('暂无使用记录')),
-                  for (final row in visits)
-                    if (byId[row.entry] case final app?) _recentTile(app, row),
-                  if (_historyFailed)
-                    TextButton(
-                      onPressed: _more ? _next : _refresh,
-                      child: Text(context.tr('重试加载最近使用')),
-                    )
-                  else if (_fetching)
-                    const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: CircularProgressIndicator(),
-                    )
-                  else if (_more)
-                    TextButton(
-                      onPressed: _next,
-                      child: Text(context.tr('加载更多')),
-                    ),
-                ],
-              ),
-            ),
-          ],
+              if (_stored && tasks.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                HomeCard(
+                  title: context.tr('应用任务'),
+                  icon: Icons.layers_outlined,
+                  inset: false,
+                  children: [for (final task in tasks) _tile(task)],
+                ),
+              ],
+            ],
+          ),
+          second: HomeCard(
+            title: context.tr('最近使用'),
+            icon: Icons.history_rounded,
+            inset: false,
+            children: [
+              if (visits.isEmpty && !_historyFailed)
+                HomeEmpty(context.tr('暂无使用记录')),
+              for (final (i, row) in visits.indexed) ...[
+                if (i > 0) const Divider(height: 1, indent: 68, endIndent: 16),
+                _recentTile(byId[row.entry]!, row),
+              ],
+              if (_historyFailed)
+                TextButton(
+                  onPressed: _more ? _next : _refresh,
+                  child: Text(context.tr('重试加载最近使用')),
+                )
+              else if (_fetching)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: CircularProgressIndicator(),
+                )
+              else if (_more)
+                TextButton(onPressed: _next, child: Text(context.tr('加载更多'))),
+            ],
+          ),
         ),
       ),
     );

@@ -20,12 +20,18 @@ int main() {
   assert(MarketIcon(root, id, "https://evil.invalid" + url.substr(root.size())).empty());
   MarketOffer offer;
   offer.icon = url;
+  const auto cover = root + "/market-covers/" + id + "/42.jpg";
+  offer.cover = MarketIcon(root, id, cover, true);
+  assert(MarketIcon(root, id, cover).empty());
+  assert(MarketIcon(root, id, url, true).empty());
+  assert(MarketIcon(root, id, cover + "?token=1", true).empty());
   offer.key = "key";
   offer.target = "sample";
   MarketCopy copy{"sample","key","revision",10,true};
   InstalledIcons cache;
   cache.Update("owner", {offer});
   assert(cache.For("owner",{copy}).at("sample")==url);
+  assert(cache.For("owner",{copy}).at("cover:sample")==cover);
   assert(cache.For("guest",{copy}).empty());
   assert(cache.For("owner",{}).empty());
   copy.key = "different";

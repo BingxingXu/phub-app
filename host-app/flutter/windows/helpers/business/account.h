@@ -19,6 +19,7 @@ struct MarketOffer {
   bool installed = false;
   std::string approval{}, digest{};
   int bytes = 0;
+  std::string cover{};
 };
 struct OwnerRequest {
   bool opening = false;

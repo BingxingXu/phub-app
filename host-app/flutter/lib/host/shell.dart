@@ -95,7 +95,24 @@ class _HostShellState extends ConsumerState<HostShell>
     b.addListener(_checkOwner);
   }
 
+  bool _openedCompanionRole = false;
+
   void _checkOwner() {
+    if (!_openedCompanionRole && b.companionRole.isNotEmpty) {
+      _openedCompanionRole = true;
+      final owner = b.scope;
+      final id = b.companionRole;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || owner != b.scope) return;
+        try {
+          await openAndroidPage(context, b, host, 'role.edit', id);
+        } finally {
+          if (mounted && owner == b.scope) await SystemNavigator.pop();
+        }
+      });
+      _owner = owner;
+      return;
+    }
     if (b.scope == _owner) return;
     if (b.signedIn && b.supports('webMarketResume')) {
       final owner = b.scope;

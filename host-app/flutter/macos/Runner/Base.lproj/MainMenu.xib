@@ -66,6 +66,25 @@
                         </items>
                     </menu>
                 </menuItem>
+                <menuItem title="角色陪伴" id="pEt-aa-001">
+                    <modifierMask key="keyEquivalentModifierMask"/>
+                    <menu key="submenu" title="角色陪伴" id="pEt-aa-002">
+                        <items>
+                            <menuItem title="显示桌宠" id="pEt-aa-003">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections><action selector="showDesktopPet:" target="Voe-Tx-rLC" id="pEt-aa-004"/></connections>
+                            </menuItem>
+                            <menuItem title="隐藏桌宠" id="pEt-aa-005">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections><action selector="hideDesktopPet:" target="Voe-Tx-rLC" id="pEt-aa-006"/></connections>
+                            </menuItem>
+                            <menuItem title="重置桌宠位置" id="pEt-aa-007">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <connections><action selector="resetDesktopPet:" target="Voe-Tx-rLC" id="pEt-aa-008"/></connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
                 <menuItem title="Edit" id="5QF-Oa-p0T">
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <menu key="submenu" title="Edit" id="W48-6f-4Dl">

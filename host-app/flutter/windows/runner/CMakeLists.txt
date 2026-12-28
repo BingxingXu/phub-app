@@ -33,6 +33,9 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX" "_WIN32_WINNT=0x0A0
 
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app phub_windows_business dwmapi shcore bcrypt)
 target_compile_options(${BINARY_NAME} PRIVATE /utf-8)
+target_link_libraries(${BINARY_NAME} PRIVATE windowscodecs advapi32 ole32)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../native/avatar/desktop-pet.png"
+        DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 set(PHUB_AYATSURI_ROOT "" CACHE PATH "Optional Ayatsuri2D 0.6.6 SDK")
 if(PHUB_AYATSURI_ROOT)
   add_library(phub_avatar OBJECT "../../native/avatar/bridge.cpp")

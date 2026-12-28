@@ -1,6 +1,7 @@
 #include "packages.h"
 // Local-only WebView2 helper. No URL argument or exposed host object.
 #include <windows.h>
+#include "pet_menu.h"
 #include <bcrypt.h>
 #include "web_store.h"
 #include "recent_progress_win.h"
@@ -273,6 +274,7 @@ HRESULT Ready(HRESULT hr, ICoreWebView2Environment* value) {
   return S_OK;
 }
 LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+  if (phub::pet::Forward(hwnd, msg, w)) return 0;
   switch (msg) {
     case WM_SIZE:
       Resize();
@@ -368,6 +370,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
   window = CreateWindowW(type.lpszClassName, package->caption, WS_OVERLAPPEDWINDOW,
                          CW_USEDEFAULT, CW_USEDEFAULT, 800, 720, nullptr, nullptr, instance, nullptr);
   if (!window) return 1;
+  phub::pet::Install(window);
   if (FAILED(create(nullptr, profile.c_str(), nullptr,
                     HANDLER(CreateCoreWebView2EnvironmentCompleted, Ready)))) Fail(65);
   MSG msg{};

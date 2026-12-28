@@ -44,6 +44,9 @@ final class VideoAsr {
             codec=MediaCodec.createDecoderByType(f.getString("mime"));
             codec.configure(f,null,null,0);
             codec.start();
+            ByteBuffer audio=dir.getName().startsWith("phub-asr-")
+                ? ByteBuffer.allocate(duration*32).order(ByteOrder.LITTLE_ENDIAN) : null;
+            if(audio==null){
             OfflineRecognizerConfig cfg=new OfflineRecognizerConfig();
             OfflineModelConfig model=cfg.getModelConfig();
             model.setTokens(new File(dir,"tokens.txt").getPath());
@@ -59,6 +62,7 @@ final class VideoAsr {
             sv.setMaxSpeechDuration(5f);
             sv.setThreshold(0.53f);
             vad=new Vad(null,vc);
+            }
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             boolean eos=false,done=false;
             float[] window=new float[512];
@@ -103,12 +107,17 @@ final class VideoAsr {
                         sum=0;count=0;
                         while(phase>=rate){
                             phase-=rate;
+                            if(audio!=null){
+                                if(audio.remaining()>=2)audio.putShort((short)(sample*32768));
+                                continue;
+                            }
                             window[used++]=sample;
                         if(used==512){vad.acceptWaveform(window);used=0;}
                         }
                     }
                 }
                 codec.releaseOutputBuffer(k,false);
+                if(audio!=null)continue;
                 if(done){
                     if(used>0){java.util.Arrays.fill(window,used,512,0);vad.acceptWaveform(window);}
                     vad.flush();
@@ -135,6 +144,27 @@ final class VideoAsr {
                         } finally {stream.release();}
                         from=to;
                     }
+                }
+            }
+            if(audio!=null && audio.position()>0){
+                guard.run();
+                File tmp=new File(dir,"input.tmp"), result=new File(dir,"result.json");
+                try(FileOutputStream out=new FileOutputStream(tmp)){
+                    out.write(audio.array(),0,audio.position());
+                }
+                if(!tmp.renameTo(new File(dir,"input.pcm")))throw new IOException("ASR");
+                long deadline=android.os.SystemClock.elapsedRealtime()+240000;
+                while(!result.isFile()){
+                    guard.run();
+                    if(!dir.isDirectory() || android.os.SystemClock.elapsedRealtime()>deadline)throw new IOException("ASR");
+                    Thread.sleep(100);
+                }
+                JSONArray rows=new JSONArray(new String(java.nio.file.Files.readAllBytes(result.toPath()),java.nio.charset.StandardCharsets.UTF_8));
+                if(!result.delete())throw new IOException("ASR");
+                for(int index=0;index<rows.length();index++){
+                    JSONArray row=rows.getJSONArray(index);
+                    int start=origin+row.getInt(0), end=Math.min(duration,origin+row.getInt(1));
+                    if(start<end)lines.put(new JSONArray().put(start).put(end).put(row.getString(2)));
                 }
             }
             return lines;

@@ -138,6 +138,7 @@ open class MiniGameActivity : FragmentActivity() {
         val theme = HostTheme(this)
         buddy = companionButton {
             if (menu == null && !configuring && !leaving && backend != null) {
+                interruptMove()
                 pause()
                 configureCompanion()
             }
@@ -151,7 +152,7 @@ open class MiniGameActivity : FragmentActivity() {
             maxLines = 2
         }
         val bar = gameBar(theme, ::showMenu, { leave() }, background = 0xff12152b.toInt()) {
-            addView(buddy, FrameLayout.LayoutParams(theme.dp(GAME_BAR_DP), -1, Gravity.START).apply {
+            addView(buddy, FrameLayout.LayoutParams(theme.dp(COMPANION_WIDTH_DP), -1, Gravity.START).apply {
                 marginStart = theme.dp(8)
             })
             addView(headline, companionSlot(theme))
@@ -184,6 +185,7 @@ open class MiniGameActivity : FragmentActivity() {
     private fun leave(reload: Boolean = false) {
         if (leaving) return
         leaving = true
+        setHelping(false)
         pause()
         val number = generation
         val done = {
@@ -211,6 +213,9 @@ open class MiniGameActivity : FragmentActivity() {
         if (menu == null && !configuring) {
             agentContext?.setForeground(true)
             backend?.onShow()
+            moveScheduled = false
+            frame.removeCallbacks(nextMove)
+            if (canHelp() && canChooseStep) scheduleMove()
             restoreLocalCompanion()
         }
     }
@@ -239,7 +244,12 @@ open class MiniGameActivity : FragmentActivity() {
     }
 
     private fun updateBuddy() {
+        if (!::buddy.isInitialized) return
         buddy.showCompanionState(feedback.enabled,configuring,backend != null)
+        if (autoPlay && !configuring) {
+            buddy.text = "帮玩"
+            buddy.contentDescription = "角色正在帮玩，点击设置"
+        }
     }
 
     private fun createAgentContext(owner: String, staticConfig: AgentConfig, info: HostGameInfo) {
@@ -287,50 +297,114 @@ open class MiniGameActivity : FragmentActivity() {
     internal val canChooseStep get() = this is GodotGameActivity &&
         (publicState?.optJSONArray("actions")?.length() ?: 0) > 0
 
-    private fun configureCompanion(step: Boolean = false) {
-        val native = this as? GodotGameActivity
-        if (native != null && native.inference.model == null && step) {
-            headline.text = if (android.os.Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a")
-                "请先在「我的」下载本地语言模型" else "当前设备不支持本地推理"
+    private val moves = CompanionMoves()
+    internal val autoPlay get() = moves.enabled
+    private var moveScheduled = false
+    private fun scheduleMove() {
+        if (moveScheduled) return
+        moveScheduled = true
+        frame.postDelayed(nextMove, 1200)
+    }
+    private val nextMove = Runnable {
+        moveScheduled = false
+        if (canHelp() && moves.requestPause()) {
+            frame.postDelayed(moveTimeout, 3000)
+            pause()
+        }
+    }
+    private val moveTimeout = Runnable {
+        if (moves.busy) {
+            setHelping(false)
+            headline.text = "操作超时，已停止帮玩"
+            resumeGame()
+        }
+    }
+
+    private fun canHelp() = autoPlay && foreground && !leaving && !isFinishing &&
+        !configuring && menu == null && feedback.enabled && backend != null &&
+        agentContext?.isCurrentPage() == true
+
+    private fun interruptMove(enabled: Boolean = autoPlay) {
+        moveScheduled = false
+        frame.removeCallbacks(nextMove)
+        frame.removeCallbacks(moveTimeout)
+        if (moves.interrupt(enabled)) companion?.cancelLocalPrompt()
+    }
+
+    internal fun setHelping(enabled: Boolean) {
+        if (enabled && this !is GodotGameActivity) return
+        interruptMove(enabled)
+        updateBuddy()
+        if (!enabled && ::headline.isInitialized && feedback.enabled) headline.text = gameName
+    }
+
+    private fun onHelpSnapshot(state: JSONObject) {
+        if (!canHelp()) return
+        if (state.optString("phase") == "end") {
+            val pausedByHost = moves.busy
+            setHelping(false)
+            if (pausedByHost) resumeGame()
+            return
+        }
+        if (!moves.busy && !state.optBoolean("paused") && canChooseStep &&
+            !moveScheduled) {
+            scheduleMove()
+        }
+        val revision = moves.paused(state) ?: return
+        frame.removeCallbacks(moveTimeout)
+        val game = this as? GodotGameActivity ?: return
+        if (!canChooseStep) {
+            interruptMove()
+            headline.text = "等待可选动作"
             resumeGame()
             return
         }
-        val state = publicState
-        if (configuring || leaving || backend == null) return
-        if (step && state?.optBoolean("paused") != true) {
-            headline.text = "游戏尚未暂停，请稍后重试"
-            return
+        headline.text = "角色正在选择…"
+        frame.postDelayed(moveTimeout, 30000)
+        gameCompanion().help(state) { args ->
+            if (!moves.complete(revision)) return@help
+            frame.removeCallbacks(moveTimeout)
+            val result = runCatching { JSONObject(args.firstOrNull() as String) }.getOrNull()
+            val id = result?.optString("actionId").orEmpty()
+            val options = state.getJSONArray("actions")
+            val chosen = (0 until options.length()).map { options.getJSONObject(it) }
+                .firstOrNull { it.optString("id") == id }
+            if (canHelp() && publicState === state && result?.optBoolean("ok") == true &&
+                chosen != null && game.applyAction(state.getLong("seq"), id)) {
+                val label = chosen.getString("label")
+                headline.text = "帮玩中 · $label"
+                companion?.recordAction(label)
+            } else {
+                setHelping(false)
+                headline.text = godotDecisionFailure(result)
+            }
+            resumeGame()
         }
+    }
+
+    private fun configureCompanion() {
+        if (configuring || leaving || backend == null) return
+        interruptMove()
         val number = generation
         configuring = true
         updateBuddy()
-        fun complete(active: Boolean, failed: Boolean, settings: JSONObject? = null) {
+        fun complete(active: Boolean, failed: Boolean) {
             if (number != generation) return
             configuring = false
-            if (!failed && !step) localRestore = null
-            if (!failed) feedback.enabled = active
+            if (!failed) {
+                localRestore = null
+                feedback.enabled = active
+            }
+            if (failed || !active) setHelping(false)
             updateBuddy()
             if (failed) headline.text = "陪玩暂不可用，可继续游戏"
-            finishCompanionPanel(settings, publicState, foreground && !leaving && !isFinishing && canChooseStep,
-                confirm = { configureCompanion(true) }, resume = ::resumeGame)
+            resumeGame()
         }
         runCatching {
-            if (step) headline.text = "等待角色选择…"
-            val input = if (step) godotDecisionInput(requireNotNull(state)) else ""
-            gameCompanion().request(if (step) "act" else "start", input) { args ->
+            gameCompanion().request("start", "") { args ->
                 val result = runCatching { JSONObject(args.firstOrNull() as String) }.getOrNull()
                 val ok = result?.optBoolean("ok") == true
-                if (step) {
-                    val id = result?.optString("actionId").orEmpty()
-                    if (ok && number == generation && foreground && !leaving && publicState === state && state != null) {
-                        val options = state.getJSONArray("actions")
-                        val chosen = (0 until options.length()).map { options.getJSONObject(it) }
-                            .firstOrNull { it.optString("id") == id }
-                        headline.text = "角色已选择 · ${chosen?.optString("label") ?: id}"
-                        native?.applyAction(state.getLong("seq"), id)
-                    } else headline.text = godotDecisionFailure(result)
-                    complete(feedback.enabled, false)
-                } else complete(ok && result.optBoolean("active"), !ok, result)
+                complete(ok && result.optBoolean("active"), !ok)
             }
         }.onFailure { complete(false, true) }
     }
@@ -352,16 +426,13 @@ open class MiniGameActivity : FragmentActivity() {
             else add(tr(R.string.device_this_mini_app_has_no_native_capabilities))
         }
         val actions = buildList<Pair<String, () -> Unit>> {
-            if (backend != null) {
-                add(tr(R.string.game_companion_settings) to { configureCompanion() })
-                if (canChooseStep)
-                    add(tr(R.string.game_step) to { configureCompanion(true) })
-            }
             add(tr(R.string.host_reload) to { leave(true) })
             add(tr(R.string.host_close_app, HostAppKind.GAME.label) to { leave() })
         }
+        interruptMove()
         pause()
-        menu = HostGameMenu(this, info, avatar, capabilityNotes = notes, controls = actions) {
+        menu = HostGameMenu(this, info, avatar, capabilityNotes = notes,
+            companionSettings = if (backend != null) ::configureCompanion else null, controls = actions) {
             menu = null
             resumeGame()
         }.also { it.show() }
@@ -421,6 +492,7 @@ open class MiniGameActivity : FragmentActivity() {
                     }, snapshot = {
                         if (number == generation) {
                             publicState = it
+                            onHelpSnapshot(it)
                             // Custom public state has no score or menu semantics. Feedback
                             // and progress come from explicit SDK events and context.
                             if (it.has("publicStateVersion")) return@mount
@@ -561,6 +633,7 @@ open class MiniGameActivity : FragmentActivity() {
     }
 
     private fun stopGame() {
+        if (::frame.isInitialized) setHelping(false)
         avatar?.let { frame.removeView(it) }
         avatar = null
         generation++
@@ -594,6 +667,7 @@ open class MiniGameActivity : FragmentActivity() {
     override fun onPause() {
         visit?.flush()
         foreground = false
+        if (::frame.isInitialized) setHelping(false)
         pause()
         super.onPause()
     }

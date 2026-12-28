@@ -70,7 +70,7 @@ int phub_ltvox(const char* root, const char* text, size_t length, PhubSpeechSink
 #include "analysis_cache.inc"
 #include "bank.inc"
 
-#if defined(PHUB_VIDEO_PREP) && defined(PHUB_SHERPA)
+#if defined(PHUB_VIDEO_PREP)
 #include "../../../native/rig-runtime/rig.h"
 int phub_video_prep_enabled(void) { return 1; }
 ptrdiff_t phub_video_chunk(const uint8_t* input,size_t length,void* context,

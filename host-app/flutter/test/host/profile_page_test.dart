@@ -92,7 +92,7 @@ void main() {
         '对话模型': 'profile.model',
         '语音模型': 'profile.voice',
         '陪玩词典': 'profile.lexicon',
-        '自定义 API': 'profile.api',
+
         '下载与分析': 'profile.videos',
         '数据与缓存': 'profile.storage',
         '应用代理': 'profile.network',
@@ -110,6 +110,7 @@ void main() {
       };
       await show(t, [
         ...pages.values,
+        'profile.api',
         'apps.replays',
         'profile.profile',
         'profile.redeem',
@@ -124,6 +125,8 @@ void main() {
       expect(find.text('兑换码充值'), findsNothing);
       expect(find.text('账号管理'), findsNothing);
       expect(find.text('推理方式'), findsNothing);
+      expect(find.text('自定义 API'), findsNothing);
+      expect(find.text('语音识别模型'), findsOneWidget);
       expect(find.text('对话模型'), findsOneWidget);
       expect(find.text('跟随系统'), findsOneWidget);
       for (final entry in pages.entries) {
@@ -243,6 +246,82 @@ void main() {
     expect(find.text('兑换码充值'), findsNothing);
   });
 
+  testWidgets(
+    'ZipVoice steps and sample are one choice and custom names are required',
+    (t) async {
+      String mode = 'LTVOX';
+      String? sample;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'state') return state;
+        final args = call.arguments as Map;
+        calls.add(call);
+        if (args['action'] == 'select') {
+          mode = args['id'];
+          sample = args['sample'];
+        }
+        return {
+          'mode': mode,
+          'online': false,
+          'systemOnly': true,
+          'sample': sample,
+          'voices': [
+            for (final id in ['LTVOX', 'MALE', 'ZIP_FAST', 'ZIP_QUALITY'])
+              {
+                'id': id,
+                'title': id,
+                'label': 'test',
+                'installed': true,
+                'sample': id.startsWith('ZIP'),
+              },
+          ],
+          'samples': [
+            {'id': 'a', 'name': '小雨'},
+          ],
+        };
+      });
+      await show(t, ['flutterPages', 'profile.voice']);
+      business.androidRouter = (page, roleId) => openAndroidPage(
+        t.element(find.byType(ProfilePage)),
+        business,
+        const HostChannel(),
+        page,
+        roleId,
+      );
+      await select(t, '语音模型');
+      expect(find.text('LtVox-内置女声'), findsNWidgets(2));
+      expect(find.text('MeloTTS-AISHELL'), findsOneWidget);
+      expect(find.text('ZipVoice4步-女声'), findsOneWidget);
+      await select(t, 'ZipVoice8步-小雨');
+      expect(mode, 'ZIP_QUALITY');
+      expect(sample, 'a');
+      expect(find.text('ZipVoice 音色'), findsNothing);
+      await select(t, '导入声音');
+      final importButton = find.text('选择 WAV / MP3 并导入');
+      await t.ensureVisible(importButton);
+      await t.pumpAndSettle();
+      await t.tap(importButton);
+      await t.pumpAndSettle();
+      expect(find.text('请输入不重复的音色名称'), findsOneWidget);
+      expect(calls.where((c) => c.arguments['action'] == 'import'), isEmpty);
+      await t.pageBack();
+      await t.pumpAndSettle();
+    },
+  );
+
+  testWidgets('ASR includes both languages without a separate video download', (
+    t,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'state') return state;
+      return {'prepSupported': true};
+    });
+    await show(t, ['flutterPages', 'profile.videos']);
+    await select(t, '语音识别模型');
+    expect(find.text('TinyASR · 中文'), findsOneWidget);
+    expect(find.text('TinyASR · English'), findsOneWidget);
+    expect(find.text('SenseVoice'), findsNothing);
+  });
+
   for (final voice in [true, false]) {
     testWidgets(
       'Cloud ${voice ? "speech" : "chat"} loads automatically and preserves cached choices',
@@ -283,6 +362,10 @@ void main() {
           roleId,
         );
         await select(t, voice ? '语音模型' : '对话模型');
+        if (voice) {
+          expect(loads, 0);
+          await select(t, 'PHub 云端');
+        }
         expect(loads, 1);
         expect(find.text('缓存模型'), findsOneWidget);
         pending.complete({
@@ -302,7 +385,12 @@ void main() {
         );
         await t.pageBack();
         await t.pumpAndSettle();
+        if (voice) {
+          await t.pageBack();
+          await t.pumpAndSettle();
+        }
         await select(t, voice ? '语音模型' : '对话模型');
+        if (voice) await select(t, 'PHub 云端');
         expect(loads, 2);
         expect(find.text('最新模型'), findsOneWidget);
         await t.pageBack();
@@ -377,9 +465,9 @@ void main() {
       expect(find.text('编辑资料'), findsNothing);
       expect(find.text('兑换码充值'), findsNothing);
       expect(find.text('账号管理'), findsNothing);
-      await select(t, '应用市场');
-      await select(t, '下载管理');
-      expect(stores, [false, true]);
+      expect(find.text('应用市场'), findsNothing);
+      expect(find.text('下载管理'), findsNothing);
+      expect(stores, isEmpty);
     },
   );
 

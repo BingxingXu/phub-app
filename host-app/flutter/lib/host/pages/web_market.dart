@@ -23,6 +23,12 @@ Future<void> openWebMarket(
   try {
     final choice = await b.androidCall('webMarket', {'tab': tab});
     if (!context.mounted || owner != b.scope || choice.isEmpty) return;
+    if (choice['action'] == 'loginDisabled') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('请先在账号管理的应用授权管理中开启市场登录。'))),
+      );
+      return;
+    }
     if (choice['action'] == 'login') {
       try {
         await openAndroidAccount(context, b, 'login', resumeMarket: true);

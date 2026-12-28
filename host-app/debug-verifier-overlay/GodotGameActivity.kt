@@ -210,8 +210,11 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
         if (connected) bridge?.send(if (visible) "resume" else "pause")
     }
 
-    internal fun applyAction(version: Long, id: String) {
-        if (connected && !visible && turn.consume(version, id)) bridge?.send("act", version, id)
+    internal fun applyAction(version: Long, id: String): Boolean {
+        val current = bridge ?: return false
+        if (!connected || visible || !turn.consume(version, id)) return false
+        current.send("act", version, id)
+        return true
     }
 
     inner class GamePlugin(engine: Godot) : GodotPlugin(engine) {
@@ -299,7 +302,7 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
             if (!safe.intersect(bounds)) return
             val player = companionPlayer()
             (player?.parent as? AvatarLayer)?.setDockingAreas(docking)
-            if (player == null || !player.isShown || player.alpha <= 0 ||
+            if (player == null || (!player.isShown && (player as? AvatarTexture)?.external != true) || player.alpha <= 0 ||
                 !player.getGlobalVisibleRect(playerRect) || !playerRect.intersect(bounds)) playerRect.setEmpty()
             val scale = resources.displayMetrics.density
             if (previous == bounds && previousSafe == safe && previousPlayer == playerRect && density == scale) return

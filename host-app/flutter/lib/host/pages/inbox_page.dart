@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/business.dart';
 import '../services/host_state.dart';
 import 'chat_page.dart';
+import 'android_roles.dart';
 
 class InboxPage extends ConsumerWidget {
   const InboxPage({super.key, required this.split});
@@ -154,43 +155,58 @@ class InboxPage extends ConsumerWidget {
         excludeSemantics: true,
         onTap: showRole,
         onLongPress: editRole,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: showRole,
-          onLongPress: editRole,
-          child: SizedBox(
-            width: 74,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: selected ? accent : Colors.transparent,
-                      width: 2,
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: ChatAvatar(role, 48),
+        child: wideHome(context)
+            ? ListTile(
+                selected: selected,
+                leading: ChatAvatar(role, 48),
+                title: Text(role.name),
+                subtitle: role.description.isEmpty
+                    ? null
+                    : Text(
+                        role.description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                onTap: showRole,
+                onLongPress: editRole,
+              )
+            : InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: showRole,
+                onLongPress: editRole,
+                child: SizedBox(
+                  width: 74,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: selected ? accent : Colors.transparent,
+                            width: 2,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: ChatAvatar(role, 48),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        role.name,
+                        style: TextStyle(
+                          color: selected ? accent : ink,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  role.name,
-                  style: TextStyle(
-                    color: selected ? accent : ink,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ],
-            ),
-          ),
-        ),
+              ),
       );
     }
 
@@ -282,6 +298,7 @@ class InboxPage extends ConsumerWidget {
       );
     }
 
+    final canImport = b.supports('localRoles') || b.supports('flutterPages');
     final rows = data.value ?? const <Conversation>[];
     final seen = rows.map((e) => e.key).toSet();
     final roles = {for (final role in b.roles) role.id: role};
@@ -300,79 +317,84 @@ class InboxPage extends ConsumerWidget {
           constraints: homeWidth,
           child: RefreshIndicator(
             onRefresh: b.refresh,
-            child: ListView(
+            child: HomeSections(
               key: PageStorageKey('inbox-$owner'),
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: homeInsets(context),
-              children: [
-                HomeHeader(
-                  context.tr('聊天'),
-                  context.tr('角色市场'),
-                  b.supports('role.directory')
-                      ? () => handle(() => b.rolePage('role.directory'))
-                      : null,
-                ),
-                HomeSections(
-                  first: HomeCard(
-                    title: context.tr('我的角色'),
-                    icon: Icons.people_outline_rounded,
-                    addLabel: b.supports('role.create')
-                        ? context.tr('创建角色')
-                        : null,
-                    onAdd: busy
-                        ? null
-                        : () => handle(() => b.rolePage('role.create')),
-                    children: [
-                      if (roles.isEmpty)
-                        HomeEmpty(context.tr('暂无角色'))
-                      else
-                        Wrap(
-                          runSpacing: 14,
-                          children: [
-                            for (final role in roles.values)
-                              KeyedSubtree(
-                                key: ValueKey(role.id),
-                                child: shortcut(role),
-                              ),
-                          ],
-                        ),
-                    ],
-                  ),
-                  second: HomeCard(
-                    title: context.tr('最近对话'),
-                    icon: Icons.forum_outlined,
-                    inset: false,
-                    children: [
-                      if (data.hasError)
-                        TextButton.icon(
-                          icon: Icon(Icons.refresh),
-                          onPressed: () => ref.invalidate(inboxProvider(owner)),
-                          label: Text(context.tr('重试加载会话')),
-                        ),
-                      if (data.isLoading && !data.hasValue)
-                        const LinearProgressIndicator(),
-                      if (items.isEmpty && !data.isLoading && !data.hasError)
-                        HomeEmpty(context.tr('选择角色开始聊天')),
-                      for (final (i, entry) in items.indexed) ...[
-                        if (i > 0)
-                          const Divider(height: 1, indent: 68, endIndent: 16),
-                        recent(entry),
-                      ],
-                      if (b.supports('roles'))
-                        TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => handle(() => b.openNativePage('roles')),
-                          child: Text(
-                            b.supports('allConversations')
-                                ? context.tr('全部历史与角色管理')
-                                : context.tr('管理角色'),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
+              header: HomeHeader(
+                context.tr('聊天'),
+                context.tr('角色市场'),
+                b.supports('role.directory')
+                    ? () => handle(() => b.rolePage('role.directory'))
+                    : null,
+              ),
+              first: HomeCard(
+                title: context.tr('我的角色'),
+                icon: Icons.people_outline_rounded,
+                addLabel: b.supports('role.create')
+                    ? context.tr(canImport ? '导入角色' : '创建角色')
+                    : null,
+                onAdd: busy
+                    ? null
+                    : () => handle(
+                        () => canImport
+                            ? importRole(context, b)
+                            : b.rolePage('role.create'),
+                      ),
+                children: [
+                  if (roles.isEmpty)
+                    HomeEmpty(context.tr('暂无角色'))
+                  else if (wideHome(context))
+                    for (final (i, role) in roles.values.indexed) ...[
+                      if (i > 0) const Divider(height: 1, indent: 68),
+                      shortcut(role),
+                    ]
+                  else
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final role in roles.values)
+                            KeyedSubtree(
+                              key: ValueKey(role.id),
+                              child: shortcut(role),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              second: HomeCard(
+                title: context.tr('最近对话'),
+                icon: Icons.forum_outlined,
+                inset: false,
+                children: [
+                  if (data.hasError)
+                    TextButton.icon(
+                      icon: Icon(Icons.refresh),
+                      onPressed: () => ref.invalidate(inboxProvider(owner)),
+                      label: Text(context.tr('重试加载会话')),
+                    ),
+                  if (data.isLoading && !data.hasValue)
+                    const LinearProgressIndicator(),
+                  if (items.isEmpty && !data.isLoading && !data.hasError)
+                    HomeEmpty(context.tr('选择角色开始聊天')),
+                  for (final (i, entry) in items.indexed) ...[
+                    if (i > 0)
+                      const Divider(height: 1, indent: 68, endIndent: 16),
+                    recent(entry),
+                  ],
+                  if (b.supports('roles'))
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => handle(() => b.openNativePage('roles')),
+                      child: Text(
+                        b.supports('allConversations')
+                            ? context.tr('全部历史与角色管理')
+                            : context.tr('管理角色'),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

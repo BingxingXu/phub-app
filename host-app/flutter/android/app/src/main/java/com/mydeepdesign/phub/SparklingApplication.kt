@@ -21,7 +21,7 @@ import com.tiktok.sparkling.method.router.open.RouterOpenMethod
 import com.tiktok.sparkling.method.router.utils.RouterProvider
 import com.mydeepdesign.phub.BuiltinTemplateProvider
 
-class SparklingApplication : Application() {
+open class SparklingApplication : Application() {
     private val shared = java.util.concurrent.ConcurrentHashMap<String, android.content.SharedPreferences>()
     override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
         if (SlotProcess.index == null || !sharedNamespace(name)) return super.getSharedPreferences(name,mode)

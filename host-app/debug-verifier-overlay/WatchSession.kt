@@ -218,25 +218,21 @@ internal class WatchSession(
             },
             reactions = ::reactions,
             setReactions = { prefs.edit().putBoolean("reactions",it).apply() },
-            prompt = { card -> PromptRole.load(owner,account,card).let { it.override ?: it.persona } },
-            edit = { card, value ->
-                owner.getSharedPreferences("home_role_profiles",0).edit()
-                    .putString("prompt:$account:${card.id}",value).apply()
-                invalidate()
-                sourceChanged()
-            },
+            account = account,
             chat = { sheet.dismiss(); openChat() },
             extra = {
-                if (player != null && episode.isNotEmpty()) row("本集备课") {
-                    dismiss()
-                    player?.let(preparation::show)
-                }
-                val endpoint = if (VideoPrepAgent.available) HostCustomModel(owner, account).saved else null
-                if (endpoint != null) {
-                    toggle("本次使用云端陪看", "将角色设定、观影状态、近期对白、解说、对话和页面工具信息发送至 ${endpoint.url.host} 的 ${endpoint.model}，可能产生费用。", cloud != null) {
-                        invalidate()
-                        history.clear()
-                        cloud = if (it) endpoint else null
+                card {
+                    if (player != null && episode.isNotEmpty()) row("本集备课") {
+                        dismiss()
+                        player?.let(preparation::show)
+                    }
+                    val endpoint = if (VideoPrepAgent.available) HostCustomModel(owner, account).saved else null
+                    if (endpoint != null) {
+                        toggle("本次使用云端陪看", "将角色设定、观影状态、近期对白、解说、对话和页面工具信息发送至 ${endpoint.url.host} 的 ${endpoint.model}，可能产生费用。", cloud != null) {
+                            invalidate()
+                            history.clear()
+                            cloud = if (it) endpoint else null
+                        }
                     }
                 }
                 note("默认本机陪看 · 双击角色可聊天。切换角色或关闭陪伴会清空本次聊天记录。")

@@ -1,3 +1,4 @@
+#import "apple/PHDesktopPetMenu.h"
 #import <Cocoa/Cocoa.h>
 #include <fstream>
 #if PHUB_TABLES
@@ -213,6 +214,7 @@ static napi_value createHost(napi_env env, napi_value exports, const char *, voi
   [_window setFrameOrigin:NSMakePoint(game ? NSMinX(screen)+24 : NSMaxX(screen)-size.width-24,
                                       _window.frame.origin.y)];
   [_window makeKeyAndOrderFront:nil];
+  [PHDesktopPetMenu install:^(NSString *line) { report(line.UTF8String); }];
   [NSApp activateIgnoringOtherApps:YES];
 
   if (!demo) macPage = [[PHMacPage alloc] initWithWindow:_window appID:self.appID owner:self.ownerScope release:releaseID];

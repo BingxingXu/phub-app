@@ -182,6 +182,11 @@ def check(path, release, community=False, distribution=None):
         )}
         required.add("assets/miniservices/avatar/api.json")
         required.add(f"lib/{abi}/libflutter.so")
+        if release:
+            required.add(f"lib/{abi}/libphub_tinyasr.so")
+            required.add("assets/flutter_assets/native/tinyasr/LICENSE")
+            required.update("assets/flutter_assets/native/tinyasr/models/"+name
+                            for name in ("zh.tzf.gz", "en-ru-uk.tzf.gz", "silero_vad.onnx.gz"))
         required.add(f"lib/{abi}/libapp.so" if release else "assets/flutter_assets/kernel_blob.bin")
         if not release:
             classes = [apk.read(n) for n in names if n.endswith(".dex")]

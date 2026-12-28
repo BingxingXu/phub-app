@@ -14,3 +14,9 @@ Android 动态角色功能使用 [Ayatsuri2D v0.6.6 的 Android arm64 SDK](https
 ## Tiny Mix 离线朗读
 
 Android 使用 Tiny Voca Mix 的符号表与发音规则、Misaki 美式英语词典、pypinyin 词典、Flite CMU LTS、PCRE2 和 ONNX Runtime。代码及数据来源和转换说明见 [Tiny Mix](host-app/flutter/android/tinymix/README.md)，随包许可及上游声明见 [licenses/tinymix](host-app/flutter/android/app/src/main/assets/licenses/tinymix/)。播音员权重由用户从上游单独下载，使用条件以模型发布者为准。
+
+## TinyASR 离线语音识别
+
+[dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b) 的 Rust 代码、中文 zh 和英文 en-ru-uk 权重采用 [GPL-3.0-or-later](host-app/flutter/native/tinyasr/LICENSE)。上游训练数据说明及署名见 [README](host-app/flutter/native/tinyasr/README.md#license)。Silero VAD 来自 [Silero](https://github.com/snakers4/silero-vad)，使用 MIT 许可。
+
+构建时需要支持 Rust 2024 的 rustc 及目标平台标准库，例如 Android arm64 使用 rustup target add aarch64-linux-android。Flutter 原生资产钩子使用本地源码构建动态库。两种语言共用 VAD，运行时只解压当前语言所需的文件。

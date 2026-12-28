@@ -33,7 +33,34 @@ internal class HostSheet(
     title: String,
     subtitle: String? = null,
     scrollBody: Boolean = true,
+    runtime: Boolean = false,
 ) {
+    private val overlay = if (runtime) RuntimeOverlay.find(activity) else null
+    private val heading = title
+    private val caption = subtitle
+    private var visible = false
+    private val items = mutableListOf<Map<String,Any?>>()
+    private val handlers = mutableMapOf<Int, () -> Unit>()
+    private var sequence = 0
+    private var sectionId = 0
+    val overlayId = System.identityHashCode(this)
+    fun overlayData() = mapOf("id" to overlayId, "title" to heading, "subtitle" to caption, "items" to items.toList())
+    fun selectOverlay(id: Int) { if (visible) handlers[id]?.invoke() }
+    fun clearRows() {
+        body.removeAllViews()
+        items.clear()
+        handlers.clear()
+        sectionId = 0
+    }
+    private fun addItem(label: String, detail: String?, kind: String, checked: Boolean = false,
+        enabled: Boolean = true, callback: () -> Unit = {}) {
+        if (overlay == null) return
+        val id = ++sequence
+        if (enabled) handlers[id] = callback
+        items.add(mapOf("id" to id, "group" to sectionId, "label" to label, "detail" to detail,
+            "kind" to kind, "checked" to checked, "enabled" to enabled))
+    }
+
     // A floating window clips the Iris scrim above the navigation bar and below the status bar.
     private val dialog = ComponentDialog(activity, if (theme.night) android.R.style.Theme_Material_NoActionBar
         else android.R.style.Theme_Material_Light_NoActionBar)
@@ -55,7 +82,7 @@ internal class HostSheet(
         visibility = View.GONE
     }
     var onClosed: (() -> Unit)? = null
-    val isShowing: Boolean get() = dialog.isShowing
+    val isShowing: Boolean get() = visible || dialog.isShowing
 
     init {
         panel.apply {
@@ -93,6 +120,7 @@ internal class HostSheet(
     }
 
     fun action(label: String, primary: Boolean = false, destructive: Boolean = false, onClick: () -> Unit): Button {
+        addItem(label,null,"action",callback=onClick)
         val button = theme.textButton(label).apply {
             val fill = when { destructive -> theme.error; primary -> theme.accent; else -> theme.surfaceContainer }
             // Both error tokens are paired to the surface (dark red on light; light red on dark).
@@ -105,6 +133,24 @@ internal class HostSheet(
         footer.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (footer.childCount > 0) marginStart = theme.dp(10) })
         footer.visibility = View.VISIBLE
         return button
+    }
+
+    private var group: MutableList<@androidx.compose.runtime.Composable () -> Unit>? = null
+
+    fun card(rows: HostSheet.() -> Unit) {
+        check(group == null)
+        sectionId++
+        val entries = mutableListOf<@androidx.compose.runtime.Composable () -> Unit>()
+        group = entries
+        try { rows() } finally { group = null }
+        if (entries.isEmpty()) return
+        val view = ComposeView(activity)
+        view.setContent {
+            PhubTheme(theme) {
+                dev.irisui.content.IrisGroupedList { entries.forEach { item(it) } }
+            }
+        }
+        theme.addRow(body, view, if (body.childCount == 0) 0 else 12)
     }
 
     fun row(title: String, detail: String? = null, selected: Boolean = false, onClick: () -> Unit): View =
@@ -121,6 +167,7 @@ internal class HostSheet(
     /** Inline status/help text; errors use the same paired error token as the host shell. */
     fun note(label: String, error: Boolean = false): TextView =
         theme.caption(label).apply {
+            addItem(label,null,"note")
             if (error) setTextColor(theme.error)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setLineSpacing(0f, 1.15f)
@@ -139,32 +186,36 @@ internal class HostSheet(
             if (toggle) selected = value
             click(value)
         }
-        row.setContent {
-            PhubTheme(theme) {
-                dev.irisui.content.IrisGroupedList {
-                    item {
-                        dev.irisui.content.IrisListItem(label, supporting = detail,
-                            enabled = enabled, showChevron = !toggle && !selected && !reset,
-                            trailing = if (toggle) ({
-                                dev.irisui.inputs.IrisSwitch(selected, ::select, enabled = enabled)
-                            }) else if (reset) ({
-                                val ink = IrisTheme.colors.contentSecondary
-                                androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
-                                    val stroke=2.dp.toPx()
-                                    drawArc(ink,205f,290f,false,
-                                        topLeft=androidx.compose.ui.geometry.Offset(size.width*.18f,size.height*.18f),
-                                        size=size*.64f,style=androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                                    val tip=androidx.compose.ui.geometry.Offset(size.width*.2f,size.height*.38f)
-                                    drawLine(ink,tip,tip.copy(y=size.height*.10f),stroke)
-                                    drawLine(ink,tip,tip.copy(x=size.width*.48f),stroke)
-                                }
-                            }) else if (selected) ({
-                                dev.irisui.core.IrisIcon(dev.irisui.core.IrisIcons.Check, tr(R.string.host_selection), tint = IrisTheme.colors.accent)
-                            }) else null,
-                            onClick = { select(if (toggle) !selected else selected) })
+        val itemId = sequence + 1
+        addItem(label,detail,if (toggle) "toggle" else "row",initial,enabled) {
+            select(if (toggle) !selected else selected)
+            val index = items.indexOfFirst { it["id"] == itemId }
+            if (toggle && index >= 0) items[index] = items[index] + ("checked" to selected)
+        }
+        val content: @androidx.compose.runtime.Composable () -> Unit = {
+            dev.irisui.content.IrisListItem(label, supporting = detail,
+                enabled = enabled, showChevron = !toggle && !selected && !reset,
+                trailing = if (toggle) ({
+                    dev.irisui.inputs.IrisSwitch(selected, ::select, enabled = enabled)
+                }) else if (reset) ({
+                    val ink = IrisTheme.colors.contentSecondary
+                    androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
+                        val stroke=2.dp.toPx()
+                        drawArc(ink,205f,290f,false,
+                            topLeft=androidx.compose.ui.geometry.Offset(size.width*.18f,size.height*.18f),
+                            size=size*.64f,style=androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                        val tip=androidx.compose.ui.geometry.Offset(size.width*.2f,size.height*.38f)
+                        drawLine(ink,tip,tip.copy(y=size.height*.10f),stroke)
+                        drawLine(ink,tip,tip.copy(x=size.width*.48f),stroke)
                     }
-                }
-            }
+                }) else if (selected) ({
+                    dev.irisui.core.IrisIcon(dev.irisui.core.IrisIcons.Check, tr(R.string.host_selection), tint = IrisTheme.colors.accent)
+                }) else null,
+                onClick = { select(if (toggle) !selected else selected) })
+        }
+        if (parent === body) group?.let { it.add(content); return row }
+        row.setContent {
+            PhubTheme(theme) { dev.irisui.content.IrisGroupedList { item(content) } }
         }
         theme.addRow(parent, row, if (parent.childCount == 0) 0 else 6)
         return row
@@ -195,6 +246,7 @@ internal class HostSheet(
     }
 
     fun show() {
+        if (overlay?.present(this) == true) { visible = true; return }
         val window = checkNotNull(dialog.window)
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
@@ -215,7 +267,12 @@ internal class HostSheet(
     }
     fun setCancelable(value: Boolean) { canDismiss = value; dialog.setCancelable(value) }
     fun hide() = dialog.hide()
-    fun dismiss() = dialog.dismiss()
+    fun dismiss() {
+        if (!visible) { dialog.dismiss(); return }
+        visible = false
+        overlay?.hide(this)
+        onClosed?.invoke()
+    }
 }
 
 /** Common prompts for media, permission and game flows. Dismiss before launching the next step. */

@@ -1,3 +1,4 @@
+#import "../apple/PHDesktopPetMenu.h"
 #import <Cocoa/Cocoa.h>
 #import "../distribution/generated/Engines.h"
 #import "PHWebSession.h"
@@ -33,6 +34,7 @@ static void report(NSString *line) {
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+  [PHDesktopPetMenu install:^(NSString *line) { report(line); }];
   (void)notification;
   _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,460,690)
       styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable

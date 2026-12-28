@@ -733,6 +733,8 @@ std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::strin
         try { MarketAsset(row); } catch (...) { row.target.clear(); }
         if (!row.target.empty() && item.contains("iconUrl") && item.at("iconUrl").is_string())
           row.icon = MarketIcon(root, app, item.at("iconUrl").get<std::string>());
+        if (!row.target.empty() && item.contains("coverUrl") && item.at("coverUrl").is_string())
+          row.cover = MarketIcon(root, app, item.at("coverUrl").get<std::string>(), true);
         for (const auto& copy : copies) {
           if (copy.target != row.target) continue;
           row.revision = copy.revision;

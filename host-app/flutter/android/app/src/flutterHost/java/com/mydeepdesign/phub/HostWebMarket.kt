@@ -37,6 +37,9 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.concurrent.TimeUnit
 
+internal fun marketLoginEnabled(activity: HostFlutterActivity, owner: HostOwner) =
+    activity.getSharedPreferences("market-auto-login", 0).getBoolean(owner.local, true)
+
 /** One market window per process. A new window waits for cookie cleanup before loading anything. */
 internal class HostWebMarket(
     private val activity: HostFlutterActivity,
@@ -77,13 +80,17 @@ internal class HostWebMarket(
             if (tab == "resume") tab = login.take(activity.taskId, loginId) ?: return emptyMap()
             while (true) {
                 val url = market.page(tab)
-                val result = show(market, tab, url)
+                val signedIn = loginId != null && marketLoginEnabled(activity, owner)
+                val result = show(market, tab, url, signedIn)
                 checkAccount()
                 if (result.isEmpty()) return result
                 tab = result.getValue("tab")
                 if (loginId == null) {
                     login.waitFor(activity, tab)
                     return mapOf("action" to "login", "tab" to tab)
+                }
+                if (!signedIn && result["action"] != "install") {
+                    return mapOf("action" to "loginDisabled")
                 }
                 // A login prompt with an active host session also means the cookie expired.
                 if (result["action"] == "install") return result
@@ -117,7 +124,7 @@ internal class HostWebMarket(
         }
     }
 
-    private suspend fun show(market: WebMarketPolicy, tab: String, url: String) = coroutineScope {
+    private suspend fun show(market: WebMarketPolicy, tab: String, url: String, signedIn: Boolean) = coroutineScope {
         if (activity.isFinishing || activity.isDestroyed) throw BusinessFailure("cancelled")
         val dialog = ComponentDialog(activity, android.R.style.Theme_Material_NoActionBar)
         val web = WebView(activity)
@@ -130,7 +137,7 @@ internal class HostWebMarket(
         }
         val result = CompletableDeferred<Map<String, String>>()
         val spinner = ProgressBar(dialog.context)
-        val client = MarketClient(market, loginId != null, spinner, result)
+        val client = MarketClient(market, signedIn, spinner, result)
         try {
             configureMarket(web, cookies)
             web.setBackgroundColor(BACKGROUND)
@@ -161,7 +168,7 @@ internal class HostWebMarket(
             val load = launch {
                 clearCookies()
                 checkAccount()
-                if (loginId == null) web.loadUrl(url)
+                if (!signedIn) web.loadUrl(url)
                 else {
                     val body = ticket(market, tab)
                     checkAccount()

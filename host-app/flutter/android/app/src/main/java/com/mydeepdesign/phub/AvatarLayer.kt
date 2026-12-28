@@ -87,15 +87,18 @@ internal class AvatarLayer(context: Context, val scene: String, private val init
     }
     // Optional normalized, host-owned docking zones. Never write a temporary
     // fit scale back to the user's zoom preference.
-    private var docking = emptyList<RectF>()
+    private var suggestedAreas = emptyList<RectF>()
+    private val docking get() = if (freelyPlaced) emptyList() else suggestedAreas
+    private var freelyPlaced = prefs.getBoolean("$scene.free", false)
     private var dragging = false
     internal fun setDockingAreas(areas: List<RectF>) {
-        if (areas == docking) return
-        docking = areas
-        resize(zoom)
+        if (areas == suggestedAreas) return
+        suggestedAreas = areas
+        if (!freelyPlaced) resize(zoom)
     }
 
     private fun place(){
+        if (player.external) invalidate()
         player.translationX=fx*rangeX()
         player.translationY=fy*rangeY()
         if (dragging && docking.isNotEmpty()) return
@@ -174,6 +177,7 @@ internal class AvatarLayer(context: Context, val scene: String, private val init
                 duration = clip.duration.toLong()
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener {
+                    if (player.external) invalidate()
                     val ms = it.animatedValue as Int
                     // Keep motion inside the game-provided zone. Skeletal
                     // animation continues, without a second view transform.
@@ -211,9 +215,16 @@ internal class AvatarLayer(context: Context, val scene: String, private val init
         return true
     }
 
-    fun reset(){cancelAction();fx=binding.defaults.x;fy=binding.defaults.y;resize(initialSize);save()}
+    fun reset(){
+        freelyPlaced = false
+        cancelAction()
+        fx = binding.defaults.x
+        fy = binding.defaults.y
+        resize(initialSize)
+        save()
+    }
     private fun save(){
-        prefs.edit().putFloat("$scene.size",zoom).putFloat("$scene.x",fx).putFloat("$scene.y",fy).apply()
+        prefs.edit().putBoolean("$scene.free", freelyPlaced).putFloat("$scene.size",zoom).putFloat("$scene.x",fx).putFloat("$scene.y",fy).apply()
     }
     var doubleTap: (() -> Boolean)? = null
     private var tapTime=0L
@@ -250,7 +261,7 @@ internal class AvatarLayer(context: Context, val scene: String, private val init
             val inverse = android.graphics.Matrix()
             if (!player.matrix.invert(inverse)) return false
             inverse.mapPoints(local)
-            if(player.visibility!=VISIBLE || !player.hit(local[0],local[1]))return false
+            if((player.visibility!=VISIBLE && !player.external) || !player.hit(local[0],local[1]))return false
             removeCallbacks(singleTap)
             cancelAction()
             dragging = docking.isNotEmpty()
@@ -275,7 +286,24 @@ internal class AvatarLayer(context: Context, val scene: String, private val init
                     place()
                 }
             }
-            MotionEvent.ACTION_UP -> { if (dragging) { dragging = false; place() }; if(!moved&&!pinching) tap(ev) else cancelTap();save() }
+            MotionEvent.ACTION_UP -> {
+                if (moved && !pinching && !freelyPlaced) {
+                    freelyPlaced = true
+                    // A dock can temporarily shrink the model. Preserve its preferred
+                    // zoom and keep the point under the finger fixed when undocking.
+                    if (dragging) {
+                        val ratio = zoom / player.scaleX.coerceAtLeast(.001f)
+                        dragging = false
+                        fx = ((ev.x - dx * ratio) / max(1f, rangeX())).coerceIn(0f, 1f)
+                        fy = ((ev.y - dy * ratio) / max(1f, rangeY())).coerceIn(0f, 1f)
+                        resize(zoom)
+                    }
+                }
+                dragging = false
+                place()
+                if (!moved && !pinching) tap(ev) else cancelTap()
+                save()
+            }
             MotionEvent.ACTION_CANCEL -> { if (dragging) { dragging = false; place() }; cancelTap();save() }
         }
         return true
@@ -328,9 +356,44 @@ internal class AvatarTexture(context:Context, private val binding: RoleAvatar = 
     @Volatile private var owner: Handler?=null
     private val probe=Bitmap.createBitmap(96,144,Bitmap.Config.ARGB_8888)
     init {isOpaque=false;surfaceTextureListener=this}
+    private var externalTexture: SurfaceTexture? = null
+    private var releaseEntry: (() -> Unit)? = null
+    val external get() = externalTexture != null
+    private var sampled = false
+    private val main = Handler(android.os.Looper.getMainLooper())
+    fun renderInto(texture: SurfaceTexture, release: () -> Unit) {
+        visibility = INVISIBLE
+        externalTexture = texture
+        releaseEntry = release
+        onSurfaceTextureAvailable(texture,480,720)
+    }
+    fun stopExternal() {
+        val texture = externalTexture ?: return
+        externalTexture = null
+        onSurfaceTextureDestroyed(texture)
+        releaseEntry?.invoke()
+        releaseEntry = null
+    }
+    private fun sample(surface: Surface, texture: SurfaceTexture) {
+        if (externalTexture !== texture || !surface.isValid) return
+        val bitmap = Bitmap.createBitmap(96,144,Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(surface,bitmap,{ result ->
+                if (externalTexture === texture) {
+                    if (result == PixelCopy.SUCCESS) {
+                        android.graphics.Canvas(probe).drawBitmap(bitmap,0f,0f,
+                            android.graphics.Paint().apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC) })
+                        sampled = true
+                    }
+                    main.postDelayed({ sample(surface,texture) },500)
+                }
+                bitmap.recycle()
+            }, main)
+        } catch (_: IllegalArgumentException) { bitmap.recycle() }
+    }
     fun hit(px:Float,py:Float):Boolean{
-        if(!isAvailable || px<0 || py<0 || px>=width || py>=height)return false
-        val b=getBitmap(probe)?:return false
+        if((!isAvailable && !external) || px<0 || py<0 || px>=width || py>=height)return false
+        val b=if (external) { if (!sampled) return false else probe } else getBitmap(probe)?:return false
         return b.getPixel((px*96/width).toInt().coerceIn(0,95),(py*144/height).toInt().coerceIn(0,143)).ushr(24)>36
     }
     private fun expressionBytes(file:File):ByteArray {
@@ -354,6 +417,8 @@ internal class AvatarTexture(context:Context, private val binding: RoleAvatar = 
     override fun onSurfaceTextureAvailable(texture:SurfaceTexture,w:Int,h:Int){
         texture.setDefaultBufferSize(480,720)
         val surface=Surface(texture)
+        val registered = external
+        if (registered) main.postDelayed({ sample(surface,texture) },180)
         val thread=HandlerThread("PhubAvatar").apply{start()}
         val handler=Handler(thread.looper)
         frames=0
@@ -488,7 +553,7 @@ internal class AvatarTexture(context:Context, private val binding: RoleAvatar = 
                 handler.removeCallbacksAndMessages(null)
                 if(handle!=0L)Rig.close(handle)
                 surface.release()
-                texture.release()
+                if (!registered) texture.release()
                 thread.quitSafely()
             }
         }

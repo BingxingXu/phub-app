@@ -1,7 +1,8 @@
 part of 'android_roles.dart';
 
 class _Editor extends StatefulWidget {
-  const _Editor(this.bridge, this.id);
+  const _Editor(this.bridge, this.id, {this.imported});
+  final _Data? imported;
   final _RoleBridge bridge;
   final String? id;
   @override
@@ -76,15 +77,12 @@ class _EditorState extends State<_Editor> {
           if (model['installed'] != true || model['role'] != true) {
             continue;
           }
-          choices.add({
-            'key': id,
-            'label': '${model["title"]} · ${model["label"]}',
-          });
+          choices.add({'key': id, 'label': voiceName(context, model)});
           if (model['sample'] == true) {
             for (final ref in _rows(settings['samples'] ?? const [])) {
               choices.add({
                 'key': '$id:${ref["id"]}',
-                'label': '${ref["name"]} · ${model["label"]}',
+                'label': voiceName(context, model, ref['name']),
               });
             }
           }
@@ -107,6 +105,16 @@ class _EditorState extends State<_Editor> {
         } on PlatformException {
           if (!mounted || !api.current) return;
           // Keep the previous selection on unrelated profile edits.
+        }
+      }
+      if (widget.imported case final fields?) {
+        for (final key in fields.keys) {
+          if (key != 'scenario' || initial.containsKey(key)) {
+            initial[key] = fields[key];
+          }
+        }
+        if (!initial.containsKey('scenario') && fields['scenario'] != '') {
+          initial['prompt'] = "${fields['prompt']}\n${fields['scenario']}";
         }
       }
       data = initial;

@@ -850,9 +850,9 @@ final class AppleVideos {
     }.sorted { $0.date > $1.date }
   }
 
-  private static var audioModel: Row? {
+  private static func modelState(_ id: String) -> Row? {
     #if canImport(PHubSpeech)
-      let model = phub_voice_state(VoiceModels.root.path, "VIDEO_AUDIO")
+      let model = phub_voice_state(VoiceModels.root.path, id)
       if model.enabled != 0 {
         return [
           "installed": model.installed != 0, "downloading": model.downloading != 0,
@@ -913,8 +913,10 @@ final class AppleVideos {
       }
     #endif
     #if canImport(PHubSpeech)
-      if action == "audioInstall" || action == "audioCancel" {
-        do { try VoiceModels.download("VIDEO_AUDIO", cancel: action == "audioCancel") } catch {
+      if ["audioInstall", "audioCancel", "speechInstall", "speechCancel"].contains(action) {
+        let speech = action.hasPrefix("speech")
+        guard !speech || VideoPreparation.supported else { return done(.failure(BusinessError("unavailable"))) }
+        do { try VoiceModels.download(speech ? "VIDEO_ASR" : "VIDEO_AUDIO", cancel: action.hasSuffix("Cancel")) } catch {
           return done(.failure(BusinessError("failed")))
         }
         action = "read"
@@ -930,7 +932,8 @@ final class AppleVideos {
     guard action == "read" || UUID(uuidString: key)?.uuidString == key else {
       return done(.failure(BusinessError("invalid")))
     }
-    let audioModel = Self.audioModel
+    let audioModel = Self.modelState("VIDEO_AUDIO")
+    let speechModel = Self.modelState("VIDEO_ASR")
     let persona = action == "playPrepared" ? builtin.instructions(firstTurn: false) : nil
     if action == "prepare" || action == "playPrepared" {
       guard VideoPreparation.supported, let endpoint,
@@ -994,7 +997,11 @@ final class AppleVideos {
         guard generation == self.preparationEpoch, self.preparation?.active != true else {
           return done(.failure(BusinessError("busy")))
         }
+        guard let path = args["asrDir"] as? String,
+              URL(fileURLWithPath: path).lastPathComponent.hasPrefix("phub-asr-")
+        else { return done(.failure(BusinessError("invalid"))) }
         self.preparation = VideoPreparation(key, endpoint: endpoint, search: RigSearch(owner))
+        self.preparation?.asrDirectory = URL(fileURLWithPath: path)
       }
       let prep = self.preparation
       self.io.async {
@@ -1104,6 +1111,7 @@ final class AppleVideos {
           #endif
           data["analysisBusy"] = job?.status.active == true || prep?.active == true
           data["audioModel"] = audioModel
+          data["speechModel"] = speechModel
           data["rigWatch"] = true
           data["prepSupported"] = VideoPreparation.supported
           data["speechCached"] = VideoPreparation.cached

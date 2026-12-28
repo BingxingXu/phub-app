@@ -783,7 +783,7 @@ final class MacBusiness {
           let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
           !text.isEmpty, text.unicodeScalars.count <= 2000, !recent.contains(request) else { throw BusinessError("invalid") }
     speech.stop()
-    let autoVoice = foreground && store.preferences.voice ? speech.generation : nil
+    let autoVoice = foreground && store.preferences.voice && args["externalSpeech"] as? Bool != true ? speech.generation : nil
     let hosted = engine == "cloud"
     let custom = engine == "custom" ? HostCustomModel.read(account) : nil
     let remote = engine != "local"

@@ -47,6 +47,7 @@ internal class BusinessMarket(
                 val page = api.market(50, cursor)
                 val edit = icons.edit()
                 for (app in page.apps) if (missing.remove(app.id)) {
+                    edit.putString("cover:${app.id}", app.artwork?.substringAfter('|', ""))
                     edit.putString(app.id, app.iconUrl).putLong("updated-${app.id}", now)
                 }
                 edit.apply()
@@ -54,7 +55,14 @@ internal class BusinessMarket(
                 if (!cursors.add(cursor) || cursors.size >= 100) break
             }
         }
-        installed.associate { handle(it.appId, it.releaseId, it.buildId) to icons.getString(it.appId, null) }
+        buildMap<String, String?> {
+            for (item in installed) {
+                val key = handle(item.appId, item.releaseId, item.buildId)
+                put(key, icons.getString(item.appId, null))
+                val cover = icons.getString("cover:${item.appId}", item.artwork?.substringAfter('|', ""))
+                if (!cover.isNullOrEmpty()) put("cover:$key", cover)
+            }
+        }
     }
 
     fun capabilities() = if (api == null) listOf("downloads") else listOf("market", "downloads", "installedIcons")
@@ -247,6 +255,7 @@ internal class BusinessMarket(
             val saved = store.recordSuccess(owner.local, verified, app.artwork, app.description)
                 ?: throw BusinessFailure("failed")
             icons.edit().putString(app.id, app.iconUrl)
+                .putString("cover:${app.id}", app.artwork?.substringAfter('|', ""))
                 .putLong("updated-${app.id}", System.currentTimeMillis()).apply()
             // Failure to prune does not invalidate the durable installation.
             runCatching { store.purgeSuperseded(owner.local, saved.previous, saved.record.directory) }

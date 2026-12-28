@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "../pet_menu.h"
 #include "../recent_progress_win.h"
 #include <dwmapi.h>
 #include <shobjidl.h>
@@ -369,6 +370,7 @@ void Resize(HWND hwnd) {
 }
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (phub::pet::Forward(hwnd, msg, wp)) return 0;
   switch (msg) {
 #ifdef PHUB_LYNX_PILOT
     case WM_ACTIVATEAPP:
@@ -522,6 +524,7 @@ int Run(HINSTANCE instance) {
       app.caption, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
       CW_USEDEFAULT, CW_USEDEFAULT, 460, 780, nullptr, nullptr, instance, nullptr);
   if (!hwnd) return 2;
+  phub::pet::Install(hwnd);
   window.store(hwnd);
 #ifdef PHUB_LYNX_PILOT
   if (!SetTimer(hwnd, Pilot::timer, 50, nullptr)) return 2;

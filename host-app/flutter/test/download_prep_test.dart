@@ -370,6 +370,8 @@ void main() {
     await tap(t, '开始备课');
     await tap(t, '确认');
     expect(calls.last['action'], 'prepare');
+    expect(calls.last['asrDir'], contains('phub-asr-'));
+    expect(calls.last.containsKey('asrConfig'), isFalse);
     expect(calls.last['destination'], 'Luna · example.com');
     expect(calls.last['id'], 'v');
   });

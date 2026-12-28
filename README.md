@@ -101,4 +101,4 @@ python3 -B tools/host_boundary.py
 
 提交前请阅读[贡献指南](CONTRIBUTING.md)。安全问题请按[安全报告说明](SECURITY.md)私下反馈。
 
-原创代码采用 [MIT 许可证](LICENSE)。第三方引擎、模型和资源的来源及许可见[第三方声明](THIRD_PARTY_NOTICES.md)。
+Copyright © 2026 BingxingXu。自本版本起，原创代码采用 [GNU GPL 第 3 版或任何后续版本](LICENSE)（GPL-3.0-or-later），按原样提供，不附带任何担保。第三方引擎、模型和资源的来源及许可见[第三方声明](THIRD_PARTY_NOTICES.md)。

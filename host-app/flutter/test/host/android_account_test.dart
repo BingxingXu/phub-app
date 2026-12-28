@@ -39,6 +39,7 @@ void main() {
           'capabilities': [
             if (selectivePages) 'accountPages' else 'flutterPages',
             'profile.account',
+            if (!selectivePages) 'webMarket',
             if (cache) 'profileCache',
             if (!signed && configured) 'login',
             if (signed && configured) ...[
@@ -94,6 +95,23 @@ void main() {
     );
     await tap(t, '打开');
   }
+
+  testWidgets('Market sign-in is managed separately from application grants', (
+    t,
+  ) async {
+    signed = true;
+    handler = (args) async => args['action'] == 'marketLogin'
+        ? {'marketLogin': args['enabled']}
+        : {'grants': [], 'marketLogin': true};
+    await show(t, 'profile.auth');
+    expect(find.text('内嵌应用市场'), findsOneWidget);
+    expect(find.text('暂无已授权的应用。'), findsNothing);
+    await t.tap(find.byType(Switch));
+    await t.pumpAndSettle();
+    expect(calls.last['action'], 'marketLogin');
+    expect(calls.last['enabled'], false);
+    expect(t.widget<Switch>(find.byType(Switch)).value, isFalse);
+  });
 
   testWidgets(
     'Account settings can revoke one permission or all, scoped to one application',

@@ -59,7 +59,7 @@ internal suspend fun videoSettings(
                 check(!task.optBoolean("active") && destination == args["destination"])
                 val info = task.optJSONObject("prepMeta") ?: JSONObject()
                         .put("video", JSONObject().put("title", task.optString("title").take(120)))
-                    prep.start(id, requireNotNull(endpoint), info, owner)
+                    prep.start(id, requireNotNull(endpoint), info, owner, java.io.File(args["asrDir"] as String))
             } else if (action == "cancelPrep") {
                 if (prep.running(id)) prep.cancel()
             } else if (action == "deletePrep") {

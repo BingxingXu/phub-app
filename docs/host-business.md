@@ -75,6 +75,12 @@ Apple 和 Windows 当前只启动已随宿主审核的 Lynx 入口。清单中�
 
 ## 设置和历史兼容
 
+四端分别保存对话、语音合成和语音识别的配置。Flutter 将用户填写的合成和识别密钥按账号、用途隔离在系统安全存储中。两项服务分别请求 HTTPS 基址下的 `/audio/speech` 和 `/audio/transcriptions`，不跟随重定向。更换基址需重新输入密钥。启用自定义合成后，`send` 携带 `externalSpeech: true`，原生端跳过该轮自动播放，Flutter 根据朗读开关处理回复。PHub 云端继续使用服务端默认音色。
+
+聊天转写需要选择不超过 25 MB 的文件并确认上传目标。识别文字追加到当前会话草稿。陪看备课仍使用本地 SenseVoice，`profile.asr` 通过 `profile.videos` 的 `speechInstall` 和 `speechCancel` 管理模型下载。
+
+首页加号使用系统文件选择器。聊天导入 JSON 角色资料后打开编辑器，应用接受 Lynx 的 .zip 和 .bundle 文件。设备接受包含 `serviceId`（小写 UUID）及可选 `version`（例如 `1.0.0`）的 JSON 清单，登录后查询已发布服务，核对版本并经用户确认后安装。清单中的代码、路径和权限不会用于安装。
+
 Android 的 `profile.model` 和 `profile.voice` 在 read 中返回该账号缓存的 cloudModels 与 cloudRefresh。需要更新时单独发起 cloudList，只合并列表，刷新期间原有选项可用。cloud 仅接受对应目录中的模型，自动选择仅适用于对话。语音模式 PHUB 对应账号选择的语音模型，CLOUD 对应系统在线语音。
 
 Android 通过 `flutterPages` 声明 [Flutter 路由](../host-app/flutter/lib/host/pages/android_routes.dart)，按账号与构建配置开放 `profile.*`、`role.*`、`apps.home` 和 `apps.scan`。Android 最近使用只列出应用访问记录。小程序通过自己的 Agent 接口列出、恢复、回看或删除本账号的对局。从资料和设置页面返回时重新读取当前账号状态。编辑资料及兑换需要登录和可用配置。扫码仅在配置工作台地址和认证服务后显示，访问相机或相册需用户主动操作。

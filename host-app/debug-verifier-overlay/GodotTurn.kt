@@ -27,12 +27,40 @@ internal class GodotBallot(packet: JSONObject) {
     }
 }
 
-/** Resuming even briefly invalidates the paused revision. Confirmation must keep it alive. */
-internal fun finishCompanionPanel(
-    result: JSONObject?, state: JSONObject?, canChoose: Boolean, confirm: () -> Unit, resume: () -> Unit,
-) {
-    if (canChoose && result?.opt("ok") == true && result.opt("chooseStep") == true &&
-        state?.opt("paused") == true) confirm() else resume()
+/** One foreground opt-in. A fresh pause is required for every action. */
+internal class CompanionMoves {
+    private enum class Phase { IDLE, PAUSING, DECIDING }
+    private var phase = Phase.IDLE
+    private var revision = 0L
+    val busy get() = phase != Phase.IDLE
+    var enabled = false
+        private set
+
+    fun interrupt(keepEnabled: Boolean = enabled): Boolean {
+        val cancel = phase == Phase.DECIDING
+        enabled = keepEnabled
+        revision++
+        phase = Phase.IDLE
+        return cancel
+    }
+
+    fun requestPause(): Boolean {
+        if (!enabled || busy) return false
+        phase = Phase.PAUSING
+        return true
+    }
+
+    fun paused(state: JSONObject): Long? {
+        if (phase != Phase.PAUSING || state.opt("paused") != true) return null
+        phase = Phase.DECIDING
+        return ++revision
+    }
+
+    fun complete(ticket: Long): Boolean {
+        if (phase != Phase.DECIDING || revision != ticket) return false
+        phase = Phase.IDLE
+        return true
+    }
 }
 
 /** One decision per acknowledged pause. Both peers check the revision before applying it. */

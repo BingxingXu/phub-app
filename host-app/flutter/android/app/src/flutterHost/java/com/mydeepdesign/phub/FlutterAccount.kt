@@ -107,6 +107,12 @@ internal class FlutterAccount(
 
     private suspend fun appGrants(action: String, args: Map<*, *>): Map<String, Any?> {
         when (action) {
+            "marketLogin" -> {
+                val enabled = args["enabled"] as? Boolean ?: invalid()
+                requireOwner()
+                check(activity.getSharedPreferences("market-auto-login", 0).edit().putBoolean(owner.local, enabled).commit())
+                return mapOf("marketLogin" to enabled)
+            }
             "read" -> Unit
             "revoke" -> {
                 val appId = args["appId"] as? String ?: invalid()
@@ -116,7 +122,7 @@ internal class FlutterAccount(
             }
             else -> invalid()
         }
-        return mapOf("grants" to grants.grants().map {
+        return mapOf("marketLogin" to marketLoginEnabled(activity, owner), "grants" to grants.grants().map {
             mapOf("appId" to it.appId, "name" to it.name, "granted" to it.granted)
         })
     }

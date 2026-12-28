@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,8 @@ import 'avatar_runtime.dart';
 import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
 import 'local_apps.dart';
+import 'speech_api.dart';
+import 'tiny_asr.dart';
 import 'service_catalog.dart';
 import 'distribution.dart';
 import 'service_worker.dart';
@@ -99,6 +103,15 @@ String businessError(Object e) =>
       'score_grant_required' => '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。',
       'account_changed' => '账号已变更，请重新打开。',
       'unauthorized' => '请先登录或重新授权。',
+      'speech_config' => '请填写 HTTPS 地址、模型和所需的音色 ID。',
+      'speech_key' => '请填写 API 密钥，更换地址时必须重新输入。',
+      'speech_storage' => '无法访问设备的安全存储。',
+      'speech_auth' => '语音服务拒绝了密钥，请检查权限。',
+      'speech_limit' => '语音服务额度不足或请求过于频繁。',
+      'speech_file' => '请选择不超过 25 MB 的音频文件。',
+      'speech_failed' => '语音服务请求或播放失败，请检查地址、模型和网络。',
+      'invalid_role_file' => '请选择包含角色名称和提示词的 JSON 文件。',
+      'invalid_service_file' => '请选择含有效服务 ID 的服务清单 JSON 文件。',
       'invalid_local_app' => '请选择有效的 Lynx 应用包（.bundle 或 .zip）。',
       'invalid' => '请检查输入或下载内容。',
       'offline' => '网络不可用，请检查连接后重试。',
@@ -117,6 +130,122 @@ class Business extends ChangeNotifier {
   final MethodChannel _port;
   String storageKey = '';
   String _localOwner = '';
+  SpeechPreferences speech = SpeechPreferences('');
+  final playback = SpeechPlayback();
+  SpeechApi? _transcriber;
+  bool get transcribing => _transcriber != null;
+  Future<void> selectAsrLanguage(String language) async {
+    final current = speech;
+    await current.selectLanguage(language);
+    if (current != speech || _closed) return;
+    _transcriber?.close();
+    _update();
+  }
+
+  Future<void> saveSpeech(
+    SpeechKind kind,
+    SpeechConfig? config, {
+    bool enabled = true,
+  }) async {
+    final current = speech;
+    await current.save(kind, config, enabled: enabled);
+    if (current != speech || _closed) return;
+    if (kind == SpeechKind.tts) {
+      await stopVoice();
+    } else {
+      _transcriber?.close();
+    }
+    _update();
+  }
+
+  Future<void> transcribeAudio(
+    Future<bool> Function(String name, String destination) confirm,
+  ) async {
+    final language = speech.language;
+    final config = speech.active(SpeechKind.asr);
+    if (_importing || transcribing || !ready) return;
+    final owner = scope;
+    final target = selected;
+    final native = _nativePicker;
+    bool current() =>
+        !_closed &&
+        scope == owner &&
+        target == selected &&
+        language == speech.language &&
+        config == speech.active(SpeechKind.asr);
+    final api = _transcriber = SpeechApi();
+    _importing = true;
+    String path = '';
+    error = null;
+    _update();
+    try {
+      path = native
+          ? await _call<String>('localApps.pick', {'audio': true})
+          : await LocalApps.selectAudio();
+      if (!current() || path.isEmpty) return;
+      final file = File(path);
+      if (!await confirm(file.uri.pathSegments.last, config?.base ?? '') ||
+          !current()) {
+        return;
+      }
+      if (config == null) {
+        await TinyAsr.install(speech.language);
+        if (!current()) return;
+      }
+      final text = config == null
+          ? await TinyAsr.recognize(file, language: speech.language)
+          : await api.transcribe(config, file);
+      if (text.isEmpty) throw PlatformException(code: 'speech_empty');
+      if (current()) draft = draft.isEmpty ? text : '$draft\n$text';
+    } catch (e) {
+      if (current()) {
+        error = config != null
+            ? businessError(
+                e is PlatformException && e.code == 'invalid'
+                    ? PlatformException(code: 'speech_file')
+                    : e,
+              )
+            : tinyMessage(e);
+      }
+    } finally {
+      api.close();
+      if (_transcriber == api) _transcriber = null;
+      _importing = false;
+      _update();
+      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
+    }
+  }
+
+  String tinyMessage(Object e) {
+    if (e is FormatException) return '请选择 5 分钟、32 MB 以内的 16 位 PCM WAV 文件。';
+    if (e is PlatformException && e.code == 'speech_empty') return '没有识别到语音。';
+    return '本地识别失败，请检查内置模型和音频格式。';
+  }
+
+  Future<String?> tryTinyAsr() async {
+    if (_importing || transcribing) return null;
+    final owner = scope;
+    final native = _nativePicker;
+    _importing = true;
+    String path = '';
+    try {
+      path = native
+          ? await _call<String>('localApps.pick', {'audio': true})
+          : await LocalApps.selectAudio();
+      if (path.isEmpty || scope != owner || _closed) return null;
+      await TinyAsr.install(speech.language);
+      final result = await TinyAsr.recognize(
+        File(path),
+        language: speech.language,
+      );
+      if (scope != owner || _closed) return null;
+      return result.isEmpty ? '没有识别到语音。' : result;
+    } finally {
+      _importing = false;
+      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
+    }
+  }
+
   bool _nativePicker = false;
   bool _importing = false;
 
@@ -131,6 +260,38 @@ class Business extends ChangeNotifier {
       return [];
     } on MissingPluginException {
       return [];
+    }
+  }
+
+  Future<Map<String, dynamic>?> pickManifest({required bool role}) async {
+    if (_importing || !ready) return null;
+    final owner = scope;
+    final native = _nativePicker;
+    String path = '';
+    _importing = true;
+    try {
+      path = native
+          ? await _call<String>('localApps.pick', {'json': true})
+          : await LocalApps.select(json: true);
+      if (path.isEmpty || owner != scope || _closed) return null;
+      final file = File(path);
+      if (await file.length() > 262144) throw const FormatException();
+      final content = await file
+          .openRead(0, 262145)
+          .fold<BytesBuilder>(BytesBuilder(), (b, v) => b..add(v));
+      if (content.length > 262144) throw const FormatException();
+      final value = jsonDecode(utf8.decode(content.takeBytes()));
+      if (owner != scope || _closed) return null;
+      if (value is! Map<String, dynamic>) throw const FormatException();
+      return value;
+    } catch (e) {
+      if (e is PlatformException && e.code != 'invalid') rethrow;
+      throw PlatformException(
+        code: role ? 'invalid_role_file' : 'invalid_service_file',
+      );
+    } finally {
+      _importing = false;
+      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
     }
   }
 
@@ -582,6 +743,7 @@ class Business extends ChangeNotifier {
     await _call<bool>('nativePage', {'page': page, 'role': ?roleId});
   }
 
+  String companionRole = '';
   Map<String, String> profileDetails = const {};
   int inboxRevision = 0;
   int appRevision = 0, serviceRevision = 0;
@@ -796,10 +958,17 @@ class Business extends ChangeNotifier {
       _nativePicker = s['localAppsOwner'] is String;
       _localOwner =
           s['localAppsOwner'] as String? ?? LocalApps.storageOwner(storageKey);
+      if (speech.owner != _localOwner) {
+        final prefs = SpeechPreferences(_localOwner);
+        await prefs.load();
+        if (_closed || revision != _revision) return;
+        speech = prefs;
+      }
       appearance = s['appearance'] as String? ?? 'auto';
       language = s['language'] as String? ?? '';
       customReady = s['customReady'] == true;
       appVersion = s['appVersion'] as String? ?? '';
+      companionRole = s['companionRole'] as String? ?? '';
       profileDetails =
           (s['profileDetails'] as Map?)?.cast<String, String>() ?? const {};
       inboxRevision++;
@@ -859,6 +1028,10 @@ class Business extends ChangeNotifier {
     if (_replaying != null) unawaited(stopVoice());
     if (busy) unawaited(_stop(_turn!));
     _catalog.cancel();
+    speech = SpeechPreferences('');
+    playback.stop();
+    _transcriber?.close();
+    _transcriber = null;
     _nativePicker = false;
     _localOwner = storageKey = scope = name = model = partial = roleId = '';
     customReady = false;
@@ -871,6 +1044,7 @@ class Business extends ChangeNotifier {
     _photo = null;
     pickingImage = false;
     appVersion = '';
+    companionRole = '';
     profileDetails = const {};
     inboxRevision++;
     _capabilities.clear();
@@ -990,7 +1164,10 @@ class Business extends ChangeNotifier {
           ? await _lexiconHint(text, previous)
           : '';
       if (request != _turn || _closed) return;
+      final customVoice = speech.active(SpeechKind.tts);
+      final voiceRevision = _voiceRevision;
       final result = await _call<Map>('send', {
+        if (customVoice != null) 'externalSpeech': true,
         ..._target(selected),
         'requestId': request,
         'text': text,
@@ -1012,6 +1189,12 @@ class Business extends ChangeNotifier {
         ChatLine('assistant', reply, temporary: result['temporary'] == true),
       ];
       if (result['temporary'] != true) inboxRevision++;
+      if (customVoice != null &&
+          voice &&
+          voiceRevision == _voiceRevision &&
+          customVoice == speech.active(SpeechKind.tts)) {
+        unawaited(_playReply(customVoice, messages.last));
+      }
     } catch (e) {
       if (request != _turn) return;
       messages = previous;
@@ -1044,9 +1227,29 @@ class Business extends ChangeNotifier {
       line.text.trim().isNotEmpty &&
       messages.reversed.take(200).contains(line);
 
+  Future<void> _playReply(SpeechConfig config, ChatLine line) async {
+    final revision = ++_voiceRevision;
+    _replaying = line;
+    error = null;
+    _update();
+    try {
+      await playback.play(config, line.text);
+    } catch (e) {
+      if (revision == _voiceRevision) error = businessError(e);
+    } finally {
+      if (revision == _voiceRevision) {
+        _replaying = null;
+        _update();
+      }
+    }
+  }
+
   Future<void> replayVoice(ChatLine line) async {
     if (_closed || !canReplay(line)) return;
     if (identical(line, _replaying)) return stopVoice();
+    if (speech.active(SpeechKind.tts) case final config?) {
+      return _playReply(config, line);
+    }
     // Native playback replaces its predecessor. A delayed completion must
     // never clear a newer play request, even for two identical replies.
     final revision = ++_voiceRevision;
@@ -1069,6 +1272,7 @@ class Business extends ChangeNotifier {
   }
 
   Future<void> stopVoice() async {
+    playback.stop();
     _voiceRevision++;
     if (_replaying != null) {
       _replaying = null;
@@ -1431,6 +1635,7 @@ class Business extends ChangeNotifier {
     if (score != null) unawaited(scoreAction('close').catchError((_) {}));
     if (busy) unawaited(_stop(_turn!));
     _replaying = null;
+    _transcriber?.close();
     unawaited(stopVoice());
     _port.setMethodCallHandler(null);
     _catalog.cancel();
