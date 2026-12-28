@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PHub MiniApp network and native media v1",
+  "description": "Optional app.json fields. Native origin, DNS, grant, account and cookie checks remain mandatory.",
+  "type": "object",
+  "properties": {
+    "networkGroups": {
+      "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id","origins"],
+        "properties": {
+          "id": {"$ref":"#/$defs/group"},
+          "origins": {
+            "type":"array", "minItems":1, "maxItems":16, "uniqueItems":true,
+            "items":{"type":"string","maxLength":272,"pattern":"^https://[A-Za-z0-9.-]+(:443)?/?$"}
+          }
+        }
+      }
+    },
+    "hostCapabilities": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "required": {"$ref":"#/$defs/features"},
+        "optional": {"$ref":"#/$defs/features"}
+      }
+    },
+    "mediaDomains": {
+      "type":"array", "minItems":1, "maxItems":64, "uniqueItems":true,
+      "items":{"type":"string","pattern":"^(\\*\\.)?[A-Za-z0-9.-]+$"}
+    }
+  },
+  "$defs": {
+    "group":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
+    "features": {
+      "type":"array", "uniqueItems":true,
+      "items":{"enum":["networkGroups","securePersistence","mediaHeaders","backupSources","splitTracks"]}
+    },
+    "capabilities": {
+      "type":"object",
+      "properties":{
+        "networkGroups":{"const":1}, "securePersistence":{"const":1},
+        "mediaHeaders":{"const":1}, "backupSources":{"const":1}, "splitTracks":{"const":1}
+      }
+    },
+    "sessionId":{"type":"string","pattern":"^ng:[A-Za-z0-9_-]{1,125}$"},
+    "createNetworkSession": {
+      "description":"Native positional arguments url, JSON.stringify(options), callback",
+      "type":"object","additionalProperties":false,"required":["url","options"],
+      "properties":{
+        "url":{"$ref":"#/$defs/https"},
+        "options":{
+          "type":"object","required":["group"],"additionalProperties":false,
+          "properties":{"group":{"$ref":"#/$defs/group"},"persist":{"type":"boolean","default":false}}
+        }
+      }
+    },
+    "sessionCreated": {
+      "type":"object","additionalProperties":false,"required":["ok","sessionId"],
+      "properties":{"ok":{"const":true},"sessionId":{"$ref":"#/$defs/sessionId"}}
+    },
+    "exchangeStatus": {
+      "description":"The JSON decoded body of a responseType=status request",
+      "type":"object","additionalProperties":false,"required":["code"],
+      "properties":{
+        "code":{"type":"integer"},
+        "data":{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"integer"}}}
+      }
+    },
+    "clearNetworkSession": {
+      "type":"object","required":["method","sessionId"],"additionalProperties":false,
+      "properties":{"method":{"const":"clearNetworkSession"},"sessionId":{"$ref":"#/$defs/sessionId"}}
+    },
+    "failure": {
+      "type":"object","additionalProperties":false,"required":["ok","error"],
+      "properties":{
+        "ok":{"const":false},
+        "error":{
+          "type":"object","additionalProperties":false,"required":["code"],
+          "properties":{"code":{"type":"string","minLength":1},"message":{"type":"string"}}
+        }
+      }
+    },
+    "https":{"type":"string","maxLength":4096,"pattern":"^https://[A-Za-z0-9.-]+(:443)?([/?][^#\\\\\\s]*)?$"},
+    "mediaSource":{
+      "type":"object","required":["src"],"additionalProperties":false,
+      "properties":{
+        "src":{"$ref":"#/$defs/https"},
+        "sessionId":{"$ref":"#/$defs/sessionId"},
+        "headers":{
+          "type":"object","additionalProperties":false,
+          "properties":{
+            "Referer":{"type":"string","maxLength":1024,"pattern":"^https://[A-Za-z0-9.-]+(:443)?(/[^?#\\\\\\s]*)?$"},
+            "User-Agent":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^[ -~]+$"}
+          }
+        }
+      }
+    },
+    "mediaSources":{
+      "description":"JSON payload of the media-sources Lynx property. First src must match the video src.",
+      "type":"array","minItems":1,"maxItems":4,
+      "items":{"$ref":"#/$defs/mediaSource"}
+    },
+    "mediaTracks":{
+      "description":"JSON payload of the media-tracks Lynx property, gated by splitTracks v1. Independent progressive URLs, no manifest or credential inheritance. videoSrc.src must equal the video src.",
+      "type":"object","additionalProperties":false,"required":["videoSrc","audioSrc"],
+      "properties":{
+        "videoSrc":{"$ref":"#/$defs/mediaSource"},
+        "audioSrc":{"$ref":"#/$defs/mediaSource"}
+      }
+    },
+    "enhancedMedia":{
+      "description":"Enhanced HostVideo input only. Legacy src-only MP4 and HLS are unchanged.",
+      "type":"object","required":["src","type"],
+      "properties":{
+        "src":{"$ref":"#/$defs/https"},
+        "type":{"const":"mp4"},
+        "playbackId":{
+          "description":"Stable non-secret media identity for same-item quality changes (native playback-id, max 128 UTF-16 code units).",
+          "type":"string","minLength":1,"maxLength":128,
+          "pattern":"^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S)"
+        },
+        "sources":{"$ref":"#/$defs/mediaSources"},
+        "splitTracks":{"$ref":"#/$defs/mediaTracks"}
+      },
+      "oneOf":[
+        {"properties":{"sources":true},"required":["sources"]},
+        {"properties":{"splitTracks":true},"required":["splitTracks"]}
+      ]
+    }
+  }
+}

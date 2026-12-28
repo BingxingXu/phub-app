@@ -1,0 +1,9 @@
+.host-video { width: 100%; height: 240px; background-color: #000000; }
+.host-video-message { color: #ffffff; font-size: 14px; padding: 20px; text-align: center; }
+.host-page-stack { display: flex; flex-direction: column; position: relative; width: 100%; height: 100%; overflow: hidden; }
+.host-page-root { width: 100%; height: 100%; display: flex; flex-direction: column; }
+.host-page-detail { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; background-color: #000000; }
+.host-page-entering { animation: host-page-push 260ms ease-out both; }
+.host-page-exiting { animation: host-page-pop 220ms ease-in both; }
+@keyframes host-page-push { from { transform: translateX(100%); } to { transform: translateX(0%); } }
+@keyframes host-page-pop { from { transform: translateX(0%); } to { transform: translateX(100%); } }

@@ -1,0 +1,57 @@
+{
+  "artifactType": "minigame",
+  "miniGame": {
+    "protocol": 1,
+    "mode": "html",
+    "engine": "none",
+    "renderer": "web",
+    "deviceOrientation": "portrait",
+    "requires": [
+      "canvas2d",
+      "image",
+      "touch",
+      "audio"
+    ],
+    "webOnly": true
+  },
+  "kind": "game",
+  "versionName": "2026.01.01-12121212",
+  "builtAt": "2026-01-01T00:00:00Z",
+  "schemaVersion": 1,
+  "appId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  "releaseId": "12121212-1212-4212-8212-121212121212",
+  "buildId": "12121212-1212-4212-8212-121212121212",
+  "entrypoint": "index.html",
+  "name": "Dev App",
+  "capabilities": {
+    "networkHosts": [],
+    "storage": false,
+    "bluetooth": false
+  },
+  "files": [
+    {
+      "path": "assets/data.json",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "bytes": 2,
+      "url": "https://workbench.example.test/development/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/12121212-1212-4212-8212-121212121212/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.1234567.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/assets/assets/data.json"
+    },
+    {
+      "path": "game.json",
+      "sha256": "0c9016b8484e86746bfffc3db2d4c038862bec4363b12b0554c233dcee36b63f",
+      "bytes": 54,
+      "url": "https://workbench.example.test/development/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/12121212-1212-4212-8212-121212121212/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.1234567.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/assets/game.json"
+    },
+    {
+      "path": "index.html",
+      "sha256": "ea814b6fd196dfaf02aa7438a91f18981bbe530ba8c8e9ae19c54ec17ede7190",
+      "bytes": 32,
+      "url": "https://workbench.example.test/development/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/12121212-1212-4212-8212-121212121212/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.1234567.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/assets/index.html"
+    },
+    {
+      "path": "phub-game.json",
+      "sha256": "8e4bd6e9e1302fbad37487917e56dd258f85aafdff5ebe238d2bedafa99ed133",
+      "bytes": 194,
+      "url": "https://workbench.example.test/development/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/12121212-1212-4212-8212-121212121212/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.1234567.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/assets/phub-game.json"
+    }
+  ]
+}

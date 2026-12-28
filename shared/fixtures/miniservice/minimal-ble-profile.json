@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "profileId": "xor8-command-v1",
+  "profileVersion": 1,
+  "gatt": {
+    "serviceUuid": "12345678-1234-4234-8234-123456789abc",
+    "writeUuid": "12345678-1234-4234-8234-123456789abb",
+    "notifyUuid": "12345678-1234-4234-8234-123456789abd",
+    "readUuid": "12345678-1234-4234-8234-123456789abe",
+    "writeType": "without-response"
+  },
+  "frame": {
+    "header": 165,
+    "channelControl": 192,
+    "lengthIncludesHeaderAndBcc": true,
+    "bcc": "xor8-over-all-preceding-bytes",
+    "appSource": 3,
+    "maxFrameBytes": 64
+  },
+  "allowlist": [
+    {
+      "cmd": 17,
+      "name": "heartbeat",
+      "kind": "read",
+      "payloadLength": 6,
+      "allowed": true
+    },
+    {
+      "cmd": 50,
+      "name": "setGear",
+      "kind": "control",
+      "payloadLength": 2,
+      "valueRange": { "min": 0, "max": 9 },
+      "allowed": true
+    }
+  ],
+  "stop": {
+    "strategy": "gear-zero-then-verify",
+    "frames": [
+      { "cmd": 50, "value": 0, "meaning": "stop output" }
+    ],
+    "verify": {
+      "cmd": 17,
+      "expect": { "gear": 0, "heat": 0 },
+      "requiresValidHeartbeat": true
+    },
+    "maxDurationMs": 5000,
+    "onFailure": "stop_unconfirmed"
+  }
+}

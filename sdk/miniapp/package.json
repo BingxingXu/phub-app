@@ -1,0 +1,20 @@
+{
+  "name": "reactlynx-miniapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun --bun rspeedy build",
+    "dev": "bun --bun rspeedy dev",
+    "typecheck": "bun --bun tsc"
+  },
+  "dependencies": { "@lynx-js/react": "0.129.4" },
+  "devDependencies": {
+    "@lynx-js/react-rsbuild-plugin": "0.22.4",
+    "@lynx-js/rspeedy": "0.19.0",
+    "@lynx-js/types": "4.4.2",
+    "@rsbuild/core": "2.3.4",
+    "@types/react": "19.3.1",
+    "typescript": "6.0.3"
+  }
+}

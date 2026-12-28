@@ -1,0 +1,36 @@
+node_modules/
+.env
+.env.*
+!/.env.example
+*.tsbuildinfo
+*.jks
+*.keystore
+key.properties
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Android packages and build metadata copied out of build directories
+/artifacts/
+*.apk
+*.apk.*
+*.aab
+*.apks
+*.idsig
+local.properties
+output-metadata.json
+mapping.txt
+*.symbols
+app.*.map.json
+
+__pycache__/
+.DS_Store
+/sdk/miniapp/dist/
+/sdk/miniapp/.rspeedy/
+
+/host-app/flutter/native/distribution/generated/
+
+# Local device package and trust configuration
+device-service.json
+device-defines.json

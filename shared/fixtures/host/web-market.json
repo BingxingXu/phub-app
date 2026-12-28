@@ -1,0 +1,16 @@
+{
+  "install": {
+    "app": "/market/native?action=install&kind=app&id=01234567-0123-4123-8123-0123456789ab",
+    "game": "/market/native?action=install&kind=app&id=11234567-0123-4123-8123-0123456789ab",
+    "role": "/market/native?action=install&kind=role&id=guide.1",
+    "service": "/market/native?action=install&kind=service&id=98765432-0123-4123-8123-0123456789ab&version=1.2.3"
+  },
+  "resources": {
+    "GET": [
+      "/market.js", "/market.css", "/landing.css", "/phub.svg", "/scenes/twilight.webp",
+      "/api/market/session", "/api/market/apps", "/api/market/services", "/api/market/characters",
+      "/api/host/characters/catalog", "/api/host/catalog/labels"
+    ],
+    "POST": ["/api/market/reactions"]
+  }
+}

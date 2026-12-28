@@ -1,0 +1,4 @@
+android/app/src/androidTest/assets/scoreboard/service.js text eol=lf
+android/app/src/main/assets/tts/* -text
+android/app/src/main/assets/tinymix/* -text
+android/app/src/main/cpp/ltvox/models/** -text

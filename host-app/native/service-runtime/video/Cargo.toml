@@ -1,0 +1,22 @@
+[package]
+name = "phub-video-hooks"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }
+serde_json = "1"
+sha2 = "=0.11.3"
+
+# Explicit opt-in only for the Android communityDebug equivalent.
+[features]
+service-demo = ["dep:uuid"]
+
+[dependencies.uuid]
+version = "1"
+optional = true
+features = ["v4"]

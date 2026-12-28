@@ -1,0 +1,274 @@
+package com.mydeepdesign.phub
+
+import android.content.Context
+import androidx.lifecycle.lifecycleScope
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+internal fun profileRoutes(signedIn: Boolean, configured: Boolean) = buildSet {
+        addAll(listOf("profile.account", "profile.api", "profile.language", "profile.appearance",
+            "profile.voice", "profile.videos", "profile.storage", "profile.network",
+            "profile.lexicon", "profile.model"))
+        if (signedIn && configured) addAll(listOf("profile.profile", "profile.redeem", "profile.auth"))
+    }
+
+internal class BusinessFailure(val code: String) : Exception(code)
+
+/** A cached market card by itself is not an installed role. Match the native inbox filter. */
+internal fun businessRoles(
+    context: Context,
+    owner: HostOwner,
+    inbox: InboxState = LocalChatRepository(HostChatStore.get(context)).inbox(owner.local),
+): List<HostCharacter> {
+    val account = owner.local
+    val ids = localRoleIds(context.getSharedPreferences("chat-settings", 0), account, inbox.previews)
+    val local = RoleLibrary(context, account).withBuiltin()
+    return (local + inbox.cards).distinctBy { it.id }
+        .filter { it.id == local.first().id || it.id in ids }
+}
+
+/** One native identity per Flutter engine. Recreating the engine invalidates all old handles. */
+internal class BusinessChannel(
+    private val activity: HostFlutterActivity,
+    messenger: BinaryMessenger,
+    private val owner: HostOwner,
+) : MethodChannel.MethodCallHandler {
+    private val channel = MethodChannel(messenger, "phub/business/v1")
+    private val scope = HostAccountScope(owner.signedIn)
+    private val store = HostSessionStore(activity)
+    private val auth = hostClientConfig.takeIf { it.configured }?.let {
+        HostAuthClient(requireNotNull(it.authOrigin), it.authKey, store).also { client -> client.restore() }
+    }
+    @Volatile private var disposed = false
+    private val chat = BusinessChat(activity, owner, ::current, ::delta, auth)
+    private val market = BusinessMarket(activity, owner, auth, ::current)
+    private val webMarket = HostWebMarket(activity, owner, auth, ::current)
+    private val inventory = BusinessInventory(activity.applicationContext, owner.local, scope.id)
+
+    init { channel.setMethodCallHandler(this) }
+
+    // HostChannel watches account changes and synchronously disposes us on the main
+    // thread. Check storage at the call boundary, never decrypt tokens per text delta.
+    private fun current() = scope.active
+    private fun sameOwner() = current() && store.load()?.userId == owner.signedIn
+
+    private fun delta(requestId: String, text: String) {
+        activity.runOnUiThread {
+            if (current()) channel.invokeMethod("delta",
+                mapOf("scope" to scope.id, "requestId" to requestId, "text" to text))
+        }
+    }
+
+    private val localApps = FlutterLocalApps(activity, owner, ::sameOwner)
+    private val settings = FlutterSettings(activity, owner, auth, ::sameOwner)
+    private val accounts = FlutterAccount(activity, owner, auth, ::sameOwner)
+    private val roleEditor = FlutterRoles(activity, owner, auth, ::sameOwner)
+    private val manager = FlutterManagement(activity, owner, inventory, ::sameOwner, auth)
+    private val scanner = FlutterScanner(activity, owner, auth, ::sameOwner)
+    private val avatarPrefs = activity.getSharedPreferences("avatar-layout", Context.MODE_PRIVATE)
+    @Volatile private var avatars = emptyMap<String, RoleAvatar>()
+
+    private fun avatar(args: Map<*, *>): Map<String, Any> {
+        val id = args["id"] as? String ?: throw BusinessFailure("invalid")
+        val model = avatars[id] ?: throw BusinessFailure("unavailable")
+        val key = "flutter:" + HostMediaFiles.digest(listOf(owner.local, id, model.revision).joinToString("\u0000"))
+        val defaults = model.defaults
+        if (args["action"] == "position") {
+            require(args["key"] == model.revision)
+            val pose = (args["position"] as? List<*>)?.map { (it as Number).toFloat() }
+                ?: throw BusinessFailure("invalid")
+            require(pose.size == 4 && pose[0] in 0f..1f && pose[1] in 0f..1f &&
+                pose[2] in .55f..1.65f && pose[3] in setOf(0f, 1f))
+            avatarPrefs.edit().putFloat("$key.x", pose[0]).putFloat("$key.y", pose[1])
+                .putFloat("$key.size", pose[2]).putBoolean("$key.enabled", pose[3] == 1f).apply()
+            return emptyMap()
+        }
+        require(args["action"] == "read")
+        return mapOf("key" to model.revision, "live" to true, "scale" to defaults.scale.toDouble(),
+            "motion" to defaults.motion.toDouble(), "position" to listOf(
+                avatarPrefs.getFloat("$key.x", defaults.x).toDouble(),
+                avatarPrefs.getFloat("$key.y", defaults.y).toDouble(),
+                avatarPrefs.getFloat("$key.size", defaults.scale).toDouble(),
+                if (avatarPrefs.getBoolean("$key.enabled", true)) 1.0 else 0.0))
+    }
+
+    fun registerPreviews(engine: io.flutter.embedding.engine.FlutterEngine) {
+        roleEditor.registerPreview(engine)
+        engine.platformViewsController.registry.registerViewFactory("phub/chat-avatar",
+            object : io.flutter.plugin.platform.PlatformViewFactory(io.flutter.plugin.common.StandardMessageCodec.INSTANCE) {
+                override fun create(context: Context, viewId: Int, args: Any?): io.flutter.plugin.platform.PlatformView {
+                    val data = args as? Map<*, *>
+                    val binding = avatars[data?.get("id") as? String]?.takeIf {
+                        !disposed && sameOwner() && data?.get("key") == it.revision
+                    }
+                    val player = binding?.let { AvatarTexture(context, it) }
+                    chat.avatar = player
+                    return object : io.flutter.plugin.platform.PlatformView {
+                        override fun getView() = player ?: android.view.View(context)
+                        override fun dispose() {
+                            if (chat.avatar === player) chat.avatar = null
+                            player?.running = false
+                        }
+                    }
+                }
+            })
+        scanner.registerPreview(engine)
+    }
+    private val profiles = profileRoutes(owner.signedIn != null, auth != null)
+
+    private fun profileDetails(): Map<String, String> {
+        if (profiles.isEmpty()) return emptyMap()
+        val proxy = HostNetworkSettings.current(activity)
+        // Localized presentation only. The proxy address and voice sample names stay native.
+        val voice = chatVoice(activity, owner, auth)
+        return mapOf(
+            "profile.language" to languageLabel(activity),
+            "profile.appearance" to tr(when (HostEnvironment.appearance(activity)) {
+                "light" -> R.string.host_light
+                "dark" -> R.string.host_dark
+                else -> R.string.host_system_default
+            }),
+            "profile.voice" to (voice.phub?.model ?: voice.mode.modelName),
+            "profile.network" to tr(when {
+                !proxy.enabled -> R.string.host_off
+                proxy.available -> R.string.host_on
+                else -> R.string.host_proxy_unavailable
+            }),
+        )
+    }
+
+    private suspend fun state(): Map<String, Any> {
+        val roles = withContext(Dispatchers.IO) {
+            val library = RoleLibrary(activity, owner.local)
+            val cards = businessRoles(activity, owner)
+            val available = mutableMapOf<String, RoleAvatar>()
+            if (android.os.Process.is64Bit() && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS) {
+                for (card in cards) {
+                    val model = runCatching { library.visibleAvatar(card.id) }.getOrNull()
+                    if (model != null && model.manifest?.isFile == true) available[card.id] = model
+                }
+            }
+            avatars = available
+            cards.map {
+                mapOf("id" to it.id, "name" to it.name, "description" to it.description, "editable" to true,
+                    "avatarRevision" to available[it.id]?.revision.orEmpty())
+            }
+        }
+        val session = store.load()
+        val options = chat.state()
+        val capabilities = buildSet {
+            addAll(listOf("flutterPages", "nativeChatAvatar", "profileCache", "androidPlugins", "hostRoles", "roles", "role.create", "role.edit",
+                "devices", "services", "apps.home"))
+            if (hostClientConfig.releaseOrigin != null) add("role.directory")
+            if (hostClientConfig.configured) add("apps.scan")
+            add("permissions")
+            add("localApps")
+            addAll(listOf("deviceList", "serviceList", "conversations", "threads", "newThread"))
+            addAll(profiles)
+            addAll(market.capabilities())
+            addAll(webMarket.capabilities())
+            if (auth != null) add("login")
+            addAll((options["capabilities"] as? List<*>)?.filterIsInstance<String>().orEmpty())
+        }
+        return options + mapOf(
+            "localAppsOwner" to localApps.ownerKey,
+            "scope" to scope.id, "roles" to roles, "signedIn" to (owner.signedIn != null),
+            "name" to (session?.displayName ?: session?.email?.substringBefore('@')?.ifBlank { null } ?: "访客"),
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appearance" to HostEnvironment.appearance(activity),
+            "language" to HostLanguage.selection(activity),
+            "customReady" to withContext(Dispatchers.IO) { HostCustomModel(activity, owner.local).saved != null },
+            "profileDetails" to withContext(Dispatchers.IO) { profileDetails() },
+            "capabilities" to capabilities.toList()
+        )
+    }
+
+    private suspend fun signOut(): Boolean {
+        if (owner.signedIn == null) throw BusinessFailure("unauthorized")
+        scope.close()
+        try {
+            chat.dispose()
+            market.dispose()
+            webMarket.dispose()
+            withContext(Dispatchers.IO) {
+                if (store.load()?.userId != owner.signedIn) throw BusinessFailure("account_changed")
+                if (auth != null) auth.signOut() else store.clear()
+            }
+            if (hostClientConfig.googleWebClientId != null) runCatching { clearGoogleSession(activity) }
+            return true
+        } finally {
+            // A failed sign-out must not leave disposed providers behind on the current screen.
+            if (!disposed && !activity.isFinishing && !activity.isDestroyed) activity.accountChanged()
+        }
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+        if (!scope.accepts(store.load()?.userId, call.method, args["scope"])) {
+            return result.error("account_changed", null, null)
+        }
+        activity.lifecycleScope.launch {
+            try {
+                val value: Any = when (call.method) {
+                    "state" -> state()
+                    "localApps.pick" -> localApps.pick()
+                    "localApps.open" -> localApps.open(args)
+                    "hostAvatar" -> avatar(args)
+                    "logout" -> signOut()
+                    "hostScanner" -> scanner.call(args)
+                    "webMarket" -> webMarket.call(args)
+                    "hostAccount" -> accounts.call(args)
+                    "hostRoles" -> roleEditor.call(args)
+                    "hostSettings" -> settings.call(args)
+                    "hostManagement" -> manager.call(args)
+                    "devices", "services" -> withContext(Dispatchers.IO) {
+                        if (!sameOwner()) throw BusinessFailure("account_changed")
+                        if (call.method == "devices") inventory.devices() else inventory.services()
+                    }
+                    "installedIcons", "market", "openPrivate", "download", "downloads", "remove" -> market.call(call.method, args)
+                    "conversations", "newThread", "history", "clear", "send", "cancel", "stopVoice",
+                    "allConversations", "restoreConversation", "discardConversation",
+                    "pickChatImage", "discardChatImage", "chatImage", "replayVoice", "settings", "installModel" ->
+                        chat.call(call.method, args)
+                    else -> return@launch result.notImplemented()
+                }
+                if (!disposed) {
+                    if (sameOwner() || call.method == "logout") result.success(value)
+                    else result.error("account_changed", null, null)
+                }
+            } catch (error: Exception) {
+                if (disposed) return@launch
+                val code = when (error) {
+                    is BusinessFailure -> error.code
+                    is HostAuthMissingException, is HostAuthHttpException -> "unauthorized"
+                    is HostNetworkException, is IOException -> "offline"
+                    is IllegalArgumentException -> "invalid"
+                    is CancellationException -> "cancelled"
+                    else -> "failed"
+                }
+                result.error(if (sameOwner()) code else "account_changed", null, null)
+            }
+        }
+    }
+
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        scope.close()
+        channel.setMethodCallHandler(null)
+        scanner.dispose()
+        localApps.dispose()
+        settings.dispose()
+        roleEditor.dispose()
+        manager.dispose()
+        chat.dispose()
+        market.dispose()
+        webMarket.dispose()
+    }
+}

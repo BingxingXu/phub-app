@@ -1,0 +1,19 @@
+#import <Cocoa/Cocoa.h>
+#import "PHGameAgent.h"
+
+/// Owned by one helper. Scope and app ID come from the signed host.
+@interface PHMacPage : NSObject
+@property(nonatomic,copy) void (^emit)(NSString *name, NSString *value);
+@property(nonatomic,copy) void (^sendProgress)(NSString *frame);
+@property(nonatomic,copy) void (^sendCoach)(NSString *frame);
+- (void)resumeSelection:(NSString *)selection;
+- (void)receiveWeight:(NSString *)key;
+- (void)receiveBackground:(NSString *)text;
+- (void)receiveCoach:(NSString *)frame;
+- (NSURL *)hostContents;
+- (instancetype)initWithWindow:(NSWindow *)window appID:(NSString *)appID owner:(NSString *)owner release:(NSString *)releaseID;
+- (void)invoke:(NSString *)method arguments:(NSArray *)args reply:(PHGameAnswer)reply;
+- (void)foreground:(BOOL)visible;
+- (void)revoke;
+- (void)close;
+@end

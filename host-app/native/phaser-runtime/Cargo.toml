@@ -1,0 +1,42 @@
+[package]
+name = "phub-phaser"
+edition = "2021"
+version = "0.1.0"
+[lib]
+crate-type = ["staticlib"]
+[dependencies]
+base64="0.22"
+canvas-2d = {path="deps/canvas-2d"}
+canvas-core = {path="deps/canvas-core"}
+image-webp = { version = "0.2", default-features = false }
+skia-safe.workspace = true
+[workspace]
+resolver="2"
+[workspace.dependencies]
+env_logger = "0.11.5"
+log = "0.4.29"
+rustc-hash = "2.1.1"
+parking_lot = { version = "0.12.3" }
+raw-window-handle = "0.6.2"
+windows = "0.62.2"
+canvas-2d = { path = "deps/canvas-2d" }
+canvas-utils = { path = "deps/canvas-utils" }
+canvas-core = { path = "deps/canvas-core" }
+gl-bindings = { path = "deps/gl-bindings" }
+quick-xml = "0.34"
+skia-safe = {version="=0.93.1", features=["gl","textlayout"]}
+itertools = "0.14.0"
+ustr = "1.1.0"
+ureq = "2.10.1"
+jni = "0.21.1"
+regex-lite = "0.1.9"
+objc2 = { version = "0.6.3", default-features = false }
+objc2-core-foundation = { version = "0.3.2", default-features = false }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLCommandBuffer", "MTLCommandQueue", "MTLDrawable", "MTLPixelFormat", "MTLTexture", "MTLDevice", "MTLBlitCommandEncoder", "MTLCommandEncoder", "MTLEvent", "MTLBuffer", "MTLResource", "MTLTypes", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3.2", features = ["NSGeometry", "NSData", "NSAutoreleasePool", "NSDictionary", "NSObject", "NSValue", "NSString"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std",
+    "objc2-core-foundation",
+    "CALayer",
+    "CAMetalLayer",
+    "objc2-metal"] }
+core-foundation = "0.10.1"

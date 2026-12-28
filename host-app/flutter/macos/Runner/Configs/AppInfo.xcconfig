@@ -1,0 +1,6 @@
+PRODUCT_NAME = PHub Desktop
+PRODUCT_BUNDLE_IDENTIFIER = com.mydeepdesign.phub.desktopdemo
+PRODUCT_COPYRIGHT = Copyright © 2026 PHub
+
+#include "../../../native/ServiceRuntime.xcconfig"
+OTHER_LDFLAGS = $(inherited) $(PHUB_SERVICE_LINK_$(PHUB_SERVICE_RUNTIME))

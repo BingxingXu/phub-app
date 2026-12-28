@@ -1,0 +1,550 @@
+import '../strings.dart';
+import 'dart:typed_data';
+import '../widgets/host_glass.dart';
+import 'package:flutter/material.dart';
+
+import '../services/business.dart';
+
+import 'proxy_page.dart';
+import 'profile_route.dart';
+
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({
+    super.key,
+    required this.business,
+    required this.store,
+    this.active = true,
+  });
+
+  final Business business;
+  final bool active;
+  final Future<void> Function(bool downloads) store;
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  Business get b => widget.business;
+  bool working = false;
+  Map<String, dynamic> summary = const {};
+  String? balance;
+  late (String, bool) identityKey;
+  int request = 0;
+  bool navigating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    identityKey = (b.scope, b.signedIn);
+    refreshSummary();
+  }
+
+  @override
+  void didUpdateWidget(ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final key = (b.scope, b.signedIn);
+    if (identityKey == key) {
+      if (widget.active && !oldWidget.active) refreshSummary();
+      return;
+    }
+    identityKey = key;
+    request++;
+    summary = const {};
+    balance = null;
+    refreshSummary();
+  }
+
+  Future<void> refreshSummary() async {
+    final cached = b.supports('profileCache');
+    if (!b.signedIn || (!cached && !b.supports('accountPages'))) return;
+    final owner = b.scope;
+    final ticket = ++request;
+    for (final action in [if (cached) 'cached', 'read']) {
+      for (final page in ['profile.redeem', if (cached) 'profile.profile']) {
+        if (!mounted || owner != b.scope || ticket != request) return;
+        if (!b.supports(page)) continue;
+        try {
+          final result = await b.androidCall('hostAccount', {
+            'page': page,
+            'action': action,
+          });
+          if (!mounted || owner != b.scope || ticket != request) return;
+          if (result.isNotEmpty) {
+            setState(() {
+              if (page == 'profile.profile') {
+                summary = result;
+              } else {
+                final value = result['balance']?.toString().trim();
+                if (value != null && value.isNotEmpty) {
+                  // The host returns grouped zh/en credits. Never round up spendable points.
+                  balance = value.split('.').first;
+                }
+              }
+            });
+          }
+        } catch (_) {
+          // The detail route provides retry and error handling. Keep the last snapshot here.
+        }
+      }
+    }
+  }
+
+  Future<void> act(
+    Future<void> Function() action, {
+    bool navigation = false,
+  }) async {
+    if (working || navigating) return;
+    if (navigation) {
+      navigating = true;
+    } else {
+      setState(() => working = true);
+    }
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.tr(businessError(e)))));
+      }
+    } finally {
+      navigating = false;
+      if (mounted && !navigation) setState(() => working = false);
+    }
+  }
+
+  Future<void> login() async {
+    if (!b.signedIn) return act(() => b.account('login'), navigation: true);
+    final owner = b.scope;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('退出当前账号？')),
+        content: Text(context.tr('当前回复将停止，聊天记录保留在此设备的原账号中。')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(context.tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(context.tr('退出')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || owner != b.scope || !b.signedIn) {
+      return;
+    }
+    await act(() => b.account('logout'));
+  }
+
+  Future<void> chooseModel() async {
+    final owner = b.scope;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(context.tr('对话模型')),
+        children: [
+          for (final engine in ['local', 'cloud'])
+            ListTile(
+              leading: Icon(
+                engine == 'local'
+                    ? Icons.memory_outlined
+                    : Icons.cloud_outlined,
+              ),
+              title: Text(
+                engine == 'local' ? context.tr('本地模型') : context.tr('PHub 云端'),
+              ),
+              subtitle: Text(
+                engine == 'local'
+                    ? (b.localReady
+                          ? context.tr('在设备上推理')
+                          : context.tr('本地模型未就绪'))
+                    : (b.cloudReady
+                          ? context.tr('发送对话上下文到云端')
+                          : context.tr('云端服务未就绪')),
+              ),
+              enabled: engine == 'local' ? b.localReady : b.cloudReady,
+              trailing: engine == b.engine ? Icon(Icons.check_rounded) : null,
+              onTap: () => Navigator.pop(context, engine),
+            ),
+          if (b.customReady)
+            ListTile(
+              leading: Icon(Icons.api_rounded),
+              title: Text(context.tr('自定义 API')),
+              subtitle: Text(context.tr('发送对话上下文和角色提示词到已配置的服务')),
+              trailing: b.engine == 'custom' ? Icon(Icons.check_rounded) : null,
+              onTap: () => Navigator.pop(context, 'custom'),
+            ),
+          if ((!b.localReady && b.supports('modelInstall')) ||
+              b.supports('qwenInstall'))
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, 'install'),
+              child: Text(
+                b.supports('qwenInstall')
+                    ? context.tr('安装 Qwen 图片对话模型')
+                    : context.tr('安装本地模型'),
+              ),
+            ),
+          if (b.supports('visionInstall'))
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, 'vision'),
+              child: Text(context.tr('安装视觉投影文件')),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || owner != b.scope || selected == null) return;
+    if (selected == 'vision') {
+      await act(() => b.account('installVision'));
+    } else if (selected == 'install') {
+      await act(() => b.account('installModel'));
+    } else if (selected != b.engine) {
+      await act(() => b.configure({'engine': selected}));
+    }
+  }
+
+  Widget identity() {
+    final account = b.supports('profile.account');
+    final canSignIn = b.signedIn ? !account : b.supports('login');
+    final photo = summary['preview'] as Uint8List?;
+    final display = (summary['name'] as String?)?.trim() ?? '';
+    final name = display.isNotEmpty
+        ? display
+        : b.name.trim().isEmpty
+        ? (b.signedIn ? context.tr('PHub 用户') : context.tr('访客'))
+        : !b.signedIn && const {'访客', 'Guest'}.contains(b.name.trim())
+        ? context.tr('访客')
+        : b.name.trim();
+    return ListTile(
+      minTileHeight: 90,
+      leading: Container(
+        width: 52,
+        height: 52,
+        alignment: Alignment.center,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xffac72ee), Color(0xff7131ac)],
+          ),
+        ),
+        child: photo != null
+            ? ClipOval(
+                child: Image.memory(
+                  photo,
+                  width: 52,
+                  height: 52,
+                  fit: BoxFit.cover,
+                ),
+              )
+            : ExcludeSemantics(
+                child: Text(
+                  b.signedIn ? name.characters.first : 'P',
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 23,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+      ),
+      title: Text(
+        name,
+        style: TextStyle(fontWeight: FontWeight.w700),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        b.signedIn && b.supports('profile.redeem')
+            ? context.tr('积分余额 {0}', [balance ?? '—'])
+            : account
+            ? context.tr('账号管理')
+            : b.signedIn
+            ? context.tr('已登录')
+            : context.tr('本机使用'),
+      ),
+      trailing: canSignIn
+          ? TextButton(
+              onPressed: working ? null : login,
+              child: Text(b.signedIn ? context.tr('退出') : context.tr('登录')),
+            )
+          : account
+          ? Icon(Icons.chevron_right)
+          : null,
+      onTap: account && !working ? () => openPage('profile.account') : null,
+    );
+  }
+
+  Widget group(List<Widget> items) => ProfileGroup(items, leadingIcons: true);
+
+  Widget badge(IconData icon, Color tint) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: tint.withValues(alpha: .12),
+      borderRadius: BorderRadius.circular(11),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(7),
+      child: Icon(icon, color: tint, size: 21),
+    ),
+  );
+
+  Widget tile(
+    String title,
+    IconData icon,
+    Color tint,
+    VoidCallback? action, {
+    String? detail,
+  }) => ListTile(
+    minTileHeight: 60,
+    leading: badge(icon, tint),
+    title: Text(title),
+    subtitle: detail == null || detail.isEmpty
+        ? null
+        : Text(
+            detail,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+    trailing: action == null
+        ? null
+        : Icon(
+            Icons.chevron_right,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+    onTap: working ? null : action,
+  );
+
+  Widget? native(
+    String page,
+    String title,
+    IconData icon,
+    Color tint, [
+    String? detail,
+  ]) {
+    if (!b.supports(page)) return null;
+    final value =
+        b.profileDetails[page] ??
+        switch (page) {
+          _ when !b.supports('hostPreferences') => detail,
+          'profile.appearance' =>
+            {
+                  'dark': context.tr('深色'),
+                  'light': context.tr('浅色'),
+                }[b.appearance] ??
+                context.tr('跟随系统'),
+          'profile.language' =>
+            {'zh': '简体中文', 'en': 'English'}[b.language] ?? context.tr('跟随系统'),
+          _ => detail,
+        };
+    return tile(title, icon, tint, () => openPage(page), detail: value);
+  }
+
+  Future<void> openPage(String page) => act(() async {
+    final owner = b.scope;
+    final revision = b.accountRevision;
+    await b.openNativePage(page);
+    if (mounted &&
+        owner == b.scope &&
+        revision != b.accountRevision &&
+        const {
+          'profile.account',
+          'profile.profile',
+          'profile.redeem',
+        }.contains(page)) {
+      refreshSummary();
+    }
+  }, navigation: true);
+
+  Future<void> openProxy() => pushProfilePage<bool>(
+    context,
+    'profile.network',
+    (_) => const ProxyPage(),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    const purple = Color(0xff715ddd);
+    final colors = Theme.of(context).colorScheme;
+    final blue = colors.primary;
+    const teal = Color(0xff008980);
+    const pink = Color(0xffd83d61);
+    const orange = Color(0xffc0730a);
+    final hasModels = b.supports('profile.model');
+    final canChoose =
+        b.localReady ||
+        b.cloudReady ||
+        b.customReady ||
+        b.supports('modelInstall') ||
+        b.supports('qwenInstall');
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: profileWidth,
+        child: RefreshIndicator(
+          onRefresh: refreshSummary,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: homeInsets(context),
+            children: [
+              Text(
+                context.tr('我的'),
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w700,
+                  color: colors.onSurface,
+                ),
+              ),
+              const SizedBox(height: 18),
+              group([
+                identity(),
+                if (b.signedIn && !b.supports('profile.account')) ...[
+                  ?native(
+                    'profile.profile',
+                    context.tr('编辑资料'),
+                    Icons.edit_outlined,
+                    blue,
+                  ),
+                  ?native(
+                    'profile.redeem',
+                    context.tr('兑换码充值'),
+                    Icons.redeem_outlined,
+                    teal,
+                  ),
+                ],
+              ]),
+              if (working) const LinearProgressIndicator(),
+              group([
+                ?native(
+                  'profile.appearance',
+                  context.tr('外观'),
+                  Icons.light_mode_outlined,
+                  orange,
+                  context.tr('主题与深色模式'),
+                ),
+                ?native(
+                  'profile.language',
+                  context.tr('语言'),
+                  Icons.language_rounded,
+                  teal,
+                ),
+                ?native(
+                  'profile.model',
+                  context.tr('对话模型'),
+                  Icons.tune_rounded,
+                  purple,
+                  b.model,
+                ),
+                ?native(
+                  'profile.voice',
+                  context.tr('语音模型'),
+                  Icons.graphic_eq_rounded,
+                  pink,
+                ),
+                if (!hasModels)
+                  tile(
+                    context.tr('对话模型'),
+                    Icons.memory_outlined,
+                    blue,
+                    canChoose ? chooseModel : null,
+                    detail: b.model,
+                  ),
+              ]),
+              group([
+                ?native(
+                  'profile.lexicon',
+                  context.tr('陪玩词典'),
+                  Icons.menu_book_rounded,
+                  teal,
+                ),
+                ?native(
+                  'profile.api',
+                  context.tr('自定义 API'),
+                  Icons.code_rounded,
+                  purple,
+                  context.tr('配置对话服务'),
+                ),
+              ]),
+              group([
+                ?native(
+                  'profile.videos',
+                  context.tr('下载与分析'),
+                  Icons.play_circle_outline_rounded,
+                  purple,
+                  b.supports('flutterPages')
+                      ? context.tr('离线播放、陪看备课与声音分析')
+                      : context.tr('视频下载、离线播放与本地分析'),
+                ),
+                ?native(
+                  'profile.storage',
+                  context.tr('数据与缓存'),
+                  Icons.grid_view_rounded,
+                  blue,
+                ),
+                if (b.supports('profile.network'))
+                  ?native(
+                    'profile.network',
+                    context.tr('应用代理'),
+                    Icons.public_rounded,
+                    teal,
+                  )
+                else if (ProxySettings.supported)
+                  tile(
+                    context.tr('应用代理'),
+                    Icons.public_rounded,
+                    teal,
+                    openProxy,
+                  ),
+              ]),
+              group([
+                ?native(
+                  'apps.scan',
+                  context.tr('扫一扫'),
+                  Icons.qr_code_scanner_rounded,
+                  blue,
+                ),
+                if (b.supports('market'))
+                  tile(
+                    context.tr('应用市场'),
+                    Icons.storefront_outlined,
+                    orange,
+                    () => widget.store(false),
+                  ),
+                if (b.supports('downloads'))
+                  tile(
+                    context.tr('下载管理'),
+                    Icons.download_outlined,
+                    blue,
+                    () => widget.store(true),
+                  ),
+                if (!b.supports('profile.account'))
+                  ?native(
+                    'settings',
+                    context.tr('更多设置'),
+                    Icons.tune_rounded,
+                    purple,
+                  ),
+              ]),
+              if (b.appVersion.isNotEmpty)
+                Text(
+                  'PHub  ·  ${b.appVersion}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

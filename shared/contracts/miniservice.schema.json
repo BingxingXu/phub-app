@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://phub.dev/schemas/miniservice.schema.json",
+  "$comment": "phub MiniService distribution manifest, api.json contract and service-dependencies.json. Only the api.json schemas are restricted to the controlled subset (no $ref, additionalProperties:false, max depth 8); the meta-schema itself uses ordinary JSON Schema keywords. See miniservice.ts for runtime validation.",
+  "title": "phub MiniService contract",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "semver": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[1-9][0-9]{0,8}\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+    },
+    "versionRange": {
+      "type": "string",
+      "maxLength": 33,
+      "pattern": "^(\\^|~)?[1-9][0-9]{0,8}\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$"
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!.*//)(?!.*(^|/)\\.\\.(/|$))[^/\\\\][A-Za-z0-9._/-]*$"
+    },
+    "isoTimestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "schemaNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["object", "array", "string", "number", "integer", "boolean", "null"]
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/schemaNode" }
+        },
+        "required": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "additionalProperties": { "const": false },
+        "enum": { "type": "array" },
+        "items": { "$ref": "#/$defs/schemaNode" },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "minLength": { "type": "integer", "minimum": 0 },
+        "maxLength": { "type": "integer", "minimum": 0 },
+        "minItems": { "type": "integer", "minimum": 0 },
+        "maxItems": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["abi", "minHostServiceProtocol", "minAndroidApi"],
+      "properties": {
+        "abi": { "const": "phub-service-js-v1" },
+        "minHostServiceProtocol": { "type": "integer", "minimum": 1 },
+        "minAndroidApi": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "url", "sha256", "bytes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/relativePath" },
+        "url": { "type": "string", "minLength": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "bleCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceUuids", "readUuids", "writeUuids", "notifyUuids"],
+      "properties": {
+        "serviceUuids": { "type": "array", "items": { "type": "string" } },
+        "readUuids": { "type": "array", "items": { "type": "string" } },
+        "writeUuids": { "type": "array", "items": { "type": "string" } },
+        "notifyUuids": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "state", "admission", "validUntil"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 1 },
+        "state": { "enum": ["active", "withdrawn", "revoked"] },
+        "admission": { "enum": ["public", "allowlist", "owner-only"] },
+        "validUntil": {
+          "type": ["string", "null"],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+        }
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "artifactType",
+        "serviceId",
+        "releaseId",
+        "buildId",
+        "version",
+        "apiVersion",
+        "runtime",
+        "entrypoint",
+        "apiFile",
+        "files",
+        "policy"
+      ],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "artifactType": { "const": "miniservice" },
+        "serviceId": { "$ref": "#/$defs/uuid" },
+        "releaseId": { "$ref": "#/$defs/uuid" },
+        "buildId": { "$ref": "#/$defs/uuid" },
+        "version": { "$ref": "#/$defs/semver" },
+        "apiVersion": { "const": 1 },
+        "runtime": { "$ref": "#/$defs/runtime" },
+        "entrypoint": { "$ref": "#/$defs/relativePath" },
+        "apiFile": { "$ref": "#/$defs/relativePath" },
+        "deviceProfileFile": { "$ref": "#/$defs/relativePath" },
+        "files": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/file" }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ble"],
+          "properties": {
+            "ble": { "$ref": "#/$defs/bleCapabilities" }
+          }
+        },
+        "policy": { "$ref": "#/$defs/policy" }
+      }
+    },
+    "apiContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "methods", "events"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "methods": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["access"],
+            "properties": {
+              "access": { "enum": ["read", "control", "stop"] },
+              "input": { "$ref": "#/$defs/schemaNode" },
+              "output": { "$ref": "#/$defs/schemaNode" },
+              "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 30000 }
+            }
+          }
+        },
+        "events": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "payload": { "$ref": "#/$defs/schemaNode" }
+            }
+          }
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceId", "versionRange", "apiVersion", "methods", "events", "digest"],
+      "properties": {
+        "serviceId": { "$ref": "#/$defs/uuid" },
+        "versionRange": { "$ref": "#/$defs/versionRange" },
+        "apiVersion": { "type": "integer", "minimum": 1 },
+        "methods": { "type": "array", "items": { "type": "string" } },
+        "events": { "type": "array", "items": { "type": "string" } },
+        "digest": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "dependenciesFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "dependencies"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "dependencies": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/dependency" }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/manifest" },
+    { "$ref": "#/$defs/apiContract" },
+    { "$ref": "#/$defs/dependenciesFile" }
+  ]
+}

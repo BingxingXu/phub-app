@@ -1,0 +1,115 @@
+{
+  "cases": [
+    {
+      "name": "duplicateRequest",
+      "events": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"}
+      ],
+      "snapshot": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"}
+      ],
+      "expected": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"}
+      ]
+    },
+    {
+      "name": "slotsFullCancelled",
+      "events": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"web","sessionId":"s2","generation":2,"seq":1,"state":"opening"},
+        {"entryId":"web","sessionId":"s2","generation":2,"seq":2,"state":"ready"},
+        {"entryId":"third","sessionId":"s3","generation":3,"seq":1,"state":"opening"},
+        {"entryId":"third","sessionId":"s3","generation":3,"seq":2,"state":"failed","errorCode":"cancelled"}
+      ],
+      "snapshot": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"web","sessionId":"s2","generation":2,"seq":2,"state":"ready"}
+      ],
+      "expected": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"web","sessionId":"s2","generation":2,"seq":2,"state":"ready"},
+        {"entryId":"third","sessionId":"s3","generation":3,"seq":2,"state":"failed","errorCode":"cancelled"}
+      ]
+    },
+    {
+      "name": "ownerAndPreview",
+      "events": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"preview","sessionId":"s2","generation":2,"seq":1,"state":"opening"},
+        {"entryId":"preview","sessionId":"s2","generation":2,"seq":2,"state":"ready"}
+      ],
+      "snapshot": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"},
+        {"entryId":"preview","sessionId":"s2","generation":2,"seq":1,"state":"opening"}
+      ],
+      "expected": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"preview","sessionId":"s2","generation":2,"seq":2,"state":"ready"}
+      ]
+    },
+    {
+      "name": "lateAfterTerminal",
+      "events": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":3,"state":"closing"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":4,"state":"closed"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":5,"state":"ready"}
+      ],
+      "snapshot": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"}
+      ],
+      "expected": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":4,"state":"closed"}
+      ]
+    },
+    {
+      "name": "reopenAndStaleSnapshot",
+      "events": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":3,"state":"closing"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":4,"state":"closed"},
+        {"entryId":"app","sessionId":"s2","generation":2,"seq":1,"state":"opening"},
+        {"entryId":"app","sessionId":"s2","generation":2,"seq":2,"state":"ready"}
+      ],
+      "snapshot": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":4,"state":"closed"}
+      ],
+      "expected": [
+        {"entryId":"app","sessionId":"s2","generation":2,"seq":2,"state":"ready"}
+      ]
+    },
+    {
+      "name": "reconnect",
+      "events": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":3,"state":"background"}
+      ],
+      "snapshot": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"ready"},
+        {"entryId":"web","sessionId":"s2","generation":2,"seq":2,"state":"ready"}
+      ],
+      "expected": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":3,"state":"background"},
+        {"entryId":"web","sessionId":"s2","generation":2,"seq":2,"state":"ready"}
+      ]
+    },
+    {
+      "name": "launchFailure",
+      "events": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"},
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"failed","errorCode":"launch_failed"}
+      ],
+      "snapshot": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":1,"state":"opening"}
+      ],
+      "expected": [
+        {"entryId":"app","sessionId":"s1","generation":1,"seq":2,"state":"failed","errorCode":"launch_failed"}
+      ]
+    }
+  ]
+}

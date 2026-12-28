@@ -1,0 +1,128 @@
+package com.mydeepdesign.phub
+
+import android.view.MotionEvent
+import android.view.View.MeasureSpec
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+
+class GameViewportTest {
+    @Test fun companionEntryKeepsMiniappMenuReachable() {
+        launchRuntimeFixture().use { scenario ->
+            scenario.onActivity { host ->
+                val theme = HostTheme(host)
+                var opened = 0
+                var more = 0
+                val bar = FrameLayout(host)
+                val buddy = host.companionButton { opened++ }
+                buddy.showCompanionState(false,false)
+                bar.addView(buddy,FrameLayout.LayoutParams(theme.dp(GAME_BAR_DP),-1,android.view.Gravity.START)
+                    .apply { marginStart = theme.dp(8) })
+                val capsule = host.hostActionCapsule(theme,HostAppKind.APP,false,theme.onSurface,{ more++ },{})
+                bar.addView(capsule,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.END))
+                val width = theme.dp(320)
+                val height = theme.dp(GAME_BAR_DP)
+                bar.measure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY))
+                bar.layout(0,0,width,height)
+                assertTrue(buddy.right <= capsule.left)
+                assertEquals("角色陪伴",buddy.contentDescription)
+                buddy.performClick()
+                buddy.showCompanionState(true,false)
+                assertEquals("角色陪伴，已开启",buddy.contentDescription)
+                buddy.showCompanionState(true,true)
+                assertFalse(buddy.isEnabled)
+                capsule.getChildAt(0).performClick()
+                assertEquals(1,opened)
+                assertEquals(1,more)
+            }
+        }
+    }
+
+    @Test fun gameBarKeepsOneCapsuleAndRoutesBothActions() {
+        launchRuntimeFixture().use { scenario ->
+            scenario.onActivity { host ->
+                val theme = HostTheme(host)
+                var info = 0
+                var close = 0
+                val bar = host.gameBar(theme, { info++ }, { close++ })
+                val width = theme.dp(360)
+                val height = theme.dp(GAME_BAR_DP)
+                bar.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+                bar.layout(0, 0, width, height)
+                assertEquals(1, bar.childCount)
+                val capsule = bar.getChildAt(0) as LinearLayout
+                assertEquals(width - theme.dp(8), capsule.right)
+                assertEquals(height, capsule.height)
+                capsule.getChildAt(0).performClick()
+                assertEquals(1, info)
+                assertEquals(0, close)
+                capsule.getChildAt(capsule.childCount - 1).performClick()
+                assertEquals(1, close)
+            }
+        }
+    }
+
+    @Test fun companionStaysInBarWithoutMovingPage() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        var taps = 0
+        launchRuntimeFixture().use { scenario ->
+            scenario.onActivity { context ->
+                val density = context.resources.displayMetrics.density
+                fun dp(n: Int) = (n * density).toInt()
+                val page = FrameLayout(context)
+                val viewport = GameViewport(context, page)
+                viewport.setPadding(dp(6), dp(28), dp(6), dp(12))
+                context.setContentView(viewport)
+                val button = Button(context).apply { setOnClickListener { taps++ } }
+                page.addView(button, FrameLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(48) })
+                val theme = HostTheme(context)
+                val replyView = CompanionNotice(context)
+                val bar = context.gameBar(theme, {}, {}) { addView(replyView, companionSlot(theme)) }
+                page.addView(bar, FrameLayout.LayoutParams(-1, dp(GAME_BAR_DP)))
+                val capsule = bar.getChildAt(1)
+                fun measure(w: Int, h: Int) {
+                    viewport.measure(MeasureSpec.makeMeasureSpec(dp(w), MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(dp(h), MeasureSpec.EXACTLY))
+                    viewport.layout(0, 0, dp(w), dp(h))
+                }
+                measure(320, 640)
+                val top = page.top
+                assertEquals(dp(28), top)
+                for (reply in listOf("加油", "这是一条很长的陪玩回复".repeat(8), "")) {
+                    replyView.showReply(reply)
+                    for ((width, height) in listOf(740 to 360, 320 to 640)) {
+                        measure(width, height)
+                        assertEquals(top, page.top)
+                        assertEquals(0, replyView.top)
+                        assertEquals(bar.height, replyView.bottom)
+                        assertTrue(replyView.left >= theme.dp(56))
+                        assertTrue(replyView.right <= capsule.left)
+                        assertEquals(1, replyView.maxLines)
+                        assertEquals(reply.isNotEmpty(), replyView.isShown)
+                        assertEquals(button.top, bar.bottom)
+                    }
+                    for (event in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val touch = MotionEvent.obtain(1, 2, event, (page.left + dp(20)).toFloat(),
+                            (page.top + button.top + dp(20)).toFloat(), 0)
+                        assertTrue(viewport.dispatchTouchEvent(touch))
+                        touch.recycle()
+                    }
+                }
+                // Seat revocation still has a separate, tappable control.
+                viewport.notices.addView(Button(context), LinearLayout.LayoutParams(-2, -2))
+                measure(360, 740)
+                assertEquals(viewport.notices.bottom, page.top)
+                viewport.notices.removeAllViews()
+                measure(360, 740)
+                assertEquals(dp(28), page.top)
+            }
+            instrument.waitForIdleSync()
+            assertEquals(3, taps)
+        }
+    }
+}

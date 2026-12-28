@@ -1,0 +1,24 @@
+这个 weekend 我想去 hiking，你来吗？
+今天用 Python 写代码，打开 GitHub 看看。
+请打开 AI 助手，检查一下 WiFi 和 USB。
+今天的 meeting 改到下午，别忘了带 laptop。
+把这份 report 发给 Alice，记得抄送 David。
+我刚用 ChatGPT 查了 OpenAI 的新闻。
+先打开 Bluetooth，再连接我的 iPhone。
+我们先去银行，然后去 shopping，好吗？
+这首歌的 live 版本，比录音室的更好听。
+下载这个 app 以后，点一下 start 就可以了。
+重庆的银行今天还开门吗？
+Good morning, how are you today?
+行长说，这笔贷款需要下个月还清。
+乐队正在重庆演奏古典音乐。
+你得先调整参数，再重新下载文件。
+把桌上的东西放好，再看东西方向。
+我想数一数，这里一共有多少个苹果？
+请用 Kubernetes 部署 PostgreSQL 和 Docker。
+把 Markdown 文档同步到 Dropbox。
+这个模块叫 Lumivora，另一个叫 Nexolume。
+这个 plugin 能让浏览器离线运行吗？
+我订了明天去长沙的高铁票。
+重新启动电脑，再检查网络连接。
+音乐节结束后，我们去吃火锅吧。

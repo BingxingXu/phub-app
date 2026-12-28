@@ -1,0 +1,691 @@
+import '../strings.dart';
+import '../widgets/host_glass.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../services/business.dart';
+import 'profile_route.dart';
+
+part 'android_settings_models.dart';
+part 'android_settings_videos.dart';
+
+const _titles = {
+  'profile.appearance': '外观',
+  'profile.language': '语言',
+  'profile.model': '对话模型',
+  'profile.voice': '语音模型',
+  'profile.lexicon': '陪玩词典',
+  'profile.api': '自定义 API',
+  'profile.videos': '下载与分析',
+  'profile.storage': '数据与缓存',
+  'profile.network': '应用代理',
+};
+
+Future<void> openAndroidSettings(
+  BuildContext context,
+  Business b,
+  String page,
+) async {
+  if (!_titles.containsKey(page)) throw ArgumentError.value(page);
+  await pushProfilePage<void>(context, page, (_) => _SettingsPage(b, page));
+}
+
+class _SettingsPage extends StatefulWidget {
+  const _SettingsPage(this.business, this.page, {this.videoId});
+  final String? videoId;
+  final Business business;
+  final String page;
+
+  @override
+  State<_SettingsPage> createState() => _SettingsState();
+}
+
+typedef _Data = Map<String, dynamic>;
+
+String _size(num bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1048576) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  if (bytes < 1073741824) return '${(bytes / 1048576).toStringAsFixed(1)} MB';
+  return '${(bytes / 1073741824).toStringAsFixed(2)} GB';
+}
+
+class _SettingsState extends State<_SettingsPage> {
+  Business get b => widget.business;
+  String get page => widget.page;
+  late final String scope;
+  _Data data = {};
+  String? message;
+  bool busy = false, reading = false, networkEnabled = false;
+  Timer? poll;
+  bool checkingCloud = false, checkedCloud = false, cloudFailed = false;
+
+  Future<void> refreshCloud() async {
+    if (checkingCloud || scope != b.scope) return;
+    setState(() {
+      checkingCloud = checkedCloud = true;
+      cloudFailed = false;
+    });
+    try {
+      final result = await b.androidCall('hostSettings', {
+        'page': page,
+        'action': 'cloudList',
+      });
+      if (!mounted || scope != b.scope) return;
+      // A selection or a download may have changed while the catalog was loading.
+      data['cloudModels'] = result['cloudModels'] as List;
+      if (page == 'profile.voice' && data['mode'] == 'PHUB') {
+        final current = rows(
+          'cloudModels',
+        ).where((m) => m['id'] == data['selected']).firstOrNull;
+        if (current != null) data['label'] = current['label'];
+      }
+    } catch (_) {
+      cloudFailed = true;
+    } finally {
+      if (mounted) setState(() => checkingCloud = false);
+    }
+  }
+
+  bool? sound;
+  Set<String>? plugins;
+  void changePlan(VoidCallback change) => setState(change);
+  final address = TextEditingController();
+  final searchAddress = TextEditingController();
+  final model = TextEditingController();
+  final secret = TextEditingController();
+  final sampleName = TextEditingController();
+  final transcript = TextEditingController();
+
+  List<Map> rows(String key) => (data[key] as List?)?.cast<Map>() ?? const [];
+
+  @override
+  void initState() {
+    super.initState();
+    scope = b.scope;
+    run('read');
+  }
+
+  @override
+  void dispose() {
+    poll?.cancel();
+    if (page == 'profile.voice' && b.scope == scope) unawaited(_stopVoice());
+    for (final c in [
+      address,
+      searchAddress,
+      model,
+      secret,
+      sampleName,
+      transcript,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _stopVoice() async {
+    try {
+      await b.androidCall('hostSettings', {'page': page, 'action': 'stop'});
+    } on PlatformException {
+      // Engine disposal also releases the player.
+    }
+  }
+
+  void _pollWhenActive() {
+    final active = switch (page) {
+      'profile.model' => data['working'] == true,
+      'profile.videos' =>
+        data['audioModel']?['downloading'] == true ||
+            rows('videos').any(
+              (v) =>
+                  v['active'] == true ||
+                  (v['afterDownload'] == true && v['local'] == true) ||
+                  v['prep']?['stage'] != null,
+            ),
+      'profile.voice' =>
+        data['playing'] == true ||
+            data['online'] == null ||
+            rows('voices').any((v) => v['downloading'] == true),
+      _ => false,
+    };
+    if (active) {
+      poll = Timer(const Duration(seconds: 1), () {
+        if (mounted) run('read', silent: true);
+      });
+    }
+  }
+
+  Future<void> run(
+    String action, {
+    _Data args = const {},
+    bool silent = false,
+  }) async {
+    if (busy || reading || !mounted || b.scope != scope) return;
+    if (b.busy &&
+        ['profile.api', 'profile.model'].contains(page) &&
+        action != 'read' &&
+        action != 'search' &&
+        action != 'cancel') {
+      setState(() => message = context.tr('请等回复结束后再切换模型'));
+      return;
+    }
+    poll?.cancel();
+    reading = true;
+    if (!silent) {
+      setState(() {
+        busy = true;
+        message = null;
+      });
+    }
+    try {
+      if (page == 'profile.model' && b.supports('hostPreferences')) {
+        if (action == 'useLocal') {
+          await b.configure({'engine': 'local'});
+          action = 'read';
+        } else if (action == 'import') {
+          await b.account(
+            args['vision'] == true ? 'installVision' : 'installModel',
+            modelId: args['id'] as String,
+          );
+          action = 'read';
+        } else if (action == 'installModel' || action == 'installVision') {
+          await b.account(action);
+          action = 'read';
+        }
+      }
+      if (action == 'preview') await b.stopVoice();
+      if (!mounted || scope != b.scope) return;
+      final result = await b.androidCall('hostSettings', {
+        'page': page,
+        'action': action,
+        ...args,
+      });
+      if (!mounted || scope != b.scope) return;
+      if (action == 'inspect') {
+        await _showPlaybackInfo(result['query'] as String);
+        return;
+      }
+      final weightFinished =
+          page == 'profile.model' &&
+          ((data['working'] == true && data['operation'] != 'benchmark') ||
+              action == 'download' ||
+              action == 'import' ||
+              action == 'delete') &&
+          result['working'] != true;
+      data = result;
+      if (!checkedCloud &&
+          data['cloud'] == true &&
+          data['cloudRefresh'] == true) {
+        unawaited(refreshCloud());
+      }
+      if (widget.videoId != null &&
+          (action == 'delete' || action == 'discard')) {
+        Navigator.of(context).pop();
+        return;
+      }
+      final failed = data['error'] as String?;
+      if (failed != null) {
+        message = failed;
+      } else if (data['badRow'] != null) {
+        message = context.tr('第 {0} 行格式不正确，请检查后重新导入', [data["badRow"]]);
+      } else if (action == 'test') {
+        message = data['tested'] == true
+            ? context.tr('连接成功')
+            : context.tr('无法通过此代理连接 PHub');
+      } else if (action == 'save') {
+        message = context.tr('设置已保存');
+      }
+      if (page == 'profile.network' && action != 'test') {
+        networkEnabled = data['enabled'] == true;
+        address.text = data['address'] ?? '';
+      }
+      if (page == 'profile.api' && failed == null) {
+        if (action == 'read' || action == 'search') {
+          searchAddress.text = data['searchAddress'] ?? '';
+        }
+        if (action == 'search') {
+          message = data['searchEnabled'] == true
+              ? context.tr('已开启外部搜索')
+              : context.tr('已关闭外部搜索');
+        }
+      }
+      if (page == 'profile.api' && action != 'search' && failed == null) {
+        address.text = data['address'] ?? '';
+        model.text = data['model'] ?? '';
+        secret.clear();
+      }
+      if (action == 'import') {
+        sampleName.clear();
+        transcript.clear();
+      }
+      if ((weightFinished ||
+              (page == 'profile.voice' && action == 'import') ||
+              ['select', 'save', 'set', 'clear', 'cloud'].contains(action)) &&
+          failed == null) {
+        await b.refresh();
+      }
+      if (mounted && scope == b.scope) _pollWhenActive();
+    } catch (e) {
+      if (mounted && scope == b.scope) message = businessError(e);
+    } finally {
+      reading = false;
+      if (action == 'inspect' && mounted && scope == b.scope) _pollWhenActive();
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> confirm(
+    String title,
+    String detail,
+    String action, [
+    _Data args = const {},
+  ]) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: Text(detail),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text(context.tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(context.tr('确认')),
+          ),
+        ],
+      ),
+    );
+    if (mounted && ok == true && scope == b.scope) {
+      await run(action, args: args);
+    }
+  }
+
+  Widget group(String title, List<Widget> children) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+        child: Text(
+          title,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      ProfileGroup(children),
+    ],
+  );
+
+  Widget note(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+    child: Text(text, style: Theme.of(context).textTheme.bodySmall),
+  );
+
+  Widget choice(
+    String label,
+    bool selected,
+    VoidCallback? onTap, {
+    String? subtitle,
+  }) => ListTile(
+    selected: selected,
+    enabled: onTap != null,
+    title: Text(label),
+    subtitle: subtitle == null ? null : Text(subtitle),
+    trailing: Icon(
+      selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+      color: selected
+          ? Theme.of(context).colorScheme.primary
+          : Theme.of(context).colorScheme.outline,
+    ),
+    onTap: onTap,
+  );
+
+  Widget field(
+    TextEditingController controller,
+    String label, {
+    String? hint,
+    bool hidden = false,
+    int? limit,
+    bool multiline = false,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    child: TextField(
+      controller: controller,
+      enabled: !busy,
+      obscureText: hidden,
+      autocorrect: false,
+      enableSuggestions: !hidden,
+      keyboardType: hidden ? TextInputType.visiblePassword : null,
+      maxLength: limit,
+      maxLines: multiline ? 3 : 1,
+      decoration: InputDecoration(labelText: label, hintText: hint),
+    ),
+  );
+
+  Widget button(String label, VoidCallback? onPressed) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+    child: FilledButton(onPressed: onPressed, child: Text(label)),
+  );
+
+  List<Widget> preferences() {
+    final appearance = page == 'profile.appearance';
+    final values = appearance
+        ? {
+            'auto': context.tr('跟随系统'),
+            'light': context.tr('浅色'),
+            'dark': context.tr('深色'),
+          }
+        : {'': context.tr('跟随系统'), 'zh': '简体中文', 'en': 'English'};
+    return [
+      group(appearance ? context.tr('主题') : context.tr('界面语言'), [
+        for (final e in values.entries)
+          choice(
+            e.value,
+            data['value'] == e.key,
+            () => run('set', args: {'value': e.key}),
+          ),
+      ]),
+    ];
+  }
+
+  List<Widget> network() => [
+    group(data['httpOnly'] == true ? 'HTTP' : 'HTTP / SOCKS5', [
+      SwitchListTile(
+        title: Text(context.tr('使用代理')),
+        value: networkEnabled,
+        onChanged: (value) => setState(() {
+          networkEnabled = value;
+          message = null;
+        }),
+      ),
+      note(
+        data['httpOnly'] == true
+            ? context.tr('保存后应用于登录、聊天和市场下载。仅使用可信代理，代理可看到访问的域名。')
+            : context.tr('保存后应用于登录、聊天、市场下载和小程序网络请求。'),
+      ),
+      if (b.supports('hostPreferences'))
+        note(context.tr('关闭后直接连接。开启后留空跟随系统设置，也可以填写代理地址。')),
+      field(address, context.tr('代理地址'), hint: '127.0.0.1:7890'),
+      if (!b.supports('hostPreferences'))
+        note(
+          data['system'] == null
+              ? context.tr('未检测到系统代理，请填写主机和端口。')
+              : context.tr('留空使用系统代理 {0}', [data["system"]]),
+        ),
+      if (data['enabled'] == true && data['available'] != true)
+        note(context.tr('当前代理不可用，请更正地址或关闭代理。')),
+      button(
+        context.tr('保存设置'),
+        () => run(
+          'save',
+          args: {'address': address.text.trim(), 'enabled': networkEnabled},
+        ),
+      ),
+      if (data['canTest'] == true)
+        TextButton(
+          onPressed: () => run('test', args: {'address': address.text.trim()}),
+          child: Text(context.tr('测试连接')),
+        )
+      else
+        note(context.tr('未配置用于测试连接的服务器。')),
+    ]),
+  ];
+
+  Future<void> saveSearch(bool enabled) => run(
+    'search',
+    args: {
+      'searchAddress': enabled
+          ? searchAddress.text.trim()
+          : data['searchAddress'] ?? '',
+      'searchEnabled': enabled,
+    },
+  );
+
+  List<Widget> api() => [
+    if (data['searchAvailable'] == true)
+      group(context.tr('外部搜索 · SearXNG'), [
+        SwitchListTile(
+          title: Text(context.tr('允许所有 Agent 搜索')),
+          value: data['searchEnabled'] == true,
+          onChanged: busy ? null : saveSearch,
+        ),
+        note(
+          context.tr(
+            '输入“搜索 + 关键词”可在聊天时查询。开启后，备课、陪看和游戏还会用视频或应用标题查询背景。关键词会发给该服务，摘要会交给当前模型。',
+          ),
+        ),
+        field(
+          searchAddress,
+          context.tr('SearXNG 地址'),
+          hint: 'https://search.example.com',
+        ),
+        note(context.tr('请使用支持 JSON 的 HTTPS 服务。开关只影响当前账号和设备。')),
+        button(
+          data['searchEnabled'] == true
+              ? context.tr('更新搜索地址')
+              : context.tr('保存并开启搜索'),
+          () => saveSearch(true),
+        ),
+      ]),
+    group(
+      data['enabled'] == true
+          ? context.tr('正在使用自定义 API')
+          : context.tr('兼容 Chat Completions 的服务'),
+      [
+        note(context.tr('保存并启用后，对话内容和角色提示词将发送至指定服务。API 密钥按账号加密保存在此设备上。')),
+        if (data['legacy'] == true)
+          note(context.tr('检测到旧版共用的 API 配置。原配置仍保留，请在当前账号下重新填写地址和密钥。')),
+        field(
+          address,
+          context.tr('HTTPS 服务地址'),
+          hint: 'https://example.com/v1',
+        ),
+        field(model, context.tr('模型 ID')),
+        field(
+          secret,
+          data['address'] == null ? 'API Key' : context.tr('API Key（地址不变可留空）'),
+          hidden: true,
+        ),
+        button(
+          context.tr('保存并使用'),
+          () => run(
+            'save',
+            args: {
+              'address': address.text,
+              'model': model.text,
+              'secret': secret.text,
+            },
+          ),
+        ),
+        if (data['address'] != null)
+          TextButton(
+            onPressed: () => confirm(
+              context.tr('清除配置'),
+              context.tr('将删除当前账号的自定义服务地址、模型和密钥。'),
+              'clear',
+            ),
+            child: Text(context.tr('清除配置')),
+          ),
+      ],
+    ),
+  ];
+
+  List<Widget> storage() => [
+    group(
+      data['previewOnly'] == true ? context.tr('角色预览缓存') : context.tr('媒体缓存'),
+      [
+        for (final entry in {
+          'IMAGES': context.tr('图片'),
+          'FILES': context.tr('其他媒体'),
+          'STREAM': context.tr('音视频分片'),
+          'ALL': context.tr('全部缓存'),
+        }.entries)
+          if (data['previewOnly'] != true || entry.key == 'IMAGES')
+            ListTile(
+              title: Text(entry.value),
+              subtitle: Text(_size(data[entry.key] ?? 0)),
+              trailing: TextButton(
+                onPressed: (data[entry.key] ?? 0) > 0
+                    ? () => confirm(
+                        context.tr('清除{0}', [entry.value]),
+                        data['previewOnly'] == true
+                            ? context.tr('仅清除当前账号的角色预览图片缓存，保留已安装的头像、原声和聊天记录。')
+                            : context.tr('将影响本设备所有账号的媒体缓存，保留应用和聊天记录。'),
+                        'clear',
+                        {'id': entry.key},
+                      )
+                    : null,
+                child: Text(context.tr('清除')),
+              ),
+            ),
+      ],
+    ),
+  ];
+
+  List<Widget> lexicon() => [
+    if (b.supports('gameCompanion') && b.roles.isNotEmpty)
+      group(context.tr('游戏陪玩'), [
+        for (final app
+            in data.containsKey('companionApps')
+                ? rows('companionApps')
+                : <Map>[
+                    {'roleId': data['companionRole']},
+                  ])
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: DropdownButtonFormField<String>(
+              key: ValueKey((app['entryId'], app['roleId'])),
+              initialValue: b.roles.any((role) => role.id == app['roleId'])
+                  ? app['roleId']
+                  : b.roles.first.id,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: app['title'] as String? ?? context.tr('陪玩角色'),
+                helperText: context.tr('下次在游戏中开启陪玩时生效。只向模型提供角色设定和本局事件。'),
+                helperMaxLines: 3,
+              ),
+              items: [
+                for (final role in b.roles)
+                  DropdownMenuItem(
+                    value: role.id,
+                    child: Text(role.name, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: busy
+                  ? null
+                  : (id) {
+                      if (id != null) {
+                        run(
+                          'selectCompanion',
+                          args: {'id': id, 'entryId': ?app['entryId']},
+                        );
+                      }
+                    },
+            ),
+          ),
+      ]),
+    group(context.tr('词典设置'), [
+      SwitchListTile(
+        title: Text(context.tr('启用陪玩词典')),
+        subtitle: Text(context.tr('匹配关键词，为对话提供语气示例。')),
+        value: data['enabled'] == true,
+        onChanged: (v) => run('set', args: {'enabled': v}),
+      ),
+    ]),
+    group(context.tr('自定义词典'), [
+      ListTile(
+        title: Text(
+          data['count'] == 0
+              ? context.tr('使用内置词典')
+              : context.tr('已导入 {0} 个关键词', [data["count"]]),
+        ),
+      ),
+      if (b.supports('hostPreferences') && b.cloudReady)
+        note(context.tr('使用云端模型时，匹配到的例句会随当前对话发送给模型。')),
+      note(context.tr('导入 UTF-8 CSV 文件，每行填写关键词和回复，用逗号分隔。文件大小上限为 2 MB。')),
+      button(
+        data['count'] == 0 ? context.tr('导入词典') : context.tr('替换词典'),
+        () => run('import'),
+      ),
+      if ((data['count'] ?? 0) > 0)
+        TextButton(
+          onPressed: () => confirm(
+            context.tr('移除词典'),
+            context.tr('移除自定义词典后将使用内置词典。'),
+            'remove',
+          ),
+          child: Text(context.tr('移除自定义词典')),
+        ),
+    ]),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final contents = data.isEmpty
+        ? <Widget>[]
+        : switch (page) {
+            'profile.appearance' || 'profile.language' => preferences(),
+            'profile.network' => network(),
+            'profile.api' => api(),
+            'profile.lexicon' => lexicon(),
+            'profile.storage' => storage(),
+            'profile.model' => models(),
+            'profile.voice' => voices(),
+            'profile.videos' => videos(),
+            _ => throw StateError(page),
+          };
+    return Scaffold(
+      appBar: HostAppBar(
+        title: Text(
+          widget.videoId == null
+              ? context.tr(_titles[page]!)
+              : context.tr('视频详情'),
+        ),
+      ),
+      body: Semantics(
+        identifier: page,
+        child: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: profileWidth,
+              child: Column(
+                children: [
+                  if (busy) const LinearProgressIndicator(),
+                  if (message != null)
+                    ListTile(
+                      title: Text(context.tr(message!)),
+                      trailing: data.isEmpty
+                          ? TextButton(
+                              onPressed: busy ? null : () => run('read'),
+                              child: Text(context.tr('重试')),
+                            )
+                          : IconButton(
+                              tooltip: context.tr('关闭提示'),
+                              onPressed: () => setState(() => message = null),
+                              icon: const Icon(Icons.close),
+                            ),
+                    ),
+                  Expanded(
+                    child: AbsorbPointer(
+                      absorbing: busy,
+                      child: ListView(
+                        padding: profileInsets,
+                        children: contents,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

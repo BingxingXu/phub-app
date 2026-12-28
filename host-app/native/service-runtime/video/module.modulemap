@@ -1,0 +1,4 @@
+module PHubVideoHooks {
+  header "video_hooks.h"
+  export *
+}

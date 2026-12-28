@@ -1,0 +1,17 @@
+# Snapshot the actual, configuration-specific helper executables after link.
+# Disabled optional targets get an empty pin, even if stale files are on disk.
+if(NOT OUT)
+  message(FATAL_ERROR "Missing pins destination")
+endif()
+get_filename_component(dir "${OUT}" DIRECTORY)
+file(MAKE_DIRECTORY "${dir}")
+set(contents "#pragma once\n")
+foreach(key PHASER PHASER_DLL WEB WEB_LOADER GODOT GODOT_BRIDGE LYNX LYNX_DLL LYNX_JS LYNX_ICU STORAGE SESSION MEDIA SERVICE_DEMO LOCAL_LYNX)
+  set(digest "")
+  if(DEFINED ${key} AND NOT "${${key}}" STREQUAL "")
+    file(SHA256 "${${key}}" digest)
+  endif()
+  string(APPEND contents "#define PHUB_${key}_PIN \"${digest}\"\n")
+endforeach()
+file(WRITE "${OUT}.tmp" "${contents}")
+configure_file("${OUT}.tmp" "${OUT}" COPYONLY)

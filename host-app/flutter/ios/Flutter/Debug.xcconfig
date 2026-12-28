@@ -1,0 +1,9 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"
+#include "Generated.xcconfig"
+#include "Phaser.xcconfig"
+
+// Only the opt-in debug configuration links the local community fixture.
+PHUB_DEMO_FLAGS_YES = -DPHUB_SERVICE_DEMO=1
+PHUB_DEMO_LINK_YES = "$(PHUB_DEMO_LIB)"
+OTHER_CPLUSPLUSFLAGS = $(inherited) $(PHUB_DEMO_FLAGS_$(PHUB_SERVICE_DEMO))
+PHUB_LOCAL_DEMO = $(PHUB_DEMO_LINK_$(PHUB_SERVICE_DEMO))

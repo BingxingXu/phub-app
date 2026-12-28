@@ -1,0 +1,14 @@
+{
+  "light": {
+    "surface": "#ffffff", "onSurface": "#15151a", "onSurfaceVariant": "#62636d",
+    "surfaceContainer": "#f5f6f8", "outline": "#e1e2e7", "accent": "#7929a8", "error": "#ac243e",
+    "splashSurface": "#f7f1e5", "splashInk": "#173b3b", "splashMuted": "#4f6359", "splashAccent": "#9a4524"
+  },
+  "dark": {
+    "surface": "#101114", "onSurface": "#f5f5f7", "onSurfaceVariant": "#adafb8",
+    "surfaceContainer": "#1b1d22", "outline": "#35373e", "accent": "#d9a7ff", "error": "#ffa7ad",
+    "splashSurface": "#101114", "splashInk": "#f5f5f7", "splashMuted": "#adafb8", "splashAccent": "#ffc477"
+  },
+  "primaryGradient": ["#6137b5", "#8c2b9b", "#ad305f"],
+  "marketArtwork": { "presets": ["orbit", "grove", "folio"], "coverAspect": 3, "iconAspect": 1 }
+}

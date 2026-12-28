@@ -1,0 +1,22 @@
+.giBackdrop{width:100%;height:100%;display:flex;align-items:center;justify-content:center;background-color:#0d2829}
+.giBoard{width:92%;max-width:480px;display:flex;flex-direction:column;background-color:#fff4d6;border-radius:18px;border-bottom-width:6px;border-bottom-color:#bc8650}
+.giTop,.giHeading,.giFoot,.giRail{display:flex;flex-direction:row;align-items:center}
+.giTop{height:48px;padding-left:18px;padding-right:18px;background-color:#f5bf58;border-top-left-radius:18px;border-top-right-radius:18px}
+.giPin{width:14px;height:14px;border-radius:7px;background-color:#b6392a;border:3px solid #e86a4c;margin-right:10px}
+.giName{flex:1;color:#282921;font-size:17px;font-weight:700}
+.giTag{color:#694825;font-size:13px;font-weight:700}
+.giPaper{padding-left:18px;padding-right:18px;padding-top:14px}
+.giRail{height:4px}
+.giMark{height:4px;flex:1;margin-right:4px;border-radius:2px;background-color:#e4d5b4}
+.giLit{background-color:#147668}
+.giHeading{height:54px}
+.giNo{font-size:18px;color:#b5482d;font-weight:700;margin-right:10px}
+.giHeadline{flex:1;color:#173d39;font-size:21px;font-weight:700}
+.giCopy{font-size:16px;line-height:23px;min-height:69px;color:#384741}
+.giFoot{padding:8px 10px 12px 10px}
+.giKey,.giEnter,.giAudio{height:42px;display:flex;align-items:center;justify-content:center}
+.giAudio{width:56px}
+.giKey{flex:1}
+.giLabel{color:#235c54;font-size:14px;font-weight:700}
+.giEnter{flex:1.5;border-radius:12px;background-color:#116858}
+.giGo{color:#ffffff;font-size:15px;font-weight:700}

@@ -1,0 +1,59 @@
+{
+  "artifactType": "minigame",
+  "miniGame": {
+    "protocol": 1,
+    "mode": "game",
+    "engine": "none",
+    "renderer": "canvas2d",
+    "deviceOrientation": "portrait",
+    "requires": [
+      "canvas2d",
+      "image",
+      "touch",
+      "audio"
+    ],
+    "webOnly": false
+  },
+  "public": true,
+  "kind": "game",
+  "versionName": "2026.01.01-56565656",
+  "publishedAt": "2026-01-02T03:04:05Z",
+  "builtAt": "2026-01-01T00:00:00Z",
+  "schemaVersion": 1,
+  "appId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  "releaseId": "34343434-3434-4434-8434-343434343434",
+  "buildId": "56565656-5656-4656-8656-565656565656",
+  "entrypoint": "game.js",
+  "name": "Dev App",
+  "capabilities": {
+    "networkHosts": [],
+    "storage": false,
+    "bluetooth": false
+  },
+  "files": [
+    {
+      "path": "assets/data.json",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "bytes": 2,
+      "url": "https://workbench.example.test/distribution/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/assets/34343434-3434-4434-8434-343434343434/assets/data.json"
+    },
+    {
+      "path": "game.js",
+      "sha256": "92ee2333bcf79c018b7ce4664bd6cfbb47442f6203f97790cb4a50f33a09ba77",
+      "bytes": 17,
+      "url": "https://workbench.example.test/distribution/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/assets/34343434-3434-4434-8434-343434343434/game.js"
+    },
+    {
+      "path": "game.json",
+      "sha256": "0c9016b8484e86746bfffc3db2d4c038862bec4363b12b0554c233dcee36b63f",
+      "bytes": 54,
+      "url": "https://workbench.example.test/distribution/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/assets/34343434-3434-4434-8434-343434343434/game.json"
+    },
+    {
+      "path": "phub-game.json",
+      "sha256": "7444459fb4a537555c6b095d2a6556e8430804bc8f3ad50fb3c19f01dafccb05",
+      "bytes": 197,
+      "url": "https://workbench.example.test/distribution/v1/apps/cccccccc-cccc-4ccc-8ccc-cccccccccccc/assets/34343434-3434-4434-8434-343434343434/phub-game.json"
+    }
+  ]
+}

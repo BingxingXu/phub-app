@@ -1,0 +1,5873 @@
+{
+  "dataset": {
+    "name": "@lynx-js/css-defines",
+    "version": "0.0.18",
+    "source": "css_defines/*.json"
+  },
+  "target": {
+    "android": "3.9.0",
+    "webLynx": "current"
+  },
+  "properties": {
+    "top": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false
+    },
+    "border-top-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<color>",
+      "shorthand": false
+    },
+    "background-origin": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "border-box",
+          "version": "1.0"
+        },
+        {
+          "value": "content-box",
+          "version": "1.0"
+        },
+        {
+          "value": "padding-box",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "background-repeat": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "no-repeat",
+          "version": "1.0"
+        },
+        {
+          "value": "repeat-x",
+          "version": "1.0"
+        },
+        {
+          "value": "repeat-y",
+          "version": "1.0"
+        },
+        {
+          "value": "repeat",
+          "version": "1.0"
+        },
+        {
+          "value": "round",
+          "version": "1.0"
+        },
+        {
+          "value": "space",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "background-size": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "visibility": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "hidden",
+          "version": "1.0"
+        },
+        {
+          "value": "visible",
+          "version": "1.0"
+        },
+        {
+          "value": "none",
+          "version": "1.0"
+        },
+        {
+          "value": "collapse",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "border-right": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "border-left": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "border-top": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "border-bottom": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "transition": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "border-bottom-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<color>",
+      "shorthand": false
+    },
+    "transition-property": {
+      "type": "animation-property",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "keywords": [
+        "none",
+        "opacity",
+        "scaleX",
+        "scaleY",
+        "scaleXY",
+        "width",
+        "height",
+        "background-color",
+        "visibility",
+        "left",
+        "top",
+        "right",
+        "bottom",
+        "transform",
+        "box-shadow",
+        "all"
+      ],
+      "features": {
+        "box-shadow": {
+          "support": {
+            "android": {
+              "notes": "The new animator supports <code>transition-property: box-shadow</code> since Lynx 4.2.",
+              "version_added": "4.2"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "transition-duration": {
+      "type": "time",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "transition-delay": {
+      "type": "time",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "transition-timing-function": {
+      "type": "timing-function",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "keywords": [
+        "linear",
+        "ease-in",
+        "ease-out",
+        "ease-in-ease-out",
+        "ease",
+        "ease-in-out",
+        "square-bezier",
+        "cubic-bezier"
+      ],
+      "features": {
+        "linear": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-in": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-out": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-in-ease-out": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-in-out": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "square-bezier": {
+          "support": {
+            "android": {
+              "notes": "The new animator supports <code>square-bezier()</code> since Lynx 4.0; the non-new animator has supported it since the original version.",
+              "version_added": "1.0"
+            }
+          }
+        },
+        "cubic-bezier": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "step-start": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "step-end": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "steps": {
+          "support": {
+            "android": {
+              "notes": "Lynx requires the second <code>&lt;step-position&gt;</code> argument; unlike Web, <code>steps(n)</code> is invalid. Use <code>steps(n, end)</code> or <code>steps(n, jump-end)</code>.",
+              "version_added": "1.0"
+            }
+          }
+        }
+      }
+    },
+    "content": {
+      "type": "string",
+      "support": {},
+      "shorthand": false
+    },
+    "border-left-style": {
+      "type": "border-style",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-style>",
+      "shorthand": false,
+      "keywords": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double",
+        "groove",
+        "ridge",
+        "inset",
+        "outset",
+        "hidden",
+        "none"
+      ]
+    },
+    "border-right-style": {
+      "type": "border-style",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-style>",
+      "shorthand": false,
+      "keywords": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double",
+        "groove",
+        "ridge",
+        "inset",
+        "outset",
+        "hidden",
+        "none"
+      ]
+    },
+    "border-top-style": {
+      "type": "border-style",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-style>",
+      "shorthand": false,
+      "keywords": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double",
+        "groove",
+        "ridge",
+        "inset",
+        "outset",
+        "hidden",
+        "none"
+      ]
+    },
+    "border-bottom-style": {
+      "type": "border-style",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-style>",
+      "shorthand": false,
+      "keywords": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double",
+        "groove",
+        "ridge",
+        "inset",
+        "outset",
+        "hidden",
+        "none"
+      ]
+    },
+    "implicit-animation": {
+      "type": "bool",
+      "support": {},
+      "shorthand": false
+    },
+    "border-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>{1,4} [ / <length-percentage [0,∞]>{1,4} ]?",
+      "shorthand": true
+    },
+    "overflow-x": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<overflow-block>",
+      "shorthand": false,
+      "keywords": [
+        "hidden",
+        "visible"
+      ]
+    },
+    "overflow-y": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<overflow-block>",
+      "shorthand": false,
+      "keywords": [
+        "hidden",
+        "visible"
+      ]
+    },
+    "word-break": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "normal",
+          "version": "1.0"
+        },
+        {
+          "value": "break-all",
+          "version": "1.0"
+        },
+        {
+          "value": "keep-all",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "background-clip": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "border-box",
+          "version": "1.0"
+        },
+        {
+          "value": "content-box",
+          "version": "1.0"
+        },
+        {
+          "value": "padding-box",
+          "version": "1.0"
+        },
+        {
+          "value": "text",
+          "version": "1.0"
+        },
+        {
+          "value": "border-area",
+          "version": "3.6"
+        }
+      ],
+      "syntax": "padding-box | border-box | content-box | border-area",
+      "shorthand": false,
+      "features": {
+        "box": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>&lt;box&gt;</code>"
+        },
+        "border-area": {
+          "support": {
+            "android": {
+              "version_added": "3.7"
+            }
+          },
+          "description": "<code>border-area</code>"
+        }
+      }
+    },
+    "outline": {
+      "type": "complex",
+      "support": {},
+      "shorthand": true
+    },
+    "outline-color": {
+      "type": "color",
+      "support": {},
+      "shorthand": false
+    },
+    "outline-style": {
+      "type": "border-style",
+      "support": {},
+      "shorthand": false,
+      "keywords": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double",
+        "groove",
+        "ridge",
+        "inset",
+        "outset",
+        "hidden",
+        "none"
+      ]
+    },
+    "outline-width": {
+      "type": "border-width",
+      "support": {},
+      "shorthand": false
+    },
+    "vertical-align": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.6"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "keywords": [
+        "baseline",
+        "sub",
+        "super",
+        "top",
+        "text-top",
+        "middle",
+        "bottom",
+        "text-bottom"
+      ]
+    },
+    "caret-color": {
+      "type": "string",
+      "support": {},
+      "shorthand": false
+    },
+    "border-top-left-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>{1,2}",
+      "shorthand": false
+    },
+    "direction": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "partial_implementation": true,
+          "version_added": true,
+          "notes": "direction:rtl is as powerful as direction:lynx-rtl"
+        }
+      },
+      "values": [
+        {
+          "value": "normal",
+          "version": "1.0"
+        },
+        {
+          "value": "lynx-rtl",
+          "version": "1.0"
+        },
+        {
+          "value": "rtl",
+          "version": "1.0"
+        },
+        {
+          "value": "ltr",
+          "version": "2.0"
+        }
+      ],
+      "syntax": "normal | lynx-rtl | rtl | ltr",
+      "shorthand": false,
+      "features": {
+        "lynx-rtl": {
+          "support": {
+            "android": {
+              "version_added": "2.0"
+            },
+            "web_lynx": {
+              "version_added": "4.1.0"
+            }
+          },
+          "description": "<code>lynx-rtl</code>"
+        }
+      }
+    },
+    "relative-id": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "<number>",
+      "shorthand": false
+    },
+    "relative-align-top": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | parent | <number>",
+      "shorthand": false
+    },
+    "relative-align-right": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | parent | <number>",
+      "shorthand": false
+    },
+    "relative-align-bottom": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | parent | <number>",
+      "shorthand": false
+    },
+    "relative-align-left": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | parent | <number>",
+      "shorthand": false
+    },
+    "relative-top-of": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | <number>",
+      "shorthand": false
+    },
+    "relative-right-of": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | <number>",
+      "shorthand": false
+    },
+    "relative-bottom-of": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | <number>",
+      "shorthand": false
+    },
+    "relative-left-of": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " none | <number>",
+      "shorthand": false
+    },
+    "border-bottom-left-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>{1,2}",
+      "shorthand": false
+    },
+    "relative-layout-once": {
+      "type": "bool",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": " true | false",
+      "shorthand": false
+    },
+    "relative-center": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.4"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "values": [
+        {
+          "value": "none",
+          "version": "1.0"
+        },
+        {
+          "value": "vertical",
+          "version": "1.0"
+        },
+        {
+          "value": "horizontal",
+          "version": "1.0"
+        },
+        {
+          "value": "both",
+          "version": "1.0"
+        }
+      ],
+      "syntax": " none | vertical | horizontal | both",
+      "shorthand": false
+    },
+    "enter-transition-name": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "exit-transition-name": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "pause-transition-name": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "resume-transition-name": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "flex-flow": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "[row | row-reverse | column | column-reverse] || [nowrap | wrap | wrap-reverse]",
+      "shorthand": true
+    },
+    "z-index": {
+      "type": "number",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "text-decoration-color": {
+      "type": "color",
+      "support": {},
+      "shorthand": false
+    },
+    "linear-cross-gravity": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.6"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "none",
+          "version": "1.0"
+        },
+        {
+          "value": "start",
+          "version": "1.0"
+        },
+        {
+          "value": "end",
+          "version": "1.0"
+        },
+        {
+          "value": "center",
+          "version": "1.0"
+        },
+        {
+          "value": "stretch",
+          "version": "1.6"
+        }
+      ],
+      "syntax": "none | start | end | center | stretch",
+      "shorthand": false
+    },
+    "border-top-right-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>{1,2}",
+      "shorthand": false
+    },
+    "margin-inline-start": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "margin-inline-end": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "padding-inline-start": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "padding-inline-end": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "border-inline-start-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-inline-end-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-inline-start-width": {
+      "type": "border-width",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-inline-end-width": {
+      "type": "border-width",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-inline-start-style": {
+      "type": "border-style",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-inline-end-style": {
+      "type": "border-style",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-bottom-right-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>{1,2}",
+      "shorthand": false
+    },
+    "border-start-start-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-end-start-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-start-end-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "border-end-end-radius": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "relative-align-inline-start": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "none | parent | <number>",
+      "shorthand": false
+    },
+    "relative-align-inline-end": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "none | parent | <number>",
+      "shorthand": false
+    },
+    "relative-inline-start-of": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "none | <number>",
+      "shorthand": false
+    },
+    "relative-inline-end-of": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "none | <number>",
+      "shorthand": false
+    },
+    "inset-inline-start": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "auto | <length-percentage>",
+      "shorthand": false
+    },
+    "inset-inline-end": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "2.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "auto | <length-percentage>",
+      "shorthand": false
+    },
+    "border-width": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-width>{1,4}",
+      "shorthand": true
+    },
+    "mask-image": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "src(), image() functions and svg elements reference are not supported",
+          "version_added": "2.13",
+          "partial_implementation": true
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "grid-template-columns": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<track-size>+",
+      "shorthand": false,
+      "features": {
+        "calc": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.18"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>calc()</code>"
+        },
+        "fr": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "3.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>fr</code>"
+        },
+        "max-content": {
+          "support": {
+            "android": {
+              "notes": "when <code>targetSdkVersion >= 3.1</code>, Lynx supports <code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>.",
+              "version_added": "targetSdkVersion 3.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>"
+        },
+        "unsupported_value1": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>min-content</code>"
+        },
+        "unsupported_value2": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>none</code> and <code>[linename]</code>"
+        }
+      }
+    },
+    "grid-template-rows": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<track-size>+",
+      "shorthand": false,
+      "features": {
+        "calc": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.18"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>calc()</code>"
+        },
+        "fr": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "3.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>fr</code>"
+        },
+        "max-content": {
+          "support": {
+            "android": {
+              "notes": "when <code>targetSdkVersion >= 3.1</code>, Lynx supports <code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>.",
+              "version_added": "targetSdkVersion 3.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>"
+        },
+        "unsupported_value1": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>none</code> and <code>[linename]</code>"
+        },
+        "unsupported_value2": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>min-content</code>"
+        }
+      }
+    },
+    "grid-auto-columns": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<track-size>+",
+      "shorthand": false,
+      "features": {
+        "calc": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.18"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>calc()</code>"
+        },
+        "fr": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "3.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>fr</code>"
+        },
+        "max-content": {
+          "support": {
+            "android": {
+              "notes": "when <code>targetSdkVersion >= 3.1</code>, Lynx supports <code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>.",
+              "version_added": "targetSdkVersion 3.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>"
+        },
+        "unsupported_value1": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>none</code> and <code>[linename]</code>"
+        },
+        "unsupported_value2": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>min-content</code></code>"
+        }
+      }
+    },
+    "grid-auto-rows": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<track-size>+",
+      "shorthand": false,
+      "features": {
+        "calc": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.18"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>calc()</code>"
+        },
+        "fr": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "3.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>fr</code>"
+        },
+        "max-content": {
+          "support": {
+            "android": {
+              "notes": "when <code>targetSdkVersion >= 3.1</code>, Lynx supports <code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>.",
+              "version_added": "targetSdkVersion 3.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>max-content</code>, <code>fit-content</code> and <code>minmax()</code>"
+        },
+        "unsupported_value1": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>none</code> and <code>[linename]</code>"
+        },
+        "unsupported_value2": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>min-content</code>"
+        }
+      }
+    },
+    "grid-column-span": {
+      "type": "number",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number>",
+      "shorthand": false
+    },
+    "grid-row-span": {
+      "type": "number",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number>",
+      "shorthand": false
+    },
+    "grid-column-start": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number> | [span && <number>]",
+      "shorthand": false
+    },
+    "grid-column-end": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number> | [span && <number>]",
+      "shorthand": false
+    },
+    "grid-row-start": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number> | [span && <number>]",
+      "shorthand": false
+    },
+    "border-left-width": {
+      "type": "border-width",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-width>",
+      "shorthand": false
+    },
+    "grid-row-end": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number> | [span && <number>]",
+      "shorthand": false
+    },
+    "grid-column-gap": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.14"
+        }
+      },
+      "syntax": "<length-percentage>",
+      "shorthand": false,
+      "features": {
+        "grid-column-gap": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            }
+          },
+          "description": "<code>grid-column-gap</code>"
+        },
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.14"
+            }
+          },
+          "description": "Supported in Flex Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "grid-row-gap": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.14"
+        }
+      },
+      "syntax": "<length-percentage>",
+      "shorthand": false,
+      "features": {
+        "grid-row-gap": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            }
+          },
+          "description": "<code>grid-row-gap</code>"
+        },
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.14"
+            }
+          },
+          "description": "Supported in Flex Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "justify-items": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "start",
+          "version": "2.1"
+        },
+        {
+          "value": "end",
+          "version": "2.1"
+        },
+        {
+          "value": "center",
+          "version": "2.1"
+        },
+        {
+          "value": "stretch",
+          "version": "2.1"
+        },
+        {
+          "value": "auto",
+          "version": "2.1"
+        }
+      ],
+      "syntax": "start | end | center | stretch",
+      "shorthand": false
+    },
+    "justify-self": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "start",
+          "version": "2.1"
+        },
+        {
+          "value": "end",
+          "version": "2.1"
+        },
+        {
+          "value": "center",
+          "version": "2.1"
+        },
+        {
+          "value": "stretch",
+          "version": "2.1"
+        },
+        {
+          "value": "auto",
+          "version": "2.1"
+        }
+      ],
+      "syntax": "start | end | center | stretch | auto",
+      "shorthand": false
+    },
+    "grid-auto-flow": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.1"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "row",
+          "version": "2.1"
+        },
+        {
+          "value": "column",
+          "version": "2.1"
+        },
+        {
+          "value": "dense",
+          "version": "2.1"
+        },
+        {
+          "value": "row dense",
+          "version": "2.1"
+        },
+        {
+          "value": "column dense",
+          "version": "2.1"
+        }
+      ],
+      "syntax": "[ row | column ] || dense",
+      "shorthand": false
+    },
+    "filter": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "features": {
+        "blur": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "grayscale": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "brightness": {
+          "support": {
+            "android": {
+              "version_added": "3.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "contrast": {
+          "support": {
+            "android": {
+              "version_added": "3.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "saturate": {
+          "support": {
+            "android": {
+              "version_added": "3.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "list-main-axis-gap": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false,
+      "keywords": [
+        "grayscale"
+      ]
+    },
+    "list-cross-axis-gap": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "linear-direction": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "column | row | column-reverse | row-reverse | vertical | horizontal | vertical-reverse | horizontal-reverse",
+      "shorthand": false,
+      "features": {
+        "support_linear_direction": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.2"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Support <code>linear-direction</code>"
+        },
+        "support_linear_orientation": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported <code>linear-orientation</code>"
+        }
+      }
+    },
+    "border-right-width": {
+      "type": "border-width",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-width>",
+      "shorthand": false
+    },
+    "perspective": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true,
+          "notes": "It takes effect on all its descendants."
+        }
+      },
+      "values": [
+        {
+          "value": "number",
+          "version": "2.1"
+        },
+        {
+          "value": "vw",
+          "version": "2.1"
+        },
+        {
+          "value": "vh",
+          "version": "2.1"
+        },
+        {
+          "value": "default",
+          "version": "2.1"
+        },
+        {
+          "value": "px",
+          "version": "2.1"
+        }
+      ],
+      "shorthand": false
+    },
+    "cursor": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": false
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "features": {
+        "default": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "none": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "context-menu": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "help": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "pointer": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "progress": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "wait": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "crosshair": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "text": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "vertical-text": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "alias": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "copy": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "move": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "no-drop": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "not-allowed": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "grab": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "grabbing": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "col-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "row-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "n-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "e-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "s-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "w-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "ne-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "nw-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "se-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "sw-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "ew-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "ns-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "nesw-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "nwse-resize": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "text-indent": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "clip-path": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "2.13"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "features": {
+        "circle()": {
+          "support": {
+            "android": {
+              "version_added": "2.13"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "inset()": {
+          "support": {
+            "android": {
+              "version_added": "2.13"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "ellipse()": {
+          "support": {
+            "android": {
+              "version_added": "2.13"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "path()": {
+          "support": {
+            "android": {
+              "version_added": "2.13"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "polygon()": {
+          "support": {
+            "android": {
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "text-stroke": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "text-stroke-width": {
+      "type": "border-width",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "text-stroke-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "-x-auto-font-size": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "shorthand": false
+    },
+    "-x-auto-font-size-preset-sizes": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": null
+        }
+      },
+      "shorthand": false
+    },
+    "mask": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "mask-type, mask-composite are not supported",
+          "version_added": "2.13",
+          "partial_implementation": true
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "left": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false
+    },
+    "border-top-width": {
+      "type": "border-width",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-width>",
+      "shorthand": false
+    },
+    "mask-repeat": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "mask-position": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "mask-clip": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "mask-origin": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "mask-size": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "gap": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.14"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage>",
+      "shorthand": true,
+      "features": {
+        "Flex": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.14"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "Grid": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.14"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "column-gap": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.14"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage>",
+      "shorthand": false,
+      "features": {
+        "grid-column-gap": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>grid-column-gap</code>"
+        },
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.14"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "row-gap": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "2.14"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage>",
+      "shorthand": false,
+      "features": {
+        "grid-row-gap": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>grid-row-gap</code>"
+        },
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.14"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "image-rendering": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "notes": "only <image> and  background-image supports, it only applies to an element itself.",
+          "version_added": "2.14",
+          "partial_implementation": true
+        },
+        "web_lynx": {
+          "notes": "it applies to an element itself, to any images set in its other properties, and to its descendants.",
+          "version_added": true,
+          "partial_implementation": true
+        }
+      },
+      "values": [
+        {
+          "value": "auto",
+          "version": "2.14"
+        },
+        {
+          "value": "crisp-edges",
+          "version": "2.14"
+        },
+        {
+          "value": "pixelated",
+          "version": "2.14"
+        }
+      ],
+      "shorthand": false
+    },
+    "hyphens": {
+      "type": "enum",
+      "support": {},
+      "values": [
+        {
+          "value": "none",
+          "version": "2.14"
+        },
+        {
+          "value": "manual",
+          "version": "2.14"
+        },
+        {
+          "value": "auto",
+          "version": "2.14"
+        }
+      ],
+      "shorthand": false
+    },
+    "border-bottom-width": {
+      "type": "border-width",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-width>",
+      "shorthand": false
+    },
+    "-x-app-region": {
+      "type": "enum",
+      "support": {},
+      "values": [
+        {
+          "value": "none",
+          "version": "2.17"
+        },
+        {
+          "value": "drag",
+          "version": "2.17"
+        },
+        {
+          "value": "no-drag",
+          "version": "2.17"
+        }
+      ],
+      "shorthand": false
+    },
+    "-x-animation-color-interpolation": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": null
+        }
+      },
+      "values": [
+        {
+          "value": "auto",
+          "version": "2.18"
+        },
+        {
+          "value": "sRGB",
+          "version": "2.18"
+        },
+        {
+          "value": "linearRGB",
+          "version": "2.18"
+        }
+      ],
+      "shorthand": false
+    },
+    "-x-handle-size": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "shorthand": false
+    },
+    "-x-handle-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "shorthand": false
+    },
+    "offset-distance": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.3",
+          "notes": "Percentage values are supported since Lynx 4.1."
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number> | <percentage>",
+      "shorthand": false
+    },
+    "offset-path": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.3"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "circle() | ellipse() | path() | inset()",
+      "shorthand": false,
+      "features": {
+        "circle()": {
+          "support": {
+            "android": {
+              "version_added": "3.3"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "inset()": {
+          "support": {
+            "android": {
+              "version_added": "3.3"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "ellipse()": {
+          "support": {
+            "android": {
+              "version_added": "3.3"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "path()": {
+          "support": {
+            "android": {
+              "version_added": "3.3"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "offset-rotate": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.3",
+          "notes": "Lynx supports `[ auto | reverse ] || <angle>` syntax, such as `auto 90deg` and `reverse`, since Lynx 4.1."
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "[ auto | reverse ] || <angle>",
+      "shorthand": false
+    },
+    "font-variation-settings": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.4"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "font-feature-settings": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.4"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "font-optical-sizing": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "3.4"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "none",
+          "version": "3.4"
+        },
+        {
+          "value": "auto",
+          "version": "3.4"
+        }
+      ],
+      "shorthand": false
+    },
+    "color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<color> | <gradient>",
+      "shorthand": false
+    },
+    "-x-placeholder-color": {
+      "type": "color",
+      "support": {},
+      "shorthand": false
+    },
+    "-x-placeholder-font-family": {
+      "type": "string",
+      "support": {},
+      "shorthand": false
+    },
+    "-x-placeholder-font-size": {
+      "type": "length",
+      "support": {},
+      "shorthand": false
+    },
+    "-x-placeholder-font-weight": {
+      "type": "enum",
+      "support": {},
+      "values": [
+        {
+          "value": "normal",
+          "version": "3.5"
+        },
+        {
+          "value": "bold",
+          "version": "3.5"
+        },
+        {
+          "value": "100",
+          "version": "3.5"
+        },
+        {
+          "value": "200",
+          "version": "3.5"
+        },
+        {
+          "value": "300",
+          "version": "3.5"
+        },
+        {
+          "value": "400",
+          "version": "3.5"
+        },
+        {
+          "value": "500",
+          "version": "3.5"
+        },
+        {
+          "value": "600",
+          "version": "3.5"
+        },
+        {
+          "value": "700",
+          "version": "3.5"
+        },
+        {
+          "value": "800",
+          "version": "3.5"
+        },
+        {
+          "value": "900",
+          "version": "3.5"
+        }
+      ],
+      "shorthand": false
+    },
+    "-x-placeholder-font-style": {
+      "type": "enum",
+      "support": {},
+      "values": [
+        {
+          "value": "normal",
+          "version": "3.5"
+        },
+        {
+          "value": "italic",
+          "version": "3.5"
+        },
+        {
+          "value": "oblique",
+          "version": "3.5"
+        }
+      ],
+      "shorthand": false
+    },
+    "pointer-events": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "3.5"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "values": [
+        {
+          "value": "auto",
+          "version": "3.5"
+        },
+        {
+          "value": "none",
+          "version": "3.5"
+        }
+      ],
+      "syntax": "auto | none",
+      "shorthand": false
+    },
+    "-x-auto-font-size-line-ranges": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.8"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "line-range( <number [1,∞]> [ to ( <number [1,∞]> | infinity ) ]? , <length-percentage> [ , <length-percentage> ]? )#",
+      "shorthand": false
+    },
+    "grid-column": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.9",
+          "partial_implementation": true,
+          "notes": [
+            "Requires `enableGridPlacementShorthands` to be enabled when `engineVersion < 4.1`; it is automatically enabled when `engineVersion >= 4.1`.",
+            "When disabled and engineVersion < 4.1, the declaration is rejected by the CSS parser.",
+            "Named grid lines (<code>&lt;custom-ident&gt;</code>) are not supported."
+          ]
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<grid-line> [ / <grid-line> ]?",
+      "shorthand": true
+    },
+    "grid-row": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "3.9",
+          "partial_implementation": true,
+          "notes": [
+            "Requires `enableGridPlacementShorthands` to be enabled when `engineVersion < 4.1`; it is automatically enabled when `engineVersion >= 4.1`.",
+            "When disabled and engineVersion < 4.1, the declaration is rejected by the CSS parser.",
+            "Named grid lines (`<custom-ident>`) are not supported."
+          ]
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<grid-line> [ / <grid-line> ]?",
+      "shorthand": true
+    },
+    "mask-composite": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "opacity": {
+      "type": "number",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number>",
+      "shorthand": false
+    },
+    "-x-caret-gradient": {
+      "type": "string",
+      "support": {},
+      "syntax": "none | <gradient>",
+      "shorthand": false
+    },
+    "-x-caret-width": {
+      "type": "length",
+      "support": {},
+      "shorthand": false
+    },
+    "-x-caret-height": {
+      "type": "length",
+      "support": {},
+      "shorthand": false
+    },
+    "-x-caret-radius": {
+      "type": "length",
+      "support": {},
+      "shorthand": false
+    },
+    "text-decoration-thickness": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "4.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "<length>",
+      "shorthand": false
+    },
+    "-x-text-decoration-width": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "4.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "<length>",
+      "shorthand": false
+    },
+    "-x-text-decoration-gap": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "4.0"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "<length>",
+      "shorthand": false
+    },
+    "-x-box-propagate-min-constraints": {
+      "type": "bool",
+      "support": {
+        "android": {
+          "version_added": "4.2"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "true | false",
+      "shorthand": false
+    },
+    "-x-box-match-parent-size": {
+      "type": "bool",
+      "support": {
+        "android": {
+          "version_added": "4.2"
+        },
+        "web_lynx": {
+          "version_added": false
+        }
+      },
+      "syntax": "true | false",
+      "shorthand": false
+    },
+    "display": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "none",
+          "version": "1.0"
+        },
+        {
+          "value": "flex",
+          "version": "1.0"
+        },
+        {
+          "value": "grid",
+          "version": "1.0"
+        },
+        {
+          "value": "linear",
+          "version": "1.0"
+        },
+        {
+          "value": "relative",
+          "version": "2.0"
+        },
+        {
+          "value": "block",
+          "version": "2.0"
+        },
+        {
+          "value": "auto",
+          "version": "2.0"
+        },
+        {
+          "value": "-x-box",
+          "version": "4.2"
+        }
+      ],
+      "syntax": "flex | linear | none | grid | relative | -x-box",
+      "shorthand": false,
+      "features": {
+        "api1": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>none</code>, <code>flex</code>, <code>linear</code>"
+        },
+        "relative": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.6"
+            },
+            "web_lynx": {
+              "version_added": false
+            }
+          },
+          "description": "<code>relative</code>"
+        },
+        "grid": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>grid</code>"
+        },
+        "unsupported_value": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": null,
+              "partial_implementation": true,
+              "notes": "This is a undefineded behavior"
+            }
+          },
+          "description": "<code>inline</code> and <code>block</code>"
+        }
+      }
+    },
+    "overflow": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<overflow-block>{1,2}",
+      "shorthand": true,
+      "keywords": [
+        "hidden",
+        "visible"
+      ]
+    },
+    "height": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "auto | max-content | fit-content | <length-percentage [0,∞]> | fit-content( <length-percentage [0,∞]> )",
+      "shorthand": false,
+      "features": {
+        "max-content": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "fit-content": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "min-content": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            }
+          }
+        }
+      }
+    },
+    "width": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "auto | max-content | fit-content | <length-percentage [0,∞]> | fit-content( <length-percentage [0,∞]> )",
+      "shorthand": false,
+      "features": {
+        "max-content": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "fit-content": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "min-content": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            }
+          }
+        }
+      }
+    },
+    "max-width": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "min-width": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "right": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false
+    },
+    "max-height": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "min-height": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "padding": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": true
+    },
+    "padding-left": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "padding-right": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "padding-top": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "padding-bottom": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage [0,∞]>",
+      "shorthand": false
+    },
+    "margin": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": true,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "margin-left": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "margin-right": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "bottom": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false
+    },
+    "margin-top": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "margin-bottom": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<length-percentage> | auto",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "white-space": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "normal",
+          "version": "1.0"
+        },
+        {
+          "value": "nowrap",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": true
+    },
+    "letter-spacing": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "text-align": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "left",
+          "version": "1.0"
+        },
+        {
+          "value": "center",
+          "version": "1.0"
+        },
+        {
+          "value": "right",
+          "version": "1.0"
+        },
+        {
+          "value": "start",
+          "version": "2.0"
+        },
+        {
+          "value": "end",
+          "version": "2.0"
+        },
+        {
+          "value": "justify",
+          "version": "2.10"
+        }
+      ],
+      "shorthand": false
+    },
+    "line-height": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "text-overflow": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "clip",
+          "version": "1.0"
+        },
+        {
+          "value": "ellipsis",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "font-size": {
+      "type": "length",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "font-weight": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "normal",
+          "version": "1.0"
+        },
+        {
+          "value": "bold",
+          "version": "1.0"
+        },
+        {
+          "value": "100",
+          "version": "1.0"
+        },
+        {
+          "value": "200",
+          "version": "1.0"
+        },
+        {
+          "value": "300",
+          "version": "1.0"
+        },
+        {
+          "value": "400",
+          "version": "1.0"
+        },
+        {
+          "value": "500",
+          "version": "1.0"
+        },
+        {
+          "value": "600",
+          "version": "1.0"
+        },
+        {
+          "value": "700",
+          "version": "1.0"
+        },
+        {
+          "value": "800",
+          "version": "1.0"
+        },
+        {
+          "value": "900",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "flex": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "none | [ <number [0,∞]> <number [0,∞]>? || [auto | <length-percentage [0,∞]>] ]",
+      "shorthand": true,
+      "features": {
+        "none": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.12"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "position": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "absolute",
+          "version": "1.0"
+        },
+        {
+          "value": "relative",
+          "version": "1.0"
+        },
+        {
+          "value": "fixed",
+          "version": "1.0"
+        },
+        {
+          "value": "sticky",
+          "version": "1.4"
+        }
+      ],
+      "syntax": "absolute | relative | fixed | sticky",
+      "shorthand": false,
+      "features": {
+        "relative": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "absolute": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "fixed": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "sticky": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.4"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "static": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            }
+          }
+        }
+      }
+    },
+    "flex-grow": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number [0,∞]>",
+      "shorthand": false
+    },
+    "flex-shrink": {
+      "type": "non-negative-number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number [0,∞]>",
+      "shorthand": false
+    },
+    "flex-basis": {
+      "type": "length",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "auto | <length-percentage [0,∞]>",
+      "shorthand": false,
+      "features": {
+        "unsupported_value_": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>max-content</code>, <code>min-content</code>, <code>fit-content</code>"
+        }
+      }
+    },
+    "flex-direction": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "column",
+          "version": "1.0"
+        },
+        {
+          "value": "row",
+          "version": "1.0"
+        },
+        {
+          "value": "row-reverse",
+          "version": "1.0"
+        },
+        {
+          "value": "column-reverse",
+          "version": "1.0"
+        }
+      ],
+      "syntax": "row | row-reverse | column | column-reverse",
+      "shorthand": false
+    },
+    "flex-wrap": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "wrap",
+          "version": "1.0"
+        },
+        {
+          "value": "nowrap",
+          "version": "1.0"
+        },
+        {
+          "value": "wrap-reverse",
+          "version": "1.0"
+        }
+      ],
+      "syntax": "nowrap | wrap | wrap-reverse",
+      "shorthand": false,
+      "features": {
+        "nowrap": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "wrap": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        },
+        "wrap-reverse": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "align-items": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "flex-start",
+          "version": "1.0"
+        },
+        {
+          "value": "flex-end",
+          "version": "1.0"
+        },
+        {
+          "value": "center",
+          "version": "1.0"
+        },
+        {
+          "value": "stretch",
+          "version": "1.0"
+        },
+        {
+          "value": "auto",
+          "version": "1.0"
+        },
+        {
+          "value": "start",
+          "version": "2.16"
+        },
+        {
+          "value": "end",
+          "version": "2.16"
+        },
+        {
+          "value": "baseline",
+          "version": "2.6"
+        }
+      ],
+      "syntax": "stretch | center | start | end | flex-start | flex-end | baseline | auto",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.2"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        },
+        "normal": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "align-self": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "flex-start",
+          "version": "1.0"
+        },
+        {
+          "value": "flex-end",
+          "version": "1.0"
+        },
+        {
+          "value": "center",
+          "version": "1.0"
+        },
+        {
+          "value": "stretch",
+          "version": "1.0"
+        },
+        {
+          "value": "auto",
+          "version": "1.0"
+        },
+        {
+          "value": "start",
+          "version": "2.16"
+        },
+        {
+          "value": "end",
+          "version": "2.16"
+        },
+        {
+          "value": "baseline",
+          "version": "2.6"
+        }
+      ],
+      "syntax": "auto | center | start | end | flex-start | flex-end | baseline | stretch",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.2"
+            },
+            "web_lynx": {
+              "version_added": false
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        },
+        "normal": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>normal</code>"
+        }
+      }
+    },
+    "align-content": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "flex-start",
+          "version": "1.0"
+        },
+        {
+          "value": "flex-end",
+          "version": "1.0"
+        },
+        {
+          "value": "center",
+          "version": "1.0"
+        },
+        {
+          "value": "stretch",
+          "version": "1.0"
+        },
+        {
+          "value": "space-between",
+          "version": "1.0"
+        },
+        {
+          "value": "space-around",
+          "version": "1.0"
+        },
+        {
+          "value": "start",
+          "version": "2.1"
+        },
+        {
+          "value": "end",
+          "version": "2.1"
+        }
+      ],
+      "syntax": "stretch | start | end | flex-start | flex-end | center | space-between | space-around",
+      "shorthand": false,
+      "features": {
+        "unsupported_value_": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>normal</code>, <code>space-evenly</code>"
+        },
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        }
+      }
+    },
+    "justify-content": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "flex-start",
+          "version": "1.0"
+        },
+        {
+          "value": "center",
+          "version": "1.0"
+        },
+        {
+          "value": "flex-end",
+          "version": "1.0"
+        },
+        {
+          "value": "space-between",
+          "version": "1.0"
+        },
+        {
+          "value": "space-around",
+          "version": "1.0"
+        },
+        {
+          "value": "space-evenly",
+          "version": "1.0"
+        },
+        {
+          "value": "stretch",
+          "version": "2.1"
+        },
+        {
+          "value": "start",
+          "version": "2.1"
+        },
+        {
+          "value": "end",
+          "version": "2.1"
+        }
+      ],
+      "syntax": "stretch | start | end | flex-start | flex-end | center | space-between | space-around | space-evenly",
+      "shorthand": false,
+      "features": {
+        "supported_in_flex_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Flexible Box Layout"
+        },
+        "supported_in_linear_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.2"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Linear Layout"
+        },
+        "supported_in_grid_layout": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.1"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "Supported in Grid Layout"
+        },
+        "unsupported_value_2": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": false
+            }
+          },
+          "description": "<code>left</code> and <code>right</code>"
+        },
+        "normal": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": false
+            }
+          },
+          "description": "<code>normal</code>"
+        },
+        "baseline": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": false
+            }
+          },
+          "description": "<code>baseline</code>"
+        }
+      }
+    },
+    "background": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "box-sizing": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "border-box",
+          "version": "1.0"
+        },
+        {
+          "value": "content-box",
+          "version": "1.0"
+        },
+        {
+          "value": "auto",
+          "version": "2.0"
+        }
+      ],
+      "syntax": "border-box | content-box",
+      "shorthand": false
+    },
+    "border-color": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<color>{1,4}",
+      "shorthand": true
+    },
+    "font-family": {
+      "type": "string",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "font-style": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "normal",
+          "version": "1.0"
+        },
+        {
+          "value": "italic",
+          "version": "1.0"
+        },
+        {
+          "value": "oblique",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "transform": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "keywords": [
+        "translate",
+        "translateX",
+        "translateY",
+        "translateZ",
+        "translate",
+        "translate3d",
+        "translate3D",
+        "rotate",
+        "rotateX",
+        "rotateY",
+        "rotateZ",
+        "scale",
+        "scaleX",
+        "scaleY"
+      ],
+      "features": {
+        "translate": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "translateX": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "translateY": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "translateZ": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "translate3d": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "rotate": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "rotateZ": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "rotateX": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "rotateY": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "scale": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "scaleX": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "scaleY": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "skew": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "skewX": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "skewY": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "matrix": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "matrix3d": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "rotate3d": {
+          "support": {
+            "android": {
+              "version_added": false
+            }
+          }
+        },
+        "scale3d": {
+          "support": {
+            "android": {
+              "version_added": false
+            }
+          }
+        }
+      }
+    },
+    "animation": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    },
+    "animation-name": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "animation-duration": {
+      "type": "time",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "animation-timing-function": {
+      "type": "timing-function",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "keywords": [
+        "linear",
+        "ease-in",
+        "ease-out",
+        "ease-in-ease-out",
+        "ease",
+        "ease-in-out",
+        "square-bezier",
+        "cubic-bezier"
+      ],
+      "features": {
+        "linear": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-in": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-out": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-in-ease-out": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "ease-in-out": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "square-bezier": {
+          "support": {
+            "android": {
+              "notes": "The new animator supports <code>square-bezier()</code> since Lynx 4.0; the non-new animator has supported it since the original version.",
+              "version_added": "1.0"
+            }
+          }
+        },
+        "cubic-bezier": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "step-start": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "step-end": {
+          "support": {
+            "android": {
+              "version_added": "1.0"
+            }
+          }
+        },
+        "steps": {
+          "support": {
+            "android": {
+              "notes": "Lynx requires the second <code>&lt;step-position&gt;</code> argument; unlike Web, <code>steps(n)</code> is invalid. Use <code>steps(n, end)</code> or <code>steps(n, jump-end)</code>.",
+              "version_added": "1.0"
+            }
+          }
+        }
+      }
+    },
+    "animation-delay": {
+      "type": "time",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "animation-iteration-count": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "background-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<color>",
+      "shorthand": false
+    },
+    "animation-direction": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "normal",
+          "version": "1.0"
+        },
+        {
+          "value": "reverse",
+          "version": "1.0"
+        },
+        {
+          "value": "alternate",
+          "version": "1.0"
+        },
+        {
+          "value": "alternate-reverse",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "animation-fill-mode": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "none",
+          "version": "1.0"
+        },
+        {
+          "value": "forwards",
+          "version": "1.0"
+        },
+        {
+          "value": "backwards",
+          "version": "1.0"
+        },
+        {
+          "value": "both",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "animation-play-state": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "paused",
+          "version": "1.0"
+        },
+        {
+          "value": "running",
+          "version": "1.0"
+        }
+      ],
+      "shorthand": false
+    },
+    "line-spacing": {
+      "type": "complex",
+      "support": {},
+      "shorthand": false
+    },
+    "border-style": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<line-style>{1,4}",
+      "shorthand": true,
+      "keywords": [
+        "solid",
+        "dashed",
+        "dotted",
+        "double",
+        "groove",
+        "ridge",
+        "inset",
+        "outset",
+        "hidden",
+        "none"
+      ]
+    },
+    "order": {
+      "type": "number",
+      "support": {
+        "android": {
+          "notes": "",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number>",
+      "shorthand": false
+    },
+    "box-shadow": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "notes": "The new animator supports <code>box-shadow</code> keyframe and transition animations since Lynx 4.2.",
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "transform-origin": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false,
+      "keywords": [
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "center"
+      ]
+    },
+    "linear-orientation": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        }
+      },
+      "values": [
+        {
+          "value": "horizontal",
+          "version": "1.0"
+        },
+        {
+          "value": "vertical",
+          "version": "1.0"
+        },
+        {
+          "value": "horizontal-reverse",
+          "version": "1.0"
+        },
+        {
+          "value": "vertical-reverse",
+          "version": "1.0"
+        },
+        {
+          "value": "row",
+          "version": "2.2"
+        },
+        {
+          "value": "column",
+          "version": "2.2"
+        },
+        {
+          "value": "row-reverse",
+          "version": "2.2"
+        },
+        {
+          "value": "column-reverse",
+          "version": "2.2"
+        }
+      ],
+      "syntax": "column | row | column-reverse | row-reverse | vertical | horizontal | vertical-reverse | horizontal-reverse",
+      "shorthand": false,
+      "features": {
+        "support_linear_orientation": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.0"
+            },
+            "web_lynx": {
+              "version_added": "4.1.0"
+            }
+          },
+          "description": "Supported <code>linear-orientation</code>"
+        },
+        "support_linear_direction": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "2.2"
+            },
+            "web_lynx": {
+              "version_added": "4.1.0"
+            }
+          },
+          "description": "Support <code>linear-direction</code>"
+        }
+      }
+    },
+    "linear-weight-sum": {
+      "type": "number",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true,
+          "partial_implementation": true,
+          "notes": "Do not support this property on the inline style"
+        }
+      },
+      "syntax": "<number>",
+      "shorthand": false
+    },
+    "border-left-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<color>",
+      "shorthand": false
+    },
+    "linear-weight": {
+      "type": "number",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<number>",
+      "shorthand": false
+    },
+    "linear-gravity": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "none",
+          "version": "1.0"
+        },
+        {
+          "value": "top",
+          "version": "1.0"
+        },
+        {
+          "value": "bottom",
+          "version": "1.0"
+        },
+        {
+          "value": "left",
+          "version": "1.0"
+        },
+        {
+          "value": "right",
+          "version": "1.0"
+        },
+        {
+          "value": "center-vertical",
+          "version": "1.0"
+        },
+        {
+          "value": "center-horizontal",
+          "version": "1.0"
+        },
+        {
+          "value": "space-between",
+          "version": "1.0"
+        },
+        {
+          "value": "start",
+          "version": "1.6"
+        },
+        {
+          "value": "end",
+          "version": "1.6"
+        },
+        {
+          "value": "center",
+          "version": "1.6"
+        }
+      ],
+      "syntax": "none | start | end | center | space-between | top | bottom | left | right | center-vertical | center-horizontal",
+      "shorthand": false,
+      "features": {
+        "value1": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>start</code>, <code>end</code>, <code>center</code>"
+        }
+      }
+    },
+    "linear-layout-gravity": {
+      "type": "enum",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "values": [
+        {
+          "value": "none",
+          "version": "1.0"
+        },
+        {
+          "value": "top",
+          "version": "1.0"
+        },
+        {
+          "value": "bottom",
+          "version": "1.0"
+        },
+        {
+          "value": "left",
+          "version": "1.0"
+        },
+        {
+          "value": "right",
+          "version": "1.0"
+        },
+        {
+          "value": "center-vertical",
+          "version": "1.0"
+        },
+        {
+          "value": "center-horizontal",
+          "version": "1.0"
+        },
+        {
+          "value": "fill-vertical",
+          "version": "1.0"
+        },
+        {
+          "value": "fill-horizontal",
+          "version": "1.0"
+        },
+        {
+          "value": "center",
+          "version": "1.6"
+        },
+        {
+          "value": "stretch",
+          "version": "1.6"
+        },
+        {
+          "value": "start",
+          "version": "1.6"
+        },
+        {
+          "value": "end",
+          "version": "1.6"
+        }
+      ],
+      "syntax": "none | stretch | start | end | center | top | bottom | left | right | center-vertical | center-horizontal | fill-vertical | fill-horizontal",
+      "shorthand": false,
+      "features": {
+        "value1": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": "1.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          },
+          "description": "<code>stretch</code>, <code>start</code>, <code>end</code>, <code>center</code>"
+        }
+      }
+    },
+    "layout-animation-create-duration": {
+      "type": "time",
+      "support": {},
+      "shorthand": false
+    },
+    "layout-animation-create-timing-function": {
+      "type": "timing-function",
+      "support": {},
+      "shorthand": false,
+      "keywords": [
+        "linear",
+        "ease-in",
+        "ease-out",
+        "ease-in-ease-out",
+        "ease",
+        "ease-in-out",
+        "square-bezier",
+        "cubic-bezier"
+      ]
+    },
+    "layout-animation-create-delay": {
+      "type": "time",
+      "support": {},
+      "shorthand": false
+    },
+    "layout-animation-create-property": {
+      "type": "animation-property",
+      "support": {},
+      "shorthand": false,
+      "keywords": [
+        "opacity",
+        "scaleX",
+        "scaleY",
+        "scaleXY"
+      ]
+    },
+    "layout-animation-delete-duration": {
+      "type": "time",
+      "support": {},
+      "shorthand": false
+    },
+    "layout-animation-delete-timing-function": {
+      "type": "timing-function",
+      "support": {},
+      "shorthand": false,
+      "keywords": [
+        "linear",
+        "ease-in",
+        "ease-out",
+        "ease-in-ease-out",
+        "ease",
+        "ease-in-out",
+        "square-bezier",
+        "cubic-bezier"
+      ]
+    },
+    "layout-animation-delete-delay": {
+      "type": "time",
+      "support": {},
+      "shorthand": false
+    },
+    "border-right-color": {
+      "type": "color",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<color>",
+      "shorthand": false
+    },
+    "layout-animation-delete-property": {
+      "type": "animation-property",
+      "support": {},
+      "shorthand": false,
+      "keywords": [
+        "opacity",
+        "scaleX",
+        "scaleY",
+        "scaleXY"
+      ]
+    },
+    "layout-animation-update-duration": {
+      "type": "time",
+      "support": {},
+      "shorthand": false
+    },
+    "layout-animation-update-timing-function": {
+      "type": "timing-function",
+      "support": {},
+      "shorthand": false,
+      "keywords": [
+        "linear",
+        "ease-in",
+        "ease-out",
+        "ease-in-ease-out",
+        "ease",
+        "ease-in-out",
+        "square-bezier",
+        "cubic-bezier"
+      ]
+    },
+    "layout-animation-update-delay": {
+      "type": "time",
+      "support": {},
+      "shorthand": false
+    },
+    "adapt-font-size": {
+      "type": "string",
+      "support": {},
+      "shorthand": false
+    },
+    "aspect-ratio": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.2"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": " <number [0,∞]> [ / <number [0,∞]> ]",
+      "shorthand": false,
+      "features": {
+        "auto": {
+          "support": {
+            "android": {
+              "notes": "",
+              "version_added": false
+            },
+            "web_lynx": {
+              "version_added": null
+            }
+          }
+        }
+      }
+    },
+    "text-decoration": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true,
+      "keywords": [
+        "none",
+        "underline",
+        "line-through"
+      ]
+    },
+    "text-shadow": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": false
+    },
+    "background-image": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "syntax": "<bg-image>#",
+      "shorthand": false,
+      "features": {
+        "conic-gradient": {
+          "support": {
+            "android": {
+              "version_added": "3.6"
+            },
+            "web_lynx": {
+              "version_added": true
+            }
+          }
+        }
+      }
+    },
+    "background-position": {
+      "type": "complex",
+      "support": {
+        "android": {
+          "version_added": "1.0"
+        },
+        "web_lynx": {
+          "version_added": true
+        }
+      },
+      "shorthand": true
+    }
+  }
+}

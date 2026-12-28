@@ -1,0 +1,32 @@
+<resources>
+    <string name="avatar_show">显示动态角色</string>
+    <string name="avatar_hide">隐藏动态角色</string>
+    <string name="avatar_reset">还原角色位置和大小</string>
+    <string name="avatar_hint">单指拖动，双指缩放，轻触点头</string>
+    <string name="role_create">创建本地角色</string>
+    <string name="role_portrait">角色头像</string>
+    <string name="role_name">角色名称</string>
+    <string name="role_live_hint">关闭后，聊天和游戏陪玩不显示该角色的动态形象，也不发送动作和表情提示词。已安装的形象会保留。</string>
+    <string name="role_live">Live2D 动态形象</string>
+    <string name="role_builtin_avatar">Live2D · 内置</string>
+    <string name="role_loading">正在加载…</string>
+    <string name="role_import">导入 ZIP</string>
+    <string name="role_hint">可选。从本机导入包含 model3.json 的模型包，文件仅保存在本机。</string>
+    <string name="role_invalid_model">无法加载形象，请检查 ZIP 中的模型、贴图和配置。</string>
+    <string name="role_invalid_name">请输入 1 至 64 个字的角色名称。</string>
+    <string name="role_local_prompt">%1$d / 2000 · 仅保存在本机</string>
+    <string name="role_scale">默认大小</string>
+    <string name="role_motion">动作幅度</string>
+    <string name="role_download">正在下载角色形象…</string>
+    <string name="role_download_failed">形象安装失败，请重试。</string>
+    <string name="role_includes">含 Live2D 形象</string>
+    <string name="role_local_model">本地角色请使用离线模型或自定义 API。</string>
+    <string name="role_local">本地角色</string>
+    <string name="role_delete_warning">本地角色「%1$s」、头像、提示词、语音设置和动态形象将删除。聊天记录会保留。</string>
+    <string name="role_edit_summary">"名称、头像、提示词、动态形象和音色 · "</string>
+    <string name="role_decrease">减小%1$s</string>
+    <string name="role_increase">增大%1$s</string>
+    <string name="role_continue_chat">原角色已不可用。选择一个角色继续对话，已有消息会保留。</string>
+    <string name="role_share_text">分享文本</string>
+    <string name="role_pick">选择角色</string>
+</resources>

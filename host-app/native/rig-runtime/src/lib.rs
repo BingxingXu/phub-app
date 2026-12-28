@@ -1,0 +1,242 @@
+//! One call per agent turn. The host owns credentials, tools, I/O and cancellation.
+mod audio;
+mod coach;
+pub use coach::phub_rig_coach;
+mod search;
+mod video;
+mod video_meta;
+#[cfg(not(target_os = "android"))]
+mod video_page;
+mod watch;
+use audio::{AudioGate, Playback};
+use futures::{StreamExt, stream};
+use http::{Bytes, LazyBody, MultipartForm, Request, Response, StreamingResponse};
+use rig_agent::{
+    prelude::*,
+    streaming::{Item, StreamEvent},
+    tool::ToolContext,
+};
+use rig_core::{http_client as http, providers::openai::OpenAIConfig};
+use serde_json::{Value, json};
+use std::{cell::Cell, ffi::c_void, io};
+
+const LIMIT: usize = 512 * 1024;
+type Exchange = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut u8, usize) -> isize;
+type Host = (*mut c_void, Exchange);
+// Never send JNIEnv or borrowed host data to a worker. Fail closed off-thread.
+thread_local! {static HOST: Cell<Option<Host>>=const{Cell::new(None)};}
+struct Scope;
+impl Drop for Scope {
+    fn drop(&mut self) {
+        HOST.set(None)
+    }
+}
+fn exchange(req: Value) -> io::Result<Value> {
+    #[cfg(not(target_os = "android"))]
+    if let Some(reply) = video_page::intercept(&req) {
+        return reply;
+    }
+    raw_exchange(req)
+}
+fn raw_exchange(req: Value) -> io::Result<Value> {
+    let (ctx, cb) = HOST.get().ok_or_else(|| io::Error::other("no host"))?;
+    let input = serde_json::to_vec(&req)?;
+    if input.len() > LIMIT {
+        return Err(io::Error::other("large request"));
+    }
+    let mut out = Vec::<u8>::with_capacity(LIMIT);
+    // SAFETY: phub_rig_run keeps the callback live until this synchronous call returns.
+    let n = unsafe { cb(ctx, input.as_ptr(), input.len(), out.as_mut_ptr(), LIMIT) };
+    if !(1..=LIMIT as isize).contains(&n) {
+        return Err(io::Error::other("host failed"));
+    }
+    unsafe { out.set_len(n as usize) }
+    Ok(serde_json::from_slice(&out)?)
+}
+struct Native;
+fn request(req: Request<Bytes>) -> http::Result<Value> {
+    let body: Value = serde_json::from_slice(req.body()).map_err(http::Error::permanent)?;
+    exchange(json!({"op":"model","body":body})).map_err(http::Error::permanent)
+}
+impl http::HttpClientExt for Native {
+    fn send(
+        &self,
+        req: Request<Bytes>,
+    ) -> impl Future<Output = http::Result<Response<LazyBody>>> + Send + 'static {
+        async move {
+            let v = request(req)?;
+            let data = if let Some(text) = v["local"].as_str() {
+                json!({"id":"local","object":"chat.completion","created":0,"model":"local","choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop"}]})
+            } else {
+                v
+            };
+            let data = Bytes::from(data.to_string());
+            Ok(Response::builder()
+                .header("content-type", "application/json")
+                .body(Box::pin(async move { Ok(data) }) as LazyBody)?)
+        }
+    }
+    fn send_multipart(
+        &self,
+        _: Request<MultipartForm>,
+    ) -> impl Future<Output = http::Result<Response<LazyBody>>> + Send + 'static {
+        async { Err(http::Error::permanent("unsupported")) }
+    }
+    async fn send_streaming(&self, req: Request<Bytes>) -> http::Result<StreamingResponse> {
+        request(req)?;
+        let body = stream::try_unfold((), |_| async {
+            // Yield to the agent consumer before another blocking platform read.
+            tokio::task::yield_now().await;
+            let v = exchange(json!({"op":"next"})).map_err(http::Error::permanent)?;
+            Ok(v["sse"].as_str().map(|s| (Bytes::from(s.to_owned()), ())))
+        });
+        Ok(Response::builder()
+            .header("content-type", "text/event-stream")
+            .body(Box::pin(body) as http::BoxedStream)?)
+    }
+}
+struct Score(std::sync::atomic::AtomicBool);
+impl Tool for Score {
+    const NAME: &'static str = "score_get";
+    type Args = Value;
+    type Output = Value;
+    type Error = io::Error;
+    fn description(&self) -> String {
+        "Read the current counter value once".into()
+    }
+    fn parameters(&self) -> Value {
+        json!({"type":"object","properties":{},"additionalProperties":false})
+    }
+    async fn call(&self, _: &mut ToolContext, args: Value) -> io::Result<Value> {
+        if args != json!({}) || self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(io::Error::other("denied"));
+        }
+        exchange(json!({"op":"tool","name":Self::NAME,"args":args}))
+    }
+}
+async fn run(input: Value) -> Result<Value, &'static str> {
+    let mode = input["mode"].as_str().ok_or("mode")?;
+    #[cfg(not(target_os = "android"))]
+    if mode == "videoPreparation" {
+        return video_page::prepare(input).await;
+    }
+    if mode == "search" {
+        return Ok(search::run(&input));
+    }
+    if mode == "watch" {
+        return watch::run(input).await;
+    }
+    if mode == "video" {
+        return video::run(input).await;
+    }
+    if mode == "voice" {
+        let mut gate = AudioGate::default();
+        for _ in 0..4096 {
+            let event = exchange(json!({"op":"listen"})).map_err(|_| "listen")?;
+            if event["type"] == "response.created" {
+                gate.begin(&event, 4096, false)?;
+                continue;
+            }
+            let closing = event["type"] == "close";
+            let action = if closing {
+                gate.close()
+            } else {
+                gate.receive(&event)
+            };
+            let cmd = match action {
+                Playback::Flush => json!({"op":"flush"}),
+                Playback::Enqueue(data) => json!({"op":"play","data":data}),
+                // Return only the active response ID. The host retains the signed-in
+                // session, tool arguments and the final legal-action check.
+                Playback::Completed(id) if input["delegate"] == true => {
+                    json!({"op":"completed","id":id})
+                }
+                Playback::Completed(_) | Playback::Ignore => continue,
+            };
+            exchange(cmd).map_err(|_| "playback")?;
+            if closing {
+                return Ok(json!({"closed":true}));
+            }
+        }
+        return Err("voice limit");
+    }
+    let prompt = input["prompt"].as_str().ok_or("prompt")?;
+    let model = OpenAIConfig::new("host")
+        .with_base_url("https://host.invalid/v1")
+        .connect(Native)
+        .chat("phub");
+    let builder = AgentBuilder::new(model);
+    let agent = match mode {
+        "score" => builder.tool(Score(Default::default())).build(),
+        "stream" | "local" | "chat" => builder.build(),
+        _ => return Err("mode"),
+    };
+    if mode == "stream" {
+        let mut stream = agent.prompt(prompt.to_owned()).max_turns(1).stream();
+        while let Some(item) = stream.next().await {
+            match item.map_err(|_| "stream")? {
+                MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
+                    text,
+                    ..
+                })) => {
+                    if exchange(json!({"op":"delta","text":text})).map_err(|_| "delta")?["continue"]
+                        != true
+                    {
+                        exchange(json!({"op":"cancel"})).map_err(|_| "cancel")?;
+                        return Ok(json!({"cancelled":true}));
+                    }
+                }
+                MultiTurnStreamItem::FinalResponse(r) => return Ok(json!({"text":r.output()})),
+                _ => {}
+            }
+        }
+        return Err("truncated");
+    }
+    let r = agent
+        .prompt(prompt.to_owned())
+        .max_turns(if mode == "score" { 2 } else { 1 })
+        .await
+        .map_err(|_| "completion")?;
+    Ok(json!({"text":r.output()}))
+}
+/// # Safety
+/// Caller supplies non-overlapping readable input and writable output spans of the given sizes.
+/// Callback must remain live, return initialized byte count or -1, and never unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn phub_rig_run(
+    input: *const u8,
+    len: usize,
+    ctx: *mut c_void,
+    cb: Exchange,
+    out: *mut u8,
+    cap: usize,
+) -> isize {
+    if len > LIMIT || input.is_null() || out.is_null() || HOST.get().is_some() {
+        return -1;
+    }
+    std::panic::catch_unwind(|| {
+        HOST.set(Some((ctx, cb)));
+        let _scope = Scope;
+        let request = unsafe { std::slice::from_raw_parts(input, len) };
+        let result = serde_json::from_slice::<Value>(request)
+            .map_err(|_| "invalid")
+            .and_then(|req| {
+                if req["mode"] == "coach" {
+                    return coach::step(req);
+                }
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .map_err(|_| "runtime")?;
+                rt.block_on(run(req))
+            })
+            .unwrap_or_else(|e| json!({"error":e}));
+        let bytes = result.to_string();
+        if bytes.len() > cap {
+            return -1;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len()) }
+        bytes.len() as isize
+    })
+    .unwrap_or(-1)
+}

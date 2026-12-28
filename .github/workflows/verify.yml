@@ -1,0 +1,119 @@
+name: Verify
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: |
+          bun run typecheck
+          bun run test:sdk
+          bun test sdk/minigame/tests ./host-app/flutter/android/tools/preview_inputs.test.ts
+          python3 -B -m unittest discover -s tools -p test_host_boundary.py
+          python3 -B tools/host_boundary.py
+          python3 -B -m unittest discover -s host-app/flutter/android/tools -p test_media_preview.py
+          bun host-app/native/phaser-runtime/tests/host.js
+      - name: Check Windows package isolation and routing
+        working-directory: host-app/flutter/windows
+        run: |
+          cmake --version
+          python3 -B -m unittest discover -s tests -p '*review_test.py'
+          bash ../native/tests/check-market-routing.sh
+          if ! test -f /usr/include/nlohmann/json.hpp; then
+            sudo apt-get update
+            sudo apt-get install -y nlohmann-json3-dev
+          fi
+          bash ../native/tests/check-game-migrations.sh
+          bash ../native/tests/check-game-headlines.sh
+          c++ -std=c++17 -Wall -Wextra -Werror ../native/tests/RecentProgress.cpp -o "$RUNNER_TEMP/recent_progress"
+          "$RUNNER_TEMP/recent_progress"
+          c++ -std=c++17 -Wall -Wextra -Werror -I../../native/phaser-runtime/include ../native/tests/PhaserProgress.cpp -o "$RUNNER_TEMP/phaser_progress"
+          "$RUNNER_TEMP/phaser_progress"
+          python3 -B tests/phaser_test.py
+          c++ -std=c++17 -Wall -Wextra -Werror tests/game_protocol.cpp -o "$RUNNER_TEMP/game_protocol"
+          "$RUNNER_TEMP/game_protocol"
+          JSON_INCLUDE=/usr/include bash tests/check_web.sh
+          bash tests/check-approval.sh
+          c++ -std=c++17 -Wall -Wextra -Werror tests/installed_icons.cpp -o "$RUNNER_TEMP/installed_icons"
+          "$RUNNER_TEMP/installed_icons"
+          python3 -B tests/media_packages_test.py
+          c++ -std=c++17 -Wall -Wextra -Werror tests/media_routes.cpp -o "$RUNNER_TEMP/media_routes"
+          "$RUNNER_TEMP/media_routes"
+          c++ -std=c++17 -Wall -Wextra -Werror tests/video_metadata.cpp -o "$RUNNER_TEMP/video_metadata"
+          "$RUNNER_TEMP/video_metadata" ../native/tests/VideoMetadata.json
+  flutter-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: host-app/flutter
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install verified Flutter 3.41.9 SDK
+        run: |
+          archive="$RUNNER_TEMP/flutter.tar.xz"
+          curl --fail --location --retry 3 --output "$archive" https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.41.9-stable.tar.xz
+          echo "cf2631dde02570733921a530f47a96abe896b5e334682d2743c29530ea88bb2e  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
+      - name: Check shared host and Android entry
+        run: |
+          test -x android/gradlew
+          test -f android/app/src/flutterHost/AndroidManifest.xml
+          test -f ../native/phaser-runtime/tests/viewport.json
+          test -f ../native/rig-runtime/rig.h
+          test -s ../native/rig-runtime/src/video_preparation.txt
+          test -f ../native/service-runtime/CMakeLists.txt
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub lib test
+          flutter test --no-pub
+      - name: Check counter routing with the Flutter C++ message types
+        run: |
+          if ! test -f /usr/include/nlohmann/json.hpp; then
+            sudo apt-get update
+            sudo apt-get install -y nlohmann-json3-dev
+          fi
+          JSON_INCLUDE=/usr/include bash windows/tests/check-counters.sh
+  apple-approval:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check detached approvals with temporary credentials
+        working-directory: host-app/flutter
+        run: |
+          python3 -B native/distribution/review.py generate
+          python3 -B -m unittest discover -s native/distribution -p test_review.py
+          bash native/tests/check-lynx-approval.sh
+          bash native/tests/check-game-headlines.sh apple
+          bash native/tests/check-companions.sh
+          bash native/tests/check-counter.sh
+          bash native/tests/check-media-routes.sh
+          PHUB_SKIP_WINDOWS=1 bash native/tests/check-game-migrations.sh
+  windows-approval:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify CNG and read-only handoff with an ephemeral key
+        working-directory: host-app/flutter/windows
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          python -B tests/approval_fixture.py

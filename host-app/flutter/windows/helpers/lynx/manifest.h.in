@@ -1,0 +1,12 @@
+#pragma once
+#include <string>
+namespace phub::packages {
+struct MediaPackage { const char *id, *manifest, *policy; };
+inline const MediaPackage* MediaData(const std::string& id) {
+  static constexpr MediaPackage data[] = {
+@media_includes@
+  };
+  for (const auto& item : data) if (id == item.id) return &item;
+  return nullptr;
+}
+}

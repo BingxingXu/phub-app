@@ -1,0 +1,17 @@
+{
+  "cached": {
+    "source": "internal",
+    "video": {"title":"  //media.example/private", "author":"Author", "part":"Part 2", "episode":"internal", "description":"ACCESS_TOKEN=private"},
+    "comments": [{"text":"Comment","userId":"internal"}, {"text":"https://site.example/movie"}, {"text":"a\u0000b"}],
+    "subtitles": [{"text":"Hello","from":1,"to":3,"secret":"hidden"}, {"text":"bad","from":true}, {"text":"token access_Token=secret","from":2}, {"text":"https://example.org","from":3}],
+    "danmaku": [{"text":"Watch","from":2.5,"token":"private"}, {"text":"Invalid","from":86400}],
+    "trackStatus":{"subtitles":"ready","danmaku":"internal","extra":"private"}
+  },
+  "expected": {
+    "video":{"author":"Author","part":"Part 2"},
+    "comments":[{"text":"Comment"}],
+    "subtitles":[{"from":1,"to":3,"text":"Hello"}],
+    "danmaku":[{"from":2.5,"text":"Watch"}],
+    "trackStatus":{"subtitles":"ready"}
+  }
+}

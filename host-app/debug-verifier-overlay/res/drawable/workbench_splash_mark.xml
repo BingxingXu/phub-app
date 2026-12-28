@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android rendering of workbench/web/night-ferry.svg in the 52dp Workbench splash tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="52dp"
+    android:height="52dp"
+    android:viewportWidth="52"
+    android:viewportHeight="52">
+    <path
+        android:fillColor="#122e31"
+        android:pathData="M16,0H36A16,16 0 0,1 52,16V36A16,16 0 0,1 36,52H16A16,16 0 0,1 0,36V16A16,16 0 0,1 16,0Z" />
+    <group android:scaleX="0.625" android:scaleY="0.625" android:translateX="11" android:translateY="11">
+        <path
+            android:fillColor="#173b3b"
+            android:pathData="M12,0H36A12,12 0 0,1 48,12V36A12,12 0 0,1 36,48H12A12,12 0 0,1 0,36V12A12,12 0 0,1 12,0Z" />
+        <path
+            android:fillColor="#ffc477"
+            android:pathData="M9,28H39L33,35H17Z M22,9V25H10Z M26,12L36,25H26Z M38,10A3,3 0 1,1 32,10A3,3 0 1,1 38,10Z" />
+        <path
+            android:pathData="M11,38q4,-3 8,0t8,0 8,0"
+            android:strokeColor="#ffc477"
+            android:strokeWidth="2"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描 PHub 小程序发布码或开发预览码。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>你同意开启实时语音陪玩后，PHub 会把麦克风声音发送到云端模型，离开对局时自动停止。</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIconFile</key>
+	<string></string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(FLUTTER_BUILD_NAME)</string>
+	<key>CFBundleVersion</key>
+	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>$(PRODUCT_COPYRIGHT)</string>
+	<key>NSMainNibFile</key>
+	<string>MainMenu</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>WORKBENCH_AUTH_ORIGIN</key>
+	<string>$(WORKBENCH_AUTH_ORIGIN)</string>
+	<key>WORKBENCH_AUTH_KEY</key>
+	<string>$(WORKBENCH_AUTH_KEY)</string>
+	<key>WORKBENCH_RELEASE_ORIGIN</key>
+	<string>$(WORKBENCH_RELEASE_ORIGIN)</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>点击扫描后，PHub 查找附近的低功耗蓝牙设备，仅连接你选择的设备。</string>
+</dict>
+</plist>

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Prepare external dependencies before opening the project in Android Studio.
+set -euo pipefail
+cd "$(dirname "$0")"
+npm ci --ignore-scripts --no-audit --no-fund --legacy-peer-deps
+python3 tools/prepare-sparkling.py
+bash ../../native/service-runtime/fetch-quickjs.sh
+aidl="$PWD/service-runtime/src/main/aidl/com/mydeepdesign/phub/service"
+res="$PWD/app/src/main/res"
+mkdir -p "$aidl" "$res"
+cp ../../native/service-runtime/aidl/*.aidl "$aidl/"
+cp -R ../../launcher-res/. "$res/"
+cp -R ../../debug-verifier-overlay/res/. "$res/"
+node ../../package-host-design.mjs "$res"
+assets="$PWD/app/src/main/assets"
+python3 ../../prepare-sherpa.py "$PWD/app" "$assets"
+python3 tinymix/prepare.py
+bash avatar/prepare.sh
+if [[ ${PHUB_REUSE_LLAMA:-} == true ]]; then
+  test -s app/src/main/jniLibs/arm64-v8a/libphub_llm.so
+  test -s app/src/main/assets/licenses/llama.cpp.txt
+else
+  bash build-llama.sh
+fi

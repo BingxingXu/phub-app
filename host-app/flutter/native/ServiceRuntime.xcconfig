@@ -1,0 +1,5 @@
+// Opt in with PHUB_SERVICE_RUNTIME=YES and a target-specific PHUB_VIDEO_HOOKS_LIB.
+PHUB_SERVICE_LINK_YES = "$(PHUB_VIDEO_HOOKS_LIB)" -Wl,-u,_phub_service_open -Wl,-u,_phub_service_step -Wl,-u,_phub_service_close
+PHUB_SERVICE_SWIFT_YES = PHUB_VIDEO_HOOKS
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(PHUB_SERVICE_SWIFT_$(PHUB_SERVICE_RUNTIME))
+SWIFT_INCLUDE_PATHS = $(inherited) "$(SRCROOT)/../../native/service-runtime/video"

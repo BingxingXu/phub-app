@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "module": "Preserve",
+    "target": "ES2022",
+    "types": ["bun", "@lynx-js/types"],
+    "paths": { "@lynx-js/types": ["./node_modules/@lynx-js/types"] }
+  },
+  "include": ["tools/**/*.ts", "shared/**/*.ts", "sdk/miniservice/service-codegen.ts"]
+}

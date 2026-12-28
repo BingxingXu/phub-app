@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Usage: PHUB_RIG_GGUF=/path/to/optional/model bash macos.sh /path/to/staging.app
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+python3 "$here/../../flutter/native/distribution/review.py" generate
+app="${1:?staged macOS app is required}/Contents"
+binary="$app/Helpers/PHubRig"
+libs="$app/Frameworks"
+res="$app/Resources"
+identity=${PHUB_SIGN_IDENTITY:--}
+src=${LLAMA_SRC:?set LLAMA_SRC to the pinned llama.cpp source directory}
+lib=${LLAMA_LIB:?set LLAMA_LIB to the built arm64 dylib directory}
+rig=${PHUB_RIG_LIB:-$here/out/libphub_rig_runtime.a}
+mkdir -p "$app/Helpers" "$libs" "$res"
+# The host runs the bounded, synchronous coach state machine in-process.
+# Local language model inference remains isolated in the helper.
+bash "$here/agent-dylib.sh" "$rig" "$libs/libPHubRig.dylib"
+vision=()
+if [[ -f "$lib/libmtmd.dylib" ]]; then
+  name=$(otool -D "$lib/libmtmd.dylib" | awk 'NR==2 {print $1}')
+  [[ "$name" =~ ^@rpath/libmtmd([.][0-9]+)*[.]dylib$ ]] || { echo "Unexpected mtmd install name" >&2; exit 1; }
+  cp -L "$lib/libmtmd.dylib" "$libs/${name##*/}"
+  codesign --force --sign "$identity" "$libs/${name##*/}"
+  vision=(-DPHUB_VISION=1 -I"$src/tools/mtmd" -lmtmd -framework CoreGraphics -framework ImageIO)
+  touch "$res/rig-vision-v1"
+elif [[ -n ${PHUB_RIG_MMPROJ:-} || -e "$res/rig-vision-v1" ]]; then
+  echo "Vision requires libmtmd from the pinned llama.cpp build" >&2
+  exit 1
+fi
+xcrun clang++ -arch arm64 -std=c++17 -O2 -fobjc-arc -framework Foundation -framework Security \
+  -I"$src/include" -I"$src/ggml/include" "$here/mac-chat.mm" "$rig" \
+  -L"$lib" ${vision[@]+"${vision[@]}"} -lllama -lggml -lggml-base -Wl,-dead_strip,-rpath,@executable_path/../Frameworks -o "$binary"
+for name in llama ggml ggml-base ggml-blas ggml-cpu; do
+  dylib=lib$name.1.dylib
+  cp -L "$lib/$dylib" "$libs/$dylib"
+  codesign --force --sign "$identity" "$libs/$dylib"
+done
+if [[ -n ${PHUB_RIG_GGUF:-} ]]; then
+  cp "$PHUB_RIG_GGUF" "$res/rig-qw08.gguf"
+  test "$(shasum -a 256 "$res/rig-qw08.gguf" | cut -d' ' -f1)" = bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517
+fi
+if [[ -n ${PHUB_RIG_MMPROJ:-} ]]; then
+  cp "$PHUB_RIG_MMPROJ" "$res/rig-qw08-mmproj.gguf"
+  test "$(shasum -a 256 "$res/rig-qw08-mmproj.gguf" | cut -d' ' -f1)" = 56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453
+fi
+codesign --force --sign "$identity" --entitlements "$here/../../flutter/native/inherit.plist" "$binary"
+codesign --verify --strict "$binary"

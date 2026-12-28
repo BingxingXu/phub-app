@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "methods": {
+    "getState": {
+      "access": "read",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "visible": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "scale": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "visible",
+          "ready",
+          "scale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "show": {
+      "access": "control",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "visible": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "scale": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "visible",
+          "ready",
+          "scale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "nod": {
+      "access": "control",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "visible": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "scale": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "visible",
+          "ready",
+          "scale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reset": {
+      "access": "control",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "visible": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "scale": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "visible",
+          "ready",
+          "scale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "stop": {
+      "access": "stop",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "visible": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "scale": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "visible",
+          "ready",
+          "scale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "playMotion": {
+      "access": "control",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "setExpression": {
+      "access": "control",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "events": {}
+}

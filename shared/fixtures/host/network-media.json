@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "manifest": {
+    "networkGroups": [{"id":"account","origins":["https://login.example.com","https://api.example.com"]}],
+    "mediaDomains":["cdn.example.org","other.example.org"],
+    "hostCapabilities": {"required":["networkGroups"],"optional":["securePersistence","mediaHeaders","backupSources","splitTracks"]}
+  },
+  "support": {"ok":true,"capabilities":{"networkGroups":1,"securePersistence":1,"mediaHeaders":1,"backupSources":1}},
+  "open": {"url":"https://login.example.com","options":{"group":"account","persist":true}},
+  "session": {"ok":true,"sessionId":"ng:test-handle"},
+  "status": {"options":{"responseType":"status"},"response":{"ok":true,"status":200,"body":"{\"code\":0,\"data\":{\"code\":1}}"}},
+  "revoke": {"method":"clearNetworkSession","sessionId":"ng:test-handle","response":{"ok":true}},
+  "failure":{"ok":false,"error":{"code":"permission_denied","message":"授权已撤销"}},
+  "sources": [
+    {"src":"https://cdn.example.org/a.mp4","headers":{"Referer":"https://app.example.com/","User-Agent":"MiniApp/1"}},
+    {"src":"https://other.example.org/b.mp4"}
+  ],
+  "splitTracks": {
+    "videoSrc":{"src":"https://cdn.example.org/720p.m4s","headers":{"Referer":"https://app.example.com/"}},
+    "audioSrc":{"src":"https://other.example.org/sound.m4a","headers":{"User-Agent":"Audio/1"}}
+  },
+  "reject": [
+    {"reason":"mixed registrable domains","origins":["https://login.example.com","https://other.example.org"]},
+    {"reason":"non-default port","origins":["https://login.example.com:444"]},
+    {"reason":"unapproved redirect","target":"https://another.example.org/index.mp4"},
+    {"reason":"downgrade","target":"http://cdn.example.org/a.mp4"},
+    {"reason":"host-only cookie","origin":"https://login.example.com","target":"https://api.example.com"},
+    {"reason":"revoked handle","after":"clearNetworkSession","sessionId":"ng:test-handle"},
+    {"reason":"cross-account response","after":"accountChanged","sessionId":"ng:test-handle"},
+    {"reason":"cross-window late write","after":"revokeGroup","sessionId":"ng:test-handle"}
+  ]
+}

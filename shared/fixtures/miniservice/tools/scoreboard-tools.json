@@ -1,0 +1,73 @@
+[
+  {
+    "name": "score_get",
+    "description": "Read score",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "score": {
+          "maximum": 999,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "score",
+        "revision"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "score_set",
+    "description": "Set score",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "score": {
+          "maximum": 999,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "score",
+        "expectedRevision"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "score": {
+          "maximum": 999,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "score",
+        "revision"
+      ],
+      "type": "object"
+    }
+  }
+]

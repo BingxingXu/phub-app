@@ -1,0 +1,26 @@
+/*
+ * WorkBench base stylesheet for Android Lynx 3.9.0 + web_lynx.
+ *
+ * Imported exactly once by the trusted workbench-entry.tsx build entry, so the
+ * native and web bundles share the same defaults. Keep this file immutable from
+ * the editor and limited to values confirmed by the pinned CSS contract; app
+ * styles should consume these tokens instead of re-declaring defaults.
+ */
+:root {
+  --wb-color-background: #f6f6ff;
+  --wb-color-surface: #ffffff;
+  --wb-color-surface-muted: #eef0ff;
+  --wb-color-text: #1c1839;
+  --wb-color-text-muted: #504b6a;
+  --wb-color-accent: #5350be;
+  --wb-color-accent-strong: #5552ae;
+  --wb-color-on-accent: #ffffff;
+  --wb-font-size-caption: 12px;
+  --wb-font-size-body: 15px;
+  --wb-font-size-title: 36px;
+  --wb-line-height-body: 24px;
+  --wb-radius-card: 20px;
+  --wb-radius-control: 12px;
+  --wb-space-page: 24px;
+  --wb-space-section: 32px;
+}

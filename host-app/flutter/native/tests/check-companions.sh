@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+python3 -B - "$out" <<'PY'
+import json, runpy, sys
+from pathlib import Path
+review = runpy.run_path('native/distribution/review.py')
+out = Path(sys.argv[1])
+rows = [dict(id=name,title=name,engine='Lynx',role='companion',bridge='gameIntro',
+             source='archive',delegateSeat=name,manifest='a'*64,bundle='b'*64) for name in ('left','right')]
+rows += [dict(id=name,title=name,engine='Lynx',role='table',bridge='ready',seats=['A','B'],
+              source='table',manifest='a'*64,bundle='b'*64) for name in ('alpha','beta')]
+layout=dict(id='alpha',bundle='b'*64,highlight='flag.id',
+            lines=[['Turn ',{'field':'revision'},' ',{'field':'line'}],
+                   ['Seen ',{'field':'flag.id','history':True,'join':','}]],
+            result=['label','recap'])
+(out/'alpha.json').write_text(json.dumps(layout))
+path = out/'review.json'
+path.write_text(json.dumps(rows))
+for target, data in review['generated'](review['load'](path),out):
+    if target.name == 'Catalog.swift':
+        (out/target.name).write_text(data)
+PY
+xcrun --sdk macosx swiftc -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
+  native/distribution/ReviewedApp.swift "$out/Catalog.swift" macos/Runner/{MacConversations,MacReplays}.swift \
+  ios/Runner/DeviceBusiness.swift native/tests/CompanionTests.swift -o "$out/check"
+"$out/check"

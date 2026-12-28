@@ -1,0 +1,460 @@
+#import "../PHDirect.h"
+#import "../PHPinnedTransfer.h"
+#include <cassert>
+
+// A real AVURLAsset, AVPlayerItem and decoder. Only the network boundary is
+// substituted, using local bytes and reserved hostnames. No credentials or I/O.
+@interface Fixture : PHDirect
+@property(copy) NSString *libraryOwner;
+@property NSData *data;
+@property NSData *audio;
+@property NSData *mixed;
+@property NSUInteger audioReads;
+@property BOOL failAudio;
+@property BOOL delayAudio;
+@property(copy) PHBytes delayed;
+@property NSUInteger cancelled;
+@property NSUInteger primaryReads;
+@property NSUInteger backupReads;
+@property BOOL visitedLaterRange;
+@end
+
+@implementation Fixture
+- (NSString *)downloadOwner { return _libraryOwner; }
+- (dispatch_block_t)readSource:(NSDictionary *)source from:(long long)start to:(long long)end reply:(PHBytes)reply {
+  NSURL *url = [NSURL URLWithString:source[@"src"]];
+  assert([self validateSources:@[source] primary:source[@"src"]]);
+  assert(start >= 0 && end >= start && end-start < 512*1024);
+  assert([source[@"headers"][@"Referer"] isEqual:@"https://app.example.com/"]);
+  if ([url.host isEqual:@"primary.example.com"]) {
+    ++_primaryReads;
+    dispatch_async(dispatch_get_main_queue(), ^{ reply(nil,nil); });
+    return nil;
+  }
+  BOOL audio = [url.host isEqual:@"audio.example.com"];
+  if (audio) {
+    assert([source[@"headers"][@"User-Agent"] isEqual:@"AudioOnly"]);
+    ++_audioReads;
+    if (_delayAudio) {
+      _delayed = [reply copy];
+      return ^{ self.cancelled++; };
+    }
+    if (_failAudio) {
+      dispatch_async(dispatch_get_main_queue(), ^{ reply(nil,nil); });
+      return nil;
+    }
+  } else {
+    assert([source[@"headers"][@"User-Agent"] isEqual:@"PHubFixture"]);
+    assert([url.host isEqual:@"backup.example.com"]);
+    ++_backupReads;
+    if (start >= 512*1024) _visitedLaterRange = YES;
+  }
+  NSData *file = audio ? _audio : [url.path isEqual:@"/mixed.mp4"] ? _mixed : _data;
+  long long total = file.length;
+  end = MIN(end,total-1);
+  if (start > end) { reply(nil,nil); return nil; }
+  NSData *chunk = [file subdataWithRange:NSMakeRange(start, end-start+1)];
+  NSString *range = [NSString stringWithFormat:@"bytes %lld-%lld/%lld",start,end,total];
+  NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:206 HTTPVersion:@"HTTP/1.1"
+      headerFields:@{@"Content-Range":range,@"Content-Type":audio ? @"audio/mp4" : @"video/mp4"}];
+  dispatch_async(dispatch_get_main_queue(), ^{ reply(chunk,response); });
+  return nil;
+}
+@end
+
+static void waitFor(BOOL (^condition)(void)) {
+  NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:8];
+  while (!condition() && limit.timeIntervalSinceNow > 0) {
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+  assert(condition());
+}
+
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    assert(argc == 4);
+    NSURL *api = [NSURL URLWithString:@"https://app.example.com/"];
+    NSArray *(^cookies)(NSString *) = ^NSArray *(NSString *name) {
+      NSString *line = [name stringByAppendingString:@"=123456789; Path=/; Secure"];
+      return [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie":line} forURL:api];
+    };
+    NSArray *identity = cookies(@"ExampleUserID");
+    assert(identity.count == 1);
+    NSData *profile = [@"{\"data\":{\"mid\":123456789}}" dataUsingEncoding:NSUTF8StringEncoding];
+    assert(PHCheckedResponse(profile,NO,YES,identity));
+    assert(!PHCheckedResponse(profile,NO,YES,[identity arrayByAddingObjectsFromArray:cookies(@"session")]));
+    for (NSString *body in @[@"{\"mid\":\"123456789\"}",@"{\"other\":123456789}",
+        @"{\"url\":\"?x=123456789\"}",@"{\"url\":\"?x=%3123456789\"}"]) {
+      assert(!PHCheckedResponse([body dataUsingEncoding:NSUTF8StringEncoding],NO,YES,identity));
+    }
+    // Even if a supplied DNS record were unsafe, the actual socket guard
+    // rejects the reserved loopback peer before creating a connection.
+    __block BOOL blocked = NO;
+    PHPinnedFetch([NSURLRequest requestWithURL:[NSURL URLWithString:@"https://app.example.com/"]],
+        @[@"127.0.0.1"], @"direct", 64, ^(NSData *bytes,NSHTTPURLResponse *response) {
+          assert(!bytes && !response);
+          blocked = YES;
+        });
+    waitFor(^BOOL { return blocked; });
+    NSDictionary *manifest = @{@"networkGroups":@[@{@"id":@"login",@"origins":@[@"https://app.example.com"]}],
+        @"mediaDomains":@[@"*.example.com"]};
+    Fixture *(^make)(NSString *) = ^Fixture *(NSString *owner) {
+      Fixture *fixture = [[Fixture alloc] initWithOwner:owner appID:@"sample" preview:YES manifest:manifest
+        hosts:[NSSet setWithObject:@"app.example.com"] consent:^(NSArray *origins, BOOL persist, void (^answer)(BOOL)) {
+          assert(!persist && origins.count);
+          answer(YES);
+        }];
+      [fixture restrictToMemory];
+      assert(fixture.available);
+      return fixture;
+    };
+    Fixture *host = make(@"owner1");
+    Fixture *other = make(@"owner2");
+    [host invoke:@"getVideoSupport" arguments:@[] reply:^(NSDictionary *value) {
+      assert([value[@"qualityVersion"] isEqual:@1]);
+    }];
+    [host invoke:@"getNetworkSupport" arguments:@[] reply:^(NSDictionary *value){
+      assert([value[@"ok"] boolValue] && !value[@"capabilities"][@"securePersistence"]);
+    }];
+    [host invoke:@"createNetworkSession" arguments:@[@"https://app.example.com",@"{\"group\":\"login\",\"persist\":true}"]
+         reply:^(NSDictionary *value){ assert(![value[@"ok"] boolValue]); }];
+    host.data = [NSData dataWithContentsOfFile:@(argv[1])];
+    assert(host.data.length > 512*1024);
+    NSString *primary = @"https://primary.example.com/clip.mp4";
+    NSDictionary *headers = @{@"Referer":@"https://app.example.com/",@"User-Agent":@"PHubFixture"};
+    NSArray *sources = @[@{@"src":primary, @"headers":headers},
+        @{@"src":@"https://backup.example.com/clip.mp4",@"headers":headers}];
+    NSData *json = [NSJSONSerialization dataWithJSONObject:sources options:0 error:nil];
+    PHDirectPlayer *controller = [[PHDirectPlayer alloc] initWithContext:host];
+    AVPlayer *player = controller.player;
+    __block double position = -1;
+    controller.onTimeUpdate = ^(double current, double duration) {
+      assert(isfinite(current) && current >= 0 && isfinite(duration) && duration > 0);
+      position = current;
+    };
+    controller.onFailure = ^{ assert(!"AVPlayer failed on the local backup"); };
+    [controller load:primary sources:[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]];
+    assert(![other validateSources:sources primary:primary]);
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && CMTimeGetSeconds(player.currentTime) > .05; });
+    assert(host.primaryReads && host.backupReads && player.muted);
+    [other revoke];
+    assert([host validateSources:sources primary:primary]);
+    [player pause];
+    __block BOOL sought = NO;
+    [player seekToTime:CMTimeMakeWithSeconds(1,600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero
+        completionHandler:^(BOOL finished){ sought = finished; }];
+    waitFor(^BOOL { return sought && fabs(position-1) < 0.1; });
+    assert(player.rate == 0 && fabs(CMTimeGetSeconds(player.currentTime)-1) < 0.1);
+    // A confirmation belongs to one ready player on one authorized page.
+    NSString *random = [NSUUID.UUID.UUIDString.lowercaseString stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    host.libraryOwner = [random stringByAppendingString:random];
+    NSURL *library = [[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+        URLByAppendingPathComponent:[@"PHub/Videos-v1" stringByAppendingPathComponent:host.libraryOwner]];
+    NSDictionary *(^command)(NSString *,NSString *) = ^NSDictionary *(NSString *op, NSString *key) {
+      return [PHDirectPlayer downloads:host action:op key:key];
+    };
+    NSString *old = command(@"read",@"")[@"candidate"];
+    assert(old && !command(@"download",NSUUID.UUID.UUIDString));
+    __block NSDictionary *packet = nil;
+    [PHDirectPlayer onTool:^(NSString *json) {
+      packet = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    } context:host];
+    assert(!command(@"inspect",old));
+    NSDictionary *(^pageCall)(NSString *,NSDictionary *) = ^NSDictionary *(NSString *op,NSDictionary *input) {
+      NSData *encoded = [NSJSONSerialization dataWithJSONObject:input options:0 error:nil];
+      return [PHDirectPlayer page:host operation:op json:[[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding]];
+    };
+    NSDictionary *tool = @{@"name":@"page.metaInfo", @"inputSchema":@{@"type":@"object",
+        @"properties":@{}, @"required":@[], @"additionalProperties":@NO}};
+    NSDictionary *prep = @{@"name":@"page.prepTracks",@"inputSchema":@{@"type":@"object",
+        @"properties":@{@"kind":@{@"type":@"string"},@"segment":@{@"type":@"integer"},
+        @"cursor":@{@"type":@"integer"}},@"required":@[@"kind",@"segment",@"cursor"],
+        @"additionalProperties":@NO}};
+    NSDictionary *registration = @{@"tools":@[tool,prep], @"watch":@YES};
+    assert([pageCall(@"register",registration)[@"ok"] boolValue]);
+    assert(!command(@"inspect",NSUUID.UUID.UUIDString));
+    NSString *nonce = command(@"inspect",old)[@"query"];
+    assert([packet[@"id"] isEqual:nonce] && [packet[@"name"] isEqual:@"page.metaInfo"]);
+    assert([command(@"inspection",nonce)[@"pending"] boolValue]);
+    NSDictionary *response = @{@"id":nonce,@"result":@{@"positionSec":@5}};
+    assert([pageCall(@"resolve",response)[@"ok"] boolValue]);
+    assert(![pageCall(@"resolve",response)[@"ok"] boolValue]);
+    assert(command(@"inspection",nonce)[@"answer"] && !command(@"inspection",nonce));
+    nonce = command(@"inspect",old)[@"query"];
+    NSDictionary *update = @{@"title":@"Another video",@"episode":@"episode-42"};
+    assert([pageCall(@"media",update)[@"ok"] boolValue]);
+    assert(!command(@"inspection",nonce));
+    assert([command(@"inventory",@"-")[@"handles"] containsObject:old]);
+    assert(![[PHDirectPlayer downloads:other action:@"inventory" key:@"-"][@"handles"] containsObject:old]);
+    assert(![PHDirectPlayer downloads:other action:@"download" key:old]);
+    assert([command(@"download",old)[@"jobs"][0][@"active"] boolValue]);
+    assert(!command(@"download",old));
+    NSDictionary *meta = @{@"status":@{@"video":@"ready"},@"video":@{@"episode":@"episode-42"},
+        @"trackSegments":@{@"subtitles":@1,@"danmaku":@2}};
+    assert([pageCall(@"resolve",@{@"id":packet[@"id"],@"result":meta})[@"ok"] boolValue]);
+    assert(!command(@"prepStart",NSUUID.UUID.UUIDString));
+    assert(command(@"prepStart",old));
+    NSDictionary *mixedCues = @{@"episode":@"episode-42",@"next":@0,@"rows":@[
+      @{@"from":@1,@"text":@"  //example.invalid/private"},
+      @{@"from":@2,@"text":@"ACCESS_TOKEN=private"},
+      @{@"from":@3,@"text":@"Cue",@"uid":@"secret"}]};
+    assert([pageCall(@"resolve",@{@"id":packet[@"id"],@"result":mixedCues})[@"ok"] boolValue]);
+    assert(([command(@"prepNext",old)[@"rows"] isEqual:@[@{@"from":@3,@"text":@"Cue"}]]));
+    assert([command(@"prepStart",old)[@"pending"] boolValue]);
+    assert([packet[@"name"] isEqual:@"page.prepTracks"]);
+    assert(([packet[@"arguments"] isEqual:@{@"kind":@"subtitles",@"segment":@1,@"cursor":@0}]));
+    auto resolveTrack = ^BOOL(NSString *episode, NSNumber *next) {
+      NSDictionary *page = @{@"episode":episode,@"rows":@[@{@"from":@3,@"text":@"cue"}],@"next":next};
+      return [pageCall(@"resolve",@{@"id":packet[@"id"],@"result":page})[@"ok"] boolValue];
+    };
+    assert(!resolveTrack(@"different",@0));
+    assert(command(@"prepStart",old) && !resolveTrack(@"episode-42",@2));
+    assert(command(@"prepStart",old) && resolveTrack(@"episode-42",@1));
+    assert([command(@"prepNext",old)[@"rows"] count] == 1);
+    assert(command(@"prepNext",old) && [packet[@"arguments"][@"cursor"] isEqual:@1]);
+    assert(resolveTrack(@"episode-42",@0) && [command(@"prepNext",old)[@"more"] boolValue]);
+    assert(command(@"prepNext",old) && [packet[@"arguments"][@"kind"] isEqual:@"danmaku"]);
+    assert(resolveTrack(@"episode-42",@0) && [command(@"prepNext",old)[@"more"] boolValue]);
+    assert(command(@"prepNext",old) && [packet[@"arguments"][@"segment"] isEqual:@2]);
+    assert(resolveTrack(@"episode-42",@0) && ![command(@"prepNext",old)[@"more"] boolValue]);
+    assert(![command(@"pause",old)[@"jobs"][0][@"active"] boolValue]);
+    [controller load:primary sources:[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]];
+    waitFor(^BOOL { return command(@"read",@"")[@"candidate"] != nil; });
+    NSString *second = command(@"read",@"")[@"candidate"];
+    assert(![second isEqual:old]);
+    assert([pageCall(@"media",update)[@"ok"] boolValue]);
+    assert([command(@"download",second)[@"jobs"] count] == 2);
+    NSDictionary *onlySubtitles = @{@"status":@{@"video":@"ready"},@"video":@{@"episode":@"episode-42"},
+        @"trackSegments":@{@"subtitles":@2}};
+    assert([pageCall(@"resolve",@{@"id":packet[@"id"],@"result":onlySubtitles})[@"ok"] boolValue]);
+    assert([command(@"prepStart",second)[@"pending"] boolValue]);
+    assert(([packet[@"arguments"] isEqual:@{@"kind":@"subtitles",@"segment":@1,@"cursor":@0}]));
+    assert(resolveTrack(@"episode-42",@0) && [command(@"prepNext",second)[@"more"] boolValue]);
+    assert(command(@"prepNext",second) && [packet[@"arguments"][@"segment"] isEqual:@2]);
+    assert(resolveTrack(@"episode-42",@0) && ![command(@"prepNext",second)[@"more"] boolValue]);
+    NSArray *queued = command(@"resume",old)[@"jobs"];
+    assert([queued[0][@"id"] isEqual:second] && [queued[1][@"queued"] boolValue]);
+    assert(![command(@"pause",second)[@"jobs"][1][@"queued"] boolValue]);
+    assert([command(@"discard",second)[@"jobs"] count] == 1);
+    [host revoke];
+    assert(!command(@"resume",old));
+    assert(![NSFileManager.defaultManager fileExistsAtPath:[library URLByAppendingPathComponent:old].path]);
+    assert(!player.currentItem && ![host validateSources:sources primary:primary]);
+    host.audio = [NSData dataWithContentsOfFile:@(argv[2])];
+    host.mixed = [NSData dataWithContentsOfFile:@(argv[3])];
+    NSDictionary *sound = @{@"src":@"https://audio.example.com/music.m4a",
+        @"headers":@{@"Referer":@"https://app.example.com/",@"User-Agent":@"AudioOnly"}};
+    NSDictionary *picture = sources.lastObject;
+    NSString *(^encode)(id) = ^NSString *(id obj) {
+      return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:obj options:0 error:nil]
+                                   encoding:NSUTF8StringEncoding];
+    };
+    NSString *tracks = encode(@{@"videoSrc":picture,@"audioSrc":sound});
+    NSString *video = picture[@"src"];
+    [controller load:video sources:nil tracks:tracks playbackID:@"clip-1"];
+    [controller play];
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && CMTimeGetSeconds(player.currentTime) > .05; });
+    assert(host.audioReads && player.currentItem.asset.tracks.count == 2);
+    NSString *key = command(@"read",@"")[@"candidate"];
+    assert(key && ![key isEqual:old] && !command(@"download",old));
+    assert([command(@"download",key)[@"jobs"][0][@"active"] boolValue]);
+    assert(![command(@"pause",key)[@"jobs"][0][@"active"] boolValue]);
+    assert([command(@"resume",key)[@"jobs"][0][@"active"] boolValue]);
+    waitFor(^BOOL { return [command(@"read",@"")[@"jobs"] count] == 0; });
+    NSURL *saved = [library URLByAppendingPathComponent:key];
+    assert([[NSData dataWithContentsOfURL:[saved URLByAppendingPathComponent:@"video.mp4"]] isEqual:host.data]);
+    assert([[NSData dataWithContentsOfURL:[saved URLByAppendingPathComponent:@"audio.m4a"]] isEqual:host.audio]);
+    assert([NSFileManager.defaultManager removeItemAtURL:library error:nil]);
+    assert(player.currentItem.tracks.count == 2);
+    for (AVPlayerItemTrack *track in player.currentItem.tracks) {
+      assert(track.enabled && CMTimeCompare(track.assetTrack.timeRange.start,kCMTimeZero) == 0);
+      assert(fabs(CMTimeGetSeconds(track.assetTrack.timeRange.duration)-3) < .05);
+    }
+    assert([player.currentItem.asset isKindOfClass:AVComposition.class]);
+    [controller pause];
+    [controller seek:CMTimeMakeWithSeconds(1,600)];
+    waitFor(^BOOL { return player.rate == 0 && fabs(CMTimeGetSeconds(player.currentTime) - 1) < 0.1; });
+    [controller play];
+    waitFor(^BOOL { return CMTimeGetSeconds(player.currentTime) > 1.15; });
+    assert(host.visitedLaterRange);
+    [player pause]; // Also cover pause from AVKit's native control surface.
+    double frozen = CMTimeGetSeconds(player.currentTime);
+    NSString *mixed = @"https://backup.example.com/mixed.mp4";
+    NSString *mixedSources = encode(@[@{@"src":mixed,@"headers":headers}]);
+    __block NSString *token, *selected, *error;
+    __block NSDictionary *result;
+    controller.onQualityEvent = ^(NSString *name, NSDictionary *detail) {
+      if ([name isEqual:@"qualityrequest"]) token = detail[@"token"];
+      else if ([name isEqual:@"qualitychange"]) selected = detail[@"id"];
+      else if ([name isEqual:@"qualityerror"]) error = detail[@"code"];
+      else assert(false);
+    };
+    PHResponse done = ^(NSDictionary *value) { result = value; };
+    void (^select)(NSString *) = ^(NSString *key) {
+      result = nil;
+      [controller quality:encode(@{@"action":@"select",@"id":key}) reply:done];
+    };
+    PHResponse accepted = ^(NSDictionary *value) { assert([value[@"success"] boolValue]); };
+    NSDictionary *low = @{@"id":@"low",@"label":@"360P"}, *high = @{@"id":@"high",@"label":@"720P"};
+    [controller updateQualityMenu:encode(@{@"current":@"low",@"options":@[low,low]})];
+    select(@"low");
+    assert([result[@"errorCode"] isEqual:@"invalid_value"] && !token);
+    [controller updateQualityMenu:encode(@{@"current":@"low",@"options":@[low,high]})];
+    [controller quality:encode(@{@"action":@"list"}) reply:done];
+    assert([result[@"data"] containsString:@"720P"] && ![result[@"data"] containsString:@"https"]);
+    select(@"high");
+    assert(!result && token);
+    NSString *stale = token;
+    [controller selectQuality:@"low" reply:accepted];
+    assert([result[@"errorCode"] isEqual:@"cancelled"]);
+    select(@"high");
+    assert(![stale isEqual:token]);
+    [controller quality:encode(@{@"action":@"reject",@"token":stale}) reply:^(NSDictionary *value) {
+      assert([value[@"errorCode"] isEqual:@"cancelled"]);
+    }];
+    [controller quality:encode(@{@"action":@"reject",@"token":token,@"code":@"network_error"}) reply:accepted];
+    assert([error isEqual:@"network_error"] && [result[@"errorCode"] isEqual:error] && !selected);
+    select(@"high");
+    [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":@"https://denied.test/media.mp4"}) reply:accepted];
+    assert([result[@"errorCode"] isEqual:@"consent_required"] && !selected);
+    select(@"high");
+    [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":primary,
+                                @"mediaSources":encode(@[sources.firstObject])}) reply:accepted];
+    [controller selectQuality:@"low" reply:^(NSDictionary *value) {
+      assert([value[@"errorCode"] isEqual:@"busy"]);
+    }];
+    [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":mixed}) reply:^(NSDictionary *value) {
+      assert([value[@"errorCode"] isEqual:@"cancelled"]);
+    }];
+    waitFor(^BOOL { return result && player.currentItem.status == AVPlayerItemStatusReadyToPlay &&
+        fabs(CMTimeGetSeconds(player.currentTime)-frozen)<.1; });
+    assert([result[@"errorCode"] isEqual:@"video_error"] && !selected && !player.rate);
+    select(@"high");
+    [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":mixed,@"mediaSources":mixedSources}) reply:accepted];
+    waitFor(^BOOL { return result != nil; });
+    assert([result[@"success"] boolValue] && [selected isEqual:@"high"] && player.muted);
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && player.rate == 0 &&
+        fabs(CMTimeGetSeconds(player.currentTime)-frozen)<.1; });
+    assert([player.currentItem.asset isKindOfClass:AVURLAsset.class] && player.currentItem.asset.tracks.count == 2);
+    [controller play];
+    waitFor(^BOOL { return CMTimeGetSeconds(player.currentTime)>frozen+.08; });
+    select(@"low");
+    [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":video,@"mediaTracks":tracks}) reply:accepted];
+    waitFor(^BOOL { return result != nil; });
+    assert([result[@"success"] boolValue] && [selected isEqual:@"low"]);
+    puts("PASS quality menu, stale token, denial, rollback, paused MP4 and playing split-track switches");
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && player.rate > 0 &&
+        CMTimeGetSeconds(player.currentTime)>frozen; });
+    // Replacing a mounted source invalidates the pending request. The normal
+    // playback-ID path must still preserve AVKit pause and seek state.
+    [player pause];
+    frozen = CMTimeGetSeconds(player.currentTime);
+    select(@"high");
+    assert(!result);
+    [controller load:mixed sources:mixedSources tracks:nil playbackID:@"clip-1"];
+    assert([result[@"errorCode"] isEqual:@"cancelled"]);
+    [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":video,@"mediaTracks":tracks})
+        reply:^(NSDictionary *value) { assert([value[@"errorCode"] isEqual:@"cancelled"]); }];
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && player.rate == 0 &&
+        fabs(CMTimeGetSeconds(player.currentTime)-frozen)<.1; });
+    assert([player.currentItem.asset isKindOfClass:AVURLAsset.class]);
+    [controller play];
+    waitFor(^BOOL { return CMTimeGetSeconds(player.currentTime)>frozen+.08; });
+    [controller load:video sources:nil tracks:tracks playbackID:@"clip-1"];
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && player.rate > 0 &&
+        CMTimeGetSeconds(player.currentTime)>frozen; });
+    [controller load:mixed sources:mixedSources tracks:nil playbackID:@"clip-2"];
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay; });
+    assert(player.rate == 0 && CMTimeGetSeconds(player.currentTime)<.05);
+    [controller play];
+    waitFor(^BOOL { return CMTimeGetSeconds(player.currentTime)>.15; });
+    [host revoke];
+    assert(!player.currentItem);
+    [controller load:video sources:nil tracks:tracks playbackID:@"clip-2"];
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay; });
+    assert(player.rate == 0 && CMTimeGetSeconds(player.currentTime)<.05);
+    [controller updateQualityMenu:encode(@{@"current":@"low",@"options":@[low,high]})];
+    select(@"high");
+    assert(!result);
+    [host revoke];
+    assert(!player.currentItem && [result[@"errorCode"] isEqual:@"cancelled"]);
+    [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":mixed,@"mediaSources":mixedSources})
+        reply:^(NSDictionary *value) { assert([value[@"errorCode"] isEqual:@"cancelled"]); }];
+    assert(!player.currentItem);
+    __block NSInteger failures = 0;
+    controller.onFailure = ^{ failures++; };
+    host.failAudio = YES;
+    [controller load:video sources:nil tracks:tracks];
+    waitFor(^BOOL { return failures == 1; });
+    assert(!player.currentItem);
+    host.failAudio = NO;
+    [controller load:primary sources:nil tracks:encode(@{@"videoSrc":sources.firstObject,@"audioSrc":sound})];
+    waitFor(^BOOL { return failures == 2; });
+    assert(!player.currentItem);
+
+    // Invalid second tracks must fail before the approved video starts.
+    NSUInteger previous = host.audioReads + host.primaryReads + host.backupReads;
+    for (NSDictionary *bad in @[
+        @{@"src":@"https://bad.example.net/a.m4a"},
+        @{@"src":@"https://audio.example.com/list.mpd"},
+        @{@"src":@"https://audio.example.com/live.m3u8"},
+        @{@"src":sound[@"src"],@"headers":@{@"Cookie":@"denied"}},
+        @{@"src":sound[@"src"],@"sessionId":@"ng:other"},
+        picture]) {
+      NSInteger before = failures;
+      [controller load:video sources:nil tracks:encode(@{@"videoSrc":picture,@"audioSrc":bad})];
+      assert(!player.currentItem && failures == before+1);
+    }
+    NSInteger before = failures;
+    [controller load:primary sources:nil tracks:tracks];
+    [controller load:video sources:encode(@[picture]) tracks:tracks];
+    [controller load:video sources:nil tracks:@"{}"];
+    [controller load:video sources:nil tracks:tracks playbackID:@" "];
+    [controller load:video sources:nil tracks:tracks playbackID:@"clip\n"];
+    assert(failures == before+5 && previous == host.audioReads + host.primaryReads + host.backupReads);
+
+    // A late permission reply for a replaced pair cannot create a new grant.
+    __block void (^lateApproval)(BOOL);
+    PHDirect *pending = [[PHDirect alloc] initWithOwner:@"pending" appID:@"sample" preview:YES manifest:manifest
+        hosts:[NSSet setWithObject:@"app.example.com"] consent:^(NSArray *origins, BOOL persist, void (^answer)(BOOL)) {
+          assert(origins.count == 2 && !persist);
+          lateApproval = answer;
+        }];
+    PHDirectPlayer *inactive = [[PHDirectPlayer alloc] initWithContext:pending];
+    [inactive load:video sources:nil tracks:tracks];
+    [inactive close];
+    assert(lateApproval);
+    lateApproval(YES);
+    lateApproval = nil;
+    assert((![pending validateSources:@[picture,sound] primary:video]));
+    [pending close];
+
+    // Cancel the old range immediately on replacement. Its delayed failure
+    // cannot tear down the new single source or leak into its callback.
+    host.delayAudio = YES;
+    controller.onFailure = ^{ assert(!"stale split-track failure"); };
+    [controller load:video sources:nil tracks:tracks];
+    waitFor(^BOOL { return host.delayed != nil; });
+    [controller load:video sources:encode(@[picture]) tracks:nil];
+    assert(host.cancelled);
+    host.delayed(nil,nil);
+    host.delayed = nil;
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay; });
+    assert(player.rate == 0 && CMTimeGetSeconds(player.currentTime)<.05);
+    [controller play];
+    waitFor(^BOOL { return CMTimeGetSeconds(player.currentTime) > .05; });
+    assert(player.currentItem.asset.tracks.count == 1);
+    [controller load:video sources:nil tracks:tracks];
+    waitFor(^BOOL { return host.delayed != nil; });
+    [host revoke];
+    assert(host.cancelled >= 2 && !player.currentItem);
+    host.delayed(nil,nil);
+    host.delayed = nil;
+    assert((![host validateSources:@[picture,sound] primary:video]));
+    [host close]; [other close];
+    puts("PASS split to mixed paused, mixed to split playing, different playback ID reset");
+    puts("PASS denied track/headers/session, failed video, cancellation on replace/revoke, stale range and stale consent");
+    puts("PASS synchronized AVComposition with independent MP4/M4A, play/pause/seek/resume, revoke and missing audio");
+    puts("PASS filtered cookie echoes, blocked loopback, memory-only grants, owner isolation, AVPlayer MP4 backup, muted playback, pause/seek, revoke");
+  }
+}

@@ -1,0 +1,4 @@
+.host-video-permission { background-color: #000000; padding: 4px 12px; }
+.host-video-permission-action { min-height: 48px; justify-content: center; align-items: center; }
+.host-video-permission-label { color: #d9a7ff; font-size: 14px; }
+.host-video-permission-message { color: #ffffff; font-size: 13px; padding-bottom: 8px; }

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+    <application
+        android:dataExtractionRules="@xml/host_backup_rules"
+        android:fullBackupContent="false"
+        android:name="com.mydeepdesign.phub.SparklingApplication"
+        android:allowBackup="false"
+        android:icon="@mipmap/phub_launcher"
+        android:label="${hostAppLabel}"
+        android:roundIcon="@mipmap/phub_launcher_round"
+        android:supportsRtl="true"
+        tools:targetApi="31">
+        <activity
+            android:name="com.mydeepdesign.phub.SplashActivity"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".HostMiniappActivity" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <activity android:name=".MiniTaskActivity" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <activity android:name=".LynxSlot0" android:process=":miniapp0" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <activity android:name=".WebGameSlot0" android:process=":miniapp0" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <service android:name=".CaptureSlot0" android:process=":miniapp0" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="true"/>
+        <activity android:name=".LynxSlot1" android:process=":miniapp1" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <activity android:name=".WebGameSlot1" android:process=":miniapp1" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <service android:name=".CaptureSlot1" android:process=":miniapp1" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="true"/>
+        <provider android:name=".MiniHostProvider" android:authorities="${applicationId}.mini.host" android:exported="false" />
+        <activity android:name=".MiniGameActivity" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <service android:name=".GodotInferenceService" android:exported="false" />
+        <activity android:name=".GodotSessionActivity" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <activity android:name=".GodotGameActivity" android:process=":godot" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout" />
+        <activity android:name=".HostMediaSessionActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".VideoJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+        <service android:name=".HostServiceWorker" android:exported="false" android:isolatedProcess="true" android:stopWithTask="false" />
+        <service android:name=".HostAudioCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="true"/>
+    </application>
+
+</manifest>

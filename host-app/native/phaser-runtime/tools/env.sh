@@ -1,0 +1,9 @@
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+export PATH="$ANDROID_HOME/cmake/3.22.1/bin:$PATH"
+host=$(uname -s | tr A-Z a-z)
+tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host-x86_64/bin"
+export CC_aarch64_linux_android="$tools/aarch64-linux-android26-clang"
+export CXX_aarch64_linux_android="$tools/aarch64-linux-android26-clang++"
+export AR_aarch64_linux_android="$tools/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"

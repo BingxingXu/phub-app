@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "event": "game.start",
+      "action": "agree",
+      "cooldownMs": 2500
+    },
+    {
+      "event": "game.victory",
+      "action": "cheer",
+      "cooldownMs": 3000
+    },
+    {
+      "event": "game.defeat",
+      "action": "sigh",
+      "cooldownMs": 3000
+    },
+    {
+      "event": "game.enter",
+      "action": "greeting",
+      "cooldownMs": 60000
+    },
+    {
+      "event": "companion.start",
+      "action": "touch"
+    },
+    {
+      "event": "chat.error",
+      "action": "sigh"
+    },
+    {
+      "event": "chat.reply",
+      "action": "laugh",
+      "contains": [
+        "哈哈",
+        "笑死",
+        "笑疯",
+        "哈哈哈"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "chat.reply",
+      "action": "cheer",
+      "contains": [
+        "好耶",
+        "赢了",
+        "太棒",
+        "太猛",
+        "芜湖",
+        "庆祝",
+        "厉害",
+        "牛啊"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "chat.reply",
+      "action": "shock",
+      "contains": [
+        "？！",
+        "！？",
+        "天哪",
+        "真的假的",
+        "居然",
+        "震惊"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "chat.reply",
+      "action": "shy",
+      "contains": [
+        "害羞",
+        "脸红",
+        "不好意思",
+        "嘿嘿"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "chat.reply",
+      "action": "sigh",
+      "contains": [
+        "唉",
+        "呜呜",
+        "难过",
+        "抱抱",
+        "心疼"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "chat.reply",
+      "action": "deny",
+      "contains": [
+        "不不",
+        "才不",
+        "不行",
+        "别闹"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "chat.reply",
+      "action": "lean_in",
+      "contains": [
+        "？",
+        "?",
+        "悄悄",
+        "偷偷"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "chat.reply",
+      "action": "agree",
+      "contains": [
+        "嗯嗯",
+        "没错",
+        "当然",
+        "对呀",
+        "好呀"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "laugh",
+      "contains": [
+        "哈哈",
+        "笑死",
+        "笑疯",
+        "哈哈哈"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "cheer",
+      "contains": [
+        "好耶",
+        "赢了",
+        "太棒",
+        "太猛",
+        "芜湖",
+        "庆祝",
+        "厉害",
+        "牛啊"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "shock",
+      "contains": [
+        "？！",
+        "！？",
+        "天哪",
+        "真的假的",
+        "居然",
+        "震惊"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "shy",
+      "contains": [
+        "害羞",
+        "脸红",
+        "不好意思",
+        "嘿嘿"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "sigh",
+      "contains": [
+        "唉",
+        "呜呜",
+        "难过",
+        "抱抱",
+        "心疼"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "deny",
+      "contains": [
+        "不不",
+        "才不",
+        "不行",
+        "别闹"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "lean_in",
+      "contains": [
+        "？",
+        "?",
+        "悄悄",
+        "偷偷"
+      ],
+      "cooldownMs": 3000
+    },
+    {
+      "event": "companion.reply",
+      "action": "agree",
+      "contains": [
+        "嗯嗯",
+        "没错",
+        "当然",
+        "对呀",
+        "好呀"
+      ],
+      "cooldownMs": 3000
+    }
+  ]
+}

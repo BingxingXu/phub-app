@@ -1,0 +1,74 @@
+[
+  {
+    "key": "seven",
+    "id": "silent-seven",
+    "title": "静音七秒",
+    "description": "多角色推理 · 小游戏",
+    "method": "ready",
+    "kind": "lynx",
+    "icon": "radio",
+    "mode": "replay"
+  },
+  {
+    "key": "bili",
+    "id": "bililite",
+    "title": "BiliLite",
+    "description": "热门视频 · 搜索 · 动态",
+    "method": "ready",
+    "kind": "lynx",
+    "icon": "video",
+    "mode": "media"
+  },
+  {
+    "key": "ice",
+    "id": "ice-x",
+    "title": "ICE-X",
+    "description": "信号突围 · 小游戏",
+    "method": "gameIntro",
+    "kind": "lynx",
+    "icon": "maze",
+    "mode": "standard",
+    "androidId": "378efe96-a0ae-4a08-8fac-f46ae8f8425f"
+  },
+  {
+    "key": "tv",
+    "id": "libretv",
+    "title": "LibreTV",
+    "description": "影视服务 · 连接页",
+    "method": "setNavigationBarColor",
+    "kind": "lynx",
+    "icon": "play",
+    "mode": "standard"
+  },
+  {
+    "key": "meow",
+    "id": "meow-html",
+    "title": "黑猫换牌",
+    "description": "WebView · 卡牌",
+    "method": "ready",
+    "kind": "web",
+    "icon": "pets",
+    "mode": "external",
+    "androidId": "726cb2df-00c4-4dfa-9eb1-ca67a907b7c7"
+  },
+  {
+    "key": "orbit",
+    "id": "orbit-tap",
+    "title": "星环",
+    "description": "Godot · 手速挑战",
+    "method": "orbitStatus",
+    "kind": "godot",
+    "icon": "orbit",
+    "mode": "external"
+  },
+  {
+    "key": "stars",
+    "id": "phaser-stars",
+    "title": "接星星",
+    "description": "Phaser · 原生小游戏",
+    "method": "snapshot",
+    "kind": "phaser",
+    "icon": "star",
+    "mode": "standard"
+  }
+]

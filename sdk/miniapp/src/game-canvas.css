@@ -1,0 +1,8 @@
+.gcPage{width:100%;height:100%;display:flex;flex-direction:column;background-color:#12152b}
+.gcBar{height:48px;flex-shrink:0;display:flex;flex-direction:row;align-items:center;padding-left:12px;padding-right:98px}
+.gcBuddy{height:40px;width:40px;display:flex;align-items:center;justify-content:center;border-radius:20px;background-color:#4f43a5}
+.gcActive{background-color:#107060}
+.gcText{font-size:21px;color:#ffffff;font-weight:700}
+.gcInfo{font-size:12px;color:#e2e7ff;margin-left:8px;flex:1}
+.gcViewport{position:absolute;top:48px;left:0;bottom:0;right:0}
+.gcSurface{width:100%;height:100%}

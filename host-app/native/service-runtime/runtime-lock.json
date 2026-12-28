@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "engine": "quickjs",
+  "version": "2026-06-04",
+  "source": {
+    "type": "upstream-source-tarball",
+    "url": "https://bellard.org/quickjs/quickjs-2026-06-04.tar.xz",
+    "sha256": "b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a",
+    "sizeBytes": 621500,
+    "archiveTopDir": "quickjs-2026-06-04",
+    "fetchedWith": "fetch-quickjs.sh",
+    "verifiedOn": "2026-12-03",
+    "vendored": false
+  },
+  "license": {
+    "spdx": "MIT",
+    "holder": "Fabrice Bellard and Charlie Gordon",
+    "file": "LICENSES.txt"
+  },
+  "runtime": {
+    "abi": "phub-service-js-v1",
+    "library": "phub_service_runtime",
+    "jniClass": "com.mydeepdesign.phub.HostQuickJs",
+    "jniPrefix": "Java_com_mydeepdesign_phub_HostQuickJs_",
+    "isolatedProcess": true,
+    "minAndroidApi": 29,
+    "defaultHeapBytes": 16777216,
+    "defaultStackBytes": 524288,
+    "defaultExecSliceMs": 100,
+    "executionBudgetPerSecondMs": 500,
+    "maxMessageBytes": 65536,
+    "maxCodeBytes": 2097152,
+    "maxWorkersPerHost": 2,
+    "maxPendingInvokes": 16,
+    "maxOutboundCommandsPerPump": 64,
+    "maxOutboundBytesPerPump": 262144,
+    "modulesExcluded": [
+      "quickjs-libc os",
+      "quickjs-libc std"
+    ]
+  },
+  "build": {
+    "toolchain": "android-ndk",
+    "ndkVersion": "27.0.12077973",
+    "cmakeMinVersion": "3.22",
+    "androidPlatform": "android-29",
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "definitions": [
+      "_GNU_SOURCE",
+      "CONFIG_VERSION=\"2026-06-04\""
+    ],
+    "compileOptions": [
+      "-O2",
+      "-fPIC",
+      "-fno-strict-aliasing",
+      "-fwrapv"
+    ],
+    "quickjsCoreSources": [
+      "quickjs.c",
+      "libregexp.c",
+      "libunicode.c",
+      "dtoa.c",
+      "cutils.c"
+    ],
+    "excludedSources": [
+      "quickjs-libc.c",
+      "qjs.c",
+      "qjsc.c"
+    ],
+    "cmakeConfigureArgs": [
+      "-DCMAKE_TOOLCHAIN_FILE=$HOME/Library/Android/sdk/ndk/27.0.12077973/build/cmake/android.toolchain.cmake",
+      "-DANDROID_PLATFORM=android-29",
+      "-DANDROID_ABI=arm64-v8a",
+      "-DQUICKJS_SRC=$QUICKJS_SRC"
+    ]
+  }
+}

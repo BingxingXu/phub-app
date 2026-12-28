@@ -1,0 +1,32 @@
+<resources>
+    <string name="avatar_show">Show avatar</string>
+    <string name="avatar_hide">Hide avatar</string>
+    <string name="avatar_reset">Reset avatar position and size</string>
+    <string name="avatar_hint">Drag to move, pinch to resize, tap to nod</string>
+    <string name="role_create">Create local character</string>
+    <string name="role_portrait">Profile photo</string>
+    <string name="role_name">Character name</string>
+    <string name="role_live_hint">Turn off to hide this avatar and omit motion and expression instructions in chats and games. The model stays installed.</string>
+    <string name="role_live">Live2D avatar</string>
+    <string name="role_builtin_avatar">Live2D · Built in</string>
+    <string name="role_loading">Loading…</string>
+    <string name="role_import">Import ZIP</string>
+    <string name="role_hint">Optional. Choose a model3 ZIP from this device. Files stay on this device.</string>
+    <string name="role_invalid_model">Could not load this avatar. Check the ZIP and its model files.</string>
+    <string name="role_invalid_name">Enter a name of 1–64 characters.</string>
+    <string name="role_local_prompt">%1$d / 2000 · Saved on this device</string>
+    <string name="role_scale">Default size</string>
+    <string name="role_motion">Motion range</string>
+    <string name="role_download">Downloading character avatar…</string>
+    <string name="role_download_failed">Could not install the avatar. Try again.</string>
+    <string name="role_includes">Includes a Live2D avatar</string>
+    <string name="role_local_model">Choose an offline model or a custom API to chat with local characters.</string>
+    <string name="role_local">Local character</string>
+    <string name="role_delete_warning">The local character “%1$s”, its portrait, prompt, voice settings and Live2D model will be deleted. Chat history will be kept.</string>
+    <string name="role_edit_summary">"Name, portrait, prompt, Live2D and voice · "</string>
+    <string name="role_decrease">Decrease %1$s</string>
+    <string name="role_increase">Increase %1$s</string>
+    <string name="role_continue_chat">The original character is unavailable. Choose a character to continue this chat with its history intact.</string>
+    <string name="role_share_text">Share text</string>
+    <string name="role_pick">Choose a character</string>
+</resources>

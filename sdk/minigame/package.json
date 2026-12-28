@@ -1,0 +1,12 @@
+{
+  "name": "@phub/minigame",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {".": "./src/browser-adapter.ts", "./advice": "./src/advice.ts"},
+  "scripts": {
+    "build": "bun build src/browser-adapter.ts --target browser --outdir dist",
+    "test": "bun test tests",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}

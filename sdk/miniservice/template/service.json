@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "artifactType": "miniservice",
+  "slug": "example-service",
+  "displayName": "Example MiniService",
+  "description": "Non-BLE starter service. Add capabilities.ble and a complete device-profile.json to become a BLE driver.",
+  "serviceId": "${SERVICE_ID}",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "source": {
+    "entry": "src/index.ts"
+  },
+  "entrypoint": "src/index.ts",
+  "apiFile": "api.json",
+  "idInjection": {
+    "serviceId": "SERVICE_ID",
+    "buildId": "BUILD_ID",
+    "releaseId": "RELEASE_ID"
+  },
+  "runtime": {
+    "abi": "phub-service-js-v1",
+    "minHostServiceProtocol": 1,
+    "minAndroidApi": 29
+  },
+  "dependencies": [],
+  "storage": {
+    "schemaVersion": 1,
+    "required": false,
+    "note": "Metadata only: the builder does not persist service state."
+  }
+}

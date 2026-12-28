@@ -1,0 +1,4 @@
+module PHubSpeech {
+  header "speech.h"
+  export *
+}

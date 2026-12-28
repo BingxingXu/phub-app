@@ -1,0 +1,12 @@
+// The checked-in target consumes the device archive built by the PHub host.
+SUPPORTED_PLATFORMS = iphoneos
+HEADER_SEARCH_PATHS = $(inherited) "$(SRCROOT)/../native/shared" "$(SRCROOT)/../native/phaser" "$(SRCROOT)/../../native/phaser-runtime/include" "$(SRCROOT)/../build/native"
+LIBRARY_SEARCH_PATHS = $(inherited) "$(SRCROOT)/../../native/phaser-runtime/out/ios-arm64"
+PHUB_PHASER_LINK = -lphub_phaser
+#include? "../.generated/HostEngines.xcconfig"
+PHUB_BASE_LDFLAGS = $(PHUB_PHASER_LINK) -framework PHubRig -framework WebKit -lc++ -lobjc -lz -framework Foundation -framework CoreFoundation -framework MobileCoreServices -framework UIKit -framework AVFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework IOSurface -framework Metal -framework OpenGLES -framework QuartzCore -framework Network -framework CFNetwork -framework Security -framework AVKit -framework CoreMedia
+
+#include? "../.generated/Lynx.xcconfig"
+FRAMEWORK_SEARCH_PATHS = $(inherited) "$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)" $(PHUB_LYNX_FRAMEWORKS)
+#include "../../native/ServiceRuntime.xcconfig"
+OTHER_LDFLAGS = $(inherited) $(PHUB_BASE_LDFLAGS) $(PHUB_LYNX_LDFLAGS) $(PHUB_SERVICE_LINK_$(PHUB_SERVICE_RUNTIME)) $(PHUB_LOCAL_DEMO)

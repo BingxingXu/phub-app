@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "artifactType": "miniservice",
+  "serviceId": "22222222-2222-4222-8222-222222222222",
+  "releaseId": "33333333-3333-4333-8333-333333333333",
+  "buildId": "44444444-4444-4444-8444-444444444444",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "runtime": {
+    "abi": "phub-service-js-v1",
+    "minHostServiceProtocol": 1,
+    "minAndroidApi": 29
+  },
+  "entrypoint": "service.js",
+  "apiFile": "api.json",
+  "deviceProfileFile": "device-profile.json",
+  "files": [
+    {
+      "path": "service.js",
+      "url": "https://cdn.example.com/service.js",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 1024
+    },
+    {
+      "path": "api.json",
+      "url": "https://cdn.example.com/api.json",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "bytes": 512
+    },
+    {
+      "path": "device-profile.json",
+      "url": "https://cdn.example.com/device-profile.json",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "bytes": 256
+    }
+  ],
+  "capabilities": {
+    "ble": {
+      "serviceUuids": [
+        "0000ffe0-0000-1000-8000-00805f9b34fb"
+      ],
+      "readUuids": [
+        "0000ffe1-0000-1000-8000-00805f9b34fb"
+      ],
+      "writeUuids": [
+        "0000ffe1-0000-1000-8000-00805f9b34fb"
+      ],
+      "notifyUuids": [
+        "0000ffe2-0000-1000-8000-00805f9b34fb"
+      ]
+    }
+  },
+  "policy": {
+    "revision": 1,
+    "state": "active",
+    "admission": "public",
+    "validUntil": null
+  }
+}

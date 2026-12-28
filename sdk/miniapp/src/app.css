@@ -1,0 +1,18 @@
+/* Starter styles consume the immutable defaults imported by workbench-entry.tsx. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 56px var(--wb-space-page) var(--wb-space-page);
+  background-color: var(--wb-color-background);
+}
+.eyebrow { font-size: var(--wb-font-size-caption); color: var(--wb-color-accent-strong); letter-spacing: 2px; font-weight: bold; }
+.headline { margin-top: 14px; font-size: var(--wb-font-size-title); color: var(--wb-color-text); font-weight: bold; }
+.body { margin-top: 10px; font-size: var(--wb-font-size-body); line-height: var(--wb-line-height-body); white-space: normal; color: var(--wb-color-text-muted); }
+.card { margin-top: var(--wb-space-section); padding: 22px; border-radius: var(--wb-radius-card); background-color: var(--wb-color-surface); }
+.label { font-size: 14px; color: var(--wb-color-text-muted); }
+.count { margin-top: 4px; font-size: 44px; color: var(--wb-color-text); font-weight: bold; }
+.button { margin-top: 16px; padding: 13px; border-radius: var(--wb-radius-control); background-color: var(--wb-color-accent); }
+.button-label { text-align: center; color: var(--wb-color-on-accent); font-size: 16px; font-weight: bold; }

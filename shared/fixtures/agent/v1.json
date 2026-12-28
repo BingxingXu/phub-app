@@ -1,0 +1,47 @@
+{
+  "protocolVersion": 1,
+  "limits": {
+    "maxActions": 12,
+    "maxObservationActionBytes": 16384,
+    "maxReplyCodePoints": 200
+  },
+  "act": {
+    "scene": "迷宫 · Maze",
+    "observation": "钥匙🔑\nDoor \"north\" \\path",
+    "actions": [{"id": "unlock:north", "label": "打开北门"}],
+    "expression": "free"
+  },
+  "lines": {
+    "scene": "门厅",
+    "observation": {"clue": "合照📷", "visible": ["C11", "C12"]},
+    "actions": [
+      {"id": "show:photo", "label": "公开照片", "lineIds": ["C11", "C12"]},
+      {"id": "withhold", "label": "保留秘密", "lineIds": ["C21"]}
+    ],
+    "expression": "lines"
+  },
+  "choice": {"actionId": "show:photo", "lineId": "C12"},
+  "sessionSpec": {
+    "protocolVersion": 1,
+    "rulesVersion": "radio-v1",
+    "seed": 711,
+    "seats": [{"seatId": "C", "controller": "agent"}, {"seatId": "D", "controller": "human"}],
+    "expressions": ["action", "lines"],
+    "budget": {"maxRequests": 11, "ttlMs": 1800000}
+  },
+  "collect": {
+    "turnId": "turn-7",
+    "expectedRevision": 6,
+    "actors": ["C"],
+    "inputs": {
+      "C": {
+        "observation": "门厅合照",
+        "actions": [{"id": "show:photo", "label": "出示", "lineIds": ["C11", "C12"]}],
+        "expression": "lines"
+      }
+    }
+  },
+  "proposal": {"proposalId": "proposal-7", "choices": {"C": {"actionId": "show:photo", "lineId": "C12"}}},
+  "receipt": {"revision": 7, "publicEvents": [{"kind": "evidence", "id": "E2"}]},
+  "errors": ["unavailable", "invalid_value", "invalid_response", "closed", "account_required", "session_expired", "busy", "stale_turn", "invalid_action", "cancelled", "network_error", "timeout", "budget_exhausted", "storage_error", "version_mismatch"]
+}

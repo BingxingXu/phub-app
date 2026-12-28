@@ -1,0 +1,280 @@
+name: Host packages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  interpreter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.15'
+      - run: bash host-app/native/service-runtime/video/build-guest.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interpreter-${{ github.sha }}
+          path: host-app/native/service-runtime/video/guest.wasm
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install Flutter and NDK
+        run: |
+          # This disposable runner also carries unrelated toolchains.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk-bundle /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h "$RUNNER_TEMP"
+          archive="$RUNNER_TEMP/flutter.tar.xz"
+          curl -fsSL --retry 3 -o "$archive" https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.41.9-stable.tar.xz
+          echo "cf2631dde02570733921a530f47a96abe896b5e334682d2743c29530ea88bb2e  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          rm "$archive"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+      - uses: actions/cache@v4
+        id: rig
+        with:
+          path: host-app/native/rig-runtime/out/jniLibs/arm64-v8a/libphub_rig.so
+          key: rig-v1-android-ndk27-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+      - name: Build Rig
+        if: steps.rig.outputs.cache-hit != 'true'
+        working-directory: host-app/native/rig-runtime
+        run: |
+          rustup update stable --no-self-update
+          rustup target add aarch64-linux-android
+          cargo fetch --locked
+          bash android.sh
+      - uses: actions/cache@v4
+        id: llama
+        with:
+          path: |
+            host-app/flutter/android/app/src/main/jniLibs/arm64-v8a/libphub_llm.so
+            host-app/flutter/android/app/src/main/assets/licenses/llama.cpp.txt
+          key: llama-android-v1-${{ hashFiles('host-app/flutter/android/build-llama.sh', 'host-app/flutter/android/app/src/main/cpp/llm*') }}
+      - name: Build community arm64 Release
+        env:
+          PHUB_REUSE_LLAMA: ${{ steps.llama.outputs.cache-hit }}
+        working-directory: host-app/flutter
+        run: |
+          flutter pub get --enforce-lockfile
+          cd android
+          printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$FLUTTER_ROOT" "$ANDROID_HOME" > local.properties
+          bash prepare.sh
+          rm -rf .gradle/phub-llm ../../native/rig-runtime/target
+          df -h "$RUNNER_TEMP"
+          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process "-Dorg.gradle.jvmargs=-Xmx4096m -XX:ActiveProcessorCount=2" :app:assembleCommunityRelease
+          apk=app/build/outputs/apk/community/release/app-community-arm64-v8a-release-unsigned.apk
+          sdk="$ANDROID_HOME/build-tools/37.0.0"
+          "$sdk/zipalign" -c -P 16 4 "$apk"
+          python3 tools/verify_apk.py --community --release --dexdump "$sdk/dexdump" "$apk"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ci.jks" -storepass android -keypass android -alias ci -keyalg RSA -keysize 3072 -dname "CN=PHub CI" -validity 30
+          "$sdk/apksigner" sign --ks "$RUNNER_TEMP/ci.jks" --ks-pass pass:android --out PHub-community-arm64.apk "$apk"
+          "$sdk/apksigner" verify PHub-community-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PHub-android-arm64-${{ github.sha }}
+          path: host-app/flutter/android/PHub-community-arm64.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  apple:
+    needs: interpreter
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos, ios]
+    runs-on: macos-26-intel
+    timeout-minutes: 65
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: interpreter-${{ github.sha }}
+          path: host-app/native/service-runtime/video
+      - name: Install Flutter
+        run: |
+          test "$(uname -m)" = x86_64
+          archive="$RUNNER_TEMP/flutter.zip"
+          curl -fsSL --retry 3 -o "$archive" https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_3.41.9-stable.zip
+          echo "eaee3b6aa6da114eb0be843ac53f4f138d3d8827779ff1e4546b345c75b9cba1  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          rm "$archive"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        id: rig
+        with:
+          path: host-app/native/rig-runtime/out/${{ matrix.platform }}/libphub_rig_runtime.a
+          key: rig-v1-${{ matrix.platform }}-arm64-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+      - name: Build isolated MiniService runtime
+        working-directory: host-app/native
+        run: |
+          rustup update stable --no-self-update
+          target=aarch64-apple-darwin
+          if [[ $PLATFORM == ios ]]; then
+            target=aarch64-apple-ios
+          fi
+          rustup target add "$target"
+          if [[ "${{ steps.rig.outputs.cache-hit }}" != true ]]; then
+            (cd rig-runtime && cargo build --locked --release --target "$target" && mkdir -p "out/$PLATFORM" && cp target/"$target"/release/libphub_rig_runtime.a "out/$PLATFORM/")
+          fi
+          cd service-runtime/video
+          cargo build --locked --release --target "$target"
+          echo PHUB_SERVICE_RUNTIME=YES >> "$GITHUB_ENV"
+          echo "PHUB_VIDEO_HOOKS_LIB=$PWD/target/$target/release/libphub_video_hooks.a" >> "$GITHUB_ENV"
+      - name: Prepare generic Lynx engine
+        working-directory: host-app/flutter
+        run: |
+          if [[ $PLATFORM == ios ]]; then
+            python3 ios/prepare-lynx.py --download
+            mkdir -p build/apple-direct
+            python3 native/apple/suffixes.py "$(/usr/libexec/java_home)/lib/security/public_suffix_list.dat" build/apple-direct/public_suffix.txt
+          else
+            zip="$RUNNER_TEMP/lynx.zip"
+            curl -fsSL --retry 3 https://github.com/lynx-family/lynx/releases/download/4.3.0/lynx_sdk_macos_arm64.zip -o "$zip"
+            echo "827dcf088f785ac987737ecbff35bce8c37315d4011c25073d01f04f37cfc79d  $zip" | shasum -a 256 -c -
+            unzip -qo "$zip" -d .sdk
+          fi
+      - name: Package standalone host
+        working-directory: host-app/flutter
+        run: |
+          flutter pub get --enforce-lockfile
+          python3 -B native/distribution/review.py generate
+          python3 android/tinymix/prepare.py --portable
+          if [[ $PLATFORM == ios ]]; then
+            flutter build ios --no-codesign --release --no-pub
+            mkdir Payload
+            ditto build/ios/iphoneos/Runner.app Payload/Runner.app
+            test -s Payload/Runner.app/Runner
+            ditto -c -k --keepParent Payload PHub-ios-unsigned.ipa
+          else
+            export XCODE_XCCONFIG_FILE="$PWD/macos/Runner/Configs/Xcode27.xcconfig"
+            flutter build macos --release --no-pub
+            app="build/macos/Build/Products/Release/PHub Desktop.app"
+            test -s "$app/Contents/MacOS/PHub Desktop"
+            bash ../native/rig-runtime/agent-dylib.sh ../native/rig-runtime/out/macos/libphub_rig_runtime.a "$app/Contents/Frameworks/libPHubRig.dylib"
+            bash native/local/embed.sh "$app"
+            codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
+            ditto -c -k --keepParent "$app" PHub-macos-arm64.zip
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PHub-${{ matrix.platform }}-arm64-${{ github.sha }}
+          path: |
+            host-app/flutter/PHub-macos-arm64.zip
+            host-app/flutter/PHub-ios-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    needs: interpreter
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Preserve LF for checked source hashes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: interpreter-${{ github.sha }}
+          path: host-app/native/service-runtime/video
+      - name: Install Flutter 3.41.9
+        run: |
+          $zip = "$env:RUNNER_TEMP\flutter.zip"
+          curl.exe --fail --location --retry 3 -o $zip https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.41.9-stable.zip
+          if ((Get-FileHash $zip).Hash -ne '03c3235aa9e4b6fffdbac2176f803731cf5a5c998a3a5e57f840b4b202afa4f6') { throw 'Flutter SHA256 mismatch' }
+          7z x $zip "-o$env:RUNNER_TEMP" -bso0
+          if ($LASTEXITCODE) { throw 'Flutter extraction failed' }
+          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
+      - name: Fetch the llama.cpp revision pinned by Android
+        run: |
+          $pin = Select-String -Path host-app/flutter/android/build-llama.sh -Pattern '^rev=([a-f0-9]{40})$'
+          $rev = $pin.Matches[0].Groups[1].Value
+          $src = "$env:RUNNER_TEMP\llama"
+          git init $src
+          git -C $src fetch --depth 1 https://github.com/ggml-org/llama.cpp.git $rev
+          git -C $src checkout --detach $rev
+          if ((git -C $src rev-parse HEAD) -ne $rev) { throw 'llama.cpp revision mismatch' }
+          "LLAMA_SRC=$src" >> $env:GITHUB_ENV
+      - uses: actions/cache@v4
+        id: rig
+        with:
+          path: host-app/native/rig-runtime/out/windows/phub_rig_runtime.lib
+          key: rig-v1-msvc-x64-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+      - name: Build Rig for MSVC
+        if: steps.rig.outputs.cache-hit != 'true'
+        working-directory: host-app/native/rig-runtime
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Rig build failed' }
+          New-Item -ItemType Directory -Force out/windows
+          Copy-Item target/x86_64-pc-windows-msvc/release/phub_rig_runtime.lib out/windows/
+      - name: Build MiniService runtime
+        working-directory: host-app/native/service-runtime/video
+        run: |
+          cargo +stable build --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'MiniService build failed' }
+          "PHUB_VIDEO_HOOKS_LIB=$((Resolve-Path target/x86_64-pc-windows-msvc/release/phub_video_hooks.lib).Path.Replace('\','/'))" >> $env:GITHUB_ENV
+      - name: Fetch pinned generic Lynx SDK
+        working-directory: host-app/flutter/windows
+        run: |
+          New-Item -ItemType Directory -Force .cache/lynx
+          curl.exe --fail --location --retry 3 -o .cache/lynx/lynx_sdk_windows_x64.zip https://github.com/lynx-family/lynx/releases/download/4.3.0/lynx_sdk_windows_x64.zip
+          if ($LASTEXITCODE) { throw 'Lynx SDK download failed' }
+          # helpers/lynx/sdk.cmake checks the archive digest before extraction.
+          "PHUB_LOCAL_LYNX=1" >> $env:GITHUB_ENV
+      - name: Build standalone host
+        working-directory: host-app/flutter
+        run: |
+          flutter config --enable-windows-desktop --no-analytics
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          flutter build windows --release --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check the portable bundle
+        working-directory: host-app/flutter/build/windows/x64/runner/Release
+        run: |
+          foreach ($file in 'phub_desktop.exe','PHubLocal.exe','lynx.dll','lynx_core.js','lynx-data/icudtl.dat','flutter_windows.dll','data/app.so','data/icudtl.dat','data/flutter_assets/AssetManifest.bin') {
+            if (!(Test-Path $file -PathType Leaf) -or !(Get-Item $file).Length) { throw "Missing $file" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PHub-windows-x64-${{ github.sha }}
+          path: |
+            host-app/flutter/build/windows/x64/runner/Release/
+            !**/*.pdb
+            !**/*.lib
+            !**/*.exp
+          if-no-files-found: error
+          retention-days: 14

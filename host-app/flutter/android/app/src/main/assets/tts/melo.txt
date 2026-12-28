@@ -1,0 +1,10 @@
+行长 h ang zh ang 2 2 3 3
+银行行长 y in h ang h ang zh ang 2 2 2 2 3 3 3 3
+还款 h uan k uan 2 2 3 3
+还得 h ai d ei 2 2 3 3
+说乎 y ve h u 4 4 1 1
+不亦说乎 b u y i y ve h u 2 2 4 4 4 4 1 1
+json jh ey eh s ow eh n 7 9 9 7 9 9 7
+wifi w ay f ay 7 9 7 9
+bluetooth b l uw t uw th 7 7 9 7 10 7
+快乐地 k uai l e d e 4 4 4 4 5 5

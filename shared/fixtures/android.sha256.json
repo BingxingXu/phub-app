@@ -1,0 +1,7 @@
+{
+  "example-miniapp/main.lynx.bundle": "6d999862a13d63148040d75ea024119018b503d5c5327329ac67e6692d28c673",
+  "example-miniapp/service-dependencies.json": "003fd37bcb91c923f010f08ced0f7704d7da46b0eb2bdaa6da28798636f1a27e",
+  "example-service/api.json": "3a97f3e3dec339e2530662f04009e204c796605221c737dd55671f416083be08",
+  "example-service/manifest.json": "61b212f698dcd6cdf077e9b8ecc9481de9941db04aaa6d987fac57019551de8c",
+  "example-service/service.js": "f325a573231e8f8401ba2738f83ff7e0c12d1168f70a403d83508dcdd97fed5a"
+}

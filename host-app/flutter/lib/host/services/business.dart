@@ -1,0 +1,1440 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import 'avatar_runtime.dart';
+import 'channel.dart' show RecentGame;
+import 'lexicon.dart';
+import 'local_apps.dart';
+import 'service_catalog.dart';
+import 'distribution.dart';
+import 'service_worker.dart';
+import 'video_queue.dart';
+
+class ChatRole {
+  const ChatRole(
+    this.id,
+    this.name,
+    this.description, {
+    this.editable = false,
+    this.lexiconTone = '',
+    this.avatarRevision = '',
+  });
+  final String lexiconTone, avatarRevision;
+  final bool editable;
+  final String id, name, description;
+}
+
+typedef ChatKey = ({String role, String? thread});
+
+/// The archive token belongs to a single engine and version of the last message.
+/// A removed role has no live ChatKey but its local history is still recoverable.
+class ArchivedChat {
+  const ArchivedChat._(
+    this._owner,
+    this._archive,
+    this.name,
+    this.preview,
+    this.updatedAt,
+    this.key,
+  );
+  final String _owner, _archive, name, preview;
+  final int updatedAt;
+  final ChatKey? key;
+}
+
+class Conversation {
+  const Conversation(this.role, this.text, this.updatedAt, {this.thread});
+  final String? thread;
+  ChatKey get key => (role: role.id, thread: thread);
+  final ChatRole role;
+  final String text;
+  final int updatedAt;
+}
+
+class ChatLine {
+  const ChatLine(
+    this.role,
+    this.text, {
+    this.temporary = false,
+    this.image,
+    this.preview,
+  });
+  final String? image;
+  final Uint8List? preview;
+  final bool temporary;
+  final String role, text;
+}
+
+class StoreItem {
+  StoreItem(Map row)
+    : ownerOnly = row['private'] == true,
+      iconUrl = row['iconUrl'] as String?,
+      kind = row['kind'] as String?,
+      id = row['id'] as String,
+      target = row['target'] as String? ?? row['id'] as String,
+      remote = row['remote'] == true,
+      title = row['title'] as String,
+      description = row['description'] as String? ?? '',
+      available = row['available'] == true,
+      installed = row['installed'] == true,
+      bytes = row['bytes'] as int? ?? 0,
+      reason = row['reason'] as String?;
+  final String? iconUrl, kind;
+  final String id, target, title, description;
+  final bool available, installed, remote, ownerOnly;
+  final int bytes;
+  final String? reason;
+}
+
+String businessError(Object e) =>
+    switch (e is PlatformException ? e.code : '') {
+      'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
+      'model_missing' => '请先在「我的」中安装模型或切换到可用模型。',
+      'unavailable' => '此设备暂不支持这项功能。',
+      'foreground_required' => '请将 PHub 切回前台，再打开服务管理。',
+      'score_local_only' => '请切换到小皮并使用本地模型查询服务状态。',
+      'score_grant_required' => '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。',
+      'account_changed' => '账号已变更，请重新打开。',
+      'unauthorized' => '请先登录或重新授权。',
+      'invalid_local_app' => '请选择有效的 Lynx 应用包（.bundle 或 .zip）。',
+      'invalid' => '请检查输入或下载内容。',
+      'offline' => '网络不可用，请检查连接后重试。',
+      'busy' => '当前任务正在运行，请先停止。',
+      'cancelled' => '已取消',
+      _ => '操作未完成，请重试。',
+    };
+
+/// Credentials and persistent data stay native. Never reuse a previous owner's
+/// handles, in-memory messages or pending operations across an identity change.
+class Business extends ChangeNotifier {
+  Business({MethodChannel? channel})
+    : _port = channel ?? const MethodChannel('phub/business/v1') {
+    _port.setMethodCallHandler(_incoming);
+  }
+  final MethodChannel _port;
+  String storageKey = '';
+  String _localOwner = '';
+  bool _nativePicker = false;
+  bool _importing = false;
+
+  Future<List<LocalEntry>> localEntries() async {
+    if (_localOwner.isEmpty || _closed) return [];
+    final identity = scope;
+    try {
+      final entries = await (await LocalApps.forOwner(_localOwner)).list();
+      return !_closed && scope == identity ? entries : [];
+    } on FileSystemException {
+      // A missing local library must not hide the native download list.
+      return [];
+    } on MissingPluginException {
+      return [];
+    }
+  }
+
+  Future<void> installLocalApp() async {
+    if (_importing) return;
+    final identity = scope;
+    final owner = _localOwner;
+    final native = _nativePicker;
+    bool current() => !_closed && scope == identity && _localOwner == owner;
+    if (!ready || !current() || owner.isEmpty) {
+      throw PlatformException(code: 'unavailable');
+    }
+    _importing = true;
+    String path = '';
+    try {
+      path = native
+          ? await _call<String>('localApps.pick')
+          : await LocalApps.select();
+      if (path.isEmpty || !current()) return;
+      final library = await LocalApps.forOwner(owner);
+      if (current()) await library.install(File(path), current);
+    } on PlatformException {
+      rethrow;
+    } catch (_) {
+      throw PlatformException(code: 'invalid_local_app');
+    } finally {
+      _importing = false;
+      if (native && path.isNotEmpty) {
+        await LocalApps.discardPickerCopy(path);
+      }
+    }
+  }
+
+  Future<void> changeLocalApp(LocalEntry entry, {required bool remove}) async {
+    final identity = scope;
+    final library = await LocalApps.forOwner(entry.owner);
+    void check() {
+      if (_closed || identity != scope || entry.owner != _localOwner) {
+        throw PlatformException(code: 'account_changed');
+      }
+    }
+
+    check();
+    if (remove) return library.remove(entry);
+    final args = await library.launch(entry);
+    check();
+    if (!await _call<bool>('localApps.open', args)) {
+      throw PlatformException(code: 'unavailable');
+    }
+  }
+
+  String appVersion = '', appearance = 'auto', language = '';
+  bool customReady = false;
+  Future<void> Function(String page, String? roleId)? androidRouter;
+  VoidCallback? showTasks;
+
+  Map<String, dynamic>? score;
+  bool scoreExpanded = false;
+
+  void _applyScore(Map raw, {bool opening = false}) {
+    final value = Map<String, dynamic>.from(raw);
+    if (value['session'] is! String ||
+        value['sequence'] is! int ||
+        value['actions'] is! List) {
+      return;
+    }
+    if (!opening &&
+        (value['session'] != score?['session'] ||
+            value['serviceId'] != score?['serviceId'] ||
+            (value['sequence'] as int) <= (score?['sequence'] as int? ?? -1))) {
+      return;
+    }
+    score = value['closed'] == true ? null : value;
+    if (score == null || opening) scoreExpanded = score != null;
+    _update();
+  }
+
+  void expandScore(bool expanded) {
+    scoreExpanded = expanded;
+    _update();
+  }
+
+  Future<void> scoreAction(String action, {String? serviceId}) async {
+    if (!supports('services') || !supports('scoreSession')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    final current = score;
+    if (serviceId != null &&
+        !ServicePresentation.all.any((row) => row.fields['id'] == serviceId)) {
+      throw PlatformException(code: 'unavailable');
+    }
+    if (serviceId != null &&
+        current != null &&
+        current['serviceId'] != serviceId) {
+      throw PlatformException(code: 'busy');
+    }
+    if (action == 'open' && current != null) {
+      expandScore(true);
+      return;
+    }
+    if (action != 'open' && current == null) return;
+    final value = await _call<Map>('hostManagement', {
+      'page': 'services',
+      'action': action,
+      'serviceId': ?(serviceId ?? current?['serviceId']),
+      if (current != null) ...{
+        'session': current['session'],
+        'sequence': current['sequence'],
+      },
+    });
+    if (action == 'open' &&
+        serviceId != null &&
+        value['serviceId'] != serviceId) {
+      throw PlatformException(code: 'invalid');
+    }
+    if (action == 'close') {
+      if (score?['session'] == current?['session']) {
+        score = null;
+        _update();
+      }
+    } else {
+      _applyScore(value, opening: action == 'open');
+    }
+  }
+
+  bool _accountPage(Object? page) =>
+      supports('accountPages') &&
+      const {
+        'profile.account',
+        'profile.profile',
+        'profile.redeem',
+        'profile.auth',
+        'login',
+      }.contains(page) &&
+      page is String &&
+      supports(page);
+
+  bool _preference(Object? page) =>
+      supports('hostPreferences') &&
+      (page == 'profile.appearance' ||
+          page == 'profile.language' ||
+          (page == 'profile.model' && supports('profile.model')) ||
+          (page == 'profile.api' && supports('profile.api')) ||
+          (page == 'profile.network' && supports('profile.network')) ||
+          (page == 'profile.voice' && supports('profile.voice')) ||
+          (page == 'profile.lexicon' && supports('profile.lexicon')) ||
+          (page == 'profile.videos' && supports('profile.videos')) ||
+          (page == 'profile.storage' && supports('profile.storage')));
+
+  Future<Map<String, dynamic>> avatar(
+    String action,
+    Map<String, Object?> data,
+  ) async {
+    if ((!supports('localRoles') && !supports('nativeChatAvatar')) ||
+        data.containsKey('scope') ||
+        data.containsKey('action')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    final result = await _call<Map>('hostAvatar', {'action': action, ...data});
+    return Map<String, dynamic>.from(result);
+  }
+
+  late final _catalog = ServiceCatalog(
+    (args) => _call<Map>('serviceTransfer', args),
+    dependency: ServiceDependency.parse(ServicePresentation.dependency),
+  );
+
+  Future<void> runServiceDemo({String? installedRelease}) async {
+    if (!supports('serviceDemo')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    final owner = scope;
+    if (installedRelease != null &&
+        (!signedIn || !supports('serviceCatalog'))) {
+      throw PlatformException(code: 'unauthorized');
+    }
+    final binding = installedRelease == null
+        ? null
+        : (await _catalog.call('example', installedRelease))['binding'];
+    if (_closed || owner != scope) {
+      throw PlatformException(code: 'account_changed');
+    }
+    await _call<bool>('serviceDemo', {'binding': ?binding});
+  }
+
+  Future<LocalServiceSession> openLocalService(String id) async {
+    if (!signedIn || !supports('serviceCatalog')) {
+      throw PlatformException(code: 'unauthorized');
+    }
+    return (await _catalog.call('open', id))['session'] as LocalServiceSession;
+  }
+
+  void closeLocalService() => _catalog.cancel();
+
+  bool get usesServiceInventory =>
+      supports('builtInServices') || supports('serviceCatalog');
+
+  Future<Map<String, dynamic>> _servicePage(String action, String? id) async {
+    final owner = scope;
+    if (action != 'list' &&
+        (action != 'uninstall' || !signedIn || !supports('serviceCatalog'))) {
+      throw PlatformException(code: 'invalid');
+    }
+    final result = signedIn && supports('serviceCatalog')
+        ? await _catalog.call(action, id)
+        : <String, dynamic>{'items': [], 'catalog': false};
+    if (owner != scope) throw PlatformException(code: 'account_changed');
+    final scoreRows = supports('scoreSession')
+        ? await _call<List>('services')
+        : const [];
+    if (owner != scope) throw PlatformException(code: 'account_changed');
+    result['items'] = [
+      if (supports('builtInServices')) ...[
+        {
+          'id': '74e207ce-cac6-4e55-b582-c8648abc5cc9',
+          'title': 'Live2D · 内置',
+          'description': 'v1.0.0 · API 1',
+          'version': '1.0.0',
+          'apiVersion': 1,
+          'builtIn': true,
+          'connected': avatarAvailable,
+        },
+        {
+          'id': 'phub.video',
+          'title': '视频服务 · Video Service',
+          'description': '陪看 → 备课 · 对白识别、镜头分析和解说轨道',
+          'version': '1.0.0',
+          'apiVersion': 1,
+          'builtIn': true,
+          'connected': supports('videoPreparation'),
+        },
+      ],
+      for (final item in scoreRows.cast<Map>()) {...item, 'builtIn': true},
+      ...result['items'] as List,
+    ];
+    return result;
+  }
+
+  Future<Map<String, dynamic>> androidCall(
+    String method,
+    Map<String, Object?> args,
+  ) async {
+    if (method == 'hostManagement' &&
+        usesServiceInventory &&
+        !args.containsKey('scope')) {
+      final action = args['action'] as String?;
+      final id = args['id'] as String?;
+      if (args['page'] == 'services') return _servicePage(action ?? 'list', id);
+      if (args['page'] == 'serviceCatalog' &&
+          supports('serviceCatalog') &&
+          signedIn &&
+          const {
+            'catalog',
+            'more',
+            'cancel',
+            'resolve',
+            'install',
+          }.contains(action)) {
+        return _catalog.call(action!, id);
+      }
+    }
+    final allowed =
+        supports('flutterPages') ||
+        (method == 'hostScanner' &&
+            supports('apps.scan') &&
+            supports('scanFrames')) ||
+        (method == 'hostSettings' && _preference(args['page'])) ||
+        (method == 'hostRoles' && supports('localRoles')) ||
+        (method == 'hostManagement' &&
+            args['page'] == 'apps.replays' &&
+            supports('apps.replays') &&
+            supports('publicReplays')) ||
+        (method == 'hostManagement' &&
+            args['page'] == 'devices' &&
+            supports('bleSession')) ||
+        (method == 'hostAccount' && _accountPage(args['page']));
+    if (!allowed || args.containsKey('scope')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    if (method == 'hostSettings' &&
+        args['page'] == 'profile.lexicon' &&
+        _sharedLexicon) {
+      return _lexiconSettings(args);
+    }
+    if (method == 'hostRoles' &&
+        args['action'] == 'speak' &&
+        supports('localRoles') &&
+        supports('roleVoice')) {
+      await _call<bool>(method, args);
+      return {};
+    }
+    if (method == 'hostManagement' &&
+        args['page'] == 'devices' &&
+        supports('bleProbe') &&
+        !supports('androidPlugins')) {
+      final owner = scope;
+      final result = await _catalog.devices.handle(args, (data) {
+        if (owner != scope || _closed) {
+          throw PlatformException(code: 'account_changed');
+        }
+        return _call<Map>(method, data);
+      });
+      if (owner != scope || _closed) {
+        throw PlatformException(code: 'account_changed');
+      }
+      return Map<String, dynamic>.from(result);
+    }
+    if (method == 'hostSettings' &&
+        args['page'] == 'profile.videos' &&
+        !supports('androidPlugins')) {
+      return (_videoQueue ??= VideoQueue(
+        (request) => _call<Map>('hostSettings', request),
+      )).call(args);
+    }
+    final result = Map<String, dynamic>.from(await _call<Map>(method, args));
+    if (method == 'hostAccount' &&
+        (args['action'] == 'save' || result['redeemed'] == true)) {
+      accountRevision++;
+    }
+    return result;
+  }
+
+  bool get _sharedLexicon =>
+      supports('hostPreferences') &&
+      supports('profile.lexicon') &&
+      !supports('flutterPages');
+  ChatLexicon? _library;
+  Keywords _keywords = const {};
+  bool? _lexiconEnabled;
+  String? _companionRole;
+  List<Map<String, String>>? _companionApps;
+  int _lexiconRevision = 0;
+
+  Future<Map<String, dynamic>> _lexiconSettings(
+    Map<String, Object?> args,
+  ) async {
+    final revision = ++_lexiconRevision;
+    final owner = scope;
+    void check() {
+      if (owner != scope || _closed || revision != _lexiconRevision) {
+        throw PlatformException(code: 'cancelled');
+      }
+    }
+
+    Map<String, dynamic> summary([int? row]) => {
+      'count': _keywords.length,
+      'enabled': _lexiconEnabled == true,
+      'badRow': row,
+      if (supports('gameCompanion')) ...{
+        'companionRole': _companionRole,
+        'companionApps': ?_companionApps,
+      },
+    };
+    if (args['action'] == 'selectCompanion' && supports('gameCompanion')) {
+      final selection = await _call<Map>('hostSettings', args);
+      check();
+      final role = selection['companionRole'] as String;
+      final entry = args['entryId'] ?? selection['entryId'];
+      if (entry == null || _companionApps?.length == 1) _companionRole = role;
+      if (entry != null && _companionApps != null) {
+        _companionApps = [
+          for (final app in _companionApps!)
+            if (app['entryId'] == entry) {...app, 'roleId': role} else app,
+        ];
+      }
+      return summary();
+    }
+    if (!const {'read', 'import', 'set', 'remove'}.contains(args['action'])) {
+      throw PlatformException(code: 'invalid');
+    }
+    var state = await _call<Map>('hostSettings', args);
+    check();
+    final csv = state['csv'] as Uint8List?;
+    final parsed = csv == null ? null : await compute(parseLexicon, csv);
+    check();
+    if (args['action'] == 'import') {
+      if (parsed == null) throw PlatformException(code: 'invalid');
+      if (parsed.badRow != null) return summary(parsed.badRow);
+      state = await _call<Map>('hostSettings', {
+        'page': 'profile.lexicon',
+        'action': 'install',
+        'csv': csv,
+      });
+      check();
+    }
+    _companionRole = state['companionRole'] as String?;
+    _companionApps = (state['companionApps'] as List?)
+        ?.map((app) => Map<String, String>.from(app as Map))
+        .toList();
+    _lexiconEnabled = state['enabled'] == true;
+    _keywords = parsed?.keywords ?? const {};
+    return summary();
+  }
+
+  Future<String> _lexiconHint(String text, List<ChatLine> history) async {
+    final owner = scope;
+    try {
+      if (_lexiconEnabled == null) {
+        await _lexiconSettings({'page': 'profile.lexicon', 'action': 'read'});
+      }
+      if (_lexiconEnabled != true || scope != owner) return '';
+      final library = _library ??= ChatLexicon(
+        await rootBundle.loadString(lexiconAsset),
+      );
+      if (_lexiconEnabled != true || scope != owner) return '';
+      final persona = roles.firstWhere((r) => r.id == roleId).lexiconTone;
+      final recent = [
+        for (final line in history)
+          if (line.role == 'assistant' && !line.temporary) line.text,
+      ];
+      return library.enhance(
+        '',
+        library.examples(text, persona, recent, _keywords),
+      );
+    } catch (_) {
+      // A missing or unreadable optional dictionary must not block a turn.
+      return '';
+    }
+  }
+
+  Future<void> _page(String page, [String? roleId]) async {
+    if (page == 'services' &&
+        supports('scoreSession') &&
+        !usesServiceInventory) {
+      return scoreAction('open');
+    }
+    if (supports('flutterPages') ||
+        _preference(page) ||
+        _accountPage(page) ||
+        (supports('localRoles') &&
+            const {
+              'roles',
+              'role.create',
+              'role.edit',
+              'role.directory',
+            }.contains(page)) ||
+        (page == 'apps.scan' && supports('scanFrames')) ||
+        (page == 'apps.replays' && supports('publicReplays')) ||
+        (page == 'devices' && supports('bleSession')) ||
+        (page == 'services' && usesServiceInventory) ||
+        (page == 'apps.home' && supports('sessionRecents'))) {
+      final router = androidRouter;
+      if (router == null || !supports(page)) {
+        throw PlatformException(code: 'unavailable');
+      }
+      await router(page, roleId);
+      return;
+    }
+    await _call<bool>('nativePage', {'page': page, 'role': ?roleId});
+  }
+
+  Map<String, String> profileDetails = const {};
+  int inboxRevision = 0;
+  int appRevision = 0, serviceRevision = 0;
+  int accountRevision = 0;
+  String? _thread;
+  String? get thread => _thread;
+  ChatKey get selected => (role: roleId, thread: _thread);
+  String draftFor(ChatKey key) => _drafts[key] ?? '';
+  Iterable<ChatKey> get draftKeys => _drafts.keys;
+  Map<String, Object?> _target(ChatKey key) => {
+    'role': key.role,
+    if (key.thread != null) 'thread': key.thread,
+  };
+  String scope = '',
+      name = '',
+      model = '',
+      engine = 'local',
+      roleId = '',
+      partial = '';
+  bool signedIn = false,
+      localReady = false,
+      cloudReady = false,
+      voice = false,
+      loadingHistory = false,
+      hasMore = false;
+  List<ChatRole> roles = const [];
+  List<ChatLine> messages = const [];
+  Set<String> _capabilities = {};
+  final _drafts = <ChatKey, String>{};
+  ({String token, Uint8List bytes, ChatKey key})? _photo;
+  bool pickingImage = false;
+  Uint8List? get attachment =>
+      _photo?.key == selected && !busy ? _photo?.bytes : null;
+
+  Future<void> _discardPhoto(String token) async {
+    try {
+      await _call<bool>('discardChatImage', {'token': token});
+    } on PlatformException {
+      // Native drafts are bound to this account and engine.
+    }
+  }
+
+  void removeAttachment() {
+    final old = _photo;
+    if (old == null) return;
+    _photo = null;
+    unawaited(_discardPhoto(old.token));
+    _update();
+  }
+
+  Future<void> pickImage() async {
+    if (busy ||
+        pickingImage ||
+        roleId.isEmpty ||
+        engine != 'local' ||
+        !supports('pickChatImage')) {
+      return;
+    }
+    final owner = scope;
+    final key = selected;
+    pickingImage = true;
+    _update();
+    try {
+      final result = await _call<Map>('pickChatImage', _target(key));
+      if (result.isEmpty || owner != scope) return;
+      final token = result['token'] as String;
+      if (selected != key ||
+          busy ||
+          engine != 'local' ||
+          !supports('pickChatImage')) {
+        await _discardPhoto(token);
+        return;
+      }
+      _photo = (token: token, bytes: result['bytes'] as Uint8List, key: key);
+      error = null;
+    } catch (e) {
+      if (scope == owner && key == selected) error = businessError(e);
+    } finally {
+      if (scope == owner) {
+        pickingImage = false;
+        _update();
+      }
+    }
+  }
+
+  Future<Uint8List?> loadImage(ChatLine line) async {
+    if (line.role != 'user' || line.image == null || !messages.contains(line)) {
+      return null;
+    }
+    final key = selected;
+    final data = await _call<Uint8List>('chatImage', {
+      ..._target(key),
+      'image': line.image,
+    });
+    return selected == key && messages.contains(line) ? data : null;
+  }
+
+  String get draft => draftFor(selected);
+  int draftRevision = 0;
+  set draft(String value) {
+    if (roleId.isEmpty || draft == value) return;
+    if (value.isEmpty) {
+      _drafts.remove(selected);
+    } else {
+      _drafts[selected] = value;
+    }
+    draftRevision++;
+    _update();
+  }
+
+  bool supports(String cap) => _capabilities.contains(cap);
+  bool get busy => _turn != null;
+  ChatLine? _replaying;
+  ChatLine? get replaying => _replaying;
+  int _voiceRevision = 0;
+  bool get ready => scope.isNotEmpty;
+  String? error, _turn;
+  int _selection = 0;
+  int _revision = 0, _history = 0, _seq = 0, _limit = 50;
+  bool _closed = false;
+  void _update() {
+    if (!_closed) notifyListeners();
+  }
+
+  Future<dynamic> _incoming(MethodCall call) async {
+    if (_closed) return;
+    if (call.method == 'showTasks') {
+      final args = call.arguments;
+      if (args is Map && args['scope'] == scope && ready) showTasks?.call();
+      return;
+    }
+    if (call.method == 'scoreChanged') {
+      final args = call.arguments as Map;
+      if (args['scope'] == scope && score != null) {
+        _applyScore(args['value'] as Map);
+      }
+      return;
+    }
+    if (call.method == 'stateChanged') {
+      await refresh();
+      return;
+    }
+    if (call.method != 'delta' || !busy) return;
+    final args = call.arguments as Map;
+    if (args['scope'] == scope && args['requestId'] == _turn) {
+      partial += args['text'] as String;
+      _update();
+    }
+  }
+
+  MethodChannel _transport(String method, Map<String, Object?> data) {
+    if (!supports('androidPlugins')) return _port;
+    return switch ((method, data['page'])) {
+      ('hostManagement', _) => const MethodChannel('phub/device/v1'),
+      ('hostSettings', 'profile.network') => const MethodChannel(
+        'phub/network/v1',
+      ),
+      ('hostSettings', 'profile.voice' || 'profile.videos') =>
+        const MethodChannel('phub/media/v1'),
+      ('hostRoles', _) ||
+      (
+        'hostSettings',
+        'profile.model' || 'profile.lexicon' || 'profile.api',
+      ) => const MethodChannel('phub/agent/v1'),
+      _ => _port,
+    };
+  }
+
+  Future<T> _call<T>(
+    String method, [
+    Map<String, Object?> data = const {},
+  ]) async {
+    final owner = scope;
+    if (!ready || _closed) throw PlatformException(code: 'account_changed');
+    final value = await _transport(
+      method,
+      data,
+    ).invokeMethod<T>(method, {'scope': owner, ...data});
+    if (_closed || owner != scope) {
+      if (method == 'localApps.pick' && value is String && value.isNotEmpty) {
+        await LocalApps.discardPickerCopy(value);
+      }
+      throw PlatformException(code: 'account_changed');
+    }
+    if (value == null) throw PlatformException(code: 'failed');
+    return value;
+  }
+
+  Future<void> refresh() async {
+    final revision = ++_revision;
+    try {
+      final s = (await _port.invokeMapMethod<String, dynamic>('state', {}))!;
+      if (_closed || revision != _revision) return;
+      final next = s['scope'] as String;
+      final cards = [
+        for (final row in s['roles'] as List)
+          ChatRole(
+            row['id'] as String,
+            row['name'] as String,
+            row['description'] as String? ?? '',
+            editable: row['editable'] == true,
+            lexiconTone: row['lexiconTone'] as String? ?? '',
+            avatarRevision: row['avatarRevision'] as String? ?? '',
+          ),
+      ];
+      if (next.isEmpty) throw const FormatException();
+      if (next != scope) {
+        _reset();
+        scope = next;
+      }
+      storageKey = s['storageKey'] as String? ?? '';
+      _nativePicker = s['localAppsOwner'] is String;
+      _localOwner =
+          s['localAppsOwner'] as String? ?? LocalApps.storageOwner(storageKey);
+      appearance = s['appearance'] as String? ?? 'auto';
+      language = s['language'] as String? ?? '';
+      customReady = s['customReady'] == true;
+      appVersion = s['appVersion'] as String? ?? '';
+      profileDetails =
+          (s['profileDetails'] as Map?)?.cast<String, String>() ?? const {};
+      inboxRevision++;
+      signedIn = s['signedIn'] == true;
+      name = s['name'] as String;
+      model = s['model'] as String;
+      engine = s['engine'] as String;
+      localReady = s['localReady'] == true;
+      cloudReady = s['cloudReady'] == true;
+      voice = s['voice'] == true;
+      roles = cards;
+      _capabilities = Set<String>.from(s['capabilities'] as List);
+      _drafts.removeWhere(
+        (key, _) =>
+            (!supports('threads') && key.thread != null) ||
+            !cards.any((card) => card.id == key.role),
+      );
+      if (_photo != null &&
+          (engine != 'local' ||
+              !supports('pickChatImage') ||
+              !cards.any((r) => r.id == _photo?.key.role))) {
+        removeAttachment();
+      }
+      if (!cards.any((r) => r.id == roleId) ||
+          (_thread != null && !supports('threads'))) {
+        _selection++;
+        _thread = null;
+        if (busy) unawaited(cancel());
+        _history++;
+        hasMore = loadingHistory = false;
+        roleId = cards.firstOrNull?.id ?? '';
+        messages = [];
+        _limit = 50;
+      }
+      error = null;
+      _update();
+      if (!busy && roleId.isNotEmpty) await _load();
+    } catch (e) {
+      if (revision != _revision || _closed) return;
+      _reset();
+      error = businessError(e);
+      _update();
+    }
+  }
+
+  VideoQueue? _videoQueue;
+
+  void _reset() {
+    _videoQueue?.close();
+    _videoQueue = null;
+    _lexiconRevision++;
+    _lexiconEnabled = null;
+    _companionRole = null;
+    _companionApps = null;
+    _keywords = const {};
+    score = null;
+    if (_replaying != null) unawaited(stopVoice());
+    if (busy) unawaited(_stop(_turn!));
+    _catalog.cancel();
+    _nativePicker = false;
+    _localOwner = storageKey = scope = name = model = partial = roleId = '';
+    customReady = false;
+    signedIn = localReady = cloudReady = voice = loadingHistory = hasMore =
+        false;
+    _turn = null;
+    _selection++;
+    _thread = null;
+    _drafts.clear();
+    _photo = null;
+    pickingImage = false;
+    appVersion = '';
+    profileDetails = const {};
+    inboxRevision++;
+    _capabilities.clear();
+    roles = [];
+    messages = [];
+    _history++;
+    _limit = 50;
+  }
+
+  Future<void> _load() async {
+    if (_replaying != null) unawaited(stopVoice());
+    final revision = ++_history;
+    loadingHistory = true;
+    _update();
+    try {
+      final rows = await _call<List>('history', {
+        ..._target(selected),
+        'limit': _limit,
+      });
+      if (revision != _history || busy) return;
+      messages = [
+        for (final row in rows)
+          ChatLine(
+            row['role'] as String,
+            row['text'] as String,
+            image: row['image'] as String?,
+          ),
+      ];
+      hasMore = messages.length >= _limit && _limit < 200;
+    } catch (e) {
+      if (revision == _history) error = businessError(e);
+    } finally {
+      if (revision == _history) {
+        loadingHistory = false;
+        _update();
+      }
+    }
+  }
+
+  Future<void> moreHistory() async {
+    if (loadingHistory || busy || !hasMore) return;
+    _limit += 50;
+    await _load();
+  }
+
+  Future<void> selectRole(String id, {String? thread}) async {
+    if (!roles.any((r) => r.id == id)) return;
+    if (thread != null && (!supports('threads') || thread.isEmpty)) {
+      throw PlatformException(code: 'invalid');
+    }
+    final change = ++_selection;
+    if (selected == (role: id, thread: thread)) return;
+    final owner = scope;
+    await cancel();
+    if (_closed || owner != scope || change != _selection) return;
+    removeAttachment();
+    roleId = id;
+    _thread = thread;
+    _limit = 50;
+    partial = '';
+    error = null;
+    messages = [];
+    hasMore = false;
+    await _load();
+  }
+
+  Future<bool> newThread(String id) async {
+    if (!supports('threads') ||
+        !supports('newThread') ||
+        !roles.any((r) => r.id == id)) {
+      throw PlatformException(code: 'unavailable');
+    }
+    if (busy) throw PlatformException(code: 'busy');
+    final change = ++_selection;
+    final handle = await _call<String>('newThread', {'role': id});
+    if (change != _selection || busy) return false;
+    await selectRole(id, thread: handle);
+    return selected == (role: id, thread: handle);
+  }
+
+  Future<void> clear() async {
+    if (busy || roleId.isEmpty) return;
+    final owner = scope;
+    try {
+      await clearConversation(selected);
+    } catch (e) {
+      if (scope == owner) {
+        error = businessError(e);
+        _update();
+      }
+    }
+  }
+
+  Future<void> send(String text) async {
+    text = text.trim();
+    if (text.isEmpty || busy || pickingImage || roleId.isEmpty || _closed) {
+      return;
+    }
+    final photo = _photo?.key == selected ? _photo : null;
+    if (photo != null && (engine != 'local' || !supports('pickChatImage'))) {
+      return;
+    }
+    if (_replaying != null) unawaited(stopVoice());
+    _selection++;
+    final request = '${DateTime.now().microsecondsSinceEpoch}-${++_seq}';
+    _turn = request;
+    _history++;
+    loadingHistory = false;
+    error = null;
+    partial = '';
+    draft = '';
+    final previous = messages;
+    messages = [...previous, ChatLine('user', text, preview: photo?.bytes)];
+    _update();
+    try {
+      final context = _sharedLexicon && photo == null
+          ? await _lexiconHint(text, previous)
+          : '';
+      if (request != _turn || _closed) return;
+      final result = await _call<Map>('send', {
+        ..._target(selected),
+        'requestId': request,
+        'text': text,
+        if (context.isNotEmpty && supports('chatScene')) 'scene': context,
+        'attachment': ?photo?.token,
+      });
+      if (request != _turn) return;
+      final reply = result['text'] as String;
+      if (reply.trim().isEmpty) throw const FormatException();
+      if (_photo == photo) _photo = null;
+      messages = [
+        ...previous,
+        ChatLine(
+          'user',
+          text,
+          temporary: result['temporary'] == true,
+          preview: photo?.bytes,
+        ),
+        ChatLine('assistant', reply, temporary: result['temporary'] == true),
+      ];
+      if (result['temporary'] != true) inboxRevision++;
+    } catch (e) {
+      if (request != _turn) return;
+      messages = previous;
+      if (draft.isEmpty) draft = text;
+      error = businessError(e);
+      if (e is PlatformException && e.code == 'account_changed') {
+        unawaited(refresh());
+      }
+    } finally {
+      if (request == _turn) {
+        _turn = null;
+        partial = '';
+        _update();
+      }
+    }
+  }
+
+  Future<void> _stop(String id) async {
+    try {
+      await _call<bool>('cancel', {'requestId': id});
+    } catch (_) {}
+  }
+
+  bool canReplay(ChatLine line) =>
+      supports('replayVoice') &&
+      !busy &&
+      !loadingHistory &&
+      line.role == 'assistant' &&
+      !line.temporary &&
+      line.text.trim().isNotEmpty &&
+      messages.reversed.take(200).contains(line);
+
+  Future<void> replayVoice(ChatLine line) async {
+    if (_closed || !canReplay(line)) return;
+    if (identical(line, _replaying)) return stopVoice();
+    // Native playback replaces its predecessor. A delayed completion must
+    // never clear a newer play request, even for two identical replies.
+    final revision = ++_voiceRevision;
+    _replaying = line;
+    error = null;
+    _update();
+    try {
+      await _call<bool>('replayVoice', {
+        ..._target(selected),
+        'text': line.text,
+      });
+    } catch (e) {
+      if (revision == _voiceRevision) error = businessError(e);
+    } finally {
+      if (revision == _voiceRevision) {
+        _replaying = null;
+        _update();
+      }
+    }
+  }
+
+  Future<void> stopVoice() async {
+    _voiceRevision++;
+    if (_replaying != null) {
+      _replaying = null;
+      _update();
+    }
+    if (!supports('voice') && !supports('replayVoice')) return;
+    try {
+      await _call<bool>('stopVoice');
+    } catch (_) {}
+  }
+
+  Future<void> cancel() async {
+    final id = _turn;
+    if (id == null) {
+      await stopVoice();
+      return;
+    }
+    _turn = null;
+    partial = '';
+    if (messages.lastOrNull?.role == 'user') {
+      if (draft.isEmpty) draft = messages.last.text;
+      messages = messages.sublist(0, messages.length - 1);
+    }
+    _update();
+    await _stop(id);
+  }
+
+  Future<void> setVoice(bool enabled) async {
+    final owner = scope;
+    try {
+      final saved = await _call<bool>('settings', {'voice': enabled});
+      if (_closed || scope != owner) return;
+      if (!saved) throw StateError('Voice setting was not saved');
+      voice = enabled;
+      _update();
+      if (!enabled) await stopVoice();
+    } catch (e) {
+      if (_closed || scope != owner) return;
+      error = businessError(e);
+      _update();
+    }
+  }
+
+  Future<void> configure(Map<String, Object?> settings) async {
+    final owner = scope;
+    if (settings.containsKey('engine')) await cancel();
+    if (owner != scope) return;
+    await _call<bool>('settings', settings);
+    await refresh();
+  }
+
+  Future<void> rolePage(String page, {ChatRole? role}) async {
+    if (!ready ||
+        busy ||
+        !supports(page) ||
+        !const {'role.create', 'role.edit', 'role.directory'}.contains(page)) {
+      return;
+    }
+    if (page == 'role.edit'
+        ? role == null || !role.editable || !roles.contains(role)
+        : role != null) {
+      return;
+    }
+    final owner = scope;
+    try {
+      await _page(page, role?.id);
+    } on PlatformException catch (e) {
+      if (e.code != 'cancelled') rethrow;
+    }
+    if (scope == owner && !_closed) await refresh();
+  }
+
+  Future<Map> _visit(String action, [String? handle, String? entryId]) {
+    if (!supports('storedVisits')) throw PlatformException(code: 'unavailable');
+    return _call<Map>('visits', {
+      'action': action,
+      'handle': ?handle,
+      'entryId': ?entryId,
+    });
+  }
+
+  Future<Map<String, String?>> installedIcons(bool refresh) async =>
+      (await _call<Map>('installedIcons', {
+        'refresh': refresh,
+      })).cast<String, String?>();
+
+  Future<List<RecentGame>> visits() async {
+    final data = await _visit('list');
+    return [
+      for (final row in (data['items'] as List).cast<Map>()) RecentGame(row),
+    ];
+  }
+
+  Future<void> resolveVisit(RecentGame row) async {
+    final data = await _visit('resolve', row.handle);
+    if (data['entryId'] != row.entry) {
+      throw PlatformException(code: 'stale_entry');
+    }
+  }
+
+  Future<void> resumeGameVisit(String handle, {String? entryId}) async {
+    if (!supports('publicReplays') || !handle.startsWith('game:')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    await _visit('resume', handle, entryId);
+  }
+
+  Future<void> hideVisit(RecentGame row) async {
+    await _visit('hide', row.handle);
+  }
+
+  Future<String> visitReplay(RecentGame row) async {
+    final data = await _visit('replay', row.handle);
+    return data['text'] as String;
+  }
+
+  Future<void> openNativePage(String page) async {
+    // Flutter settings apply changes at the point of mutation. Reloading the
+    // entire host (and its chat history) during the reverse animation makes a
+    // read-only visit expensive. Native-only routes still need that sync.
+    final flutterProfile = page == 'apps.replays'
+        ? supports('flutterPages') || supports('publicReplays')
+        : page.startsWith('profile.') &&
+              (supports('flutterPages') ||
+                  _preference(page) ||
+                  _accountPage(page));
+    await _page(page);
+    if (!flutterProfile) await refresh();
+  }
+
+  Future<List<Conversation>> conversations() async {
+    if (!supports('conversations')) return const [];
+    final rows = await _call<List>('conversations');
+    final byId = {for (final role in roles) role.id: role};
+    final seen = <ChatKey>{};
+    final entries = <Conversation>[];
+    for (final row in rows.cast<Map>()) {
+      final role = byId[row['role']];
+      if (role == null) continue;
+      final handle = row['thread'];
+      if (row.containsKey('thread') &&
+          (!supports('threads') || handle is! String || handle.isEmpty)) {
+        continue;
+      }
+      final entry = Conversation(
+        role,
+        row['text'] as String,
+        row['updatedAt'] as int,
+        thread: handle as String?,
+      );
+      if (seen.add(entry.key)) entries.add(entry);
+    }
+    return entries;
+  }
+
+  Future<List<ArchivedChat>> allConversations() async {
+    if (!supports('allConversations')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    final owner = scope;
+    final rows = await _call<List>('allConversations');
+    return [
+      for (final row in rows.cast<Map>())
+        ArchivedChat._(
+          owner,
+          row['archive'] as String,
+          row['name'] as String,
+          row['text'] as String,
+          row['updatedAt'] as int,
+          row['role'] == null
+              ? null
+              : (role: row['role'] as String, thread: row['thread'] as String?),
+        ),
+    ];
+  }
+
+  void _checkArchive(ArchivedChat row) {
+    if (row._owner != scope) throw PlatformException(code: 'account_changed');
+    if (busy) throw PlatformException(code: 'busy');
+  }
+
+  Future<void> discardConversation(ArchivedChat row) async {
+    _checkArchive(row);
+    if (row.key case final ChatKey key) return clearConversation(key);
+    await _call<String>('discardConversation', {'archive': row._archive});
+    inboxRevision++;
+    _update();
+  }
+
+  Future<bool> restoreConversation(
+    ArchivedChat row,
+    ChatRole destination,
+  ) async {
+    _checkArchive(row);
+    if (!roles.contains(destination) ||
+        destination.id == row.key?.role ||
+        !supports('threads')) {
+      throw PlatformException(code: 'invalid');
+    }
+    final thread = await _call<String>('restoreConversation', {
+      'archive': row._archive,
+      'role': destination.id,
+    });
+    if (thread.isEmpty) throw PlatformException(code: 'invalid');
+    final target = (role: destination.id, thread: thread);
+    if (row.key case final ChatKey source) {
+      final draft = _drafts.remove(source);
+      if (draft != null) {
+        _drafts[target] = draft;
+        draftRevision++;
+      }
+    }
+    inboxRevision++;
+    await selectRole(destination.id, thread: thread);
+    return row._owner == scope && selected == target;
+  }
+
+  Future<void> clearConversation(ChatKey key) async {
+    if (busy) throw PlatformException(code: 'busy');
+    if (!roles.any((r) => r.id == key.role) ||
+        (key.thread != null && (!supports('threads') || key.thread!.isEmpty))) {
+      throw PlatformException(code: 'invalid');
+    }
+    if (key == selected && _replaying != null) unawaited(stopVoice());
+    if (!await _call<bool>('clear', _target(key))) {
+      throw PlatformException(code: 'failed');
+    }
+    _drafts.remove(key);
+    if (_photo?.key == key) removeAttachment();
+    inboxRevision++;
+    if (key == selected && !busy) {
+      _history++;
+      loadingHistory = hasMore = false;
+      messages = [];
+      error = null;
+      if (key.thread != null) {
+        _selection++;
+        _thread = null;
+        _limit = 50;
+        await _load();
+        return;
+      }
+    }
+    _update();
+  }
+
+  Future<void> nativePage(String page) async {
+    final owner = scope;
+    try {
+      await _page(page);
+      if (page == 'roles') await refresh();
+    } catch (e) {
+      if (scope != owner) return;
+      error = businessError(e);
+      _update();
+    }
+  }
+
+  Future<void> account(String op, {String? modelId}) async {
+    final owner = scope;
+    await cancel();
+    if (owner != scope) return;
+    try {
+      if (op == 'login' &&
+          (supports('flutterPages') || _accountPage('login'))) {
+        await _page('login');
+      } else {
+        await _call<bool>(op, {'id': ?modelId});
+      }
+    } on PlatformException catch (e) {
+      if (e.code != 'account_changed') rethrow;
+    } finally {
+      await refresh();
+    }
+  }
+
+  void marketInstalled(String kind) {
+    if (kind == 'app') appRevision++;
+    if (kind == 'service') serviceRevision++;
+    _update();
+  }
+
+  Future<List<StoreItem>> items(
+    bool downloaded,
+    String query, {
+    String? selection,
+  }) async {
+    final data = _call<List>(downloaded ? 'downloads' : 'market', {
+      'query': query,
+      'selection': ?selection,
+    });
+    if (downloaded ||
+        selection != null ||
+        !signedIn ||
+        !supports('privateMarket')) {
+      return (await data).map((e) => StoreItem(e as Map)).toList();
+    }
+    Future<List> ownerItems() async {
+      try {
+        return await _call<List>('privateMarket', {'query': query});
+      } on PlatformException catch (error) {
+        if (error.code == 'account_changed') rethrow;
+        // Private listings may be unavailable on older servers.
+        return const [];
+      }
+    }
+
+    final owner = scope;
+    final [standard, personal] = await Future.wait([data, ownerItems()]);
+    if (_closed || owner != scope) {
+      throw PlatformException(code: 'account_changed');
+    }
+    return [
+      for (final row in personal.whereType<Map>())
+        if (row['private'] == true) StoreItem(row),
+      ...standard.map((e) => StoreItem(e as Map)),
+    ];
+  }
+
+  Future<bool> openPrivate(String id) => _call<bool>('openPrivate', {'id': id});
+
+  Future<String> privateTarget(StoreItem item) async {
+    if (!item.ownerOnly || !signedIn || !supports('privateMarket')) {
+      throw PlatformException(code: 'unauthorized');
+    }
+    final target = await _call<String>('openPrivate', {'id': item.id});
+    if (target.isEmpty || target != item.target) {
+      throw PlatformException(code: 'invalid');
+    }
+    return target;
+  }
+
+  Future<bool> changeItem(bool remove, String id) =>
+      _call<bool>(remove ? 'remove' : 'download', {'id': id});
+  Future<List<Map>> connectedItems(bool services) async {
+    if (services && usesServiceInventory) {
+      return ((await _servicePage('list', null))['items'] as List).cast<Map>();
+    }
+    final owner = scope;
+    final rows = (await _call<List>(
+      services ? 'services' : 'devices',
+    )).cast<Map>();
+    if (!services &&
+        supports('bleProbe') &&
+        signedIn &&
+        supports('serviceCatalog')) {
+      await _catalog.devices.decorate(rows);
+      if (owner != scope || _closed) {
+        throw PlatformException(code: 'account_changed');
+      }
+    }
+    return rows;
+  }
+
+  Future<bool> verifyLaunch(String id) =>
+      _call<bool>('verifyLaunch', {'id': id});
+  @override
+  void dispose() {
+    _videoQueue?.close();
+    if (score != null) unawaited(scoreAction('close').catchError((_) {}));
+    if (busy) unawaited(_stop(_turn!));
+    _replaying = null;
+    unawaited(stopVoice());
+    _port.setMethodCallHandler(null);
+    _catalog.cancel();
+    _closed = true;
+    super.dispose();
+  }
+}

@@ -1,0 +1,1 @@
+{"entrypoint":"game.js","miniGame":{"protocol":1,"mode":"game","engine":"phaser","engineVersion":"3.90.0","renderer":"canvas2d","deviceOrientation":"landscape","requires":["canvas2d","image","touch","audio","phaser-native-v1"],"webOnly":false}}
