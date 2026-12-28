@@ -209,16 +209,24 @@ class TinyAsr {
               if (word['join'] != true && text.isNotEmpty) text.write(' ');
               text.write(word['text']);
               if (lines != null) {
-                final start = ((word['start'] as num) * 1000).round();
+                final limit = audio.length ~/ 16;
+                final value = word['text'] as String;
+                if (limit == 0 || value.trim().isEmpty) continue;
+                final start = ((word['start'] as num) * 1000).round().clamp(
+                  0,
+                  limit - 1,
+                );
                 final end = ((word['end'] as num) * 1000).round().clamp(
                   start + 1,
-                  start + 90000,
+                  limit,
                 );
-                final value = word['text'] as String;
+                final previous = lines.isEmpty ? '' : lines.last[2] as String;
+                final span = lines.isEmpty ? 0 : end - (lines.last[0] as int);
                 if (lines.isEmpty ||
                     start - (lines.last[1] as int) > 700 ||
-                    end - (lines.last[0] as int) > 5000 ||
-                    RegExp(r'[。！？.!?]$').hasMatch(lines.last[2] as String)) {
+                    span > 10000 ||
+                    (span > 3000 && RegExp(r'[，,；;、]$').hasMatch(previous)) ||
+                    RegExp(r'[。！？.!?]$').hasMatch(previous)) {
                   lines.add([start, end, value]);
                 } else {
                   lines.last[1] = end;
