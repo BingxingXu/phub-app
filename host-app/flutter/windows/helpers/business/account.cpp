@@ -511,7 +511,7 @@ bool Pinned(const std::string& id, const std::pair<std::string, int>& entry) {
 #ifdef PHubLynx_SHA
 #include <companion_pins.inc>
 #endif
-#ifdef PHUB_VIDEO_LIBRARY
+#ifdef PHUB_MEDIA_PREVIEW
 #include <media_pins.inc>
 #endif
 #ifdef PHubStorage_SHA

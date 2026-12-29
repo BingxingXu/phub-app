@@ -75,15 +75,27 @@ def require_exports(dumpbin, binary, expected):
         raise SystemExit(f"{binary} missing exports {sorted(missing)}")
 
 
+def find_dumpbin(cache):
+    # Prefer the tool paired with the configured linker. GitHub runners may
+    # use a VS generator without loading the Developer Command Prompt.
+    linker = re.search(r"(?m)^CMAKE_LINKER:(?:FILEPATH|STRING)=(.+)$", cache)
+    if linker:
+        paired = Path(linker.group(1).strip()).with_name("dumpbin.exe")
+        if paired.is_absolute() and paired.is_file():
+            return paired
+    tool = shutil.which("dumpbin")
+    if tool:
+        return Path(tool)
+    if os.environ.get("ProgramFiles"):
+        vs = Path(os.environ["ProgramFiles"]) / "Microsoft Visual Studio/2022"
+        for installed in sorted(vs.glob("*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe"), reverse=True):
+            if installed.is_file():
+                return installed
+    raise SystemExit("Run from the VS x64 Developer Command Prompt to inspect PE exports")
+
+
 def verify_native_assets(build, bundle):
-    # Visual Studio generators can run outside a Developer Command Prompt.
-    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8-sig")
-    linker = re.search(r"(?m)^CMAKE_LINKER:FILEPATH=(.+)$", cache)
-    dumpbin = Path(linker.group(1)).with_name("dumpbin.exe") if linker else None
-    if not dumpbin or not dumpbin.is_file():
-        dumpbin = shutil.which("dumpbin")
-    if not dumpbin:
-        raise SystemExit("Run from the VS x64 Developer Command Prompt to inspect PE exports")
+    dumpbin = find_dumpbin((build / "CMakeCache.txt").read_text(encoding="utf-8-sig"))
     require_exports(dumpbin, bundle / "phub_desktop.exe",
                     ["phub_service_open", "phub_service_step", "phub_service_close"])
     bindings = (FLUTTER / "lib/host/services/tiny_asr.dart").read_text(encoding="utf-8")
@@ -125,15 +137,18 @@ def verify_bundle(build, preview=True):
     bundle = build / "runner/Release"
     pins = (build / "runner/pins/Release/runtime_pins.h").read_text()
     runner = build / "runner/phub_desktop.vcxproj"
+    business = build / "helpers/business/phub_windows_business.vcxproj"
     helpers = [("PHubLocal.exe", "LOCAL_LYNX"), ("lynx.dll", "LYNX_DLL"),
                ("lynx_core.js", "LYNX_JS"), ("lynx-data/icudtl.dat", "LYNX_ICU")]
     if preview:
         require_release_defines(build / "helpers/lynx/PHubMedia.vcxproj",
                                 "PHUB_WINDOWS_MEDIA", "PHUB_MEDIA_PREVIEW=1")
         require_release_defines(runner, "PHUB_MEDIA_PREVIEW=1")
+        require_release_defines(business, "PHUB_MEDIA_PREVIEW=1")
         helpers.append(("PHubMedia.exe", "MEDIA"))
     elif ((bundle / "PHubMedia.exe").exists() or '#define PHUB_MEDIA_PIN ""' not in pins or
-          any(flag.split("=")[0] == "PHUB_MEDIA_PREVIEW" for flag in release_defines(runner))):
+          any(flag.split("=")[0] == "PHUB_MEDIA_PREVIEW"
+              for project in (runner, business) for flag in release_defines(project))):
         raise SystemExit("Unexpected media preview in library-only build")
     for name, key in helpers:
         sha = digest(bundle / name)
@@ -143,8 +158,7 @@ def verify_bundle(build, preview=True):
                  "data/flutter_assets/AssetManifest.bin"]:
         if not (bundle / name).stat().st_size:
             raise SystemExit(f"Empty {name}")
-    require_release_defines(build / "helpers/business/phub_windows_business.vcxproj",
-                            "PHUB_VIDEO_LIBRARY=1", "PHUB_VIDEO_HOOKS=1")
+    require_release_defines(business, "PHUB_VIDEO_LIBRARY=1", "PHUB_VIDEO_HOOKS=1")
     require_release_defines(build / "helpers/business/phub_ltvox.vcxproj", "PHUB_VIDEO_PREP=1")
     verify_native_assets(build, bundle)
     print("Verified the Windows media build and installed helper pins in", bundle)

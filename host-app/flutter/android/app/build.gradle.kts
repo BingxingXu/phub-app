@@ -241,8 +241,8 @@ android {
         val retiredId = providers.gradleProperty("phubRetiredDeviceId").orElse("").get()
         require(retiredId.isEmpty() || retiredId.matches(Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")))
         buildConfigField("String", "RETIRED_DEVICE_ID", "\"$retiredId\"")
-        versionCode = 61
-        versionName = "1.1.35"
+        versionCode = 62
+        versionName = "1.1.36"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

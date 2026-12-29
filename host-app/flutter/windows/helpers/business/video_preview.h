@@ -28,10 +28,10 @@ inline V Inspect(const std::string& action,const Map& args,const Json& notes,con
   auto number=[&](const char* name) -> int64_t {
     const auto it=args.find(V(name));
     Require(it!=args.end());
-    if (const auto* small=std::get_if<int32_t>(&it->second)) return *small;
-    const auto* large=std::get_if<int64_t>(&it->second);
-    Require(large!=nullptr);
-    return *large;
+    if (const auto* value32=std::get_if<int32_t>(&it->second)) return *value32;
+    const auto* value64=std::get_if<int64_t>(&it->second);
+    Require(value64!=nullptr);
+    return *value64;
   };
   const auto start=number("startMs"),end=number("endMs"),limit=number("limit");
   const auto offset=args.count(V("offset")) ? number("offset") : 0;

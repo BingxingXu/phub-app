@@ -7,7 +7,14 @@
 #include <limits>
 #ifdef PHUB_MEDIA_FLUTTER_CODEC
 #include "../helpers/business/video_online.h"
+#include "../helpers/business/video_plan.h"
+// The Windows SDK's rpcndr.h defines small even with NOMINMAX.
+#pragma push_macro("small")
+#ifndef small
+#define small char
+#endif
 #include "../helpers/business/video_preview.h"
+#pragma pop_macro("small")
 #include "media_plan.h"
 #include "media_progress.h"
 #include <flutter/standard_method_codec.h>

@@ -51,17 +51,16 @@ if [[ -n "${ZIG:-}" ]]; then
   done
   if [[ -n "${FLUTTER_ROOT:-}" && -n "${LLAMA_SRC:-}" ]]; then
     platform="$FLUTTER_ROOT/engine/src/flutter/shell/platform"
-    for hooks in 0 1; do
-      media=(-DPHUB_VIDEO_LIBRARY=1 -DPHUB_VISION=1)
-      if [[ "$hooks" == 1 ]]; then media+=(-DPHUB_VIDEO_HOOKS=1); fi
-      "$ZIG" c++ "${win[@]}" "${flags[@]}" "${media[@]}" -Wno-unused-parameter \
-        -I../../native/rig-runtime -I../../native/service-runtime/video \
-        -isystem "$LLAMA_SRC/include" -isystem "$LLAMA_SRC/ggml/include" -isystem "$LLAMA_SRC/tools/mtmd" \
-        -isystem "$platform/windows/client_wrapper/include" -isystem "$platform/common/client_wrapper/include" \
-        -isystem "$platform/common/client_wrapper/include/flutter" \
-        -isystem "$platform/windows/public" -isystem "$platform/common/public" \
-        -c helpers/business/business.cpp -o "$out/business-media-$hooks.obj"
-    done
+    business=("${win[@]}" "${flags[@]}" -DPHUB_VIDEO_LIBRARY=1 -DPHUB_VISION=1 -Wno-unused-parameter
+      -I../../native/rig-runtime -I../../native/service-runtime/video
+      -isystem "$LLAMA_SRC/include" -isystem "$LLAMA_SRC/ggml/include" -isystem "$LLAMA_SRC/tools/mtmd"
+      -isystem "$platform/windows/client_wrapper/include" -isystem "$platform/common/client_wrapper/include"
+      -isystem "$platform/common/client_wrapper/include/flutter"
+      -isystem "$platform/windows/public" -isystem "$platform/common/public")
+    # The offline account build must work without any staged preview bundles.
+    "$ZIG" c++ "${business[@]}" -c helpers/business/account.cpp -o "$out/account-media.obj"
+    "$ZIG" c++ "${business[@]}" -c helpers/business/business.cpp -o "$out/business-media-0.obj"
+    "$ZIG" c++ "${business[@]}" -DPHUB_VIDEO_HOOKS=1 -c helpers/business/business.cpp -o "$out/business-media-1.obj"
   fi
   "$ZIG" c++ "${win[@]}" "$out"/{native_smoke,registration,player,bridge,http,policy}.obj \
     -lwinhttp -lcrypt32 -lbcrypt -lws2_32 -ladvapi32 -luser32 -lole32 -luuid \

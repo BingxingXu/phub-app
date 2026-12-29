@@ -41,6 +41,11 @@ if(TARGET phub_windows_media)
   target_compile_definitions(phub_ltvox PRIVATE PHUB_VIDEO_PREP=1)
   target_link_libraries(phub_ltvox PRIVATE "${PHUB_RIG_LIB}")
   target_compile_definitions(phub_windows_business PRIVATE PHUB_VIDEO_LIBRARY=1)
+  # Only the reviewed preview target stages media_pins.inc. The offline
+  # download library must not grant access to an online template.
+  if(TARGET PHubMedia)
+    target_compile_definitions(phub_windows_business PRIVATE PHUB_MEDIA_PREVIEW=1)
+  endif()
   target_link_libraries(phub_windows_business PRIVATE phub_windows_media)
   if(PHUB_VIDEO_HOOKS_LIB)
     target_compile_definitions(phub_windows_business PRIVATE PHUB_VIDEO_HOOKS=1)

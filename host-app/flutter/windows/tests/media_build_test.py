@@ -47,6 +47,12 @@ class MediaBuild(unittest.TestCase):
         self.project("runner/phub_desktop", "", "PHUB_MEDIA_PREVIEW=1")
         verify.verify_bundle(self.root, preview=False)
         assets.assert_called_once_with(self.root, bundle)
+        business = "helpers/business/phub_windows_business"
+        offline = "PHUB_VIDEO_LIBRARY=1;PHUB_VIDEO_HOOKS=1"
+        self.project(business, offline + ";PHUB_MEDIA_PREVIEW=1")
+        with self.assertRaisesRegex(SystemExit, "preview"):
+            verify.verify_bundle(self.root, preview=False)
+        self.project(business, offline)
         self.project("runner/phub_desktop", "PHUB_MEDIA_PREVIEW=1")
         with self.assertRaisesRegex(SystemExit, "preview"):
             verify.verify_bundle(self.root, preview=False)
@@ -59,6 +65,9 @@ class MediaBuild(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "PHUB_MEDIA_PREVIEW"):
             verify.verify_bundle(self.root)
         self.project("runner/phub_desktop", "PHUB_MEDIA_PREVIEW=1")
+        with self.assertRaisesRegex(SystemExit, "PHUB_MEDIA_PREVIEW"):
+            verify.verify_bundle(self.root)
+        self.project(business, offline + ";PHUB_MEDIA_PREVIEW=1")
         verify.verify_bundle(self.root)
         (bundle / "PHubLocal.exe").write_bytes(b"wrong helper")
         with self.assertRaisesRegex(SystemExit, "PHubLocal"):
@@ -98,6 +107,19 @@ class MediaBuild(unittest.TestCase):
                 self.assertIn("--no-tests=error", commands[-1])
                 self.assertEqual(commands[-1][-2:], ("--output-junit", root / "test/results.xml"))
                 results.assert_called_with(root / "test/results.xml")
+
+    @patch.object(verify.shutil, "which", return_value=None)
+    def test_dumpbin_on_a_runner_without_developer_prompt(self, _which):
+        tool = self.root / "Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC/14.41/bin/Hostx64/x64/dumpbin.exe"
+        tool.parent.mkdir(parents=True)
+        tool.touch()
+        with patch.dict(verify.os.environ, {"ProgramFiles": str(self.root)}):
+            self.assertEqual(verify.find_dumpbin("CMAKE_LINKER:STRING=link.exe"), tool)
+            selected = self.root / "pinned/dumpbin.exe"
+            selected.parent.mkdir()
+            selected.touch()
+            for kind in ("STRING", "FILEPATH"):
+                self.assertEqual(verify.find_dumpbin(f"CMAKE_LINKER:{kind}={selected.with_name('link.exe')}"), selected)
 
     def test_debug_only_and_partial_flags_rejected(self):
         project = self.project("business", "PHUB_VIDEO_LIBRARY=1;PHUB_VIDEO_HOOKS=10", "PHUB_VIDEO_HOOKS=1")
