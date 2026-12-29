@@ -125,6 +125,9 @@ internal data class HostCharacter(
     val voiceHash: String? = null,
     val scenario: String = "",
     val scenarioEdit: String = "",
+    val marketVersion: String = "",
+    val privateMedia: Boolean = false,
+    val androidVoice: String? = null,
 )
 
 internal val HOST_VOICE_PRESETS = setOf("natural", "warm", "bright")
@@ -672,7 +675,7 @@ internal class HostApiClient(
     fun characterPage(accessToken: String?, cursor: String?): Pair<List<HostCharacter>, String?> {
         val path = if (accessToken == null) "api/host/characters/catalog" else "api/host/characters"
         val url = endpoint(path).newBuilder()
-        if (accessToken != null) url.addQueryParameter("includeScenario", "1")
+        if (accessToken != null) url.addQueryParameter("includeScenario", "1").addQueryParameter("privateMedia", "1")
         url.addQueryParameter("limit", "20")
         if (cursor != null) url.addQueryParameter("cursor", cursor)
         val request = Request.Builder().url(url.build()).header("Accept", "application/json")
@@ -770,15 +773,17 @@ internal class HostApiClient(
         }
     }
 
-    fun roleMedia(id: String, hash: String, token: String? = null): ByteArray {
+    fun roleMedia(id: String, hash: String, token: String? = null,
+                  privateMedia: Boolean = false, audio: Boolean = token != null): ByteArray {
         require(CHARACTER_ID_PATTERN.matches(id))
-        val kind = if (token == null) "portrait" else "reference"
+        require((token != null) == (audio || privateMedia))
+        val kind = (if (privateMedia) "private-" else "") + (if (audio) "reference" else "portrait")
         val url = endpoint("api/host/characters/$id/$kind").newBuilder().addQueryParameter("sha256", hash).build()
         val request = Request.Builder().url(url)
         if (token != null) request.authorization(token)
         transport.newBuilder().callTimeout(8, TimeUnit.SECONDS).build().hostCall(request.build()).execute().use { response ->
             if (!response.isSuccessful) throw HostApiException(response.code)
-            val limit = if (token == null) 262144L else 1000000L
+            val limit = if (audio) 1000000L else 262144L
             val source = checkNotNull(response.body).source()
             require(!source.request(limit + 1))
             return source.readByteArray()
@@ -803,6 +808,9 @@ internal class HostApiClient(
         if (name.isEmpty()) throw HostApiProtocolException("invalid character name")
         return HostCharacter(
             tags = tags(item),
+            androidVoice = item.optString("androidVoice").takeIf { it == "TINY_FEMALE" || it == "TINY_MALE" },
+            privateMedia = item.optBoolean("private", false),
+            marketVersion = item.optString("actionVersion"),
             portraitHash = item.optString("portraitHash").ifBlank { null },
             voiceHash = item.optString("voiceHash").ifBlank { null },
             avatar = item.optJSONObject("avatar")?.let { MarketAvatar(it.getString("sha256"),AvatarDefaults.parse(it)) },

@@ -43,8 +43,11 @@ internal data class VoiceChoice(
             .getString("meloStyle", null))?.takeIf { it.pack.installed(context) }
             ?: VoiceChoice(VoiceStyle.LTVOX)
 
-        fun role(context: Context, owner: String, roleId: String) = resolve(context,
-            context.getSharedPreferences("home_role_profiles", 0).getString("melo:$owner:$roleId", null))
+        fun role(context: Context, owner: String, roleId: String): VoiceChoice? {
+            val prefs = context.getSharedPreferences("home_role_profiles", 0)
+            val local = prefs.getString("melo:$owner:$roleId", null)
+            return resolve(context, local ?: prefs.getString("marketVoice:$owner:$roleId", null))
+        }
     }
 }
 

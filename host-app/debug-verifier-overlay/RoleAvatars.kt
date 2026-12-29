@@ -102,6 +102,38 @@ internal class RoleLibrary(private val context: Context, private val owner: Stri
         edit.putString(prefix+role.id,o.toString())
     }
 
+    // A separate baseline survives local edits. Its key has the same owner boundary as the profile.
+    private fun sourceKey(id: String) = "market:$accountKey:$id"
+    private fun source(id: String) = prefs.getString(sourceKey(id), null)?.let(::JSONObject)
+
+    fun hasUpdate(role: HostCharacter) = role.marketVersion.isNotEmpty() &&
+        source(role.id)?.optString("version") != role.marketVersion
+
+    fun customModel(id: String): Boolean {
+        val saved = row(id) ?: return false
+        val baseline = source(id)
+        // Older releases did not record where an existing model came from.
+        return if (baseline == null) saved.optString("model").isNotEmpty()
+            else baseline.optBoolean("custom") || saved.optString("model") != baseline.optString("model")
+    }
+
+    fun saveMarket(edit: SharedPreferences.Editor, role: HostCharacter, model: RoleAvatar) {
+        val old = row(role.id)
+        val baseline = source(role.id)
+        fun merge(field: String, incoming: String): String {
+            val value = old?.optString(field) ?: return incoming
+            return if (value != baseline?.optString(field)) value else incoming
+        }
+        val updated = role.copy(name = merge("name", role.name), greeting = merge("greeting", role.greeting),
+            scenarioEdit = old?.optString("scenarioEdit").orEmpty())
+        val meta = JSONObject().put("version", role.marketVersion).put("name", role.name)
+            .put("greeting", role.greeting).put("custom", customModel(role.id))
+            .put("model", model.manifest?.takeIf { it.startsWith(root) }?.relativeTo(root)?.path.orEmpty())
+        save(edit, updated, model)
+        edit.putString(sourceKey(role.id), meta.toString())
+        edit.putString("marketVoice:$owner:${role.id}", role.androidVoice)
+    }
+
     fun keepIfMissing(role: HostCharacter) {
         if (row(role.id) != null) return
         val edit = prefs.edit()
@@ -110,7 +142,7 @@ internal class RoleLibrary(private val context: Context, private val owner: Stri
     }
 
     fun remove(edit: SharedPreferences.Editor, id: String) {
-        edit.remove(prefix+id).remove(liveKey(id))
+        edit.remove(prefix+id).remove(liveKey(id)).remove(sourceKey(id)).remove("marketVoice:$owner:$id")
         if (prefs.getString("active:$owner",null) == id) edit.remove("active:$owner")
     }
 

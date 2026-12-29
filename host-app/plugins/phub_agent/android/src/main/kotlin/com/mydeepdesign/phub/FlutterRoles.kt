@@ -114,7 +114,7 @@ internal class FlutterRoles(
         val id = card.id
         if (remote) {
             val hash = card.portraitHash ?: return null
-            return api?.roleMedia(id, hash)?.takeIf { HostServicePolicy.sha256Hex(it) == hash }
+            return service.marketMedia(account, card, hash, false).takeIf { HostServicePolicy.sha256Hex(it) == hash }
         }
         prefs.getString("avatar:$account:$id", null)?.let { return Base64.decode(it, Base64.NO_WRAP) }
         RoleMedia.portrait(activity, account, id)?.let { return RoleMedia.read(activity, account, id, it) }
@@ -185,23 +185,40 @@ internal class FlutterRoles(
         checkOwner()
         market[id] = card
         val installed = known(id)
-        return summary(installed ?: card, installed != null)
+        val update = installed != null && library.hasUpdate(card)
+        return summary(if (update) card else installed ?: card, installed != null) + ("update" to update)
     }
 
-    private fun install(card: HostCharacter) {
+    private fun install(card: HostCharacter, update: Boolean) {
         if (owner.signedIn == null) throw BusinessFailure("unauthorized")
         if (card.id.startsWith("local:") || card.id == BuiltinRole.card(activity).id) invalid()
-        if (known(card.id) != null) return
-        service.installMedia(account, card)
+        val installed = known(card.id)
+        if (!update && installed != null) return
+        if (update && (installed == null || !library.hasUpdate(card))) invalid()
+        // The user may leave the confirmation dialog open across an edit or withdrawal.
+        val current = marketItemById(card.id, HostCharacter::id) { next ->
+            checkOwner()
+            service.marketPage(account, next)
+        }
+        if (current != card) throw BusinessFailure("unavailable")
+        checkOwner()
         val old = library.avatar(card.id)
-        val model = if (card.avatar != null) service.installAvatar(account, card) else RoleAvatar(null)
+        val model = when {
+            library.customModel(card.id) -> old
+            card.avatar == null -> RoleAvatar(null)
+            else -> service.installAvatar(account, card).let {
+                if (installed == null) it else it.copy(defaults = old.defaults)
+            }
+        }
         try {
             checkOwner()
+            service.installMedia(account, card)
+            checkOwner()
             val edit = prefs.edit()
-            library.save(edit, card, model)
+            library.saveMarket(edit, card, model)
             edit.apply()
         } catch (e: Exception) {
-            library.discard(model)
+            if (old.manifest != model.manifest) library.discard(model)
             throw e
         }
         select(card.id, true)
@@ -281,7 +298,12 @@ internal class FlutterRoles(
             scale = setting(args, "scale", .55f, 1.65f), motion = setting(args, "motion", .25f, 1f)))
         val live = args["live"] as? Boolean ?: invalid()
         val out = prefs.edit().putString("prompt:$account:$id", prompt.takeUnless { it.isBlank() || it == original(card).trim() })
-            .putString("melo:$account:$id", voice(args["voice"])?.key)
+            .also { prefsEdit ->
+                val selected = voice(args["voice"])?.key
+                val current = VoiceChoice.role(activity, account, id)?.key
+                // Editing only the photo or prompt must not convert a market default into an override.
+                if (selected != current) prefsEdit.putString("melo:$account:$id", selected.orEmpty())
+            }
         when (args["photo"]) {
             "set" -> out.putString("avatar:$account:$id", Base64.encodeToString(edit.photo ?: invalid(), Base64.NO_WRAP))
             "reset" -> out.remove("avatar:$account:$id")
@@ -407,8 +429,8 @@ internal class FlutterRoles(
                         val local = known(card.id)
                         summary(local ?: card, local != null)
                     }
-                    page == "role.directory" && action == "install" -> {
-                        install(published(id))
+                    page == "role.directory" && action in setOf("install", "update") -> {
+                        install(published(id), action == "update")
                         emptyMap()
                     }
                     page == "roles" && action == "remove" -> {

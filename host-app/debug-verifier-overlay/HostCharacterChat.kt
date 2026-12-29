@@ -460,16 +460,22 @@ internal class HostChatService(
     fun marketRecording(owner: String, role: HostCharacter): ByteArray {
         val hash = checkNotNull(role.voiceHash)
         val data = RoleMedia.read(appContext, owner, role.id, hash)
-            ?: authorized(owner) { token -> checkNotNull(api).roleMedia(role.id, hash, token) }
+            ?: marketMedia(owner, role, hash, true)
         require(HostServicePolicy.sha256Hex(data) == hash)
         return RoleReference.decode(data).second
+    }
+
+    fun marketMedia(owner: String, role: HostCharacter, hash: String, audio: Boolean): ByteArray {
+        if (!role.privateMedia && !audio) return checkNotNull(api).roleMedia(role.id, hash)
+        return authorized(owner) { token ->
+            checkNotNull(api).roleMedia(role.id, hash, token, privateMedia = role.privateMedia, audio = audio)
+        }
     }
 
     fun installMedia(owner: String, role: HostCharacter) {
         requireAccount(owner)
         RoleMedia.install(appContext, owner, role) { hash, audio ->
-            if (audio) authorized(owner) { token -> checkNotNull(api).roleMedia(role.id, hash, token) }
-            else checkNotNull(api).roleMedia(role.id, hash)
+            marketMedia(owner, role, hash, audio)
         }
     }
 

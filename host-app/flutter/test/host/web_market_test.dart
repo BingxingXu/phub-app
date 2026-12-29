@@ -13,7 +13,13 @@ void main() {
   const events = MethodChannel('phub/host/events/v1');
   final calls = <MethodCall>[];
   late Map<String, Object?> result;
-  late bool web, signedIn, resume, installed, localRole, localService;
+  late bool web,
+      signedIn,
+      resume,
+      installed,
+      localRole,
+      localService,
+      hasRoleUpdate;
   late String owner;
   String? companionRole;
   Completer<Map>? pending, resolving;
@@ -30,7 +36,7 @@ void main() {
     companionRole = null;
     web = true;
     calls.clear();
-    installed = resume = localRole = localService = false;
+    installed = resume = hasRoleUpdate = localRole = localService = false;
     signedIn = true;
     pending = resolving = null;
     downloading = null;
@@ -129,7 +135,12 @@ void main() {
           }
           if (args['action'] == 'list') return {'rows': []};
           if (args['action'] == 'select') {
-            return {'id': 'author-only', 'name': '私有示例', 'local': localRole};
+            return {
+              'id': 'author-only',
+              'name': '私有示例',
+              'local': localRole,
+              'update': hasRoleUpdate,
+            };
           }
           return {};
         case 'hostManagement':
@@ -200,9 +211,8 @@ void main() {
       companionRole = 'author-only';
       localRole = true;
       await mount(tester);
-      final begin = arguments(
-        'hostRoles',
-      ).singleWhere((a) => a['action'] == 'begin');
+      final begin = arguments('hostRoles')
+          .singleWhere((a) => a['action'] == 'begin');
       expect(begin['page'], 'role.edit');
       expect(begin['id'], companionRole);
       expect(find.text('编辑角色'), findsOneWidget);
@@ -265,6 +275,22 @@ void main() {
     expect(arguments('downloads'), hasLength(2));
     expect(find.text('还没有下载的应用'), findsOneWidget);
     expect(arguments('market'), isEmpty);
+  });
+
+  testWidgets('role updates are explicit and keep the existing conversation', (
+    t,
+  ) async {
+    localRole = hasRoleUpdate = true;
+    result = {'action': 'install', 'kind': 'role', 'id': 'author-only'};
+    await mount(t);
+    await tap(t, find.byTooltip('角色市场'));
+    expect(arguments('hostRoles').map((a) => a['action']), ['select']);
+    await tap(t, find.text('更新角色'));
+    expect(arguments('hostRoles').map((a) => a['action']), [
+      'select',
+      'update',
+    ]);
+    expect(arguments('newThread'), isEmpty);
   });
 
   testWidgets(

@@ -43,6 +43,56 @@ class RoleLibraryTest {
         }
     }
 
+    @Test fun ownedPortraitUsesBearerAndKeepsLocalSettingsOnUpdate() {
+        val photo = "private picture".toByteArray()
+        val hash = HostServicePolicy.sha256Hex(photo)
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("Bearer ticket",request.header("Authorization"))
+            val body = when (request.url.encodedPath) {
+                "/api/host/characters" -> {
+                    assertEquals("1",request.url.queryParameter("privateMedia"))
+                    JSONObject().put("characters", JSONArray().put(JSONObject().put("id","draft")
+                        .put("name","First").put("private",true).put("actionVersion","v1")
+                        .put("portraitHash",hash).put("androidVoice","TINY_FEMALE"))).toString().toResponseBody()
+                }
+                "/api/host/characters/draft/private-portrait" -> {
+                    assertEquals(hash,request.url.queryParameter("sha256"))
+                    photo.toResponseBody()
+                }
+                else -> error("unexpected public request")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body).build()
+        }.build()
+        val api = HostApiClient("https://market.invalid/".toHttpUrl(),http)
+        val role = api.characterPage("ticket",null).first.single()
+        assertTrue(role.privateMedia)
+        assertArrayEquals(photo,api.roleMedia(role.id,hash,"ticket",privateMedia=true,audio=false))
+        val owner = UUID.randomUUID().toString()
+        val library = RoleLibrary(context,owner)
+        val prefs = context.getSharedPreferences("home_role_profiles",0)
+        val avatar = RoleAvatar(null)
+        try {
+            prefs.edit().also { library.saveMarket(it,role,avatar) }.commit()
+            assertFalse(library.hasUpdate(role))
+            assertEquals(VoiceStyle.TINY_FEMALE, VoiceChoice.role(context,owner,role.id)?.mode)
+            prefs.edit().putString("melo:$owner:draft","CHAT").commit()
+            val local = role.copy(name="custom",scenarioEdit="my scene")
+            prefs.edit().also { library.save(it,local,avatar) }.commit()
+            val update = role.copy(marketVersion="v2",name="new",greeting="hello")
+            assertTrue(library.hasUpdate(update))
+            prefs.edit().also { library.saveMarket(it,update,avatar) }.commit()
+            assertFalse(library.hasUpdate(update))
+            assertEquals(VoiceStyle.CHAT, VoiceChoice.role(context,owner,role.id)?.mode)
+            val saved = library.cards().single()
+            assertEquals("custom",saved.name)
+            assertEquals("hello",saved.greeting)
+            assertEquals("my scene",saved.scenarioEdit)
+        } finally {
+            prefs.edit().remove("melo:$owner:draft").also { library.remove(it,role.id) }.commit()
+        }
+    }
+
     @Test fun installIsScopedAndVerifiesArchiveBeforeBinding() {
         val source = File(context.filesDir,"avatar-p0")
         assumeTrue(File(source,"SlimeModel.model3.json").isFile)

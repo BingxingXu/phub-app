@@ -89,9 +89,8 @@ Future<void> openWebMarket(
         (e is PlatformException && e.code == 'cancelled')) {
       return;
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.tr(businessError(e)))));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(context.tr(businessError(e)))));
   }
 }
 
@@ -178,14 +177,14 @@ class _MarketReviewState extends State<_MarketReview> {
     try {
       switch (widget.kind) {
         case 'role':
-          if (row!['local'] == true) {
+          if (row!['local'] == true && row!['update'] != true) {
             if (await b.newThread(widget.id)) message = 'chat';
           } else {
-            await role('install');
+            await role(row!['update'] == true ? 'update' : 'install');
             if (!mounted || !active) return;
             await b.refresh();
             if (!mounted || !active) return;
-            message = context.tr('已安装');
+            message = context.tr(row!['update'] == true ? '已更新' : '已安装');
           }
         case 'service':
           final result = await service('install', row!['ticket']);
@@ -222,7 +221,12 @@ class _MarketReviewState extends State<_MarketReview> {
           };
     final label = switch (widget.kind) {
       'service' => context.tr('确认'),
-      _ => row?['local'] == true ? context.tr('新建独立对话') : context.tr('添加到本机'),
+      _ =>
+        row?['update'] == true
+            ? context.tr('更新角色')
+            : row?['local'] == true
+            ? context.tr('新建独立对话')
+            : context.tr('添加到本机'),
     };
     return PopScope(
       canPop: !committing,
