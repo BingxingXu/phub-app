@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -348,7 +349,7 @@ void main() {
     t,
   ) async {
     await history(t);
-    await t.tap(find.byIcon(Icons.more_vert));
+    await t.tap(find.byIcon(CupertinoIcons.ellipsis));
     await t.pumpAndSettle();
     await t.tap(find.text('删除对话'));
     await t.pumpAndSettle();

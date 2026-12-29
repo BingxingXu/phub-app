@@ -2,6 +2,7 @@ import '../strings.dart';
 import '../widgets/host_glass.dart';
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import '../services/business.dart';
 import '../services/channel.dart';
@@ -318,7 +319,9 @@ class _ManagementState extends State<_Management> {
           TextButton.icon(
             onPressed: busy ? null : () => load(scanning ? 'stop' : 'scan'),
             icon: Icon(
-              scanning ? Icons.stop_circle_outlined : Icons.bluetooth_searching,
+              scanning
+                  ? CupertinoIcons.stop_circle
+                  : CupertinoIcons.antenna_radiowaves_left_right,
             ),
             label: Text(scanning ? context.tr('停止扫描') : context.tr('扫描附近设备')),
           ),
@@ -348,7 +351,7 @@ class _ManagementState extends State<_Management> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
-            const Icon(Icons.bluetooth_rounded),
+            const Icon(CupertinoIcons.bluetooth),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -390,7 +393,11 @@ class _ManagementState extends State<_Management> {
         leading: bookmarks && (remembered || item['available'] != false)
             ? IconButton(
                 tooltip: remembered ? context.tr('移除设备记录') : context.tr('记住设备'),
-                icon: Icon(remembered ? Icons.bookmark : Icons.bookmark_border),
+                icon: Icon(
+                  remembered
+                      ? CupertinoIcons.bookmark_fill
+                      : CupertinoIcons.bookmark,
+                ),
                 onPressed: busy
                     ? null
                     : () => remembered
@@ -398,9 +405,9 @@ class _ManagementState extends State<_Management> {
                           : load('remember', item),
               )
             : Icon(switch (page) {
-                'devices' => Icons.bluetooth,
-                'apps.home' => Icons.history,
-                _ => Icons.movie_outlined,
+                'devices' => CupertinoIcons.bluetooth,
+                'apps.home' => CupertinoIcons.clock,
+                _ => CupertinoIcons.film,
               }),
         title: Text(item['title'] as String),
         subtitle: Text(
@@ -438,6 +445,7 @@ class _ManagementState extends State<_Management> {
                     )
             : paired
             ? PopupMenuButton<String>(
+                icon: const Icon(CupertinoIcons.ellipsis),
                 onSelected: (action) => action == 'unbind'
                     ? confirm(action, item)
                     : load(action, item),
@@ -578,7 +586,7 @@ class _ManagementState extends State<_Management> {
           IconButton(
             tooltip: context.tr('刷新'),
             onPressed: busy ? null : () => load(),
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
           ),
         ],
       ),
@@ -593,7 +601,7 @@ class _ManagementState extends State<_Management> {
             else if (ble) ...[
               FilledButton.icon(
                 onPressed: busy ? null : () => load(scanning ? 'stop' : 'scan'),
-                icon: const Icon(Icons.bluetooth_searching),
+                icon: const Icon(CupertinoIcons.antenna_radiowaves_left_right),
                 label: Text(
                   scanning ? context.tr('停止扫描') : context.tr('扫描附近设备'),
                 ),

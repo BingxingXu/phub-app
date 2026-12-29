@@ -28,9 +28,9 @@
         android:fullBackupContent="false"
         android:name="com.mydeepdesign.phub.SparklingApplication"
         android:allowBackup="false"
-        android:icon="@mipmap/phub_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:label="${hostAppLabel}"
-        android:roundIcon="@mipmap/phub_launcher_round"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         tools:targetApi="31">
         <activity

@@ -1,0 +1,17 @@
+icons_launcher:
+  image_path: assets/launcher/rounded.png
+  platforms:
+    android:
+      enable: true
+      adaptive_background_color: "#170e32"
+      adaptive_foreground_image: assets/launcher/foreground.png
+      adaptive_monochrome_image: assets/launcher/foreground.png
+      adaptive_round_image: assets/launcher/round.png
+    ios:
+      enable: true
+      image_path: assets/launcher/square.png
+    macos:
+      enable: true
+      image_path: assets/launcher/macos.png
+    windows:
+      enable: true

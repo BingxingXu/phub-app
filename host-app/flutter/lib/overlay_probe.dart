@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:ui' show FrameTiming;
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -194,7 +195,9 @@ class _ProbeState extends State<OverlayProbe> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  active ? Icons.toggle_on : Icons.toggle_off,
+                  active
+                      ? CupertinoIcons.checkmark_circle_fill
+                      : CupertinoIcons.circle,
                   color: active ? const Color(0xff72e6bf) : Colors.white70,
                   size: 30,
                 ),
@@ -213,10 +216,14 @@ class _ProbeState extends State<OverlayProbe> with WidgetsBindingObserver {
               mode(active ? 'static' : 'avatar');
             },
           ),
-          pill(right, const Icon(Icons.more_horiz, color: Colors.white), () {
-            event('menu');
-            setState(() => modal = true);
-          }),
+          pill(
+            right,
+            const Icon(CupertinoIcons.ellipsis, color: Colors.white),
+            () {
+              event('menu');
+              setState(() => modal = true);
+            },
+          ),
           if (modal) ...[
             Positioned.fill(
               child: GestureDetector(
@@ -234,7 +241,7 @@ class _ProbeState extends State<OverlayProbe> with WidgetsBindingObserver {
                   margin: const EdgeInsets.all(20),
                   child: ListTile(
                     title: const Text('角色陪玩'),
-                    trailing: const Icon(Icons.close),
+                    trailing: const Icon(CupertinoIcons.xmark),
                     onTap: () => setState(() => modal = false),
                   ),
                 ),

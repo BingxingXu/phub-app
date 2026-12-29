@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -259,16 +260,16 @@ void main() {
     expect(find.text('视频服务'), findsOneWidget);
     expect(find.textContaining('项已启用'), findsNothing);
     expect(find.text('v1.0.0'), findsNothing);
-    final video = find.byIcon(Icons.ondemand_video_rounded);
+    final video = find.byIcon(CupertinoIcons.play_rectangle);
     final colors = Theme.of(tester.element(video)).colorScheme;
     expect(tester.widget<Icon>(video).color, colors.onPrimary);
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.bluetooth)).color,
+      tester.widget<Icon>(find.byIcon(CupertinoIcons.bluetooth)).color,
       colors.onSurfaceVariant,
     );
     expect(
       tester.getCenter(video).dy,
-      tester.getCenter(find.byIcon(Icons.bluetooth)).dy,
+      tester.getCenter(find.byIcon(CupertinoIcons.bluetooth)).dy,
     );
     await tester.tap(find.text('计分板'));
     await tester.pumpAndSettle();

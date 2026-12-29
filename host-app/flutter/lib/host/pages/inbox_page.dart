@@ -1,5 +1,6 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -82,28 +83,28 @@ class InboxPage extends ConsumerWidget {
                     !b.supports('newThread') ||
                     !b.supports('threads'))
                   ListTile(
-                    leading: Icon(Icons.chat_bubble_outline_rounded),
+                    leading: Icon(CupertinoIcons.chat_bubble),
                     title: Text(context.tr('进入对话')),
                     onTap: () => Navigator.pop(ctx, 'open'),
                   ),
                 if (b.supports('newThread') && b.supports('threads'))
                   ListTile(
                     enabled: !busy,
-                    leading: Icon(Icons.add_comment_outlined),
+                    leading: Icon(CupertinoIcons.plus_bubble),
                     title: Text(context.tr('新建对话')),
                     onTap: () => Navigator.pop(ctx, 'new'),
                   ),
                 if (role.editable && b.supports('role.edit'))
                   ListTile(
                     enabled: !busy,
-                    leading: Icon(Icons.edit_outlined),
+                    leading: Icon(CupertinoIcons.square_pencil),
                     title: Text(context.tr('编辑角色')),
                     onTap: () => Navigator.pop(ctx, 'edit'),
                   ),
                 if (entry != null)
                   ListTile(
                     enabled: !busy,
-                    leading: Icon(Icons.delete_outline_rounded),
+                    leading: Icon(CupertinoIcons.trash),
                     title: Text(
                       busy ? context.tr('回复结束后可删除') : context.tr('删除会话'),
                     ),
@@ -261,7 +262,7 @@ class InboxPage extends ConsumerWidget {
                               Padding(
                                 padding: EdgeInsets.only(right: 5),
                                 child: Icon(
-                                  Icons.forum_outlined,
+                                  CupertinoIcons.chat_bubble_2,
                                   size: 15,
                                   color: secondary,
                                   semanticLabel: context.tr('独立会话'),
@@ -328,7 +329,7 @@ class InboxPage extends ConsumerWidget {
               ),
               first: HomeCard(
                 title: context.tr('我的角色'),
-                icon: Icons.people_outline_rounded,
+                icon: CupertinoIcons.person_2,
                 addLabel: b.supports('role.create')
                     ? context.tr(canImport ? '导入角色' : '创建角色')
                     : null,
@@ -364,12 +365,12 @@ class InboxPage extends ConsumerWidget {
               ),
               second: HomeCard(
                 title: context.tr('最近对话'),
-                icon: Icons.forum_outlined,
+                icon: CupertinoIcons.chat_bubble_2,
                 inset: false,
                 children: [
                   if (data.hasError)
                     TextButton.icon(
-                      icon: Icon(Icons.refresh),
+                      icon: Icon(CupertinoIcons.arrow_clockwise),
                       onPressed: () => ref.invalidate(inboxProvider(owner)),
                       label: Text(context.tr('重试加载会话')),
                     ),

@@ -726,7 +726,7 @@ open class HostMiniappActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(ImageView(this@HostMiniappActivity).apply {
-                setImageResource(R.mipmap.phub_launcher)
+                setImageResource(R.mipmap.ic_launcher)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(dp(52), dp(52)))
             addView(loadingRing(), LinearLayout.LayoutParams(dp(22), dp(22)).apply { topMargin = dp(14) })

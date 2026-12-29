@@ -1,5 +1,6 @@
 import '../strings.dart';
 import 'dart:convert';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import '../services/business.dart';
 import '../services/service_worker.dart';
@@ -165,7 +166,7 @@ class _LocalServiceState extends State<LocalServicePage>
                     'control' => context.tr('控制'),
                     _ => context.tr('停止'),
                   }),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(CupertinoIcons.chevron_forward),
                   onTap: s.busy ? null : () => invoke(s, name),
                 ),
               if (s.result != null) SelectableText(s.result!),

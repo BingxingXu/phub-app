@@ -3,6 +3,7 @@ import '../widgets/host_glass.dart';
 import 'dart:async';
 import '../services/service_catalog.dart' show probeModel;
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/business.dart';
@@ -377,6 +378,7 @@ class _DeviceState extends State<AndroidDevicePage> {
     ),
     for (final service in data['services'] as List)
       ExpansionTile(
+        trailing: const HostExpansionArrow(),
         title: SelectableText(service['uuid']),
         children: [
           for (final item in service['characteristics'] as List)
@@ -423,7 +425,7 @@ class _DeviceState extends State<AndroidDevicePage> {
               item['description'],
             ].whereType<String>().join(' · '),
           ),
-          trailing: const Icon(Icons.download_outlined),
+          trailing: const Icon(CupertinoIcons.arrow_down_to_line),
           onTap: busy ? null : () => run('resolve', {'id': item['id']}),
         ),
       ),
@@ -450,7 +452,7 @@ class _DeviceState extends State<AndroidDevicePage> {
           IconButton(
             tooltip: context.tr('刷新'),
             onPressed: busy ? null : () => run(initial),
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
           ),
       ],
     ),

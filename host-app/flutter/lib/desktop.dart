@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
@@ -70,8 +71,8 @@ class Desktop extends StatelessWidget {
                       children: [
                         Icon(
                           sessions.any((s) => s.embedded)
-                              ? Icons.sports_esports_rounded
-                              : Icons.laptop_mac_rounded,
+                              ? CupertinoIcons.gamecontroller_fill
+                              : CupertinoIcons.device_laptop,
                           size: 16,
                           color: _muted,
                         ),
@@ -131,7 +132,7 @@ class _Header extends StatelessWidget {
               return Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Icon(Icons.filter_none_rounded, size: 16, color: color),
+                  Icon(CupertinoIcons.square_on_square, size: 16, color: color),
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
@@ -295,8 +296,8 @@ class _Actions extends StatelessWidget {
               const SizedBox(width: 5),
               Icon(
                 s.running
-                    ? Icons.flip_to_front_rounded
-                    : Icons.north_east_rounded,
+                    ? CupertinoIcons.rectangle_fill_on_rectangle_fill
+                    : CupertinoIcons.arrow_up_right,
                 size: 16,
                 color: Theme.of(context).colorScheme.primary,
               ),
@@ -309,7 +310,7 @@ class _Actions extends StatelessWidget {
             label: '关闭 ${s.app.title} 窗口',
             onTap: s.close,
             close: true,
-            child: const Icon(Icons.close_rounded, size: 18, color: _muted),
+            child: const Icon(CupertinoIcons.xmark, size: 18, color: _muted),
           ),
       ],
     );

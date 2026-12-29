@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:phub_desktop/host/services/distribution.dart';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -407,7 +408,7 @@ void main() {
     await t.tap(
       find.descendant(
         of: find.widgetWithText(ExpansionTile, '180a'),
-        matching: find.byIcon(Icons.expand_more),
+        matching: find.byIcon(CupertinoIcons.chevron_down),
       ),
     );
     await t.pumpAndSettle();

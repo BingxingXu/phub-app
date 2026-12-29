@@ -1,5 +1,6 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -235,12 +236,12 @@ class _AccountPageState extends State<_AccountPage> {
           if (b.supports(page))
             ListTile(
               leading: Icon(switch (page) {
-                'profile.profile' => Icons.person_outline,
-                'profile.auth' => Icons.admin_panel_settings_outlined,
-                _ => Icons.redeem_outlined,
+                'profile.profile' => CupertinoIcons.person,
+                'profile.auth' => CupertinoIcons.lock_shield,
+                _ => CupertinoIcons.gift,
               }),
               title: Text(context.tr(_titles[page]!)),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: const Icon(CupertinoIcons.chevron_forward),
               onTap: busy ? null : () => open(page),
             ),
         const SizedBox(height: 16),
@@ -313,14 +314,14 @@ class _AccountPageState extends State<_AccountPage> {
           IconButton(
             tooltip: context.tr('刷新授权'),
             onPressed: busy ? null : load,
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
           ),
         ],
       ),
       if (b.signedIn && b.supports('webMarket'))
         ListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.storefront_outlined),
+          leading: const Icon(CupertinoIcons.bag),
           title: Text(context.tr('内嵌应用市场')),
           subtitle: Text(
             context.tr(
@@ -367,7 +368,7 @@ class _AccountPageState extends State<_AccountPage> {
             trailing: permission == 'auth_base'
                 ? null
                 : Icon(
-                    Icons.remove_circle_outline,
+                    CupertinoIcons.minus_circle,
                     semanticLabel: context.tr('撤销授权'),
                     color: Theme.of(context).colorScheme.error,
                   ),
@@ -451,7 +452,7 @@ class _AccountPageState extends State<_AccountPage> {
       decoration: InputDecoration(
         labelText: context.tr('邮箱'),
         hintText: 'name@example.com',
-        prefixIcon: Icon(Icons.mail_outline),
+        prefixIcon: Icon(CupertinoIcons.envelope),
       ),
       onSubmitted: mode == 'recover' ? (_) => submit() : null,
     ),
@@ -466,15 +467,11 @@ class _AccountPageState extends State<_AccountPage> {
         keyboardType: TextInputType.visiblePassword,
         decoration: InputDecoration(
           labelText: context.tr('密码'),
-          prefixIcon: const Icon(Icons.lock_outline),
+          prefixIcon: const Icon(CupertinoIcons.lock),
           suffixIcon: IconButton(
             tooltip: reveal ? context.tr('隐藏密码') : context.tr('显示密码'),
             onPressed: busy ? null : () => setState(() => reveal = !reveal),
-            icon: Icon(
-              reveal
-                  ? Icons.visibility_off_outlined
-                  : Icons.visibility_outlined,
-            ),
+            icon: Icon(reveal ? CupertinoIcons.eye_slash : CupertinoIcons.eye),
           ),
         ),
         onSubmitted: (_) => submit(),
@@ -629,7 +626,7 @@ class _AccountPageState extends State<_AccountPage> {
       trailing: IconButton(
         tooltip: context.tr('刷新余额'),
         onPressed: busy ? null : load,
-        icon: const Icon(Icons.refresh),
+        icon: const Icon(CupertinoIcons.arrow_clockwise),
       ),
     ),
     const SizedBox(height: 12),

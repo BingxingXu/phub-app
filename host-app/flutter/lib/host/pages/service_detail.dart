@@ -1,4 +1,5 @@
 import '../strings.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../services/business.dart';
@@ -361,7 +362,7 @@ class _ServiceDemoButtonState extends State<ServiceDemoButton> {
       if (error != null) Text(context.tr(error!)),
       TextButton.icon(
         onPressed: busy ? null : () => serviceDemo(widget.item),
-        icon: const Icon(Icons.science_outlined),
+        icon: const Icon(CupertinoIcons.lab_flask),
         label: Text(
           widget.item == null ? context.tr('运行本地服务示例') : context.tr('用示例小程序运行'),
         ),

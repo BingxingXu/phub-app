@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -117,7 +118,9 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(
         t
-            .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.refresh))
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, CupertinoIcons.arrow_clockwise),
+            )
             .onPressed,
         isNull,
       );

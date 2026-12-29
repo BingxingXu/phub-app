@@ -1,6 +1,7 @@
 import '../strings.dart';
 import 'dart:typed_data';
 import '../widgets/host_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../services/business.dart';
@@ -152,9 +153,7 @@ class _ProfilePageState extends State<ProfilePage> {
           for (final engine in ['local', 'cloud'])
             ListTile(
               leading: Icon(
-                engine == 'local'
-                    ? Icons.memory_outlined
-                    : Icons.cloud_outlined,
+                engine == 'local' ? CupertinoIcons.cube : CupertinoIcons.cloud,
               ),
               title: Text(
                 engine == 'local' ? context.tr('本地模型') : context.tr('PHub 云端'),
@@ -169,15 +168,19 @@ class _ProfilePageState extends State<ProfilePage> {
                           : context.tr('云端服务未就绪')),
               ),
               enabled: engine == 'local' ? b.localReady : b.cloudReady,
-              trailing: engine == b.engine ? Icon(Icons.check_rounded) : null,
+              trailing: engine == b.engine
+                  ? Icon(CupertinoIcons.checkmark)
+                  : null,
               onTap: () => Navigator.pop(context, engine),
             ),
           if (b.customReady)
             ListTile(
-              leading: Icon(Icons.api_rounded),
+              leading: Icon(CupertinoIcons.link),
               title: Text(context.tr('自定义 API')),
               subtitle: Text(context.tr('发送对话上下文和角色提示词到已配置的服务')),
-              trailing: b.engine == 'custom' ? Icon(Icons.check_rounded) : null,
+              trailing: b.engine == 'custom'
+                  ? Icon(CupertinoIcons.checkmark)
+                  : null,
               onTap: () => Navigator.pop(context, 'custom'),
             ),
           if ((!b.localReady && b.supports('modelInstall')) ||
@@ -277,7 +280,7 @@ class _ProfilePageState extends State<ProfilePage> {
               child: Text(b.signedIn ? context.tr('退出') : context.tr('登录')),
             )
           : account
-          ? Icon(Icons.chevron_right)
+          ? Icon(CupertinoIcons.chevron_forward)
           : null,
       onTap: account && !working ? () => openPage('profile.account') : null,
     );
@@ -319,7 +322,7 @@ class _ProfilePageState extends State<ProfilePage> {
     trailing: action == null
         ? null
         : Icon(
-            Icons.chevron_right,
+            CupertinoIcons.chevron_forward,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
     onTap: working ? null : action,
@@ -410,13 +413,13 @@ class _ProfilePageState extends State<ProfilePage> {
                   ?native(
                     'profile.profile',
                     context.tr('编辑资料'),
-                    Icons.edit_outlined,
+                    CupertinoIcons.square_pencil,
                     colors.primary,
                   ),
                   ?native(
                     'profile.redeem',
                     context.tr('兑换码充值'),
-                    Icons.redeem_outlined,
+                    CupertinoIcons.gift,
                     colors.primary,
                   ),
                 ],
@@ -426,14 +429,14 @@ class _ProfilePageState extends State<ProfilePage> {
                 ?native(
                   'profile.appearance',
                   context.tr('外观'),
-                  Icons.light_mode_outlined,
+                  CupertinoIcons.sun_max,
                   colors.primary,
                   context.tr('主题与深色模式'),
                 ),
                 ?native(
                   'profile.language',
                   context.tr('语言'),
-                  Icons.language_rounded,
+                  CupertinoIcons.globe,
                   colors.primary,
                 ),
               ]),
@@ -441,19 +444,19 @@ class _ProfilePageState extends State<ProfilePage> {
                 ?native(
                   'profile.model',
                   context.tr('对话模型'),
-                  Icons.tune_rounded,
+                  CupertinoIcons.slider_horizontal_3,
                   colors.primary,
                   b.model,
                 ),
                 ?native(
                   'profile.voice',
                   context.tr('语音模型'),
-                  Icons.graphic_eq_rounded,
+                  CupertinoIcons.waveform,
                   colors.primary,
                 ),
                 tile(
                   context.tr('语音识别模型'),
-                  Icons.mic_none_rounded,
+                  CupertinoIcons.mic,
                   colors.primary,
                   () =>
                       act(() => openAndroidSettings(context, b, 'profile.asr')),
@@ -466,7 +469,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 if (!hasModels)
                   tile(
                     context.tr('对话模型'),
-                    Icons.memory_outlined,
+                    CupertinoIcons.cube,
                     colors.primary,
                     canChoose ? chooseModel : null,
                     detail: b.model,
@@ -476,13 +479,13 @@ class _ProfilePageState extends State<ProfilePage> {
                 ?native(
                   'profile.lexicon',
                   context.tr('陪玩词典'),
-                  Icons.menu_book_rounded,
+                  CupertinoIcons.book,
                   colors.primary,
                 ),
                 ?native(
                   'profile.videos',
                   context.tr('下载与分析'),
-                  Icons.play_circle_outline_rounded,
+                  CupertinoIcons.play_circle,
                   colors.primary,
                   b.supports('flutterPages')
                       ? context.tr('离线播放、陪看备课与声音分析')
@@ -493,34 +496,34 @@ class _ProfilePageState extends State<ProfilePage> {
                 ?native(
                   'profile.storage',
                   context.tr('数据与缓存'),
-                  Icons.grid_view_rounded,
+                  CupertinoIcons.archivebox,
                   colors.primary,
                 ),
                 if (b.supports('profile.network'))
                   ?native(
                     'profile.network',
                     context.tr('应用代理'),
-                    Icons.public_rounded,
+                    CupertinoIcons.arrow_right_arrow_left,
                     colors.primary,
                   )
                 else if (ProxySettings.supported)
                   tile(
                     context.tr('应用代理'),
-                    Icons.public_rounded,
+                    CupertinoIcons.arrow_right_arrow_left,
                     colors.primary,
                     openProxy,
                   ),
                 ?native(
                   'apps.scan',
                   context.tr('扫一扫'),
-                  Icons.qr_code_scanner_rounded,
+                  CupertinoIcons.qrcode_viewfinder,
                   colors.primary,
                 ),
                 if (!b.supports('profile.account'))
                   ?native(
                     'settings',
                     context.tr('更多设置'),
-                    Icons.tune_rounded,
+                    CupertinoIcons.gear_alt,
                     colors.primary,
                   ),
               ]),

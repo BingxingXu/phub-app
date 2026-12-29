@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -386,6 +387,22 @@ void main() {
     },
   );
 
+  testWidgets('direct chat keeps send above the floating phone tabs', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 800);
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const HostApp());
+    await t.pumpAndSettle();
+    final send = find.byKey(const ValueKey('chat-send'));
+    expect(
+      t.getBottomLeft(send).dy,
+      lessThanOrEqualTo(t.getTopLeft(find.byType(GlassTabBar)).dy),
+    );
+    expect(send.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('phone tabs reuse the installed service list', (t) async {
     serviceReads = 0;
     t.view.devicePixelRatio = 1;
@@ -427,6 +444,20 @@ void main() {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = Size(width, 720);
       t.platformDispatcher.textScaleFactorTestValue = width < 1000 ? 2.0 : 1.0;
+      void checkIcons(String page) {
+        final icons = t.widgetList<Icon>(find.byType(Icon));
+        expect(icons, isNotEmpty, reason: page);
+        for (final icon in icons) {
+          if (icon.icon == null) continue;
+          expect(
+            icon.icon!.fontFamily,
+            CupertinoIcons.iconFont,
+            reason: '$page ${icon.icon}',
+          );
+          expect(icon.icon!.fontPackage, CupertinoIcons.iconFontPackage);
+        }
+      }
+
       addTearDown(() {
         t.view.resetDevicePixelRatio();
         t.view.resetPhysicalSize();
@@ -435,10 +466,12 @@ void main() {
       await t.pumpWidget(const HostApp());
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('chat-input')), findsOneWidget);
+      checkIcons('聊天');
       Future<void> tab(String title) async {
         await t.tapAt(t.getCenter(find.bySemanticsLabel(title).first));
         await t.pumpAndSettle();
         expect(t.takeException(), isNull);
+        checkIcons(title);
       }
 
       await tab('应用');
@@ -446,6 +479,7 @@ void main() {
       await t.tap(find.byTooltip('应用市场'));
       await t.pumpAndSettle();
       expect(find.text('测试游戏'), findsOneWidget);
+      checkIcons('应用市场');
       await binding.handlePopRoute();
       await t.pumpAndSettle();
       await tab('设备');

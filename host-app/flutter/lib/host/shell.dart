@@ -1,6 +1,7 @@
 import 'strings.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../artwork.dart';
@@ -24,10 +25,10 @@ import 'pages/store_page.dart';
 import 'pages/web_market.dart';
 
 const _tabs = [
-  ('聊天', Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded),
-  ('应用', Icons.grid_view_outlined, Icons.grid_view_rounded),
-  ('设备', Icons.devices_outlined, Icons.devices_rounded),
-  ('我的', Icons.person_outline_rounded, Icons.person_rounded),
+  ('聊天', CupertinoIcons.chat_bubble, CupertinoIcons.chat_bubble_fill),
+  ('应用', CupertinoIcons.square_grid_2x2, CupertinoIcons.square_grid_2x2_fill),
+  ('设备', CupertinoIcons.hifispeaker, CupertinoIcons.hifispeaker_fill),
+  ('我的', CupertinoIcons.person, CupertinoIcons.person_fill),
 ];
 
 class HostShell extends ConsumerStatefulWidget {
@@ -449,7 +450,7 @@ class _HostShellState extends ConsumerState<HostShell>
             child: b.error == null
                 ? const CircularProgressIndicator()
                 : FilledButton.icon(
-                    icon: const Icon(Icons.refresh),
+                    icon: const Icon(CupertinoIcons.arrow_clockwise),
                     onPressed: b.refresh,
                     label: Text(context.tr('重新连接宿主')),
                   ),
@@ -458,7 +459,7 @@ class _HostShellState extends ConsumerState<HostShell>
             key: ValueKey(b.scope),
             index: index,
             children: [
-              if (inbox && !nav.detail) list else chat,
+              if (inbox && !nav.detail) list else SafeArea(child: chat),
               if (nav.visited.contains(1))
                 AppsPage(
                   host: host,

@@ -1,4 +1,5 @@
 import '../strings.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -198,7 +199,7 @@ class _ChatPageState extends State<ChatPage> {
                         IconButton(
                           onPressed: b.removeAttachment,
                           tooltip: context.tr('移除图片'),
-                          icon: Icon(Icons.close),
+                          icon: Icon(CupertinoIcons.xmark),
                         ),
                       ],
                     ),
@@ -226,7 +227,7 @@ class _ChatPageState extends State<ChatPage> {
                 widget.onBack!();
               },
               icon: Icon(
-                Icons.arrow_back_ios_new_rounded,
+                CupertinoIcons.chevron_back,
                 color: Theme.of(context).colorScheme.onSurface,
                 size: 20,
               ),
@@ -270,7 +271,7 @@ class _ChatPageState extends State<ChatPage> {
                               ),
                               if (editable) ...[
                                 const SizedBox(width: 6),
-                                const Icon(Icons.edit_outlined, size: 16),
+                                const Icon(CupertinoIcons.pencil, size: 16),
                               ],
                             ],
                           ),
@@ -316,7 +317,9 @@ class _ChatPageState extends State<ChatPage> {
                     ? Theme.of(context).colorScheme.primary
                     : Theme.of(context).colorScheme.onSurfaceVariant,
                 icon: Icon(
-                  _avatarVisible ? Icons.face_rounded : Icons.face_outlined,
+                  _avatarVisible
+                      ? CupertinoIcons.smiley_fill
+                      : CupertinoIcons.smiley,
                 ),
                 onPressed: () => _avatar.currentState?.command('toggle'),
                 onLongPress: () => _avatar.currentState?.command('reset'),
@@ -332,7 +335,9 @@ class _ChatPageState extends State<ChatPage> {
                     ? Theme.of(context).colorScheme.primary
                     : Theme.of(context).colorScheme.onSurfaceVariant,
                 icon: Icon(
-                  b.voice ? Icons.volume_up_rounded : Icons.volume_off_outlined,
+                  b.voice
+                      ? CupertinoIcons.speaker_2_fill
+                      : CupertinoIcons.speaker_slash,
                 ),
               ),
             ),
@@ -387,7 +392,7 @@ class _ChatPageState extends State<ChatPage> {
                   dimension: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Icons.audio_file_outlined),
+              : const Icon(CupertinoIcons.waveform),
           onPressed: b.busy || b.transcribing || b.roleId.isEmpty
               ? null
               : () => b.transcribeAudio((file, destination) async {
@@ -428,7 +433,7 @@ class _ChatPageState extends State<ChatPage> {
         if (b.supports('pickChatImage') || b.supports('modelInstall'))
           IconButton(
             tooltip: context.tr('添加图片'),
-            icon: const Icon(Icons.add_photo_alternate_outlined),
+            icon: const Icon(CupertinoIcons.photo),
             onPressed: b.busy || b.pickingImage || b.roleId.isEmpty
                 ? null
                 : () {
@@ -481,7 +486,7 @@ class _ChatPageState extends State<ChatPage> {
               backgroundColor: Theme.of(context).colorScheme.onSurface,
             ),
             onPressed: b.cancel,
-            icon: Icon(Icons.stop_rounded),
+            icon: Icon(CupertinoIcons.stop_fill),
           )
         else
           ValueListenableBuilder<TextEditingValue>(
@@ -500,7 +505,7 @@ class _ChatPageState extends State<ChatPage> {
                       b.roleId.isEmpty
                   ? null
                   : _send,
-              icon: Icon(Icons.arrow_upward_rounded),
+              icon: Icon(CupertinoIcons.arrow_up),
             ),
           ),
       ],
@@ -570,17 +575,17 @@ class _Welcome extends StatelessWidget {
               children: [
                 for (final (icon, title, prompt) in [
                   (
-                    Icons.forum_outlined,
+                    CupertinoIcons.chat_bubble_2,
                     context.tr('聊聊今天'),
                     context.tr('今天有点累，陪我聊会儿吧。'),
                   ),
                   (
-                    Icons.sports_esports_outlined,
+                    CupertinoIcons.gamecontroller,
                     context.tr('来局游戏'),
                     context.tr('我们玩个猜词游戏吧，你来出题。'),
                   ),
                   (
-                    Icons.movie_outlined,
+                    CupertinoIcons.film,
                     context.tr('选部电影'),
                     context.tr('推荐一部适合今晚看的轻松电影，别剧透。'),
                   ),
@@ -725,8 +730,8 @@ class _Bubble extends StatelessWidget {
                     : Theme.of(context).colorScheme.onSurfaceVariant,
                 icon: Icon(
                   identical(business.replaying, line)
-                      ? Icons.stop_circle_rounded
-                      : Icons.volume_up_outlined,
+                      ? CupertinoIcons.stop_circle_fill
+                      : CupertinoIcons.speaker_2,
                 ),
                 onPressed: () => business.replayVoice(line!),
               ),
@@ -761,8 +766,8 @@ class _ChatPhotoState extends State<_ChatPhoto> {
       if (bytes == null) {
         return Icon(
           snapshot.hasError
-              ? Icons.broken_image_outlined
-              : Icons.image_outlined,
+              ? CupertinoIcons.exclamationmark_triangle
+              : CupertinoIcons.photo,
           color: Colors.white,
         );
       }
@@ -776,8 +781,10 @@ class _ChatPhotoState extends State<_ChatPhoto> {
             height: 160,
             fit: BoxFit.contain,
             semanticLabel: context.tr('聊天图片'),
-            errorBuilder: (_, _, _) =>
-                Icon(Icons.broken_image_outlined, color: Colors.white),
+            errorBuilder: (_, _, _) => Icon(
+              CupertinoIcons.exclamationmark_triangle,
+              color: Colors.white,
+            ),
           ),
         ),
       );
@@ -820,7 +827,7 @@ class ChatAvatar extends StatelessWidget {
             : Center(
                 child: name.isEmpty
                     ? Icon(
-                        Icons.person_outline_rounded,
+                        CupertinoIcons.person,
                         color: Theme.of(context).colorScheme.onSurface,
                       )
                     : FittedBox(

@@ -3,6 +3,7 @@ import '../widgets/host_glass.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -104,11 +105,13 @@ class _SettingsState extends State<_SettingsPage> {
     return ProfileGroup([
       ListTile(
         leading: Icon(
-          active == null ? Icons.api_rounded : Icons.check_circle_rounded,
+          active == null
+              ? CupertinoIcons.link
+              : CupertinoIcons.checkmark_circle_fill,
         ),
         title: Text(context.tr('自定义 API')),
         subtitle: active == null ? null : Text(active.label),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: const Icon(CupertinoIcons.chevron_forward),
         onTap: () async {
           if (playingCustom) b.playback.stop();
           await pushProfilePage<void>(
@@ -473,7 +476,7 @@ class _SettingsState extends State<_SettingsPage> {
     title: Text(label),
     subtitle: subtitle == null ? null : Text(subtitle),
     trailing: Icon(
-      selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+      selected ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.circle,
       color: selected
           ? Theme.of(context).colorScheme.primary
           : Theme.of(context).colorScheme.outline,
@@ -695,6 +698,7 @@ class _SettingsState extends State<_SettingsPage> {
           Padding(
             padding: const EdgeInsets.all(16),
             child: DropdownButtonFormField<String>(
+              icon: const Icon(CupertinoIcons.chevron_down, size: 18),
               key: ValueKey((app['entryId'], app['roleId'])),
               initialValue: b.roles.any((role) => role.id == app['roleId'])
                   ? app['roleId']
@@ -778,8 +782,8 @@ class _SettingsState extends State<_SettingsPage> {
                     leading: Icon(
                       b.speech.language == language &&
                               b.speech.active(SpeechKind.asr) == null
-                          ? Icons.check_circle_rounded
-                          : Icons.mic_none_rounded,
+                          ? CupertinoIcons.checkmark_circle_fill
+                          : CupertinoIcons.mic,
                     ),
                     title: Text(
                       language == 'en' ? 'TinyASR · English' : 'TinyASR · 中文',
@@ -820,7 +824,7 @@ class _SettingsState extends State<_SettingsPage> {
                   if (b.supports('profile.videos'))
                     ListTile(
                       title: Text(context.tr('下载与分析')),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: const Icon(CupertinoIcons.chevron_forward),
                       onTap: () async {
                         await openAndroidSettings(context, b, 'profile.videos');
                         if (mounted) await run('read');
@@ -863,7 +867,7 @@ class _SettingsState extends State<_SettingsPage> {
                           : IconButton(
                               tooltip: context.tr('关闭提示'),
                               onPressed: () => setState(() => message = null),
-                              icon: const Icon(Icons.close),
+                              icon: const Icon(CupertinoIcons.xmark),
                             ),
                     ),
                   Expanded(

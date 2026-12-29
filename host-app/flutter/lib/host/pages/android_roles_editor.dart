@@ -298,7 +298,7 @@ class _EditorState extends State<_Editor> {
             trailing: IconButton(
               tooltip: context.tr('导入模型'),
               onPressed: () => change('pickModel'),
-              icon: const Icon(Icons.file_upload_outlined),
+              icon: const Icon(CupertinoIcons.arrow_up_doc),
             ),
           ),
           if (value['model'] != null) ...[
@@ -346,7 +346,7 @@ class _EditorState extends State<_Editor> {
             ),
             TextButton.icon(
               onPressed: () => change('removeModel'),
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(CupertinoIcons.trash),
               label: Text(context.tr('移除模型')),
             ),
           ],
@@ -366,6 +366,7 @@ class _EditorState extends State<_Editor> {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: DropdownButtonFormField<String>(
+          icon: const Icon(CupertinoIcons.chevron_down, size: 18),
           key: ValueKey("table:${table['entryId']}"),
           isExpanded: true,
           initialValue: seats.contains(table['seatId']) ? table['seatId'] : '',
@@ -415,7 +416,7 @@ class _EditorState extends State<_Editor> {
                               ? MemoryImage(photo)
                               : null,
                           child: photo == null
-                              ? const Icon(Icons.person_outline, size: 30)
+                              ? const Icon(CupertinoIcons.person, size: 30)
                               : null,
                         ),
                         const SizedBox(width: 12),
@@ -423,7 +424,7 @@ class _EditorState extends State<_Editor> {
                         IconButton(
                           tooltip: context.tr('更换照片'),
                           onPressed: () => change('pickPhoto'),
-                          icon: const Icon(Icons.image_outlined),
+                          icon: const Icon(CupertinoIcons.photo),
                         ),
                         IconButton(
                           tooltip: context.tr('恢复头像'),
@@ -431,7 +432,9 @@ class _EditorState extends State<_Editor> {
                             photoChange = 'reset';
                             value['photo'] = null;
                           }),
-                          icon: const Icon(Icons.restore),
+                          icon: const Icon(
+                            CupertinoIcons.arrow_counterclockwise,
+                          ),
                         ),
                       ],
                     ),
@@ -468,7 +471,9 @@ class _EditorState extends State<_Editor> {
                           : IconButton(
                               tooltip: context.tr('恢复默认提示词'),
                               onPressed: () => prompt.text = value['original'],
-                              icon: const Icon(Icons.restore),
+                              icon: const Icon(
+                                CupertinoIcons.arrow_counterclockwise,
+                              ),
                             ),
                     ),
                   ),
@@ -494,7 +499,9 @@ class _EditorState extends State<_Editor> {
                                 tooltip: context.tr('恢复原场景'),
                                 onPressed: () =>
                                     scenario.text = value['originalScenario'],
-                                icon: const Icon(Icons.restore),
+                                icon: const Icon(
+                                  CupertinoIcons.arrow_counterclockwise,
+                                ),
                               ),
                       ),
                     ),
@@ -518,6 +525,7 @@ class _EditorState extends State<_Editor> {
                 child: Column(
                   children: [
                     DropdownButtonFormField<String>(
+                      icon: const Icon(CupertinoIcons.chevron_down, size: 18),
                       initialValue: value['voice'],
                       isExpanded: true,
                       decoration: InputDecoration(
@@ -579,7 +587,7 @@ class _EditorState extends State<_Editor> {
                 child: ListTile(
                   title: Text(context.tr('角色经历')),
                   subtitle: Text(context.tr('管理对话中可引用的游戏经历')),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(CupertinoIcons.chevron_forward),
                   onTap: memories,
                 ),
               ),

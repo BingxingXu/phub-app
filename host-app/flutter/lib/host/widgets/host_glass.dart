@@ -1,10 +1,29 @@
 import '../strings.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 bool reducedGlass(BuildContext context) =>
     MediaQuery.highContrastOf(context) ||
     MediaQuery.disableAnimationsOf(context);
+
+class HostExpansionArrow extends StatelessWidget {
+  const HostExpansionArrow({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = ExpansibleController.of(context);
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, child) => AnimatedRotation(
+        turns: controller.isExpanded ? .5 : 0,
+        duration: const Duration(milliseconds: 200),
+        child: child,
+      ),
+      child: const Icon(CupertinoIcons.chevron_down, size: 18),
+    );
+  }
+}
 
 class HostPanel extends StatelessWidget {
   const HostPanel({
@@ -264,7 +283,7 @@ class HomeCard extends StatelessWidget {
                         backgroundColor: colors.primary.withValues(alpha: .09),
                         foregroundColor: colors.primary,
                       ),
-                      icon: const Icon(Icons.add_rounded),
+                      icon: const Icon(CupertinoIcons.plus),
                     ),
                 ],
               ),
@@ -337,7 +356,7 @@ class HomeHeader extends StatelessWidget {
               tooltip: context.tr('下载管理'),
               onPressed: downloads,
               color: Theme.of(context).colorScheme.primary,
-              icon: const Icon(Icons.download_done_rounded),
+              icon: const Icon(CupertinoIcons.tray_arrow_down),
             ),
           ),
           const SizedBox(width: 8),
@@ -349,7 +368,7 @@ class HomeHeader extends StatelessWidget {
               tooltip: market,
               onPressed: open,
               color: Theme.of(context).colorScheme.primary,
-              icon: const Icon(Icons.storefront_outlined),
+              icon: const Icon(CupertinoIcons.bag),
             ),
           ),
       ],

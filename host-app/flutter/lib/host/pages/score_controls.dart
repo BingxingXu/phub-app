@@ -2,6 +2,7 @@ import '../strings.dart';
 import '../services/distribution.dart';
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../services/business.dart';
@@ -144,13 +145,15 @@ class _ScoreControlsState extends State<ScoreControls> {
                         : context.tr('展开{0}', [title]),
                     onPressed: () => b.expandScore(!expanded),
                     icon: Icon(
-                      expanded ? Icons.expand_less : Icons.expand_more,
+                      expanded
+                          ? CupertinoIcons.chevron_up
+                          : CupertinoIcons.chevron_down,
                     ),
                   ),
                   IconButton(
                     tooltip: context.tr('关闭{0}', [title]),
                     onPressed: busy ? null : () => send('close'),
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(CupertinoIcons.xmark),
                   ),
                 ],
               ),

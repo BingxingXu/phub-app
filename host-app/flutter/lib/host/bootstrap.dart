@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, LicenseRegistry, LicenseEntryWithLineBreaks;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -139,6 +140,10 @@ ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
   final theme = ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (_) => const Icon(CupertinoIcons.chevron_back),
+      closeButtonIconBuilder: (_) => const Icon(CupertinoIcons.xmark),
+    ),
     scaffoldBackgroundColor: background,
     fontFamilyFallback: const ['Noto Sans CJK SC', 'PingFang SC'],
     appBarTheme: AppBarTheme(

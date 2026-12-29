@@ -26,17 +26,10 @@ app/src/main/res/drawable-nodpi/market_orbit_cover.png
 app/src/main/res/drawable-nodpi/market_orbit_icon.png
 app/src/main/res/drawable-xxxhdpi/google_sign_in.png
 app/src/main/res/drawable/host_vf_icon.xml
-app/src/main/res/drawable/phub_launcher_foreground.xml
-app/src/main/res/drawable/phub_mark.xml
 app/src/main/res/drawable/workbench_splash_mark.xml
 app/src/main/res/layout/host_video_player.xml
-app/src/main/res/mipmap-anydpi-v26/phub_launcher.xml
-app/src/main/res/mipmap/phub_launcher.xml
-app/src/main/res/mipmap/phub_launcher_round.xml
-app/src/main/res/values-anydpi-v26/phub_launcher.xml
 app/src/main/res/values-night/host_design.xml
 app/src/main/res/values/host_design.xml
-app/src/main/res/values/phub_launcher.xml
 
 app/src/official/assets/
 app/src/main/jniLibs/arm64-v8a/libphub_llm.so

@@ -56,7 +56,7 @@ extension _ModelSettings on _SettingsState {
             ListTile(
               title: Text(context.tr('本地模型测速')),
               subtitle: const Text('Qwen3.5 0.8B Q4_K_M'),
-              trailing: const Icon(Icons.speed),
+              trailing: const Icon(CupertinoIcons.speedometer),
               onTap: () => run('benchmark', args: {'id': 'qwen'}),
             ),
           if (!measuring &&
@@ -104,7 +104,7 @@ extension _ModelSettings on _SettingsState {
           for (final m in rows('models')) modelRow(m, working),
           TextButton.icon(
             onPressed: working ? null : () => run('refresh'),
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
             label: Text(context.tr('检查模型更新')),
           ),
         ],
@@ -115,7 +115,7 @@ extension _ModelSettings on _SettingsState {
           if (!b.supports('hostPreferences') || b.supports(key))
             ListTile(
               title: Text(context.tr(_titles[key]!)),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: const Icon(CupertinoIcons.chevron_forward),
               onTap: working
                   ? null
                   : () async {
@@ -207,7 +207,7 @@ extension _ModelSettings on _SettingsState {
             ? context.tr('下载或校验失败，点击重试')
             : context.tr('约 {0} MiB', [size]),
       ),
-      trailing: const Icon(Icons.download_outlined),
+      trailing: const Icon(CupertinoIcons.arrow_down_to_line),
       onTap: () => confirm(
         context.tr('下载{0}', [title]),
         context.tr('将从 Hugging Face 下载约 {0} MiB。文件校验通过后保存在此设备，建议使用无线网络。', [
@@ -338,10 +338,10 @@ extension _ModelSettings on _SettingsState {
       selected: selected,
       leading: Icon(
         !installed
-            ? Icons.download_outlined
+            ? CupertinoIcons.arrow_down_to_line
             : selected
-            ? Icons.check_circle
-            : Icons.radio_button_unchecked,
+            ? CupertinoIcons.checkmark_circle_fill
+            : CupertinoIcons.circle,
       ),
       title: Text(m['title']),
       subtitle: Text('${m["description"]} · $status'),
@@ -354,7 +354,7 @@ extension _ModelSettings on _SettingsState {
           : () => run('select', args: args),
       trailing: IconButton(
         tooltip: context.tr('管理 {0}', [m["title"]]),
-        icon: const Icon(Icons.more_horiz),
+        icon: const Icon(CupertinoIcons.ellipsis),
         onPressed: working ? null : manage,
       ),
     );
@@ -401,10 +401,10 @@ extension _ModelSettings on _SettingsState {
         if (data.containsKey('cloud'))
           ProfileGroup([
             ListTile(
-              leading: const Icon(Icons.cloud_outlined),
+              leading: const Icon(CupertinoIcons.cloud),
               title: Text(context.tr('PHub 云端')),
               subtitle: cloud ? Text(label) : null,
-              trailing: const Icon(Icons.chevron_right),
+              trailing: const Icon(CupertinoIcons.chevron_forward),
               onTap: () async {
                 poll?.cancel();
                 if (playingCustom) b.playback.stop();
@@ -443,7 +443,7 @@ extension _ModelSettings on _SettingsState {
                     ),
                     trailing: IconButton(
                       tooltip: context.tr('删除音色'),
-                      icon: const Icon(Icons.delete_outline),
+                      icon: const Icon(CupertinoIcons.trash),
                       onPressed: () => confirm(
                         context.tr('删除音色'),
                         context.tr('仅删除本机音色「{0}」。', [item['name']]),
@@ -473,6 +473,7 @@ extension _ModelSettings on _SettingsState {
               ),
           if (selected?['sample'] == true)
             ExpansionTile(
+              trailing: const HostExpansionArrow(),
               title: Text(context.tr('导入声音')),
               children: [
                 note(context.tr('请选择获准使用的清晰单人录音。导入后会用作默认音色。')),

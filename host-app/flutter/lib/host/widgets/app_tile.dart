@@ -1,5 +1,6 @@
 import 'package:cached_network_image_ce/cached_network_image.dart';
 import '../strings.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../../artwork.dart' show AppIcon;
@@ -148,7 +149,7 @@ class AppTile extends StatelessWidget {
           IconButton.filledTonal(
             tooltip: context.tr('关闭 {0}', [entry.title]),
             icon: Icon(
-              Icons.close_rounded,
+              CupertinoIcons.xmark,
               semanticLabel: context.tr('关闭 {0}', [entry.title]),
             ),
             onPressed: busy ? null : onClose,
@@ -216,11 +217,11 @@ class EntryIcon extends StatelessWidget {
       );
     }
     final (symbol, top, bottom) = switch (entry.runtime) {
-      'godot' => (Icons.view_in_ar_rounded, 0xff39beed, 0xff1554b2),
-      'phaser' => (Icons.star_rounded, 0xffffbd49, 0xffe55527),
-      'webview' || 'web' => (Icons.public_rounded, 0xff15c9b7, 0xff007770),
-      'lynx' => (Icons.bolt_rounded, 0xffab83ff, 0xff5538d3),
-      _ => (Icons.apps_rounded, 0xff7b98ba, 0xff3b567b),
+      'godot' => (CupertinoIcons.cube_fill, 0xff39beed, 0xff1554b2),
+      'phaser' => (CupertinoIcons.star_fill, 0xffffbd49, 0xffe55527),
+      'webview' || 'web' => (CupertinoIcons.globe, 0xff15c9b7, 0xff007770),
+      'lynx' => (CupertinoIcons.bolt_fill, 0xffab83ff, 0xff5538d3),
+      _ => (CupertinoIcons.square_grid_2x2, 0xff7b98ba, 0xff3b567b),
     };
     final fallback = Icon(symbol, color: Colors.white, size: 36);
     return ExcludeSemantics(

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import 'runner.dart';
@@ -30,24 +31,27 @@ class AppIcon extends StatelessWidget {
           PreviewIcon.radio => const ColoredBox(
             color: Color(0xff29335d),
             child: Icon(
-              Icons.graphic_eq_rounded,
+              CupertinoIcons.waveform,
               color: Color(0xffffc978),
               size: 42,
             ),
           ),
           PreviewIcon.video => const ColoredBox(
             color: Color(0xffe8799c),
-            child: Icon(Icons.tv_rounded, color: Colors.white),
+            child: Icon(CupertinoIcons.tv_fill, color: Colors.white),
           ),
           PreviewIcon.pets => const ColoredBox(
             color: Color(0xff197e8a),
-            child: Icon(Icons.pets_rounded, color: Colors.white),
+            child: Icon(CupertinoIcons.paw_solid, color: Colors.white),
           ),
           PreviewIcon.orbit => const ColoredBox(
             color: Color(0xff5174d8),
-            child: Icon(Icons.bubble_chart_rounded, color: Colors.white),
+            child: Icon(
+              CupertinoIcons.circle_grid_hex_fill,
+              color: Colors.white,
+            ),
           ),
-          PreviewIcon.maze => const Icon(Icons.games),
+          PreviewIcon.maze => const Icon(CupertinoIcons.gamecontroller),
           PreviewIcon.play => const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -61,7 +65,7 @@ class AppIcon extends StatelessWidget {
               ),
             ),
             child: Icon(
-              Icons.play_arrow_rounded,
+              CupertinoIcons.play_fill,
               size: 48,
               color: Color(0xff092824),
             ),
@@ -76,7 +80,9 @@ class AppIcon extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(4),
-              child: app.art == null ? const Icon(Icons.games) : _image(),
+              child: app.art == null
+                  ? const Icon(CupertinoIcons.gamecontroller)
+                  : _image(),
             ),
           ),
         },
@@ -86,7 +92,7 @@ class AppIcon extends StatelessWidget {
 
   Widget _image() => Image.memory(
     app.art!,
-    errorBuilder: (_, _, _) => const Icon(Icons.games),
+    errorBuilder: (_, _, _) => const Icon(CupertinoIcons.gamecontroller),
   );
 }
 

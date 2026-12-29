@@ -275,7 +275,7 @@ extension _VideoSettings on _SettingsState {
           ListTile(
             title: Text(v['title']),
             subtitle: Text(_summary(v)),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: const Icon(CupertinoIcons.chevron_forward),
             onTap: () async {
               poll?.cancel();
               await pushProfilePage<void>(
@@ -316,7 +316,7 @@ extension _VideoSettings on _SettingsState {
                         'uninstall',
                         {'id': hook['id']},
                       ),
-                      icon: const Icon(Icons.delete_outline),
+                      icon: const Icon(CupertinoIcons.trash),
                     ),
             ),
           if (data['extensions'] == true)
@@ -353,7 +353,7 @@ extension _VideoSettings on _SettingsState {
     return group(context.tr('陪看备课'), [
       if (stage != null) ...[
         ListTile(
-          leading: const Icon(Icons.auto_awesome_outlined),
+          leading: const Icon(CupertinoIcons.sparkles),
           title: Text(stage),
           subtitle: Text(
             ready
@@ -371,7 +371,7 @@ extension _VideoSettings on _SettingsState {
           note(ready ? context.tr('{0}，原备课仍可使用。', [error]) : error),
         if (ready) ...[
           ListTile(
-            leading: const Icon(Icons.subtitles_outlined),
+            leading: const Icon(CupertinoIcons.captions_bubble),
             title: Text(
               context.tr('{0} 条解说 · {1} 条对白', [
                 prep["lines"],
@@ -409,6 +409,7 @@ extension _VideoSettings on _SettingsState {
               ),
             ),
           ExpansionTile(
+            trailing: const HostExpansionArrow(),
             title: Text(context.tr('解说预览')),
             children: [
               for (final line in prep['preview'] as List)
@@ -432,7 +433,7 @@ extension _VideoSettings on _SettingsState {
         else ...[
           if (!ready)
             ListTile(
-              leading: const Icon(Icons.auto_awesome_outlined),
+              leading: const Icon(CupertinoIcons.sparkles),
               title: Text(context.tr('生成跟随画面的解说')),
               subtitle: Text(
                 destination == null
@@ -445,7 +446,11 @@ extension _VideoSettings on _SettingsState {
           else ...[
             note(recognition),
             TextButton.icon(
-              icon: Icon(ready ? Icons.refresh : Icons.auto_awesome),
+              icon: Icon(
+                ready
+                    ? CupertinoIcons.arrow_clockwise
+                    : CupertinoIcons.sparkles,
+              ),
               label: Text(label),
               onPressed: () => confirm(
                 label,

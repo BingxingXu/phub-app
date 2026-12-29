@@ -1,6 +1,7 @@
 import '../strings.dart';
 import '../widgets/app_tile.dart' show MarketIcon;
 import '../widgets/host_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/business.dart';
@@ -184,8 +185,8 @@ class _StorePageState extends State<StorePage> {
           item.iconUrl,
           Icon(
             item.kind == 'game'
-                ? Icons.sports_esports_outlined
-                : Icons.apps_rounded,
+                ? CupertinoIcons.gamecontroller
+                : CupertinoIcons.square_grid_2x2,
             color: Colors.white,
             size: 30,
           ),
@@ -320,9 +321,7 @@ class _StorePageState extends State<StorePage> {
                       load();
                     },
               icon: Icon(
-                downloads
-                    ? Icons.storefront_outlined
-                    : Icons.download_done_rounded,
+                downloads ? CupertinoIcons.bag : CupertinoIcons.tray_arrow_down,
               ),
               label: Text(other),
             ),
@@ -338,13 +337,13 @@ class _StorePageState extends State<StorePage> {
                     downloads = false;
                     load();
                   },
-            icon: const Icon(Icons.lock_outline),
+            icon: const Icon(CupertinoIcons.lock),
             label: Text(context.tr('私有应用')),
           ),
         if (widget.business.supports('apps.market'))
           TextButton.icon(
             onPressed: busy ? null : openMarket,
-            icon: const Icon(Icons.explore_outlined),
+            icon: const Icon(CupertinoIcons.compass),
             label: Text(context.tr('浏览完整市场')),
           ),
       ],
@@ -399,7 +398,7 @@ class _StorePageState extends State<StorePage> {
             IconButton(
               tooltip: context.tr('刷新'),
               onPressed: busy ? null : load,
-              icon: const Icon(Icons.refresh_rounded),
+              icon: const Icon(CupertinoIcons.arrow_clockwise),
             ),
           ],
         ),
@@ -472,13 +471,15 @@ class _StorePageState extends State<StorePage> {
                                     onSubmitted: busy ? null : (_) => load(),
                                     leading: const Padding(
                                       padding: EdgeInsets.only(left: 12),
-                                      child: Icon(Icons.search),
+                                      child: Icon(CupertinoIcons.search),
                                     ),
                                     trailing: [
                                       IconButton(
                                         tooltip: context.tr('搜索'),
                                         onPressed: busy ? null : load,
-                                        icon: const Icon(Icons.arrow_forward),
+                                        icon: const Icon(
+                                          CupertinoIcons.arrow_right,
+                                        ),
                                       ),
                                     ],
                                     elevation: const WidgetStatePropertyAll(0),

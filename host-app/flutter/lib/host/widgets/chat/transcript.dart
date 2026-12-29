@@ -1,4 +1,5 @@
 import '../../strings.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:flutter_chat_core/flutter_chat_core.dart';
@@ -228,7 +229,7 @@ class _ChatTranscriptState extends State<ChatTranscript> {
           backgroundColor: Theme.of(context).colorScheme.surface,
           foregroundColor: Theme.of(context).colorScheme.primary,
           icon: Icon(
-            Icons.arrow_downward_rounded,
+            CupertinoIcons.arrow_down,
             semanticLabel: context.tr('回到最新消息'),
           ),
         ),

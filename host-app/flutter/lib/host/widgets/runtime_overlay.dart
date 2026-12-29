@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -265,7 +266,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                 value: item['checked'] == true,
                 onChanged: enabled ? (_) => select(item) : null,
               )
-            : const Icon(Icons.chevron_right_rounded),
+            : const Icon(CupertinoIcons.chevron_forward),
         onTap: enabled ? () => select(item) : null,
       );
     }
@@ -318,7 +319,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                           trailing: IconButton(
                             tooltip: '关闭菜单',
                             onPressed: dismiss,
-                            icon: const Icon(Icons.close),
+                            icon: const Icon(CupertinoIcons.xmark),
                           ),
                         ),
                         Flexible(
@@ -528,7 +529,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                       });
                     }
                   },
-                  icon: const Icon(Icons.more_horiz_rounded),
+                  icon: const Icon(CupertinoIcons.ellipsis),
                 ),
               ),
               separator,
@@ -537,7 +538,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                   tooltip: '关闭应用',
                   padding: EdgeInsets.zero,
                   onPressed: () => _bridge.invokeMethod('close'),
-                  icon: const Icon(Icons.cancel_outlined),
+                  icon: const Icon(CupertinoIcons.xmark_circle),
                 ),
               ),
             ]),

@@ -2,6 +2,7 @@ import '../strings.dart';
 import '../widgets/host_glass.dart';
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -401,7 +402,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         if (!widget.embedded)
           _GlassAction(
             context.tr('返回'),
-            Icons.arrow_back_ios_new_rounded,
+            CupertinoIcons.chevron_back,
             () => _command('back', widget.host.back),
           ),
         if (!widget.embedded) const SizedBox(width: 16),
@@ -421,15 +422,15 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         if (_supports('apps.scan'))
           _GlassAction(
             context.tr('扫一扫'),
-            Icons.qr_code_scanner_rounded,
+            CupertinoIcons.qrcode_viewfinder,
             _navigating ? null : () => _native('apps.scan'),
           ),
         if (widget.canManageGrants)
-          _GlassAction(context.tr('网络授权'), Icons.shield_outlined, _openGrants),
+          _GlassAction(context.tr('网络授权'), CupertinoIcons.shield, _openGrants),
         const SizedBox(width: 8),
         _GlassAction(
           context.tr('刷新应用'),
-          Icons.refresh_rounded,
+          CupertinoIcons.arrow_clockwise,
           _loading ? null : _refresh,
         ),
       ],
@@ -443,10 +444,10 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       _grantCount > 0;
 
   Widget _grantTile() => ListTile(
-    leading: const Icon(Icons.shield_outlined),
+    leading: const Icon(CupertinoIcons.shield),
     title: Text(context.tr('已授权的网络访问')),
     subtitle: Text(context.tr('查看或撤销 {0} 项授权', [_grantCount])),
-    trailing: const Icon(Icons.chevron_right),
+    trailing: const Icon(CupertinoIcons.chevron_forward),
     onTap: _openGrants,
   );
 
@@ -490,27 +491,23 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
     final actions = [
       if (widget.onStore case final store?)
-        action(
-          context.tr('应用市场'),
-          Icons.storefront_outlined,
-          () => _visit(store),
-        )
+        action(context.tr('应用市场'), CupertinoIcons.bag, () => _visit(store))
       else if (_supports('apps.market'))
         action(
           context.tr('应用市场'),
-          Icons.storefront_outlined,
+          CupertinoIcons.bag,
           () => _native('apps.market'),
         ),
       if (widget.onDownloads case final downloads?)
         action(
           context.tr('下载管理'),
-          Icons.download_done_rounded,
+          CupertinoIcons.tray_arrow_down,
           () => _visit(downloads),
         ),
       if (!_feed && _supports('apps.home'))
         action(
           context.tr('最近使用'),
-          Icons.history_rounded,
+          CupertinoIcons.clock,
           () => _native('apps.home'),
         ),
     ];
@@ -762,7 +759,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             children: [
               HomeCard(
                 title: context.tr('已下载'),
-                icon: Icons.download_done_rounded,
+                icon: CupertinoIcons.tray_arrow_down,
                 inset: false,
                 addLabel: context.tr('添加应用'),
                 onAdd: business == null
@@ -842,7 +839,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                 const SizedBox(height: 16),
                 HomeCard(
                   title: context.tr('应用任务'),
-                  icon: Icons.layers_outlined,
+                  icon: CupertinoIcons.square_stack_3d_up,
                   inset: false,
                   children: [for (final task in tasks) _tile(task)],
                 ),
@@ -851,7 +848,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           ),
           second: HomeCard(
             title: context.tr('最近使用'),
-            icon: Icons.history_rounded,
+            icon: CupertinoIcons.clock,
             inset: false,
             children: [
               if (visits.isEmpty && !_historyFailed)
@@ -957,8 +954,8 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
               const SizedBox(height: 42),
               Icon(
                 _error != null
-                    ? Icons.sync_problem_rounded
-                    : Icons.apps_rounded,
+                    ? CupertinoIcons.exclamationmark_circle
+                    : CupertinoIcons.square_grid_2x2,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 size: 40,
               ),

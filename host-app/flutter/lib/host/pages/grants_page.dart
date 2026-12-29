@@ -1,5 +1,6 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -105,7 +106,7 @@ class _GrantsPageState extends State<GrantsPage> with WidgetsBindingObserver {
           IconButton(
             tooltip: context.tr('刷新授权'),
             onPressed: _revoking == null ? _load : null,
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
           ),
         ],
       ),

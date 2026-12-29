@@ -6,6 +6,16 @@
 
 平台差异、默认关闭的能力与真机范围见[平台矩阵](../../docs/platform-support.md)。本地聊天需要 [Rig 运行库](../native/rig-runtime/README.md)及可用模型。登录和云端功能需要宿主的公开客户端配置。
 
+## 页面图标
+
+Flutter 页面和共用组件统一使用 [cupertino_icons](https://pub.dev/packages/cupertino_icons) 提供的 `CupertinoIcons`。主导航普通状态用线框图标，选中时用对应的填充图标。下拉框和弹出菜单需显式指定图标，折叠列表使用 `HostExpansionArrow`。应用封面、头像和品牌标志继续使用原图。
+
+## 启动图标
+
+Android、iOS、macOS、Windows 共用 [icons_launcher.yaml](icons_launcher.yaml)。在本目录执行 `flutter pub get` 和 `dart run icons_launcher:create` 即可从 [assets/launcher](assets/launcher/) 重新生成四端图标。源图和生成后的平台资源一并提交，正常构建无需重新生成。
+
+Android 和 Windows 共用圆角图。Android 另有圆形图，透明前景同时用于自适应和主题图标。iOS 使用不透明方图，macOS 使用带留白的圆角图。
+
 ## 状态和聊天组件
 
 - [ProviderScope](lib/host/bootstrap.dart) 绑定单个 Flutter 引擎。[Riverpod 3.3.2](lib/host/services/host_state.dart) 管理业务通道的创建与释放、当前主栏、访问过的页面和会话摘要。切号重置导航，摘要按 scope 和版本刷新，输入草稿和流式回调不会重新查询摘要。

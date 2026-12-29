@@ -3,6 +3,7 @@ import '../services/distribution.dart';
 import 'android_device.dart';
 import 'service_detail.dart';
 import '../widgets/host_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -339,7 +340,9 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
                 ? context.tr('已记住的设备')
                 : context.tr('已配对的设备'))
           : (services ? context.tr('小程序服务') : context.tr('蓝牙设备')),
-      icon: services ? Icons.extension_outlined : Icons.devices_other_rounded,
+      icon: services
+          ? CupertinoIcons.cube_box
+          : CupertinoIcons.antenna_radiowaves_left_right,
       addLabel: widget.market == null ? null : context.tr('添加服务'),
       onAdd: widget.market,
       children: [
@@ -350,7 +353,7 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
               side: BorderSide(color: color.withValues(alpha: .24)),
               minimumSize: const Size(48, 48),
             ),
-            icon: Icon(Icons.arrow_forward_rounded, size: 18),
+            icon: Icon(CupertinoIcons.arrow_right, size: 18),
             iconAlignment: IconAlignment.end,
             label: Text(services ? context.tr('管理服务') : context.tr('管理设备')),
             onPressed: _opening ? null : _open,
@@ -361,7 +364,7 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
         if (services && widget.business.supports('scoreSession'))
           for (final service in ServicePresentation.choices)
             TextButton.icon(
-              icon: const Icon(Icons.scoreboard_outlined),
+              icon: const Icon(CupertinoIcons.chart_bar),
               label: Text(
                 context.tr('打开内置{0}', [
                   service.localized(
@@ -404,7 +407,7 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
                       style: TextStyle(color: Color(0xff903746)),
                     ),
                     TextButton.icon(
-                      icon: Icon(Icons.refresh_rounded),
+                      icon: Icon(CupertinoIcons.arrow_clockwise),
                       label: Text(context.tr('重试')),
                       onPressed: () {
                         final next = widget.business.connectedItems(services);
@@ -532,9 +535,12 @@ class _ServiceIcon extends StatelessWidget {
     final stored = row['storageOnly'] == true;
     final active = !stored && row['connected'] == true;
     final icon = switch (row['id']) {
-      'phub.video' => Icons.ondemand_video_rounded,
-      '74e207ce-cac6-4e55-b582-c8648abc5cc9' => Icons.face_rounded,
-      _ => row['device'] == true ? Icons.bluetooth : Icons.extension_outlined,
+      'phub.video' => CupertinoIcons.play_rectangle,
+      '74e207ce-cac6-4e55-b582-c8648abc5cc9' => CupertinoIcons.smiley_fill,
+      _ =>
+        row['device'] == true
+            ? CupertinoIcons.bluetooth
+            : CupertinoIcons.cube_box,
     };
     return Semantics(
       value: stored
@@ -598,7 +604,7 @@ class _Entry extends StatelessWidget {
         contentPadding: EdgeInsets.zero,
         leading: _ServiceIcon(row),
         title: Text(_serviceTitle(context, row)),
-        trailing: const Icon(Icons.chevron_right_rounded),
+        trailing: const Icon(CupertinoIcons.chevron_forward),
         onTap: onManage,
       );
     }
@@ -626,7 +632,7 @@ class _Entry extends StatelessWidget {
               context,
             ).colorScheme.primary.withValues(alpha: .09),
             child: Icon(
-              Icons.bluetooth_rounded,
+              CupertinoIcons.bluetooth,
               size: 22,
               color: Theme.of(context).colorScheme.primary,
             ),
@@ -674,6 +680,7 @@ class _Entry extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: ExpansionTile(
+        trailing: const HostExpansionArrow(),
         enabled: details.isNotEmpty,
         showTrailingIcon: details.isNotEmpty,
         tilePadding: EdgeInsets.zero,

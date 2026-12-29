@@ -3,6 +3,7 @@ import '../widgets/host_glass.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -245,7 +246,7 @@ class _ScannerPageState extends State<_ScannerPage>
                             const ColoredBox(
                               color: Color(0xff16203d),
                               child: Icon(
-                                Icons.qr_code_scanner,
+                                CupertinoIcons.qrcode_viewfinder,
                                 size: 96,
                                 color: Colors.white70,
                               ),
@@ -278,8 +279,8 @@ class _ScannerPageState extends State<_ScannerPage>
                         : () => scan(album: false),
                     icon: Icon(
                       camera
-                          ? Icons.stop_circle_outlined
-                          : Icons.camera_alt_outlined,
+                          ? CupertinoIcons.stop_circle
+                          : CupertinoIcons.camera,
                     ),
                     label: Text(
                       camera ? context.tr('停止扫描') : context.tr('开启相机'),
@@ -287,7 +288,7 @@ class _ScannerPageState extends State<_ScannerPage>
                   ),
                   OutlinedButton.icon(
                     onPressed: picking ? null : () => scan(album: true),
-                    icon: const Icon(Icons.photo_library_outlined),
+                    icon: const Icon(CupertinoIcons.photo_on_rectangle),
                     label: Text(
                       frames ? context.tr('选择二维码图片') : context.tr('从相册选择'),
                     ),

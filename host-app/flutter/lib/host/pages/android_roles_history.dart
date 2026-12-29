@@ -119,7 +119,7 @@ class _HistoryState extends ConsumerState<_History> {
         IconButton(
           tooltip: context.tr('刷新'),
           onPressed: busy ? null : () => run(load),
-          icon: const Icon(Icons.refresh),
+          icon: const Icon(CupertinoIcons.arrow_clockwise),
         ),
       ],
     ),
@@ -138,8 +138,8 @@ class _HistoryState extends ConsumerState<_History> {
                   enabled: !busy,
                   leading: Icon(
                     row.key == null
-                        ? Icons.person_off_outlined
-                        : Icons.chat_outlined,
+                        ? CupertinoIcons.person_crop_circle_badge_xmark
+                        : CupertinoIcons.chat_bubble,
                   ),
                   title: Text(
                     row.name,
@@ -153,6 +153,7 @@ class _HistoryState extends ConsumerState<_History> {
                   ),
                   onTap: () => run(() => open(row)),
                   trailing: PopupMenuButton<String>(
+                    icon: const Icon(CupertinoIcons.ellipsis),
                     enabled: !busy,
                     onSelected: (option) => run(
                       () => option == 'remove'

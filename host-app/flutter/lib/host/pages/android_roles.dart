@@ -3,6 +3,7 @@ import '../widgets/host_glass.dart';
 import '../widgets/avatar_view.dart';
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -312,8 +313,8 @@ class _LibraryState extends ConsumerState<_Library> {
                     onPressed: () => Navigator.pop(ctx, 'like'),
                     icon: Icon(
                       row['liked'] == true
-                          ? Icons.favorite
-                          : Icons.favorite_border,
+                          ? CupertinoIcons.heart_fill
+                          : CupertinoIcons.heart,
                     ),
                     label: Text(
                       '${row['liked'] == true ? context.tr('已赞') : context.tr('点赞')} ${row['likes'] ?? ''}',
@@ -322,7 +323,9 @@ class _LibraryState extends ConsumerState<_Library> {
                   TextButton.icon(
                     onPressed: () => Navigator.pop(ctx, 'favorite'),
                     icon: Icon(
-                      row['favorite'] == true ? Icons.star : Icons.star_border,
+                      row['favorite'] == true
+                          ? CupertinoIcons.star_fill
+                          : CupertinoIcons.star,
                     ),
                     label: Text(
                       row['favorite'] == true
@@ -339,13 +342,13 @@ class _LibraryState extends ConsumerState<_Library> {
                 (!api.basic ||
                     (row['builtin'] != true && row['editable'] != false)))
               ListTile(
-                leading: const Icon(Icons.edit_outlined),
+                leading: const Icon(CupertinoIcons.square_pencil),
                 title: Text(context.tr('编辑角色')),
                 onTap: () => Navigator.pop(ctx, 'edit'),
               ),
             if (local && row['builtin'] != true)
               ListTile(
-                leading: const Icon(Icons.delete_outline),
+                leading: const Icon(CupertinoIcons.trash),
                 title: Text(context.tr('从本机移除')),
                 onTap: () => Navigator.pop(ctx, 'remove'),
               ),
@@ -480,7 +483,7 @@ class _LibraryState extends ConsumerState<_Library> {
           if (!market && b.supports('allConversations'))
             IconButton(
               tooltip: context.tr('全部历史'),
-              icon: const Icon(Icons.history),
+              icon: const Icon(CupertinoIcons.clock),
               onPressed: busy
                   ? null
                   : () => Navigator.push<void>(
@@ -494,7 +497,7 @@ class _LibraryState extends ConsumerState<_Library> {
           if (!market && b.supports('role.create'))
             IconButton(
               tooltip: context.tr('创建角色'),
-              icon: const Icon(Icons.person_add_alt),
+              icon: const Icon(CupertinoIcons.person_badge_plus),
               onPressed: busy ? null : editor,
             ),
         ],
@@ -511,7 +514,7 @@ class _LibraryState extends ConsumerState<_Library> {
                 children: [
                   TextField(
                     decoration: InputDecoration(
-                      prefixIcon: Icon(Icons.search),
+                      prefixIcon: Icon(CupertinoIcons.search),
                       hintText: context.tr('搜索角色或标签'),
                     ),
                     onChanged: (s) => setState(() => query = s.trim()),
@@ -558,9 +561,9 @@ class _LibraryState extends ConsumerState<_Library> {
                     ),
                   if (!market && b.supports('role.directory'))
                     ListTile(
-                      leading: const Icon(Icons.explore_outlined),
+                      leading: const Icon(CupertinoIcons.compass),
                       title: Text(context.tr('角色目录')),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: const Icon(CupertinoIcons.chevron_forward),
                       onTap: busy
                           ? null
                           : () async {
@@ -592,8 +595,8 @@ class _LibraryState extends ConsumerState<_Library> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       trailing: market && row['local'] == true
-                          ? const Icon(Icons.check_circle_outline)
-                          : const Icon(Icons.chevron_right),
+                          ? const Icon(CupertinoIcons.checkmark_circle)
+                          : const Icon(CupertinoIcons.chevron_forward),
                       onTap: busy ? null : () => details(row),
                     ),
                   if (more)
@@ -630,7 +633,7 @@ class _ListenState extends State<_Listen> {
 
   @override
   Widget build(BuildContext context) => TextButton.icon(
-    icon: Icon(playing ? Icons.stop : Icons.play_arrow),
+    icon: Icon(playing ? CupertinoIcons.stop_fill : CupertinoIcons.play_fill),
     label: Text(playing ? context.tr('停止试听') : widget.title),
     onPressed: () async {
       if (playing) {
