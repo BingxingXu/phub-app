@@ -20,18 +20,25 @@ private func installTheme(_ messenger: FlutterBinaryMessenger, view: UIView) {
 }
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+  }
+}
+
+class SceneDelegate: FlutterSceneDelegate {
   private var runtimeChannel: FlutterMethodChannel?
   private var businessChannel: FlutterMethodChannel?
   private let nativeRoot = RuntimeHost()
   private let business = DeviceBusiness()
 
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    GeneratedPluginRegistrant.register(with: self)
-    let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  override func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    // Let Flutter register the storyboard engine before RuntimeHost replaces the root.
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
     if let host = window?.rootViewController as? FlutterViewController {
       installTheme(host.binaryMessenger, view: host.view)
       let runtime = FlutterMethodChannel(name: "phub/ios-runtime/v1", binaryMessenger: host.binaryMessenger)
@@ -59,7 +66,7 @@ private func installTheme(_ messenger: FlutterBinaryMessenger, view: UIView) {
       }
       runtime.setMethodCallHandler { [weak self] call, result in
         guard let self else { return result(FlutterError(code: "unavailable", message: nil, details: nil)) }
-        Self.handleRuntime(call, root: self.nativeRoot, result: result)
+        AppDelegate.handleRuntime(call, root: self.nativeRoot, result: result)
       }
       account.setMethodCallHandler { [weak self] call, result in
         guard let self else { return result(FlutterError(code: "unavailable", message: nil, details: nil)) }
@@ -68,14 +75,15 @@ private func installTheme(_ messenger: FlutterBinaryMessenger, view: UIView) {
       window?.rootViewController = nativeRoot
       nativeRoot.attachHome(host)
     }
-    return launched
   }
 
-  override func applicationDidEnterBackground(_ application: UIApplication) {
+  override func sceneDidEnterBackground(_ scene: UIScene) {
     business.cancel()
-    super.applicationDidEnterBackground(application)
+    super.sceneDidEnterBackground(scene)
   }
+}
 
+extension AppDelegate {
   static func handleRuntime(_ call: FlutterMethodCall, root: RuntimeHost, result: @escaping FlutterResult) {
     if call.method == "catalog" { return result(root.catalog) }
     if call.method == "mediaFeatures" {

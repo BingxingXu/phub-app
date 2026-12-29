@@ -76,8 +76,9 @@ jobs:
           test -f ../native/rig-runtime/rig.h
           test -s ../native/rig-runtime/src/video_preparation.txt
           test -f ../native/service-runtime/CMakeLists.txt
+          test "$(flutter --version --machine | jq -r .frameworkVersion)" = "$(jq -r .flutter .fvmrc)"
           flutter pub get --enforce-lockfile
-          flutter analyze --no-pub lib test
+          flutter analyze --no-pub lib test hook tool
           flutter test --no-pub
       - name: Check counter routing with the Flutter C++ message types
         run: |

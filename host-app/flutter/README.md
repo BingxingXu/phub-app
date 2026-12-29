@@ -13,6 +13,8 @@ fvm flutter analyze --no-pub lib test hook tool
 fvm flutter test --no-pub
 ```
 
+iOS 15 和 macOS 12 起支持本版本。两个 Xcode 工程均通过 Swift Package Manager 加载 Flutter 插件。升级旧工作区时，检查 `android/local.properties` 中的 `flutter.sdk` 是否指向当前 SDK，Gradle 会优先读取该路径。
+
 手机使用 `GlassTabBar.bottom`。平板和桌面在窗口宽度足够时显示侧栏，分屏缩窄后切换为底栏。角色管理统一从「聊天」进入。详情页共用 [HostAppBar](lib/host/widgets/host_glass.dart)，使用 `GlassAppBar` 和玻璃操作区。系统权限、文件选择和独立应用任务使用平台窗口。
 
 平台差异、默认关闭的能力与真机范围见[平台矩阵](../../docs/platform-support.md)。本地聊天需要 [Rig 运行库](../native/rig-runtime/README.md)及可用模型。登录和云端功能需要宿主的公开客户端配置。

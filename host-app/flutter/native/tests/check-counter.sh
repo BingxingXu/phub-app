@@ -34,7 +34,7 @@ xcrun clang++ -std=c++17 -Wall -Werror -fobjc-arc -framework Foundation -I"$host
 cat > "$temp/main.swift" <<'SWIFT'
 import Foundation
 func request(_ text: String) throws -> URLRequest {
-  try RigCloud.request(origin: URL(string: "https://example.invalid"), token: "no-network",
+  try RigCloud.request(origin: URL(string: "https://example.invalid"), token: "no-network", model: "test",
     role: "guest", persona: "", history: [], prompt: text, scene: "")
 }
 _ = try request("hello")

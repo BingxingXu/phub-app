@@ -1,7 +1,7 @@
 name: Host packages
 on:
   push:
-    branches: [main, 'upgrade/flutter-3.50.4']
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +25,6 @@ jobs:
           retention-days: 1
 
   android:
-    if: github.event_name != 'push' || github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -100,7 +99,6 @@ jobs:
           retention-days: 14
 
   apple:
-    if: github.event_name != 'push' || github.ref_name == 'main'
     needs: interpreter
     strategy:
       fail-fast: false
