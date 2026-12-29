@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- SplashScreen style removed; app.config.ts now manages shared assets -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Flutter 3.50 skips bar colors on API 35+, even when targeting API 34.
+         Keep the window transparent and let Flutter control icon brightness. -->
+    <style name="PHubHostTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarDividerColor" tools:targetApi="28">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast" tools:targetApi="29">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
+    </style>
 </resources>

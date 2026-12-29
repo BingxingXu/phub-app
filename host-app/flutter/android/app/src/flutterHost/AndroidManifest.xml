@@ -4,7 +4,7 @@
             android:name="com.mydeepdesign.phub.HostFlutterActivity"
             android:exported="false"
             android:hardwareAccelerated="true"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:theme="@style/PHubHostTheme"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
         <meta-data android:name="flutterEmbedding" android:value="2" />

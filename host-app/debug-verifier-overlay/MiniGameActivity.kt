@@ -130,9 +130,8 @@ open class MiniGameActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(0xff12152b.toInt())
-        }
+        val chromeColor = 0xff12152b.toInt()
+        val root = FrameLayout(this).apply { setBackgroundColor(chromeColor) }
         frame = FrameLayout(this)
         root.addView(frame, FrameLayout.LayoutParams(-1, -1))
         val theme = HostTheme(this)
@@ -151,7 +150,7 @@ open class MiniGameActivity : FragmentActivity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             maxLines = 2
         }
-        val bar = gameBar(theme, ::showMenu, { leave() }, background = 0xff12152b.toInt()) {
+        val bar = gameBar(theme, ::showMenu, { leave() }, background = chromeColor) {
             addView(buddy, FrameLayout.LayoutParams(theme.dp(COMPANION_WIDTH_DP), -1, Gravity.START).apply {
                 marginStart = theme.dp(8)
             })
@@ -171,6 +170,7 @@ open class MiniGameActivity : FragmentActivity() {
         frame.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         // Keep the cutout and IME clear, but draw through the system gesture area.
         gameViewport = installGameViewport(root)
+        if (this is GodotGameActivity) configureGodotCutout(bar, chromeColor)
         request = pending.remove(intent.getStringExtra("ticket"))
         if (SlotProcess.index != null) {
             // The task owner must reverify a lost launch, never resurrect a stale WebView.
