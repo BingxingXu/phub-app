@@ -1,6 +1,6 @@
 """Check 64-bit Android ELF segments and direct-from-APK loading offsets."""
+import argparse
 import struct
-import sys
 from zipfile import ZIP_STORED, ZipFile
 
 PAGE = 16384
@@ -15,24 +15,32 @@ def check_library(apk, entry):
             yield "unaligned APK offset"
 
     with apk.open(entry) as lib:
-        header = lib.read(64)
-        if header[:6] != b"\x7fELF\x02\x01":
-            yield "expected little-endian ELF64"
+        yield from check_elf(lib)
+
+
+def check_elf(lib):
+    header = lib.read(64)
+    if len(header) != 64 or header[:6] != b"\x7fELF\x02\x01":
+        yield "expected little-endian ELF64"
+        return
+    offset, = struct.unpack_from("<Q", header, 32)
+    size, count = struct.unpack_from("<HH", header, 54)
+    lib.seek(offset)
+    loads = 0
+    for _ in range(count):
+        entry = lib.read(size)
+        if len(entry) != 56:
+            yield "invalid ELF64 program header"
             return
-        offset, = struct.unpack_from("<Q", header, 32)
-        size, count = struct.unpack_from("<HH", header, 54)
-        lib.seek(offset)
-        loads = 0
-        for _ in range(count):
-            kind, _, file_offset, address, _, _, _, alignment = struct.unpack_from("<II6Q", lib.read(size))
-            if kind != 1:  # PT_LOAD
-                continue
-            loads += 1
-            if alignment < PAGE or (file_offset - address) % PAGE:
-                yield "unaligned PT_LOAD segment"
-                return
-        if not loads:
-            yield "missing PT_LOAD segments"
+        kind, _, file_offset, address, _, _, _, alignment = struct.unpack("<II6Q", entry)
+        if kind != 1:  # PT_LOAD
+            continue
+        loads += 1
+        if alignment < PAGE or (file_offset - address) % PAGE:
+            yield "unaligned PT_LOAD segment"
+            return
+    if not loads:
+        yield "missing PT_LOAD segments"
 
 
 def check(path):
@@ -47,5 +55,15 @@ def check(path):
 
 
 if __name__ == "__main__":
-    for path in sys.argv[1:]:
-        check(path)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--elf", action="store_true", help="check unpacked shared libraries instead of APKs")
+    parser.add_argument("paths", nargs="+")
+    args = parser.parse_args()
+    for path in args.paths:
+        if args.elf:
+            with open(path, "rb") as lib:
+                for error in check_elf(lib):
+                    raise SystemExit(f"{path} failed 16 KiB checks: {error}")
+            print(f"{path}: passed 16 KiB checks")
+        else:
+            check(path)
