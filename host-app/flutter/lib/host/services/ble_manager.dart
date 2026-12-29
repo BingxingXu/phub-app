@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'host_permissions.dart';
 import 'dart:math';
 import 'package:bluetooth_low_energy/bluetooth_low_energy.dart' as ble;
@@ -59,6 +60,7 @@ class BleManager with WidgetsBindingObserver {
   final _pending = <String>{};
   final _reserved = <String, String>{};
   Timer? _timer;
+  bool _requestedScan = false;
   bool _closed = false, _scanning = false;
   int _epoch = 0;
   String? _ticket, _candidate;
@@ -130,7 +132,13 @@ class BleManager with WidgetsBindingObserver {
     if (radio.state == ble.BluetoothLowEnergyState.unknown) {
       await radio.stateChanged
           .firstWhere((e) => e.state != ble.BluetoothLowEnergyState.unknown)
-          .timeout(const Duration(seconds: 15));
+          // On macOS the first central waits for the system permission dialog.
+          // Start the separate 15-second discovery timer only after approval.
+          .timeout(
+            Platform.isMacOS
+                ? const Duration(minutes: 2)
+                : const Duration(seconds: 15),
+          );
     }
     if (radio.state == ble.BluetoothLowEnergyState.unauthorized) {
       throw PlatformException(code: 'permission_denied');
@@ -156,6 +164,7 @@ class BleManager with WidgetsBindingObserver {
     _seen.removeWhere(
       (k, _) => !_connected.contains(k) && !_pending.contains(k),
     );
+    _requestedScan = true;
     _scanning = true;
     try {
       await _radio!.startDiscovery().timeout(const Duration(seconds: 8));
@@ -187,6 +196,7 @@ class BleManager with WidgetsBindingObserver {
     final peers = _seen.keys.toList();
     final records = await _send('radioRecords', {
       'peers': peers,
+      if (!android && _requestedScan && peers.isEmpty) 'checkInstances': true,
       if (android)
         'unnamed': [
           for (final key in peers)
@@ -262,7 +272,11 @@ class BleManager with WidgetsBindingObserver {
       'items': list,
       'nearby': nearby,
       'scanning': _scanning,
-      'status': _scanning ? '正在搜索附近设备…' : '',
+      'status': peers.isEmpty && records['multipleInstances'] == true
+          ? '正在运行多个 PHub 实例。请退出其他实例后重新扫描。'
+          : _scanning
+          ? '正在搜索附近设备…'
+          : '',
     };
   }
 
@@ -398,6 +412,8 @@ class BleManager with WidgetsBindingObserver {
       case 'scan':
         await _scan();
       case 'close':
+        _requestedScan = false;
+        _epoch++;
         _probeId = _ticket = null;
         await _stop();
         return {};

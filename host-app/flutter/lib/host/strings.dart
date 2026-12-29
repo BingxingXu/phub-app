@@ -422,6 +422,7 @@ const _english = <String, String>{
   '可用设备': 'Available devices',
   '停止扫描': 'Stop scan',
   '扫描附近设备': 'Scan nearby',
+  '正在运行多个 PHub 实例。请退出其他实例后重新扫描。': 'Multiple copies of PHub are running. Quit the other copies and scan again.',
   '正在搜索附近设备…': 'Searching for nearby devices…',
   '尚未发现设备': 'No devices found',
   '记住设备': 'Remember device',

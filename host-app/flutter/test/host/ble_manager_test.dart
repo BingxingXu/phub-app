@@ -63,10 +63,13 @@ void main() {
   final actions = <String>[];
   Map? record;
   String? cached;
+  bool multipleInstances = false;
   Future<Map> store(Map<String, Object?> args) async {
     actions.add(args['action'] as String);
     return {
       if (cached != null) 'names': {'AA:BB:CC:DD:EE:FF': cached},
+      if (args['checkInstances'] == true)
+        'multipleInstances': multipleInstances,
       'items': [?record],
     };
   }
@@ -113,6 +116,22 @@ void main() {
       expect(await title(), 'Sensor');
     },
   );
+  test('multiple Mac instances warn only on an empty requested scan', () async {
+    manager.dispose();
+    manager = BleManager(
+      store,
+      android: false,
+      central: radio,
+      permission: () async {},
+    );
+    multipleInstances = true;
+    expect((await manager.snapshot())['status'], isEmpty);
+    await manager.call({'action': 'scan'});
+    expect((await manager.snapshot())['status'], contains('多个 PHub'));
+    radio.emit('Sensor', -42);
+    expect((await manager.snapshot())['status'], isNot(contains('多个 PHub')));
+    multipleInstances = false;
+  });
   testWidgets('scan stops after 15 seconds and can be restarted', (
     tester,
   ) async {

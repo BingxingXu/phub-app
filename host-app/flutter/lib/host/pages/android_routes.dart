@@ -622,7 +622,7 @@ class _ManagementState extends State<_Management> {
                       ? context.tr('附近与已记住的设备')
                       : context.tr('附近设备'),
                 ),
-                subtitle: Text(data['status'] as String? ?? ''),
+                subtitle: Text(context.tr(data['status'] as String? ?? '')),
               ),
             ],
             if (ble && widget.business.supports('deviceList'))
@@ -637,7 +637,10 @@ class _ManagementState extends State<_Management> {
               ...replay(selected!)
             else if (page != 'devices' || ble) ...[
               for (final item in items) tile(item),
-              if (items.isEmpty && !busy && error == null)
+              if (items.isEmpty &&
+                  !busy &&
+                  error == null &&
+                  (!ble || (data['status'] ?? '') == ''))
                 Center(
                   child: Text(switch (page) {
                     'devices' => context.tr('尚未发现设备'),

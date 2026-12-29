@@ -485,6 +485,16 @@ final class MacDevices: NSObject, CBCentralManagerDelegate {
       let items: [[String: Any]] = try saved.read().map { key, name in
         ["id": key, "title": name, "installation": links[key] ?? ""]
       }
+      #if os(macOS)
+      // A second instance with the same bundle ID can receive no advertisements
+      // even when its window is active and CBCentralManager is powered on.
+      if peers.isEmpty, args["checkInstances"] as? Bool == true,
+         let bundle = Bundle.main.bundleIdentifier,
+         NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+          .contains(where: { !$0.isTerminated && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+        return ["keys": keys, "items": items, "multipleInstances": true]
+      }
+      #endif
       return ["keys":keys, "items":items]
     }
     if let action = args["action"] as? String, ["probe","probeStatus","cancelProbe","bind"].contains(action) {
