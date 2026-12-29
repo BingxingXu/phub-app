@@ -20,7 +20,7 @@ void main() {
   late int loads;
   late bool offline;
   final roleActions = <Map>[];
-  bool rolePages = false;
+  bool rolePages = false, localRoles = false;
   final extraRoles = <Map<String, Object>>[];
   Completer<List>? delayed;
 
@@ -28,7 +28,7 @@ void main() {
     owner = 'a';
     roleActions.clear();
     extraRoles.clear();
-    rolePages = false;
+    rolePages = localRoles = false;
     loads = 0;
     offline = false;
     delayed = null;
@@ -51,6 +51,7 @@ void main() {
             'localReady': true,
             'capabilities': [
               'roles',
+              if (localRoles) 'localRoles',
               'conversations',
               'threads',
               'newThread',
@@ -65,6 +66,13 @@ void main() {
                 'editable': true,
                 'description': '角色简介',
               },
+            ],
+          };
+        case 'hostRoles':
+          roleActions.add(call.arguments as Map);
+          return {
+            'rows': [
+              {'id': 'q', 'name': '小青', 'local': true, 'revision': 42},
             ],
           };
         case 'nativePage':
@@ -188,6 +196,46 @@ void main() {
     await t.tap(find.byTooltip('角色市场'));
     await t.pumpAndSettle();
     expect(find.bySemanticsLabel('与新名字聊天').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('tapping an avatar in edit mode retains the original actions', (
+    t,
+  ) async {
+    localRoles = rolePages = true;
+    await launch(t);
+    final avatar = find.bySemanticsLabel('与小青聊天');
+    final center = t.getCenter(avatar) - const Offset(0, 12);
+    await t.longPress(avatar);
+    await t.pump();
+    await t.tapAt(center);
+    await t.pumpAndSettle();
+    expect(find.text('编辑角色'), findsOneWidget);
+    expect(find.text('新建对话'), findsOneWidget);
+    expect(roleActions, isEmpty);
+  });
+
+  testWidgets('role X asks first and removes the reviewed local revision', (
+    t,
+  ) async {
+    localRoles = true;
+    await launch(t);
+    await t.longPress(find.bySemanticsLabel('与小青聊天'));
+    await t.pump();
+    expect(find.byTooltip('移除 小皮'), findsNothing);
+    expect(roleActions, isEmpty);
+    await t.tap(find.byTooltip('移除 小青'));
+    await t.pumpAndSettle();
+    expect(roleActions.single['action'], 'list');
+    await t.tap(find.text('从本机移除'));
+    await t.pumpAndSettle();
+    expect(roleActions.last, {
+      'scope': 'a',
+      'page': 'roles',
+      'action': 'remove',
+      'id': 'q',
+      'revision': 42,
+      'reset': true,
+    });
   });
 
   testWidgets('role profile and scoped direct routes on narrow screens', (

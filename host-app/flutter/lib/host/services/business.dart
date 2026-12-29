@@ -351,8 +351,8 @@ class Business extends ChangeNotifier {
     }
   }
 
-  Future<void> installLocalApp() async {
-    if (_importing) return;
+  Future<LocalEntry?> installLocalApp() async {
+    if (_importing) return null;
     final identity = scope;
     final owner = _localOwner;
     final native = _nativePicker;
@@ -366,9 +366,10 @@ class Business extends ChangeNotifier {
       path = native
           ? await _call<String>('localApps.pick')
           : await LocalApps.select();
-      if (path.isEmpty || !current()) return;
+      if (path.isEmpty || !current()) return null;
       final library = await LocalApps.forOwner(owner);
-      if (current()) await library.install(File(path), current);
+      if (!current()) return null;
+      return await library.install(File(path), current);
     } on PlatformException {
       rethrow;
     } catch (_) {

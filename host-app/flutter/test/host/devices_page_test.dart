@@ -73,7 +73,7 @@ void main() {
             return {'items': services};
           }
           if (call.arguments['action'] == 'uninstall') {
-            services.clear();
+            services.removeWhere((r) => r['id'] == call.arguments['id']);
             return {'items': []};
           }
           expect(call.arguments['action'], 'detail');
@@ -355,6 +355,33 @@ void main() {
       expect(find.widgetWithText(HomeEmpty, '暂无已安装的服务。'), findsOneWidget);
     },
   );
+
+  for (final window in [const Size(390, 760), const Size(800, 430)]) {
+    testWidgets(
+      'service shortcuts protect built-ins and confirm removal at $window',
+      (t) async {
+        capabilities = [
+          'services',
+          'serviceList',
+          'flutterPages',
+          'androidPlugins',
+        ];
+        services.add({'id': 'builtin', 'builtIn': true, 'title': '内置测试'});
+        await mount(t, window: window);
+        await t.pumpAndSettle();
+        await t.longPress(find.text('计分板'));
+        await t.pump();
+        expect(find.byTooltip('移除 内置测试'), findsNothing);
+        expect(find.text('卸载'), findsNothing);
+        await t.tap(find.byTooltip('移除 计分板'));
+        await t.pumpAndSettle();
+        expect(services, hasLength(2));
+        await t.tap(find.text('卸载'));
+        await t.pumpAndSettle();
+        expect(find.text('计分板'), findsNothing);
+      },
+    );
+  }
 
   testWidgets('old service removal is independent of the market version', (
     tester,

@@ -138,7 +138,7 @@ class LocalApps {
     return entries;
   }
 
-  Future<void> install(File source, bool Function() current) async {
+  Future<LocalEntry> install(File source, bool Function() current) async {
     await root.create(recursive: true);
     final stage = await root.createTemp('.import-');
     var keepBackup = false;
@@ -168,6 +168,7 @@ class LocalApps {
         keepBackup = false;
         rethrow;
       }
+      return LocalEntry(owner, info.hash, info.name, info.size);
     } finally {
       if (!keepBackup) await stage.delete(recursive: true);
     }

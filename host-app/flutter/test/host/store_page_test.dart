@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/pages/store_page.dart';
+import 'package:phub_desktop/host/widgets/host_glass.dart';
 import 'package:phub_desktop/host/services/business.dart';
 
 void main() {
@@ -16,12 +17,14 @@ void main() {
   late String owner;
   String? verified;
   bool privateEntry = false;
+  final otherItems = <Map>[];
   bool installed = false, active = false, remote = false;
   Completer<bool>? native;
   Completer<List<Map>>? firstQuery;
   setUp(() {
     verified = null;
     privateEntry = false;
+    otherItems.clear();
     owner = 'A';
     capabilities = ['market', 'downloads', 'apps.market'];
     calls = [];
@@ -67,7 +70,7 @@ void main() {
           return [item];
         case 'downloads':
           expect(call.arguments['query'], '');
-          return installed ? [item] : [];
+          return [if (installed) item, ...otherItems];
         case 'openPrivate':
           expect(call.arguments['id'], 'app');
           return verified ?? true;
@@ -191,17 +194,36 @@ void main() {
   ) async {
     remote = true;
     capabilities = ['market', 'bundledMarket', 'downloads'];
-    await mount(
-      tester,
-      openBundled: (_) async => fail('Cannot launch an offer ID'),
-    );
+    const host = MethodChannel('phub/host/v1');
+    final opened = <String>[];
+    messenger.setMockMethodCallHandler(host, (call) async {
+      if (call.method == 'catalog') {
+        return [
+          {
+            'entryId': 'ice-x',
+            'runtime': 'lynx',
+            'title': '接星星',
+            'iconKey': 'lynx',
+            'available': true,
+            'description': '',
+          },
+        ];
+      }
+      if (call.method == 'open') opened.add(call.arguments['entryId']);
+      return {'sessionId': 's', 'generation': 1, 'reused': false};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(host, null));
+    await mount(tester);
     await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
     expect(
       calls.singleWhere((c) => c.method == 'download').arguments['id'],
       'app',
     );
-    expect(find.text('已下载'), findsOneWidget);
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(opened, ['ice-x']);
+    expect(calls.where((c) => c.method == 'download'), hasLength(1));
   });
 
   testWidgets('running target blocks a release with a different handle', (
@@ -214,6 +236,38 @@ void main() {
     expect(find.text('下载'), findsNothing);
   });
 
+  testWidgets('one downloads panel and only one exposed delete action', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(375, 800);
+    addTearDown(t.view.reset);
+    installed = true;
+    otherItems.add({'id': 'second', 'title': '第二个', 'bytes': 1024});
+    await mount(t, downloads: true);
+    final panel = find.ancestor(
+      of: find.text('接星星'),
+      matching: find.byType(HostPanel),
+    );
+    expect(
+      find.descendant(of: panel, matching: find.text('第二个')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: panel, matching: find.byType(Divider)),
+      findsOneWidget,
+    );
+    for (final title in ['接星星', '第二个']) {
+      await t.drag(find.text(title), const Offset(-145, 0));
+      await t.pumpAndSettle();
+      expect(find.text('删除').hitTestable(), findsOneWidget);
+    }
+    await t.tap(find.text('删除').hitTestable());
+    await t.pumpAndSettle();
+    expect(find.text('移除「第二个」的下载？'), findsOneWidget);
+    expect(calls.where((call) => call.method == 'remove'), isEmpty);
+  });
+
   testWidgets('Search, download, switch lists and confirm removal', (
     tester,
   ) async {
@@ -224,16 +278,22 @@ void main() {
     expect(calls.last.arguments['query'], '星星');
     await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
-    expect(find.text('已下载'), findsOneWidget);
+    expect(find.text('安装完成'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('下载管理'));
     await tester.pumpAndSettle();
     expect(find.text('63 KB'), findsOneWidget);
-    await tester.longPress(find.text('接星星'));
+    await tester.drag(find.text('接星星'), const Offset(-240, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(installed, isTrue);
-    await tester.longPress(find.text('接星星'));
+    await tester.drag(find.text('接星星'), const Offset(-240, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '移除'));
     await tester.pumpAndSettle();
@@ -256,7 +316,7 @@ void main() {
     installed = true;
     native!.complete(true);
     await tester.pumpAndSettle();
-    expect(find.text('已下载'), findsOneWidget);
+    expect(find.text('打开'), findsOneWidget);
     expect(calls.where((c) => c.method == 'market'), hasLength(2));
   });
 
@@ -300,7 +360,9 @@ void main() {
   ) async {
     installed = true;
     await mount(tester, downloads: true);
-    await tester.longPress(find.text('接星星'));
+    await tester.drag(find.text('接星星'), const Offset(-240, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     owner = 'B';
     await business.refresh();

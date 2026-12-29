@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:phub_desktop/host/services/local_apps.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,9 +42,18 @@ Map<String, Object> session(String state, int seq) => {
 class _LocalPickerBusiness extends Business {
   _LocalPickerBusiness({required super.channel});
   int selections = 0;
+  LocalEntry? picked;
+  LocalEntry? opened;
   @override
-  Future<void> installLocalApp() async {
+  Future<LocalEntry?> installLocalApp() async {
     selections++;
+    return picked;
+  }
+
+  @override
+  Future<void> changeLocalApp(LocalEntry entry, {required bool remove}) async {
+    expect(remove, isFalse);
+    opened = entry;
   }
 }
 
@@ -239,6 +250,10 @@ void main() {
     expect(find.byTooltip('刷新应用'), findsNothing);
     expect(find.byTooltip('扫一扫'), findsNothing);
     await t.longPress(find.text('ICE-X'));
+    await t.pump();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byTooltip('移除 喵喵'), findsNothing);
+    await t.tap(find.byTooltip('移除 ICE-X'));
     await t.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
     await t.tap(find.text('取消'));
@@ -269,11 +284,20 @@ void main() {
     await t.tap(find.byTooltip('添加应用'));
     await t.pumpAndSettle();
     expect(b.selections, 1);
+    expect(find.byType(AlertDialog), findsNothing);
+    b.picked = LocalEntry('visitor', '1234', '离线应用', 123);
+    await t.tap(find.byTooltip('添加应用'));
+    await t.pumpAndSettle();
+    expect(find.text('离线应用'), findsOneWidget);
+    expect(find.text('安装完成'), findsOneWidget);
+    await t.tap(find.text('打开'));
+    await t.pumpAndSettle();
+    expect(b.opened, same(b.picked));
     expect(markets, 0);
     await t.tap(find.byTooltip('应用市场'));
     await t.pumpAndSettle();
     expect(markets, 1);
-    expect(b.selections, 1);
+    expect(b.selections, 2);
   });
 
   test(

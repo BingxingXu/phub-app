@@ -17,6 +17,7 @@ void main() {
   late String owner;
   String? companionRole;
   Completer<Map>? pending, resolving;
+  Completer<bool>? downloading;
   const app = '01234567-0123-4123-8123-0123456789ab';
   const service = '98765432-0123-4123-8123-0123456789ab';
 
@@ -32,6 +33,7 @@ void main() {
     installed = resume = localRole = localService = false;
     signedIn = true;
     pending = resolving = null;
+    downloading = null;
     owner = 'owner';
     result = {};
     messenger.setMockMethodCallHandler(events, (_) async => null);
@@ -154,6 +156,7 @@ void main() {
         case 'hostAccount':
           return {'google': true};
         case 'download':
+          if (downloading != null && !await downloading!.future) return false;
           installed = true;
           return true;
         default:
@@ -288,7 +291,13 @@ void main() {
       expect(arguments('market').single['selection'], app);
       expect(find.text('星星'), findsOneWidget);
       expect(arguments('download'), isEmpty);
+      final dialog = t.element(find.byType(AlertDialog));
       await tap(t, find.widgetWithText(FilledButton, '下载'));
+      expect(t.element(find.byType(AlertDialog)), same(dialog));
+      expect(find.text('安装完成'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await tap(t, find.widgetWithText(FilledButton, '打开'));
+      expect(arguments('open').single['entryId'], 'native-entry');
       expect(arguments('download'), [
         {'scope': owner, 'id': 'verified-release'},
       ]);
@@ -296,6 +305,39 @@ void main() {
       expect(find.text('星星'), findsOneWidget);
     },
   );
+
+  testWidgets('pending install, failure and retry share the original dialog', (
+    t,
+  ) async {
+    result = {'action': 'install', 'kind': 'app', 'id': app};
+    downloading = Completer<bool>();
+    await mount(t);
+    await tap(t, find.byTooltip('角色市场'));
+    final dialog = t.element(find.byType(AlertDialog));
+    final download = find.widgetWithText(FilledButton, '下载');
+    await t.tap(download);
+    await t.tap(download);
+    await t.pump();
+    expect(find.text('正在下载并安装…'), findsOneWidget);
+    expect(arguments('download'), hasLength(1));
+    await t.binding.handlePopRoute();
+    await t.pump();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    downloading!.complete(false);
+    await t.pumpAndSettle();
+    downloading = null;
+    await tap(t, find.text('重试'));
+    expect(t.element(find.byType(AlertDialog)), same(dialog));
+    expect(arguments('download'), hasLength(2));
+    expect(find.text('安装完成'), findsOneWidget);
+    installed = false;
+    await tap(t, find.text('打开'));
+    expect(arguments('open'), isEmpty);
+    installed = true;
+    await tap(t, find.text('重试'));
+    expect(arguments('open').single['entryId'], 'native-entry');
+    expect(arguments('download'), hasLength(2));
+  });
 
   testWidgets(
     'an installed app is opened only through its native catalog entry',

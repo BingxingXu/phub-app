@@ -144,70 +144,45 @@ class InboxPage extends ConsumerWidget {
       if (confirmed == true) await handle(() => b.clearConversation(entry.key));
     }
 
-    Widget shortcut(ChatRole role) {
-      void showRole() => open(role);
-      void editRole() => options(role);
-
+    HomeShortcut shortcut(ChatRole role) {
       final selected = split && active == (role: role.id, thread: null);
-      return Semantics(
-        label: context.tr('与{0}聊天', [role.name]),
-        button: true,
+      final removable =
+          !busy &&
+          b.supports('roles') &&
+          (b.supports('flutterPages') || b.supports('localRoles')) &&
+          role.id != 'phub.builtin.xiaopi' &&
+          (role.editable || b.supports('flutterPages'));
+      return HomeShortcut(
+        key: ValueKey(role.id),
+        title: role.name,
+        width: 74,
         selected: selected,
-        excludeSemantics: true,
-        onTap: showRole,
-        onLongPress: editRole,
-        child: wideHome(context)
-            ? ListTile(
-                selected: selected,
-                leading: ChatAvatar(role, 48),
-                title: Text(role.name),
-                subtitle: role.description.isEmpty
-                    ? null
-                    : Text(
-                        role.description,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                onTap: showRole,
-                onLongPress: editRole,
-              )
-            : InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: showRole,
-                onLongPress: editRole,
-                child: SizedBox(
-                  width: 74,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: selected ? accent : Colors.transparent,
-                            width: 2,
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: ChatAvatar(role, 48),
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        role.name,
-                        style: TextStyle(
-                          color: selected ? accent : ink,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                      ),
-                    ],
-                  ),
-                ),
+        semantics: context.tr('与{0}聊天', [role.name]),
+        open: () => open(role),
+        options: () => options(role),
+        remove: removable
+            ? () => handle(() => removeRoleShortcut(context, b, role.id))
+            : null,
+        subtitle: role.description.isEmpty
+            ? null
+            : Text(
+                role.description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
+        icon: DecoratedBox(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected ? accent : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: ChatAvatar(role, 48),
+          ),
+        ),
       );
     }
 
@@ -343,24 +318,10 @@ class InboxPage extends ConsumerWidget {
                 children: [
                   if (roles.isEmpty)
                     HomeEmpty(context.tr('暂无角色'))
-                  else if (wideHome(context))
-                    for (final (i, role) in roles.values.indexed) ...[
-                      if (i > 0) const Divider(height: 1, indent: 68),
-                      shortcut(role),
-                    ]
                   else
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final role in roles.values)
-                            KeyedSubtree(
-                              key: ValueKey(role.id),
-                              child: shortcut(role),
-                            ),
-                        ],
-                      ),
-                    ),
+                    HomeShortcuts([
+                      for (final role in roles.values) shortcut(role),
+                    ]),
                 ],
               ),
               second: HomeCard(

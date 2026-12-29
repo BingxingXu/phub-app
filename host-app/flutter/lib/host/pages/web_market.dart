@@ -8,6 +8,7 @@ import '../services/host_state.dart';
 import '../strings.dart';
 import 'android_account.dart';
 import 'android_device.dart';
+import 'app_install.dart';
 
 /// The native browser owns the website and its login ticket. Only a scoped
 /// selection comes back. Never forward browser data to a launcher or installer.
@@ -54,10 +55,18 @@ Future<void> openWebMarket(
       throw PlatformException(code: 'unauthorized');
     }
 
+    if (kind == 'app') {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => AppInstallDialog.market(b, host, selection: id),
+      );
+      return;
+    }
     final outcome = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _MarketReview(b, host, owner, kind, id, version),
+      builder: (_) => _MarketReview(b, owner, kind, id, version),
     );
     if (!context.mounted || owner != b.scope || outcome == null) return;
     if (outcome == 'chat') {
@@ -89,14 +98,12 @@ Future<void> openWebMarket(
 class _MarketReview extends StatefulWidget {
   const _MarketReview(
     this.business,
-    this.host,
     this.owner,
     this.kind,
     this.id,
     this.version,
   );
   final Business business;
-  final HostChannel host;
   final String owner, kind, id;
   final String? version;
 
@@ -108,7 +115,6 @@ class _MarketReviewState extends State<_MarketReview> {
   Business get b => widget.business;
   bool get active => mounted && b.scope == widget.owner;
   bool committing = false;
-  StoreItem? app;
   Map<String, dynamic>? row;
   String? error;
 
@@ -135,12 +141,6 @@ class _MarketReviewState extends State<_MarketReview> {
     if (!active) return;
     try {
       switch (widget.kind) {
-        case 'app':
-          final items = await b.items(false, '', selection: widget.id);
-          if (items.length != 1 || !items.single.available) {
-            throw PlatformException(code: 'unavailable');
-          }
-          app = items.single;
         case 'role':
           final data = await role('select');
           if (!active) return;
@@ -177,29 +177,6 @@ class _MarketReviewState extends State<_MarketReview> {
     String? message;
     try {
       switch (widget.kind) {
-        case 'app':
-          final item = app!;
-          if (item.installed) {
-            final entries = await widget.host.catalog();
-            if (!mounted || !active) return;
-            final entry = entries
-                .where((e) => e.downloadId == item.id)
-                .singleOrNull;
-            if (entry == null || !entry.available) {
-              throw PlatformException(code: 'unavailable');
-            }
-            await widget.host.open(
-              entry.id,
-              'market-${DateTime.now().microsecondsSinceEpoch}',
-            );
-          } else {
-            if (!await b.changeItem(false, item.id)) {
-              throw PlatformException(code: 'failed');
-            }
-            if (!mounted || !active) return;
-            b.marketInstalled('app');
-            message = context.tr('下载完成');
-          }
         case 'role':
           if (row!['local'] == true) {
             if (await b.newThread(widget.id)) message = 'chat';
@@ -229,30 +206,23 @@ class _MarketReviewState extends State<_MarketReview> {
 
   @override
   Widget build(BuildContext context) {
-    final ready = (app != null || row != null) && error == null;
+    final ready = row != null && error == null;
     final title = switch (widget.kind) {
       'service' => context.tr('安装服务'),
-      'role' => row?['name'] as String? ?? context.tr('角色市场'),
-      _ => app?.title ?? context.tr('应用市场'),
+      _ => row?['name'] as String? ?? context.tr('角色市场'),
     };
     final details = !ready
         ? ''
         : switch (widget.kind) {
             'service' => serviceInstallSummary(context, row!),
-            'role' => [
+            _ => [
               row!['description'] ?? '',
               if (row!['model'] == true) context.tr('包含动态模型'),
-            ].join('\n').trim(),
-            _ => [
-              app!.kind == 'game' ? context.tr('小游戏') : context.tr('小程序'),
-              app!.description,
             ].join('\n').trim(),
           };
     final label = switch (widget.kind) {
       'service' => context.tr('确认'),
-      'role' =>
-        row?['local'] == true ? context.tr('新建独立对话') : context.tr('添加到本机'),
-      _ => app?.installed == true ? context.tr('打开') : context.tr('下载'),
+      _ => row?['local'] == true ? context.tr('新建独立对话') : context.tr('添加到本机'),
     };
     return PopScope(
       canPop: !committing,

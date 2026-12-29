@@ -12,6 +12,17 @@ import java.io.File
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
+// Android can alias the system data path (e.g. /data/user/0 and /data/data).
+// Resolve that prefix only. Reject links in files/ and in the entire package path.
+internal fun localAppRoot(filesDir: File, ownerKey: String, digest: String, requestedPath: String? = null): File {
+    val relative = "phub-local-v1/$ownerKey/$digest"
+    if (requestedPath != null) require(File(filesDir, relative).absolutePath == requestedPath)
+    val base = File(requireNotNull(filesDir.parentFile).canonicalFile, filesDir.name)
+    val root = File(base, relative)
+    require(root.canonicalFile == root && root.isDirectory)
+    return root
+}
+
 /** The picker grants read access for this import only. The URI never reaches a guest. */
 internal class FlutterLocalApps(
     private val activity: HostFlutterActivity,
@@ -96,10 +107,9 @@ internal class FlutterLocalApps(
         val digest = id.removePrefix("local-")
         val title = (args["title"] as? String)?.trim()?.take(120).orEmpty()
         require(title.isNotEmpty())
-        val root = File(activity.filesDir, "phub-local-v1/$ownerKey/$digest")
-        require(root.absolutePath == args["path"])
+        val requestedPath = requireNotNull(args["path"] as? String)
         val paths = withContext(Dispatchers.IO) {
-            require(root.canonicalFile == root && root.isDirectory)
+            val root = localAppRoot(activity.filesDir, ownerKey, digest, requestedPath)
             val files = arrayListOf<String>()
             var total = 0L
             root.walkTopDown().onEnter {

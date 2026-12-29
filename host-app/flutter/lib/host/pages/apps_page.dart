@@ -14,6 +14,7 @@ import '../services/local_apps.dart';
 import '../services/session.dart';
 import '../widgets/app_tile.dart';
 import 'grants_page.dart';
+import 'app_install.dart';
 
 class AppsPage extends StatefulWidget {
   const AppsPage({
@@ -569,15 +570,23 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   }
 
   bool _canRemove(HostEntry entry) =>
-      entry is LocalEntry ||
-      (entry.downloadId != null && _supports('downloads'));
+      !_navigating &&
+      !_pending.contains(entry.id) &&
+      _sessions.running(entry.id).isEmpty &&
+      (entry is LocalEntry ||
+          (entry.downloadId != null && _supports('downloads')));
 
   Future<void> _removeDownload(HostEntry entry) async {
     final b = widget.business;
     if (b == null || entry.downloadId == null) return;
     final scope = b.scope;
     final confirmed = await confirmDownloadRemoval(context, entry.title);
-    if (!mounted || confirmed != true || b.scope != scope) return;
+    if (!mounted ||
+        confirmed != true ||
+        b.scope != scope ||
+        !_canRemove(entry)) {
+      return;
+    }
     await _visit(() async {
       if (entry is LocalEntry) return b.changeLocalApp(entry, remove: true);
       final downloads = await b.items(true, '');
@@ -764,70 +773,42 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                 addLabel: context.tr('添加应用'),
                 onAdd: business == null
                     ? null
-                    : () => _visit(business.installLocalApp),
+                    : () => _visit(
+                        () => showDialog<void>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => AppInstallDialog.local(business),
+                        ),
+                      ),
                 children: [
                   if (entries.isEmpty)
                     HomeEmpty(context.tr('暂无应用'))
-                  else if (wideHome(context))
-                    for (final (index, entry) in entries.indexed) ...[
-                      if (index > 0)
-                        const Divider(height: 1, indent: 68, endIndent: 16),
-                      ListTile(
-                        leading: _icon(entry),
-                        title: Text(
-                          entry.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          [
-                            entry.runtime,
-                            entry.description,
-                          ].where((v) => v.isNotEmpty).join(' · '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: _cover(entry),
-                        onTap: _pending.contains(entry.id)
-                            ? null
-                            : () => _listing(entry),
-                        onLongPress: _canRemove(entry)
-                            ? () => _removeDownload(entry)
-                            : null,
-                      ),
-                    ]
                   else
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        children: [
-                          for (final entry in entries)
-                            InkWell(
-                              onLongPress: _canRemove(entry)
-                                  ? () => _removeDownload(entry)
-                                  : null,
-                              onTap: _pending.contains(entry.id)
-                                  ? null
-                                  : () => _listing(entry),
-                              borderRadius: BorderRadius.circular(16),
-                              child: SizedBox(
-                                width: 88,
-                                child: Column(
-                                  children: [
-                                    _icon(entry),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      entry.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: HomeShortcuts([
+                        for (final entry in entries)
+                          HomeShortcut(
+                            key: ValueKey(entry.id),
+                            title: entry.title,
+                            icon: _icon(entry),
+                            subtitle: Text(
+                              [
+                                entry.runtime,
+                                entry.description,
+                              ].where((v) => v.isNotEmpty).join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                        ],
-                      ),
+                            trailing: _cover(entry),
+                            open: _pending.contains(entry.id)
+                                ? null
+                                : () => _listing(entry),
+                            remove: _canRemove(entry)
+                                ? () => _removeDownload(entry)
+                                : null,
+                          ),
+                      ]),
                     ),
                   if (_showGrants) ...[
                     const Divider(height: 16, indent: 16, endIndent: 16),

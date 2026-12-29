@@ -1,10 +1,14 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:flutter/services.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../services/business.dart';
+import '../services/channel.dart';
 import '../strings.dart';
 import '../widgets/app_tile.dart' show MarketIcon;
 import '../widgets/host_glass.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
-import '../services/business.dart';
+import 'app_install.dart';
 
 class StorePage extends StatefulWidget {
   const StorePage({
@@ -14,9 +18,11 @@ class StorePage extends StatefulWidget {
     required this.downloads,
     required this.active,
     this.openBundled,
+    this.host = const HostChannel(),
   });
   final Future<void> Function(String id)? openBundled;
   final Business business;
+  final HostChannel host;
   final String scope;
   final bool downloads;
   final bool Function(String id) active;
@@ -120,14 +126,24 @@ class _StorePageState extends State<StorePage> {
         await widget.openBundled!(item.id);
         return;
       }
-      final ok = await widget.business.changeItem(removing, item.id);
-      if (!mounted || !current) return;
-      if (!ok) throw StateError('not complete');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(removing ? context.tr('已移除下载') : context.tr('下载完成')),
-        ),
-      );
+      if (removing) {
+        if (!await widget.business.changeItem(true, item.id)) {
+          throw StateError('not complete');
+        }
+        if (!current) return;
+        widget.business.marketInstalled('app');
+      } else {
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => AppInstallDialog.market(
+            widget.business,
+            widget.host,
+            offer: item,
+          ),
+        );
+      }
       await load();
     } catch (e) {
       if (mounted && current) {
@@ -140,78 +156,117 @@ class _StorePageState extends State<StorePage> {
     }
   }
 
-  Widget row(StoreItem item, ColorScheme palette) {
+  Widget downloadsPanel(List<StoreItem> items) => SlidableAutoCloseBehavior(
+    child: HostPanel(
+      child: ClipRSuperellipse(
+        borderRadius: BorderRadius.circular(24),
+        child: LayoutBuilder(
+          builder: (_, constraints) {
+            // Leave room for the beginning of the title after sliding.
+            final ratio = (74 / constraints.maxWidth).clamp(.1, .4);
+            return Column(
+              children: [
+                for (final (index, item) in items.indexed) ...[
+                  if (index != 0) const Divider(height: 1, indent: 82),
+                  downloadRow(item, ratio),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
+
+  Widget itemIcon(StoreItem item) => ClipRRect(
+    borderRadius: BorderRadius.circular(16),
+    child: Container(
+      height: 54,
+      width: 54,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xffb28aff), Color(0xff5138c2)],
+        ),
+      ),
+      child: MarketIcon(
+        item.iconUrl,
+        Icon(
+          item.kind == 'game'
+              ? CupertinoIcons.gamecontroller
+              : CupertinoIcons.square_grid_2x2,
+          color: Colors.white,
+          size: 30,
+        ),
+      ),
+    ),
+  );
+  static const progress = SizedBox.square(
+    dimension: 22,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
+
+  Widget downloadRow(StoreItem item, double actionRatio) {
     final active = widget.active(item.target);
-    final info = downloads
-        ? item.bytes < 1048576
-              ? '${(item.bytes / 1024).ceil()} KB'
-              : '${(item.bytes / 1048576).toStringAsFixed(1)} MB'
-        : item.description.trim() == item.title.trim()
+    final info = item.bytes < 1048576
+        ? '${(item.bytes / 1024).ceil()} KB'
+        : '${(item.bytes / 1048576).toStringAsFixed(1)} MB';
+    final tile = ListTile(
+      leading: itemIcon(item),
+      title: Text(item.title),
+      subtitle: Text(info),
+      trailing: operation == item.id
+          ? progress
+          : active
+          ? Text(context.tr('运行中'))
+          : null,
+    );
+    if (busy || active) return tile;
+    return Semantics(
+      onDismiss: () => change(item),
+      child: Slidable(
+        key: ValueKey(item.id),
+        groupTag: 'downloads',
+        endActionPane: ActionPane(
+          extentRatio: actionRatio,
+          motion: const DrawerMotion(),
+          children: [
+            CustomSlidableAction(
+              onPressed: (_) => change(item),
+              backgroundColor: const Color(0xffd82c30),
+              foregroundColor: Colors.white,
+              padding: EdgeInsets.zero,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(context.tr('删除')),
+              ),
+            ),
+          ],
+        ),
+        child: GestureDetector(onSecondaryTap: () => change(item), child: tile),
+      ),
+    );
+  }
+
+  Widget marketRow(StoreItem item, ColorScheme palette) {
+    final icon = itemIcon(item);
+    final active = widget.active(item.target);
+    final info = item.description.trim() == item.title.trim()
         ? ''
         : item.description;
     final label = active
         ? context.tr('运行中')
-        : downloads
-        ? context.tr('移除')
-        : (item.ownerOnly || bundled(item)) && item.available
+        : !item.available
+        ? context.tr('不可用')
+        : item.ownerOnly || bundled(item) || item.installed
         ? context.tr('打开')
-        : item.installed
-        ? context.tr('已下载')
-        : item.available
-        ? context.tr('下载')
-        : context.tr('不可用');
+        : context.tr('下载');
     final disabled =
         busy ||
         active ||
-        (!downloads &&
-            (!item.available ||
-                (!item.ownerOnly &&
-                    (bundled(item)
-                        ? widget.openBundled == null
-                        : item.installed))));
-    final icon = ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        height: 54,
-        width: 54,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xffb28aff), Color(0xff5138c2)],
-          ),
-        ),
-        child: MarketIcon(
-          item.iconUrl,
-          Icon(
-            item.kind == 'game'
-                ? CupertinoIcons.gamecontroller
-                : CupertinoIcons.square_grid_2x2,
-            color: Colors.white,
-            size: 30,
-          ),
-        ),
-      ),
-    );
-    final progress = const SizedBox.square(
-      dimension: 22,
-      child: CircularProgressIndicator(strokeWidth: 2),
-    );
-    if (downloads) {
-      return HostPanel(
-        child: ListTile(
-          leading: icon,
-          title: Text(item.title),
-          subtitle: Text(info),
-          trailing: operation == item.id
-              ? progress
-              : active
-              ? Text(label)
-              : null,
-          onLongPress: disabled ? null : () => change(item),
-        ),
-      );
-    }
+        !item.available ||
+        (!item.ownerOnly && bundled(item) && widget.openBundled == null);
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -279,7 +334,7 @@ class _StorePageState extends State<StorePage> {
                     style: const TextStyle(color: Color(0xffefdfff)),
                   ),
                 ),
-              if (operation == item.id)
+              if (operation == item.id && (bundled(item) || item.ownerOnly))
                 progress
               else
                 TextButton(
@@ -450,7 +505,11 @@ class _StorePageState extends State<StorePage> {
                                     ),
                                   ),
                                 controls(),
-                                if (downloads) Text(context.tr('长按应用可移除下载')),
+                                if (downloads && items?.isNotEmpty == true)
+                                  Text(
+                                    context.tr('左滑应用可移除下载'),
+                                    style: theme.textTheme.bodySmall,
+                                  ),
                                 if (!downloads)
                                   SearchBar(
                                     backgroundColor:
@@ -542,6 +601,13 @@ class _StorePageState extends State<StorePage> {
                                     ),
                             ),
                           )
+                        else if (downloads)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                            sliver: SliverToBoxAdapter(
+                              child: downloadsPanel(items),
+                            ),
+                          )
                         else
                           SliverPadding(
                             padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
@@ -550,7 +616,7 @@ class _StorePageState extends State<StorePage> {
                               separatorBuilder: (_, _) =>
                                   const SizedBox(height: 12),
                               itemBuilder: (_, index) =>
-                                  row(items[index], palette),
+                                  marketRow(items[index], palette),
                             ),
                           ),
                       ],

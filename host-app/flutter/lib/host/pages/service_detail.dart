@@ -45,6 +45,28 @@ const _methodLabels = {
   'stop': '停止',
 };
 
+bool canRemoveService(Business b, Map item) =>
+    item['builtIn'] != true &&
+    item['id'] is String &&
+    (b.supports('androidPlugins') || b.usesServiceInventory);
+
+Future<bool?> confirmServiceRemoval(
+  BuildContext context,
+  Map item, {
+  bool legacy = false,
+}) => confirmRemoval(
+  context,
+  title: legacy
+      ? context.tr('卸载旧版本地服务？')
+      : context.tr('卸载「{0}」？', [item['title']]),
+  message: legacy
+      ? context.tr('已从市场下载的服务会保留。')
+      : item['legacyId'] != null
+      ? context.tr('将移除此账号下所有市场版本。旧版本地服务会保留。')
+      : context.tr('将移除此账号下该服务的所有已安装版本。'),
+  action: context.tr('卸载'),
+);
+
 /// Read-only metadata is requested for this installation, never for a global service name.
 class ServiceDetailPage extends StatefulWidget {
   const ServiceDetailPage(this.business, this.item, {super.key});
@@ -200,56 +222,7 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
 
   Future<void> _remove({bool legacy = false}) async {
     if (!active || removing || changing) return;
-    final answer = await showModalBottomSheet<bool>(
-      context: context,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: HostPanel(
-            padding: const EdgeInsets.all(18),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    legacy
-                        ? context.tr('卸载旧版本地服务？')
-                        : context.tr('卸载「{0}」？', [item['title']]),
-                    style: Theme.of(context).textTheme.titleMedium,
-                    textAlign: TextAlign.center,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      legacy
-                          ? context.tr('已从市场下载的服务会保留。')
-                          : item['legacyId'] != null
-                          ? context.tr('将移除此账号下所有市场版本。旧版本地服务会保留。')
-                          : context.tr('将移除此账号下该服务的所有已安装版本。'),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.error,
-                    ),
-                    onPressed: () => Navigator.pop(sheet, true),
-                    child: Text(context.tr('卸载')),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(sheet, false),
-                    child: Text(context.tr('取消')),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    final answer = await confirmServiceRemoval(context, item, legacy: legacy);
     if (!active || answer != true) return;
     setState(() => removing = true);
     try {
@@ -428,9 +401,7 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
                           child: Text(context.tr('卸载旧版本地服务')),
                         ),
                       ]),
-                    if (!builtIn &&
-                        (b.supports('androidPlugins') ||
-                            b.usesServiceInventory))
+                    if (canRemoveService(b, item))
                       TextButton(
                         onPressed: removing || (detail == null && error == null)
                             ? null

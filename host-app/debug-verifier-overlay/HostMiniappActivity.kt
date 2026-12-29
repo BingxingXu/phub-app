@@ -382,8 +382,7 @@ open class HostMiniappActivity : ComponentActivity() {
         require(user == data.getString("user"))
         val digest = requireNotNull(data.getString("digest"))
         require(Regex("[0-9a-f]{64}").matches(digest))
-        val root = File(filesDir, "phub-local-v1/${HostMediaFiles.digest(user)}/$digest")
-        require(root.canonicalFile == root && root.isDirectory)
+        val root = localAppRoot(filesDir, HostMediaFiles.digest(user), digest)
         val paths = requireNotNull(data.getStringArrayList("paths")).toSet()
         require("main.lynx.bundle" in paths)
         unwatchAccount = store.watchAccount(signedIn) { finish() }

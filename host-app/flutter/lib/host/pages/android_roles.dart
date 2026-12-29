@@ -157,6 +157,62 @@ List<_Data> _rows(dynamic items) => [
   for (final item in items as List) _Data.from(item as Map),
 ];
 
+Future<bool?> _confirmRoleRemoval(
+  BuildContext context,
+  _RoleBridge api,
+  _Data row,
+) async {
+  final personal = (row['id'] as String).startsWith('local:');
+  var clear = true;
+  final yes = await confirmRemoval(
+    context,
+    title: context.tr('移除「{0}」？', [row['name']]),
+    message: api.basic
+        ? context.tr('角色将从本机列表移除，聊天记录可在全部历史中接续或删除。')
+        : personal
+        ? context.tr('自建角色及其头像、模型和提示词将被删除，无法恢复。聊天记录会保留。')
+        : context.tr('角色将从本机列表移除，聊天记录会保留。'),
+    action: context.tr('从本机移除'),
+    extra: personal
+        ? null
+        : StatefulBuilder(
+            builder: (ctx, update) => CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: clear,
+              title: Text(ctx.tr('同时清除个人设置')),
+              onChanged: (v) => update(() => clear = v!),
+            ),
+          ),
+  );
+  return yes == true ? clear : null;
+}
+
+Future<void> _removeRole(_RoleBridge api, _Data row, bool reset) async {
+  await api.call('remove', {
+    'id': row['id'],
+    'reset': reset,
+    if (api.basic) 'revision': row['revision'],
+  });
+}
+
+Future<void> removeRoleShortcut(
+  BuildContext context,
+  Business b,
+  String id,
+) async {
+  final api = _RoleBridge(b, 'roles');
+  final data = await api.call('list');
+  if (!context.mounted || !api.current || b.busy) return;
+  final row = _rows(data['rows'])
+      .where((item) => item['id'] == id)
+      .singleOrNull;
+  if (row == null || row['builtin'] == true || row['local'] != true) return;
+  final reset = await _confirmRoleRemoval(context, api, row);
+  if (!context.mounted || !api.current || reset == null || b.busy) return;
+  await _removeRole(api, row, reset);
+  if (api.current) await b.refresh();
+}
+
 class _Library extends ConsumerStatefulWidget {
   const _Library(this.bridge);
   final _RoleBridge bridge;
@@ -209,52 +265,6 @@ class _LibraryState extends ConsumerState<_Library> {
     if (!mounted || !api.current) return;
     await b.refresh();
     if (mounted && api.current) await load();
-  }
-
-  Future<bool?> confirmRemove(_Data row) {
-    final personal = (row['id'] as String).startsWith('local:');
-    var clear = true;
-    return showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) {
-          return AlertDialog(
-            title: Text(context.tr('移除「{0}」？', [row['name']])),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    api.basic
-                        ? context.tr('角色将从本机列表移除，聊天记录可在全部历史中接续或删除。')
-                        : personal
-                        ? context.tr('自建角色及其头像、模型和提示词将被删除，无法恢复。聊天记录会保留。')
-                        : context.tr('角色将从本机列表移除，聊天记录会保留。'),
-                  ),
-                  if (!personal)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: clear,
-                      title: Text(context.tr('同时清除个人设置')),
-                      onChanged: (v) => update(() => clear = v!),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(context.tr('取消')),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, clear),
-                child: Text(context.tr('从本机移除')),
-              ),
-            ],
-          );
-        },
-      ),
-    );
   }
 
   Future<void> details(_Data row) async {
@@ -371,7 +381,9 @@ class _LibraryState extends ConsumerState<_Library> {
     );
     if (result == null || !mounted || !api.current || busy) return;
     if (result == 'edit') return editor(id);
-    final reset = result == 'remove' ? await confirmRemove(row) : null;
+    final reset = result == 'remove'
+        ? await _confirmRoleRemoval(context, api, row)
+        : null;
     if (!mounted || !api.current || result == 'remove' && reset == null) return;
     setState(() {
       busy = true;
@@ -390,11 +402,7 @@ class _LibraryState extends ConsumerState<_Library> {
         return;
       }
       if (result == 'remove') {
-        await _RoleBridge(b, 'roles').call('remove', {
-          'id': id,
-          'reset': reset,
-          if (api.basic) 'revision': row['revision'],
-        });
+        await _removeRole(_RoleBridge(b, 'roles'), row, reset!);
       } else if (!local) {
         String? token;
         try {

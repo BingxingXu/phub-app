@@ -176,6 +176,7 @@ class _HostShellState extends ConsumerState<HostShell>
       (_) => StorePage(
         business: b,
         downloads: downloads,
+        host: host,
         openBundled: (id) =>
             host.open(id, 'market-${DateTime.now().microsecondsSinceEpoch}'),
         active: (id) =>

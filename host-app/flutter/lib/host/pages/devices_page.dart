@@ -310,6 +310,30 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
     }
   }
 
+  Future<void> _remove(Map row) async {
+    final b = widget.business;
+    final owner = b.scope;
+    if (_opening || !canRemoveService(b, row)) return;
+    final confirmed = await confirmServiceRemoval(context, row);
+    if (!mounted || owner != b.scope || confirmed != true || _opening) return;
+    setState(() {
+      _opening = true;
+      _error = null;
+    });
+    try {
+      await b.androidCall('hostManagement', {
+        'page': 'services',
+        'action': 'uninstall',
+        'id': row['id'],
+      });
+      if (mounted && owner == b.scope) b.marketInstalled('service');
+    } catch (e) {
+      if (mounted && owner == b.scope) _error = deviceError(e);
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
   Future<void> _detail(Map row) async {
     final b = widget.business;
     final owner = b.scope;
@@ -442,46 +466,30 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
                 children: [
                   if (!services)
                     _description(complete ? '$count  ·  $status' : count),
-                  if (services && !wideHome(context))
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final row in rows)
-                            InkWell(
-                              onTap: () => _detail(row),
-                              borderRadius: BorderRadius.circular(14),
-                              child: SizedBox(
-                                width: 88,
-                                child: Column(
-                                  children: [
-                                    _ServiceIcon(row),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      _serviceTitle(context, row),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    )
+                  if (services)
+                    HomeShortcuts([
+                      for (final row in rows)
+                        HomeShortcut(
+                          key: ValueKey(row['id'] ?? row),
+                          title: _serviceTitle(context, row),
+                          icon: _ServiceIcon(row),
+                          trailing: const Icon(CupertinoIcons.chevron_forward),
+                          open: _opening ? null : () => _detail(row),
+                          remove:
+                              !_opening &&
+                                  canRemoveService(widget.business, row)
+                              ? () => _remove(row)
+                              : null,
+                        ),
+                    ])
                   else
                     for (final row in rows) ...[
                       const Divider(color: Color(0x19374a88), height: 16),
                       _Entry(
                         key: ValueKey(row['id'] ?? row),
                         row: row,
-                        services: services,
                         canManage: available,
-                        onManage: services
-                            ? () => _detail(row)
-                            : _opening
-                            ? null
-                            : _open,
+                        onManage: _opening ? null : _open,
                       ),
                     ],
                 ],
@@ -574,13 +582,12 @@ class _Entry extends StatelessWidget {
   const _Entry({
     super.key,
     required this.row,
-    required this.services,
     required this.canManage,
     required this.onManage,
   });
 
   final Map row;
-  final bool services, canManage;
+  final bool canManage;
   final VoidCallback? onManage;
 
   String? _status(BuildContext context) {
@@ -600,15 +607,6 @@ class _Entry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (services) {
-      return ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: _ServiceIcon(row),
-        title: Text(_serviceTitle(context, row)),
-        trailing: const Icon(CupertinoIcons.chevron_forward),
-        onTap: onManage,
-      );
-    }
     final title = serviceLabel(context, row, 'title');
     final description = serviceLabel(context, row, 'description');
     final status = _status(context);
