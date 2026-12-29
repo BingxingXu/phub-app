@@ -334,16 +334,26 @@ jobs:
           git -C $src checkout --detach $rev
           if ((git -C $src rev-parse HEAD) -ne $rev) { throw 'llama.cpp revision mismatch' }
           "LLAMA_SRC=$src" >> $env:GITHUB_ENV
+      # The video runtime and cached Rig staticlib must embed the same Rust std.
+      - name: Identify the Rust toolchain for both MSVC libraries
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+          $version = rustc +stable -Vv
+          if ($LASTEXITCODE) { throw 'Cannot identify rustc' }
+          $commit = ($version | Select-String '^commit-hash: ([0-9a-f]{40})$').Matches[0].Groups[1].Value
+          if (!$commit) { throw 'Missing rustc commit' }
+          "commit=$commit" >> $env:GITHUB_OUTPUT
       - uses: actions/cache@v4
         id: rig
         with:
           path: host-app/native/rig-runtime/out/windows/phub_rig_runtime.lib
-          key: rig-v1-msvc-x64-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+          key: rig-v2-msvc-x64-${{ steps.rust.outputs.commit }}-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
       - name: Build Rig for MSVC
         if: steps.rig.outputs.cache-hit != 'true'
         working-directory: host-app/native/rig-runtime
         run: |
-          rustup toolchain install stable --profile minimal
           cargo +stable build --locked --release --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { throw 'Rig build failed' }
           New-Item -ItemType Directory -Force out/windows
