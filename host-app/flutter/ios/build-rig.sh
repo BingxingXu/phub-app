@@ -19,7 +19,7 @@ fi
 xcrun --sdk iphoneos clang++ -std=c++17 -target arm64-apple-ios15.0 \
   -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -Wall -Wextra -Werror -O2 \
   -fobjc-arc -fblocks -DPHUB_RIG_IOS=1 -dynamiclib -framework Foundation -framework Security \
-  -Wl,-dead_strip,-exported_symbol,_PHHasRig,-u,_phub_rig_coach,-exported_symbol,_phub_rig_coach,-u,_phub_rig_run,-exported_symbol,_phub_rig_run,-exported_symbol,_PHRunLocal,-exported_symbol,_PHRunScore,-exported_symbol,_PHRunGame,-exported_symbol,_PHBenchmark,-exported_symbol,_PHHasVision,-exported_symbol,_PHQwen \
+  -Wl,-dead_strip,-exported_symbol,_PHHasRig,-u,_phub_rig_coach,-exported_symbol,_phub_rig_coach,-u,_phub_rig_run,-exported_symbol,_phub_rig_run,-exported_symbol,_PHRunLocal,-exported_symbol,_PHRunHosted,-exported_symbol,_PHRunScore,-exported_symbol,_PHRunGame,-exported_symbol,_PHBenchmark,-exported_symbol,_PHHasVision,-exported_symbol,_PHQwen \
   -install_name @rpath/PHubRig.framework/PHubRig Runner/PHRig.mm "$rig" ${vision[@]+"${vision[@]}"} -o "$framework/PHubRig"
 cat > "$framework/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
