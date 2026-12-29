@@ -112,6 +112,21 @@ class WebMarketPolicyTest {
         }
     }
 
+    @Test fun installedVersionsStayLocalAndCoverTypesAreScoped() {
+        val query = "$origin/market/installed?ids=$id"
+        assertEquals(setOf(id), policy.installedQuery(query, "GET", false))
+        assertFalse(policy.resource(query, "GET"))
+        assertNull(policy.installedQuery(query, "GET", true))
+        assertNull(policy.installedQuery(query, "POST", false))
+        for (url in listOf(query.replace(origin, "https://other.test"), "$query&x=1", "$query,role", query + ",$id".repeat(50))) {
+            assertNull(policy.installedQuery(url, "GET", false))
+        }
+        for (ext in listOf("webp", "mp4")) {
+            assertTrue(policy.resource("$origin/market-covers/$id/42.$ext", "GET"))
+            assertFalse(policy.resource("$origin/market-icons/$id/42.$ext", "GET"))
+        }
+    }
+
     @Test fun subresourcesCannotStartActionsOrTouchOtherHostApis() {
         for (path in listOf("/market.js", "/landing.css", "/api/market/session", "/api/market/characters?limit=10",
             "/api/host/characters/role-A/portrait", "/market-icons/$id/42.jpg")) {

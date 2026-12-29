@@ -22,6 +22,9 @@ import android.widget.ProgressBar
 import android.widget.Toolbar
 import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.CompletableDeferred
@@ -137,14 +140,40 @@ internal class HostWebMarket(
         }
         val result = CompletableDeferred<Map<String, String>>()
         val spinner = ProgressBar(dialog.context)
-        val client = MarketClient(market, signedIn, spinner, result)
+        val downloads = HostDownloadStore(activity)
+        val client = MarketClient(market, signedIn, spinner, result) { ids ->
+            // shouldInterceptRequest runs off the UI thread. Match BusinessMarket's
+            // account, file-presence and release/build checks without exposing paths.
+            val versions = JSONObject()
+            if (signedIn && store.load()?.loginId == loginId && marketLoginEnabled(activity, owner)) {
+                for (record in downloads.load(owner.local)) {
+                    if (record.appId in ids && downloads.isPresent(record)) {
+                        versions.put(record.appId, HostMediaFiles.digest("${record.releaseId}:${record.buildId}"))
+                    }
+                }
+            }
+            versions.toString()
+        }
         try {
             configureMarket(web, cookies)
             web.setBackgroundColor(BACKGROUND)
             web.webViewClient = client
+            dialog.window?.let { window ->
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                // On older Android versions the system otherwise paints an opaque black strip.
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = BACKGROUND
+                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+            }
             dialog.setContentView(LinearLayout(dialog.context).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(BACKGROUND)
+                ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                    val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                    WindowInsetsCompat.CONSUMED
+                }
                 addView(Toolbar(context).apply {
                     title = tr(R.string.host_market)
                     setNavigationIcon(android.R.drawable.ic_menu_close_clear_cancel)
@@ -165,6 +194,7 @@ internal class HostWebMarket(
             dialog.setOnDismissListener { result.complete(emptyMap()) }
             active = dialog
             dialog.show()
+            dialog.window?.setLayout(MATCH_PARENT, MATCH_PARENT)
             val load = launch {
                 clearCookies()
                 checkAccount()
@@ -209,6 +239,7 @@ internal fun configureMarket(web: WebView, cookies: CookieManager) {
     web.isSaveEnabled = false
     web.settings.apply {
         javaScriptEnabled = true
+        mediaPlaybackRequiresUserGesture = false
         allowFileAccess = false
         allowContentAccess = false
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -226,6 +257,7 @@ internal class MarketClient(
     signedIn: Boolean,
     private val spinner: View,
     private val result: CompletableDeferred<Map<String, String>>,
+    private val installed: (Set<String>) -> String = { "{}" },
 ) : WebViewClient() {
     private val navigation = WebMarketNavigation(market, signedIn)
     var rendererGone = false
@@ -240,6 +272,13 @@ internal class MarketClient(
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (result.isActive && request.requestHeaders.any { it.key.equals("X-PHub-Market", true) && it.value == "android" }) {
+            market.installedQuery(request.url.toString(), request.method, request.isForMainFrame)?.let { ids ->
+                val body = runCatching { installed(ids) }.getOrDefault("{}")
+                return WebResourceResponse("application/json", "UTF-8", 200, "OK",
+                    mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body.toByteArray()))
+            }
+        }
         if (result.isActive && navigation.allow(request.url.toString(), request.method, request.isForMainFrame)) return null
         return WebResourceResponse("text/plain", "UTF-8", 403, "Denied", emptyMap(), ByteArrayInputStream(ByteArray(0)))
     }

@@ -78,6 +78,7 @@ class WebMarketDeviceTest {
         val attempts = LinkedBlockingQueue<Boolean>()
         val blocked = LinkedBlockingQueue<String>()
         val item = """{"id":"$id","kind":"app","name":"Example","description":"Test","version":"1.2.3"}"""
+        val app = org.json.JSONObject(item).put("versionKey", "current").put("sizeBytes", 1536)
         fun response(path: String): WebResourceResponse {
             fun body(mime: String, text: String) =
                 WebResourceResponse(mime, "utf-8", text.byteInputStream())
@@ -87,7 +88,7 @@ class WebMarketDeviceTest {
             """)
             val data = when (path) {
                 "/api/market/session" -> """{"user":{"id":"test"},"expiresIn":1800}"""
-                "/api/market/apps" -> """{"apps":[$item]}"""
+                "/api/market/apps" -> """{"apps":[$app]}"""
                 "/api/market/services" -> """{"services":[$item]}"""
                 "/api/market/characters" -> """{"characters":[$item]}"""
                 "/api/host/catalog/labels", "/api/market/reactions" -> """{"items":[]}"""
@@ -111,7 +112,9 @@ class WebMarketDeviceTest {
                 web = WebView(activity)
                 val cookies = marketCookies(web)
                 configureMarket(web, cookies)
-                val client = MarketClient(policy, true, View(activity), result)
+                val client = MarketClient(policy, true, View(activity), result) { ids ->
+                    if (ids == setOf(id)) """{"$id":"current"}""" else "{}"
+                }
                 web.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val handled = client.shouldOverrideUrlLoading(view, request)
@@ -124,6 +127,7 @@ class WebMarketDeviceTest {
                         val denied = client.shouldInterceptRequest(view, request)
                         if (denied != null) {
                             val url = request.url.toString()
+                            if (request.url.path == "/market/installed" && denied.statusCode == 200) return denied
                             val syntheticIcon = !workbench && url == "$origin/favicon.ico"
                             val late = !result.isActive && !request.isForMainFrame &&
                                 policy.resource(url, request.method)
@@ -153,6 +157,10 @@ class WebMarketDeviceTest {
                         "No install action, blocked=$blocked, page=" + evaluate("document.body?.innerText")
                     }
                     SystemClock.sleep(100)
+                }
+                if (workbench && kind == "app") {
+                    assertEquals("\"已安装\"", evaluate("$link.innerText.trim()"))
+                    assertEquals("true", evaluate("document.body.innerText.includes('1.5 KB · 所有平台')"))
                 }
                 evaluate("$link.click()")
                 assertEquals(false, attempts.poll(3, TimeUnit.SECONDS))

@@ -103,10 +103,18 @@ internal class WebMarketPolicy(origin: HttpUrl) {
         return args + ("tab" to current)
     }
 
+    // This subrequest is answered locally only. Never allow network fallback.
+    fun installedQuery(url: String, method: String, main: Boolean): Set<String>? {
+        val prefix = "$base/market/installed?ids="
+        if (main || method != "GET" || !url.startsWith(prefix) || url.length > prefix.length + 50 * 37) return null
+        val ids = url.removePrefix(prefix).split(',')
+        return ids.takeIf { it.size <= 50 && it.all(uuid::matches) }?.toSet()
+    }
+
     private val resources = setOf("/market.js", "/market.css", "/landing.css", "/phub.svg", "/scenes/twilight.webp",
         "/api/market/session", "/api/market/apps", "/api/market/services", "/api/market/characters",
         "/api/host/characters/catalog", "/api/host/catalog/labels")
-    private val image = Regex("""/market-(icons|covers)/$uuid/[0-9]+\.jpg""")
+    private val image = Regex("""/market-(icons/$uuid/[0-9]+\.jpg|covers/$uuid/[0-9]+\.(jpg|webp|mp4))""")
     private val portrait = Regex("/api/host/characters/$role/portrait")
 
     fun resource(url: String, method: String): Boolean {
