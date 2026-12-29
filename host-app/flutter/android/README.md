@@ -168,7 +168,7 @@ Android 主工程将 `app/src/main/assets/companion.lex` 打进 assets。
 
 ## 统一宿主社区调试包
 
-使用 Flutter 3.41.9 和 JDK 17。在 `host-app/flutter` 执行 `flutter pub get` 后进入 `android`。Flutter Gradle 插件会编译同一工程的 `lib/main.dart`，调试与发布共用入口。离线构建可设置 PHUB_FLUTTER_PLUGIN_REPO 指向同一 SDK 构建的 Gradle 插件缓存。
+使用 Flutter 3.50.4 和 JDK 17。在 `host-app/flutter` 执行 `flutter pub get` 后进入 `android`。Flutter Gradle 插件会编译同一工程的 `lib/main.dart`，调试与发布共用入口。离线构建可设置 PHUB_FLUTTER_PLUGIN_REPO 指向同一 SDK 构建的 Gradle 插件缓存。
 
 ```sh
 bash ../../native/rig-runtime/android.sh

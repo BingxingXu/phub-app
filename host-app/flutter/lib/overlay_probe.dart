@@ -2,8 +2,8 @@
 import 'dart:async';
 import 'dart:ui' show FrameTiming;
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'host/widgets/avatar_view.dart';

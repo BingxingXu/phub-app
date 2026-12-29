@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Keep Android's predictive back gesture and the platform transition, but
 /// use a shorter animation for the frequent trips into settings.

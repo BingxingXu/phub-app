@@ -15,10 +15,10 @@ class SpeechConfig {
   SpeechConfig({
     required this.base,
     required this.model,
-    required String key,
+    required this._key,
     required this.voice,
     required this.enabled,
-  }) : _key = key;
+  });
   final String base, model, voice, _key;
   final bool enabled;
   String get label => voice.isEmpty ? model : '$model-$voice';

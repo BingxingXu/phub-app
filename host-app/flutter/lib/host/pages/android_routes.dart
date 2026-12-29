@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:permission_handler/permission_handler.dart'
     show openAppSettings;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import '../services/business.dart';
 import '../services/channel.dart';
 import '../services/session.dart';

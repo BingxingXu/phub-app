@@ -47,7 +47,7 @@ if [[ ${PHUB_WEB:-0} == 1 ]]; then bash native/web/embed.sh "$app"; fi
 if [[ ${PHUB_GODOT:-0} == 1 ]]; then bash native/godot/embed.sh "$app"; fi
 python3 native/distribution/review.py services "$app/Contents/Resources"
 service="$app/Contents/Helpers/PHubService"
-xcrun swiftc -O -module-cache-path build/native/swift-modules -target arm64-apple-macos10.15 -framework JavaScriptCore \
+xcrun swiftc -O -module-cache-path build/native/swift-modules -target arm64-apple-macos12.0 -framework JavaScriptCore \
   native/distribution/{ReviewedApp,generated/Catalog}.swift native/services/Scoreboard.swift native/services/main.swift -o "$service"
 codesign --force --sign - --entitlements native/inherit.plist "$service"
 if [[ -n ${PHUB_CLIENT_PLIST:-} ]]; then

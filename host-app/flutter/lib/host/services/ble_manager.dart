@@ -43,9 +43,8 @@ class BleManager with WidgetsBindingObserver {
     this.native, {
     required this.android,
     ble.CentralManager? central,
-    Future<void> Function()? permission,
-  }) : _permission = permission,
-       _provided = central;
+    this._permission,
+  }) : _provided = central;
   final Future<void> Function()? _permission;
   final RadioCall native;
   final bool android;

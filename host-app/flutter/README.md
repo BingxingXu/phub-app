@@ -1,6 +1,19 @@
 # PHub Flutter 宿主
 
-[HostShell](lib/host/shell.dart) 提供聊天、应用、设备、我的四栏导航。页面放在 [pages](lib/host/pages/)，通道和状态放在 [services](lib/host/services/)，复用组件放在 [widgets](lib/host/widgets/)。使用 Flutter 3.41.9 和 liquid_glass_widgets 1.33.0。Android、iOS、macOS、Windows 均从 [main.dart](lib/main.dart) 启动。旧 Desktop 只用于 Mac 多窗口诊断。
+[HostShell](lib/host/shell.dart) 提供聊天、应用、设备、我的四栏导航。页面放在 [pages](lib/host/pages/)，通道和状态放在 [services](lib/host/services/)，复用组件放在 [widgets](lib/host/widgets/)。使用 Flutter 3.50.4 和 liquid_glass_widgets 1.35.0。Android、iOS、macOS、Windows 均从 [main.dart](lib/main.dart) 启动。旧 Desktop 只用于 Mac 多窗口诊断。
+
+本目录的 [.fvmrc](.fvmrc) 固定 Flutter 版本。首次使用时在此执行以下命令。后续脚本直接调用 `flutter` 时也应使用同一套 SDK。
+
+```sh
+fvm install
+export FLUTTER_ROOT="$PWD/.fvm/flutter_sdk"
+export PATH="$FLUTTER_ROOT/bin:$PATH"
+fvm flutter pub get --enforce-lockfile
+fvm flutter analyze --no-pub lib test hook tool
+fvm flutter test --no-pub
+```
+
+iOS 15 和 macOS 12 起支持本版本。两个 Xcode 工程均通过 Swift Package Manager 加载 Flutter 插件。升级旧工作区时，检查 `android/local.properties` 中的 `flutter.sdk` 是否指向当前 SDK，Gradle 会优先读取该路径。
 
 手机使用 `GlassTabBar.bottom`。平板和桌面在窗口宽度足够时显示侧栏，分屏缩窄后切换为底栏。角色管理统一从「聊天」进入。详情页共用 [HostAppBar](lib/host/widgets/host_glass.dart)，使用 `GlassAppBar` 和玻璃操作区。系统权限、文件选择和独立应用任务使用平台窗口。
 
@@ -24,7 +37,7 @@ Android 和 Windows 共用圆角图。Android 另有圆形图，透明前景同�
 
 ## 准备可信游戏
 
-参照[运行库](../native/phaser-runtime/README.md)配置工具链，使用 Flutter 3.41.9。在完整 PHub 工作区安装 Workbench 依赖后，从父仓库根执行一次。已有同一份输出可复用。
+参照[运行库](../native/phaser-runtime/README.md)配置工具链，使用 Flutter 3.50.4。在完整 PHub 工作区安装 Workbench 依赖后，从父仓库根执行一次。已有同一份输出可复用。
 
 ```sh
 (cd workbench && bun scripts/phaser-native-fixture.ts --out ../artifacts/phaser-native/stars)
@@ -77,7 +90,7 @@ bash native/tests/check-runtime-shell.sh
 
 Xcode 27 下，`demo.sh` 默认对 Flutter 和 Pods 同时采用 macOS 12 的最低目标。已设置 `XCODE_XCCONFIG_FILE` 时保留调用方设置。
 
-从仓库根目录执行以下命令。首次构建需要 Xcode、Flutter（本机 3.41.9，Dart 3.11.5）、Bun、可用的 miniapps 子模块及联网下载依赖的权限。
+从仓库根目录执行以下命令。首次构建需要 Xcode、Flutter（本机 3.50.4，Dart 3.14.4）、Bun、可用的 miniapps 子模块及联网下载依赖的权限。
 
 ```sh
 cd phub-app/host-app/flutter
@@ -92,7 +105,7 @@ cd phub-app/host-app/flutter
 
 ### 带《接星星》的本地构建
 
-Flutter 3.41.9 使用 [liquid_glass_widgets 1.33.0](https://pub.dev/packages/liquid_glass_widgets/versions/1.33.0) 绘制玻璃面板、打开与关闭按钮。第三个入口通过独立的 `PHub Phaser.app` 呈现游戏，Flutter 不接收帧像素。默认的 `build` 或不带参数的 `./demo.sh` 会重新打包为两个 Lynx 入口。保留游戏版时，请直接打开下面生成的应用。
+Flutter 3.50.4 使用 [liquid_glass_widgets 1.35.0](https://pub.dev/packages/liquid_glass_widgets/versions/1.35.0) 绘制玻璃面板、打开与关闭按钮。第三个入口通过独立的 `PHub Phaser.app` 呈现游戏，Flutter 不接收帧像素。默认的 `build` 或不带参数的 `./demo.sh` 会重新打包为两个 Lynx 入口。保留游戏版时，请直接打开下面生成的应用。
 
 先安装 Workbench 和 miniapps 依赖，按[共享运行库](../native/phaser-runtime/README.md)准备编译工具。在仓库根目录运行。已有可信游戏目录时跳过第一行。
 

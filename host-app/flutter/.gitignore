@@ -45,3 +45,6 @@ app.*.map.json
 /android/app/release
 
 /.sdk/
+
+# FVM Version Cache
+.fvm/

@@ -20,7 +20,7 @@
 
 ## Android 构建
 
-在 Flutter 3.41.9 环境中，从本目录执行以下命令。Gradle 通过 Flutter 插件编译 [Dart 入口](flutter/lib/main.dart)。若 `android/local.properties` 没有 `flutter.sdk`，请设置 `FLUTTER_ROOT` 指向同一个 SDK。
+在 Flutter 3.50.4 环境中，从本目录执行以下命令。Gradle 通过 Flutter 插件编译 [Dart 入口](flutter/lib/main.dart)。若 `android/local.properties` 没有 `flutter.sdk`，请设置 `FLUTTER_ROOT` 指向同一个 SDK。
 
 ```sh
 cd flutter

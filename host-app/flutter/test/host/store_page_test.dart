@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/pages/store_page.dart';
@@ -179,7 +179,7 @@ void main() {
       },
     );
     expect(find.text('下载'), findsNothing);
-    expect(find.byTooltip('下载管理'), findsNothing);
+    expect(find.text('下载管理'), findsNothing);
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     expect(opened, ['app']);
@@ -225,7 +225,7 @@ void main() {
     await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
     expect(find.text('已下载'), findsOneWidget);
-    await tester.tap(find.byTooltip('下载管理'));
+    await tester.tap(find.text('下载管理'));
     await tester.pumpAndSettle();
     expect(find.text('63 KB'), findsOneWidget);
     await tester.longPress(find.text('接星星'));
@@ -239,7 +239,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(installed, isFalse);
     expect(find.text('还没有下载的应用'), findsOneWidget);
-    await tester.tap(find.byTooltip('应用市场'));
+    await tester.tap(find.text('应用市场'));
     await tester.pumpAndSettle();
     expect(calls.last.arguments['query'], '星星');
   });
