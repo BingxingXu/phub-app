@@ -5,6 +5,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhaserViewportTest {
+    @Test fun responsiveViewportMapsTheEntireStageInBothOrientations() {
+        val canvas = PhaserCanvas.parse("""{"responsive":true,"height":1080,"width":1080}""")
+        assertTrue(canvas.responsive)
+        assertFalse(PhaserCanvas.LEGACY.responsive)
+        for ((w,h) in listOf(390 to 844, 844 to 390, 1980 to 2690, 2800 to 1870)) {
+            val view = PhaserViewport(0,0,w,h,canvas.width,canvas.height,true)
+            val p = requireNotNull(view.map(w*.25f,h*.75f))
+            assertEquals(270f, p.x, .001f)
+            assertEquals(810f, p.y, .001f)
+            assertEquals(GamePoint(1080f,0f), view.drag(w*2f,-1f))
+        }
+        for (extra in listOf("false", "1", "true,","true,\"responsive\":true")) {
+            assertTrue(runCatching { PhaserCanvas.parse("""{"width":1080,"height":1080,"responsive":$extra}""") }.isFailure)
+        }
+    }
+
     @Test fun companionUsesActualLetterboxOnlyWhenItCanRemainTouchable() {
         val pad = phaserCompanionMargins(2800, 1872, 1080, 540, 160)
         assertEquals(0f, pad.x, 0f)

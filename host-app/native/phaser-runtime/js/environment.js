@@ -480,6 +480,7 @@
       if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
         viewportWidth = w;
         viewportHeight = h;
+        root.__phPost?.("viewport", json);
       }
     },
     __phPresent(canvas) {

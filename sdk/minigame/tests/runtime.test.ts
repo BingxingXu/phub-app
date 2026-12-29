@@ -70,10 +70,16 @@ test('native Phaser builds never start the browser runtime', () => {
 
 test('host overlay reserves controls without shrinking the canvas', () => {
   const { tt } = setup(48);
+  const events: unknown[] = [];
+  tt.onWindowResize(size => events.push(size));
   expect(tt.createCanvas().height).toBe(640);
   expect(tt.getSystemInfoSync().safeArea).toEqual({ left: 0, top: 48, width: 360, height: 592, right: 360, bottom: 640 });
   session.resize(640, 360, 1);
   expect(tt.getSystemInfoSync().safeArea).toMatchObject({ top: 48, width: 640, height: 312 });
+  session.resize(640, 360, 1);
+  tt.offWindowResize();
+  session.resize(360, 640, 1);
+  expect(events).toEqual([{windowWidth:640,windowHeight:360}]);
 });
 
 test('first canvas visible, second detached', () => {

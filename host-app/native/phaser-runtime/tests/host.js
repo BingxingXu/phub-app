@@ -141,3 +141,21 @@ function boot(config = {}) {
   await assert.rejects(boot().phub.agent.setRecentProgress({percent:1}), {code:'unsupported'});
 }
 console.log('Phaser host event, storage, lifecycle and AgentContext tests passed');
+
+{
+  const {tt,receive}=boot({responsive:true,windowWidth:900,windowHeight:1500});
+  const events=[];
+  assert.equal(tt.getSystemInfoSync().windowHeight,1500);
+  tt.onWindowResize(({windowWidth,windowHeight})=>events.push([windowWidth,windowHeight]));
+  receive('viewport',{width:1500,height:900});
+  receive('viewport',{width:1500,height:900});
+  receive('viewport',{width:-1,height:1});
+  assert.equal(tt.getSystemInfoSync().safeArea.width,1500);
+  assert.equal(tt.getSystemInfoSync().screenHeight,900);
+  tt.offWindowResize();
+  receive('viewport',{width:900,height:1500});
+  assert.deepEqual(events,[[1500,900]]);
+  const legacy=boot();
+  legacy.receive('viewport',{width:330,height:666});
+  assert.equal(legacy.tt.getSystemInfoSync().windowWidth,800);
+}

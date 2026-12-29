@@ -34,7 +34,7 @@ internal class PhaserNativeBackend(
     private val context = container.context
     private val stage = FrameLayout(context)
     private val background = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-    private val view = PhaserSurfaceView(context, canvas.width, canvas.height, ::update)
+    private val view = PhaserSurfaceView(context, canvas.width, canvas.height, canvas.responsive, ::update)
     private val choreographer = Choreographer.getInstance()
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("phub-phaser")
@@ -109,9 +109,12 @@ internal class PhaserNativeBackend(
             }
             return
         }
+        val windowWidth = stage.width
+        val windowHeight = stage.height
         enqueue {
             if (handle == 0L) {
                 val options = JSONObject(boot).put("audioControl", true).put("renderer", session.spec.renderer)
+                options.put("responsive", canvas.responsive).put("windowWidth", windowWidth).put("windowHeight", windowHeight)
                 handle = PhaserJni.open(context.assets, this, canvas.width, canvas.height, options.toString())
                 check(handle != 0L) { "原生 Phaser 启动失败" }
                 PhaserNativeStats.opened.incrementAndGet()

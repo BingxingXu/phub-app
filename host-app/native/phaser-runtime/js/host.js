@@ -47,13 +47,19 @@
     revision++;
     storage = new Map(Object.entries(JSON.parse(json)));
   }
+  const resize = new Set();
+  const responsive = boot.responsive === true;
+  let windowWidth = responsive && boot.windowWidth > 0 ? boot.windowWidth : innerWidth;
+  let windowHeight = responsive && boot.windowHeight > 0 ? boot.windowHeight : innerHeight;
   const tt = {
+    onWindowResize: fn => resize.add(fn),
+    offWindowResize: fn => fn ? resize.delete(fn) : resize.clear(),
     onShow: fn => show.add(fn),
     offShow: fn => fn ? show.delete(fn) : show.clear(),
     onHide: fn => hide.add(fn),
     offHide: fn => fn ? hide.delete(fn) : hide.clear(),
     getSystemInfoSync() {
-      const width = root.innerWidth, height = root.innerHeight;
+      const width = windowWidth, height = windowHeight;
       const top = Math.max(0, Math.min(height, boot.safeTop || 0));
       return {
         screenWidth: width, screenHeight: height, windowWidth: width, windowHeight: height,
@@ -148,6 +154,14 @@
   root.__phPost = (type, json) => {
     if (closed) return;
     const payload = JSON.parse(json || '{}');
+    if (type === 'viewport' && responsive) {
+      const {width, height} = payload;
+      if (![width,height].every(v => Number.isFinite(v) && v > 0) ||
+          (width === windowWidth && height === windowHeight)) return;
+      windowWidth = width;
+      windowHeight = height;
+      for (const fn of [...resize]) fn({windowWidth,windowHeight});
+    }
     if (type === 'key' && visible) root.__phKey(payload);
     if (type === 'hide') root.__phReleaseKeys?.();
     if (type === 'agentResult') pending.get(payload.id)?.(payload);
@@ -156,6 +170,7 @@
       closed = true;
       show.clear();
       hide.clear();
+      resize.clear();
       for (const cancel of pending.values()) cancel();
     }
     if ((type === 'show' || type === 'hide') && visible !== (type === 'show')) {

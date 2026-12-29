@@ -515,8 +515,6 @@ open class MiniGameActivity : FragmentActivity() {
                 request = launch
                 headline.text = gameName
                 val game = launch.game
-                requestedOrientation = if (game.spec.deviceOrientation == "landscape")
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 val native = game.spec.isNativePhaser
                 val (session, script, showStatusBar, canvas) = withContext(Dispatchers.IO) {
                     val root = File(cacheDir, DebugBundleVerifier.cacheDirectory(launch.info.development))
@@ -549,6 +547,11 @@ open class MiniGameActivity : FragmentActivity() {
                 if (number != generation || isFinishing) {
                     session.close()
                     return@launch
+                }
+                requestedOrientation = when {
+                    canvas?.responsive == true -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    game.spec.deviceOrientation == "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 }
                 createAgentContext(launch.user, launch.agentConfig, launch.info)
                 this@MiniGameActivity.showStatusBar = showStatusBar
@@ -602,7 +605,7 @@ open class MiniGameActivity : FragmentActivity() {
         avatar = companionRoute.avatarOwner(requireNotNull(agentContext))?.let { user ->
             mountGameAvatar(frame, "game:$user:$id", user, topInset = HostTheme(this).dp(GAME_BAR_DP))
         }
-        if (selected is PhaserNativeBackend) avatar?.let { mount ->
+        if (selected is PhaserNativeBackend && !selected.canvas.responsive) avatar?.let { mount ->
             fun dock() {
                 val layer = mount.player()?.parent as? AvatarLayer ?: return
                 val (x, y) = phaserCompanionMargins(mount.width, mount.height,

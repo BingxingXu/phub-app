@@ -1,7 +1,7 @@
 package __PACKAGE__
 
 /** Logical pixels from the reviewed index. Physical sizing remains device-specific. */
-internal class PhaserCanvas private constructor(val width: Int, val height: Int) {
+internal class PhaserCanvas private constructor(val width: Int, val height: Int, val responsive: Boolean = false) {
     companion object {
         const val PATH = "phub-viewport.json"
         const val MAX_BYTES = 256
@@ -9,15 +9,27 @@ internal class PhaserCanvas private constructor(val width: Int, val height: Int)
 
         // Reject duplicate keys, trailing data, coercion and Android JSONTokener extensions.
         private const val WS = "[ \\t\\r\\n]*"
-        private const val FIELD = "\"(width|height)\"$WS:$WS([1-9][0-9]{0,3})"
-        private val format = Regex("$WS\\{$WS$FIELD$WS,$WS$FIELD$WS\\}$WS")
+        private val dimension = Regex("\"(width|height)\"$WS:$WS([1-9][0-9]{0,3})")
+        private val responsive = Regex("\"responsive\"$WS:${WS}true")
 
         fun parse(text: String): PhaserCanvas {
-            val fields = requireNotNull(format.matchEntire(text)) { "原生画布配置无效" }.groupValues
-            val first = fields[2].toInt()
-            val second = fields[4].toInt()
-            require(fields[1] != fields[3] && first <= 4096 && second <= 4096) { "原生画布尺寸无效" }
-            return if (fields[1] == "width") PhaserCanvas(first, second) else PhaserCanvas(second, first)
+            fun trimField(s: String) = s.trim(' ', '\t', '\n', '\r')
+            val obj = trimField(text)
+            require(obj.startsWith("{") && obj.endsWith("}")) { "原生画布配置无效" }
+            val dimensions = mutableMapOf<String, Int>()
+            var fill = false
+            for (part in obj.substring(1, obj.length - 1).split(',')) {
+                val field = trimField(part)
+                if (responsive.matches(field)) {
+                    require(!fill)
+                    fill = true
+                } else {
+                    val match = requireNotNull(dimension.matchEntire(field)) { "原生画布配置无效" }
+                    val (name, value) = match.destructured
+                    require(value.toInt() <= 4096 && dimensions.put(name, value.toInt()) == null)
+                }
+            }
+            return PhaserCanvas(requireNotNull(dimensions["width"]), requireNotNull(dimensions["height"]), fill)
         }
     }
 }
@@ -27,23 +39,25 @@ internal data class GamePoint(val x: Float, val y: Float)
 /** All Android coordinates are pixels. The outer GameViewport already excludes system insets. */
 internal class PhaserViewport(
     left: Int, top: Int, width: Int, height: Int,
-    val canvasWidth: Int, val canvasHeight: Int,
+    val canvasWidth: Int, val canvasHeight: Int, responsive: Boolean = false,
 ) {
     init { require(width >= 0 && height >= 0 && canvasWidth > 0 && canvasHeight > 0) }
 
     val scale = minOf(width.toFloat() / canvasWidth, height.toFloat() / canvasHeight)
-    val ox = left + (width - canvasWidth * scale) / 2f
-    val oy = top + (height - canvasHeight * scale) / 2f
+    private val sx = if (responsive) width.toFloat() / canvasWidth else scale
+    private val sy = if (responsive) height.toFloat() / canvasHeight else scale
+    val ox = left + (width - canvasWidth * sx) / 2f
+    val oy = top + (height - canvasHeight * sy) / 2f
 
     fun map(xPx: Float, yPx: Float): GamePoint? {
         if (!xPx.isFinite() || !yPx.isFinite() || scale <= 0f ||
-            xPx < ox || yPx < oy || xPx >= ox + canvasWidth * scale || yPx >= oy + canvasHeight * scale) return null
-        return GamePoint((xPx - ox) / scale, (yPx - oy) / scale)
+            xPx < ox || yPx < oy || xPx >= ox + canvasWidth * sx || yPx >= oy + canvasHeight * sy) return null
+        return GamePoint((xPx - ox) / sx, (yPx - oy) / sy)
     }
 
     fun drag(xPx: Float, yPx: Float) = GamePoint(
-        ((xPx - ox) / scale).coerceIn(0f, canvasWidth.toFloat()),
-        ((yPx - oy) / scale).coerceIn(0f, canvasHeight.toFloat()))
+        ((xPx - ox) / sx).coerceIn(0f, canvasWidth.toFloat()),
+        ((yPx - oy) / sy).coerceIn(0f, canvasHeight.toFloat()))
 }
 
 /** Match SurfaceView FIT. Leave a pixel for rounding, and never force a tiny drag target. */

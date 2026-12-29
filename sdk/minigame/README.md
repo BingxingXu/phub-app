@@ -4,9 +4,13 @@
 
 ## Android 原生 Phaser 画布
 
-可在包根目录加入 `phub-viewport.json`，例如 `{"width":960,"height":640}`。这两个字段各出现一次，顺序不限，值为 1 至 4096 的整数。文件使用 UTF-8，最多 256 字节，不接受其他字段。将文件纳入资源索引，新增或改动后需要重新审核。不要把尺寸写进构建时重新生成的 `game.json`。
+可在包根目录加入 `phub-viewport.json`，例如 `{"width":960,"height":640}`。这两个字段各出现一次，顺序不限，值为 1 至 4096 的整数。文件使用 UTF-8，最多 256 字节。除下述响应式标记外，不接受其他字段。将文件纳入资源索引，新增或改动后需要重新审核。不要把尺寸写进构建时重新生成的 `game.json`。
 
-未声明时沿用 1080×540。声明无效时安装失败，旧包保留。渲染和输入共用逻辑尺寸，横屏及媒体权限规则保持不变。
+未声明时沿用 1080×540。声明无效时安装失败，旧包保留。固定画布继续按比例完整显示，输入和渲染共用逻辑坐标。
+
+Android 1.1.33 起可用 `{"width":1080,"height":1080,"responsive":true}` 选择响应式窗口。宿主跟随系统方向，不锁定到默认的 `deviceOrientation`。画布缓冲区的尺寸固定，显示区域填满游戏窗口。通过 `tt.getSystemInfoSync()` 读取可用的 `windowWidth`、`windowHeight`，使用 `tt.onWindowResize(fn)` 和 `tt.offWindowResize(fn)` 监听尺寸变化。回调参数为 `{windowWidth,windowHeight}`。固定画布仍返回逻辑尺寸。
+
+按窗口比例重排游戏，设计坐标尺寸为 W × H 时，映射到缓冲区的缩放系数分别为 width/W 和 height/H。Phaser 指针已经转换至缓冲区坐标，命中测试需要应用同一变换的逆。保留同一场景的游戏状态。
 
 ## 选择构建目标
 
@@ -16,7 +20,7 @@
 | 验证《接星星》脱离 WebView 运行 | 在独立构建中设置 `phub.runtime` 为 `phaser-native-v1` | Android arm64 专用调试宿主、Apple Silicon 本地桌面演示 |
 | 验证原生 WebGL | 额外指定 `phub.renderer` 为 `webgl` | Android arm64 专用调试宿主开发预览 |
 
-调试宿主分别固定[接星星 Canvas 摘要](../../shared/fixtures/minigame/phaser-canvas.sha256)与[轨道信标 WebGL 摘要](../../shared/fixtures/minigame/phaser-webgl.sha256)。自行更改脚本、配置或资源后，即使构建成功也可能无法启动。新游戏请先走 Web 目标。原生包不进入市场，仅允许单独指定的《轨道信标》项目私有发布审核过的 WebGL 包，禁止回滚到原生版本。
+调试宿主分别固定[接星星 Canvas 摘要](../../shared/fixtures/minigame/phaser-canvas.sha256)与[轨道信标 WebGL 摘要](../../shared/fixtures/minigame/phaser-webgl.sha256)。自行更改脚本、配置或资源后，即使构建成功也可能无法启动。新游戏请先走 Web 目标。原生 Canvas 公开版本需经独立签名审核，WebGL 仅允许指定项目私有发布审核过的包，禁止回滚到原生版本。
 
 [Flutter 参考宿主](../../host-app/flutter/README.md)也提供 iOS arm64 和 Windows x64 工程。这两端只使用编译时嵌入的可信《接星星》样例，支持本地触摸或鼠标、生命周期与音效，未接入 Workbench 分发。iOS 已链接 Runner，Windows 已交叉编译原生对象，均待实机验证。下表中需授权的能力不能假设可用。
 

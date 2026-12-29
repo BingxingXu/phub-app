@@ -8,11 +8,12 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import kotlin.math.roundToInt
 
-/** The view itself is the fitted rectangle. Letterbox taps never target the game. */
+/** Fixed games use FIT. Responsive games lay out the entire stage in the available window. */
 internal class PhaserSurfaceView(
     context: Context,
     private val logicalWidth: Int,
     private val logicalHeight: Int,
+    private val responsive: Boolean = false,
     private val changed: () -> Unit,
 ) : SurfaceView(context), SurfaceHolder.Callback {
     var target: Surface? = null
@@ -31,6 +32,10 @@ internal class PhaserSurfaceView(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (responsive) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+            return
+        }
         val fit = PhaserViewport(0, 0, MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec),
             logicalWidth, logicalHeight)
         setMeasuredDimension((logicalWidth * fit.scale).roundToInt(), (logicalHeight * fit.scale).roundToInt())
@@ -86,7 +91,7 @@ internal class PhaserSurfaceView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!accepting || width <= 0 || height <= 0) return false
-        val fit = PhaserViewport(0, 0, width, height, logicalWidth, logicalHeight)
+        val fit = PhaserViewport(0, 0, width, height, logicalWidth, logicalHeight, responsive)
         val index = event.actionIndex
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {

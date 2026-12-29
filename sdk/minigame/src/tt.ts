@@ -54,7 +54,11 @@ export function startTT(port: HostPort, spec?: GameSpec['miniGame']) {
   const avatar = avatarClient(port, () => !hidden && !destroyed);
   const input = bindInput(() => !hidden);
   let unsubscribe: (() => void) | undefined;
+  type WindowListener = (size: {windowWidth:number;windowHeight:number}) => void;
+  const resizeListeners = new Set<WindowListener>();
   const tt = {
+    onWindowResize(fn: WindowListener) { resizeListeners.add(fn); },
+    offWindowResize(fn?: WindowListener) { if (fn) resizeListeners.delete(fn); else resizeListeners.clear(); },
     ...input.api,
     ...resources(port.resourceBase, files.signal),
     ...storage.api,
@@ -116,12 +120,15 @@ export function startTT(port: HostPort, spec?: GameSpec['miniGame']) {
     },
     resize(width, height, dpr) {
       if (destroyed || ![width, height, dpr].every((n) => Number.isFinite(n) && n > 0)) return;
+      const changed = view.width !== width || view.height !== height;
       Object.assign(view, { width, height, dpr });
       canvases.resize();
+      if (changed) for (const fn of [...resizeListeners]) fn({windowWidth:width,windowHeight:height});
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      resizeListeners.clear();
       auth.destroy();
       agent.destroy();
       avatar.cancel();
