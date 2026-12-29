@@ -1,5 +1,6 @@
 import 'strings.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
@@ -140,7 +141,13 @@ class _HostShellState extends ConsumerState<HostShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(b.refresh());
+    if (state == AppLifecycleState.resumed) {
+      // A platform activity or system dialog may have restored opaque bars.
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+      }
+      unawaited(b.refresh());
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       unawaited(b.stopVoice());
@@ -429,10 +436,11 @@ class _HostShellState extends ConsumerState<HostShell>
     );
     final inbox = b.supports('conversations');
     final back = inbox && nav.detail;
+    final media = MediaQuery.of(context);
     final floating =
         !rail &&
         !(index == 0 && back) &&
-        MediaQuery.viewInsetsOf(context).bottom == 0;
+        media.viewInsets.bottom == 0;
     void closeDetail() {
       unawaited(b.stopVoice());
       FocusManager.instance.primaryFocus?.unfocus();
@@ -512,31 +520,39 @@ class _HostShellState extends ConsumerState<HostShell>
                     ),
                   );
                 },
+          // Let lists paint under the system bars. Only fixed controls and
+          // the first/last items of each list need vertical safe insets.
           child: SafeArea(
+            top: false,
+            bottom: false,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (rail && !(index == 0 && back))
                   SizedBox(
                     width: expanded ? 212 : 107,
-                    child: _navigation(true, expanded),
+                    child: SafeArea(child: _navigation(true, expanded)),
                   ),
                 Expanded(
                   child: Column(
                     children: [
                       if (b.score != null)
-                        ScoreControls(
-                          key: ValueKey(b.score!['session']),
-                          business: b,
+                        SafeArea(
+                          bottom: false,
+                          child: ScoreControls(
+                            key: ValueKey(b.score!['session']),
+                            business: b,
+                          ),
                         ),
                       Expanded(
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
                             MediaQuery(
-                              data: MediaQuery.of(context).copyWith(
+                              data: media.copyWith(
                                 padding: EdgeInsets.only(
-                                  bottom: floating ? 84 : 0,
+                                  top: b.score == null ? media.padding.top : 0,
+                                  bottom: media.padding.bottom + (floating ? 84 : 0),
                                 ),
                               ),
                               child: body,
@@ -544,7 +560,10 @@ class _HostShellState extends ConsumerState<HostShell>
                             if (floating)
                               Align(
                                 alignment: Alignment.bottomCenter,
-                                child: _navigation(false, false),
+                                child: SafeArea(
+                                  top: false,
+                                  child: _navigation(false, false),
+                                ),
                               ),
                           ],
                         ),

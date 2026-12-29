@@ -240,7 +240,10 @@ void main() {
       });
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(390, 800);
-      t.view.padding = const FakeViewPadding(bottom: 24);
+      t.view.padding = t.view.viewPadding = const FakeViewPadding(
+        top: 32,
+        bottom: 24,
+      );
       t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       addTearDown(() {
         messenger.setMockMethodCallHandler(SystemChannels.platform, null);
@@ -254,10 +257,32 @@ void main() {
       expect(modes, [SystemUiMode.edgeToEdge.toString()]);
       await t.tapAt(t.getCenter(find.bySemanticsLabel('设备').first));
       await t.pumpAndSettle();
+      // The scroll viewport itself must extend under both bars, not just the scaffold.
+      const screen = Rect.fromLTWH(0, 0, 390, 800);
+      expect(t.getRect(find.byType(ListView).first), screen);
+      expect(t.getTopLeft(find.text('设备').first).dy, greaterThanOrEqualTo(32));
+      expect(
+        t.getBottomLeft(find.byType(GlassTabBar)).dy,
+        lessThanOrEqualTo(776),
+      );
+      await t.tapAt(t.getCenter(find.bySemanticsLabel('我的').first));
+      await t.pumpAndSettle();
+      expect(t.getRect(find.byType(ListView).first), screen);
+      await t.tap(find.text('主题'));
+      await t.pumpAndSettle();
+      expect(t.getBottomLeft(find.byType(ListView).first).dy, screen.bottom);
+      await binding.handlePopRoute();
+      await t.pumpAndSettle();
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(modes, List.filled(2, SystemUiMode.edgeToEdge.toString()));
       for (final mode in [Brightness.dark, Brightness.light]) {
         t.platformDispatcher.platformBrightnessTestValue = mode;
         await t.pumpAndSettle();
         final style = SystemChrome.latestStyle!;
+        expect(style.statusBarColor, Colors.transparent);
+        expect(style.systemStatusBarContrastEnforced, isFalse);
         expect(style.systemNavigationBarColor, Colors.transparent);
         expect(style.systemNavigationBarDividerColor, Colors.transparent);
         expect(style.systemNavigationBarContrastEnforced, isFalse);

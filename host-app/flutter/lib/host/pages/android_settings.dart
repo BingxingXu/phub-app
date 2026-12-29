@@ -849,6 +849,7 @@ class _SettingsState extends State<_SettingsPage> {
       body: Semantics(
         identifier: page,
         child: SafeArea(
+          bottom: false,
           child: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
@@ -874,7 +875,7 @@ class _SettingsState extends State<_SettingsPage> {
                     child: AbsorbPointer(
                       absorbing: busy,
                       child: ListView(
-                        padding: profileInsets,
+                        padding: profileScrollInsets(context),
                         children: contents,
                       ),
                     ),

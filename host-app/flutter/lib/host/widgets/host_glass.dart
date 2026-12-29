@@ -118,6 +118,9 @@ class HostAppBar extends StatelessWidget implements PreferredSizeWidget {
 
 const profileWidth = BoxConstraints(maxWidth: 760);
 const profileInsets = EdgeInsets.symmetric(horizontal: 18, vertical: 20);
+EdgeInsets profileScrollInsets(BuildContext context) => profileInsets.copyWith(
+  bottom: profileInsets.bottom + MediaQuery.paddingOf(context).bottom,
+);
 
 /// Shared by the profile index and its detail routes.
 class ProfileGroup extends StatelessWidget {
@@ -160,19 +163,25 @@ class ProfileList extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SafeArea(
     top: false,
+    bottom: false,
     child: Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: profileWidth,
-        child: ListView(padding: profileInsets, children: children),
+        child: ListView(
+          padding: profileScrollInsets(context),
+          children: children,
+        ),
       ),
     ),
   );
 }
 
 const homeWidth = BoxConstraints(maxWidth: 980);
-EdgeInsets homeInsets(BuildContext context) =>
-    EdgeInsets.fromLTRB(18, 16, 18, 20 + MediaQuery.paddingOf(context).bottom);
+EdgeInsets homeInsets(BuildContext context) {
+  final padding = MediaQuery.paddingOf(context);
+  return EdgeInsets.fromLTRB(18, 16 + padding.top, 18, 20 + padding.bottom);
+}
 
 bool wideHome(BuildContext context) =>
     MediaQuery.orientationOf(context) == Orientation.landscape;
