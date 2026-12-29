@@ -1,7 +1,6 @@
 import com.android.build.api.variant.BuildConfigField
 import groovy.json.JsonSlurper
 import java.net.URI
-import java.util.UUID
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -84,24 +83,13 @@ val legacyResources = tasks.register<Sync>("prepareLegacyResources") {
 }
 val canvasKey = distributionDir.resolve("canvas-review-key.txt")
 val reviewedResources = tasks.register<Sync>("prepareReviewedResources") {
-    val catalog = distributionDir.resolve("public-phaser.json")
-    from(catalog)
     from(canvasKey)
     into(layout.buildDirectory.dir("generated/reviewedResources"))
 }
 if (phaserReviewedRelease) {
-    if (canvasKey.exists()) {
-        require(canvasKey.isFile && canvasKey.readText().trim().matches(Regex("3059301306072a8648ce3d020106082a8648ce3d03010703420004[a-f0-9]{128}"))) {
-            "Invalid Canvas review public key"
-        }
+    require(canvasKey.isFile && canvasKey.readText().trim().matches(Regex("3059301306072a8648ce3d020106082a8648ce3d03010703420004[a-f0-9]{128}"))) {
+        "Missing or invalid Canvas review public key"
     }
-    val pins = JsonSlurper().parse(distributionDir.resolve("public-phaser.json")) as Map<*, *>
-    require((pins.isNotEmpty() || canvasKey.isFile) && pins.all { (id, pin) ->
-        val versions = if (pin is List<*>) pin else listOf(pin)
-        id is String && UUID.fromString(id).toString() == id &&
-            versions.isNotEmpty() && versions.toSet().size == versions.size &&
-            versions.all { it is String && it.matches(Regex("[a-f0-9]{64}")) }
-    }) { "Invalid Phaser review catalog" }
     require(rigRoot != null) { "Reviewed games need Rig for companion and one-step actions. Build native/rig-runtime/android.sh first." }
     require(!phaserNative && listOf("miniGameSandbox", "videoSandbox", "voiceSandbox").none {
         providers.gradleProperty(it).isPresent
@@ -250,8 +238,8 @@ android {
         val retiredId = providers.gradleProperty("phubRetiredDeviceId").orElse("").get()
         require(retiredId.isEmpty() || retiredId.matches(Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")))
         buildConfigField("String", "RETIRED_DEVICE_ID", "\"$retiredId\"")
-        versionCode = 58
-        versionName = "1.1.32"
+        versionCode = 59
+        versionName = "1.1.33"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

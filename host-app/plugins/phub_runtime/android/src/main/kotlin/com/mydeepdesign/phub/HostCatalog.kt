@@ -51,7 +51,7 @@ internal class HostCatalog(private val activity: ComponentActivity, val owner: H
         for (record in downloads.load(owner.local).sortedByDescending { it.verifiedAt }) {
             val runtime = when (record.entrypoint) {
                 "game.pck" -> "godot"
-                "game.js" -> if (record.nativeCanvas || PhaserNativeGate.reviewedApp(record.appId)) "phaser" else "webview"
+                "game.js" -> if (record.nativeCanvas) "phaser" else "webview"
                 "main.lynx.bundle" -> "lynx"
                 else -> "webview"
             }

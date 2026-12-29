@@ -176,7 +176,7 @@ object DebugBundleVerifier {
                 val development = isDevelopmentManifest(manifestUrl)
                 val (raw, proof) = fetchManifest(manifestUrl, token, hint = canvasHint)
                 val manifest = parseManifest(raw, manifestUrl, authenticated = token.isNotBlank(), canvasApproval = proof)
-                val assetToken = if (reviewedUrl(manifestUrl) || canvasHint != null) "" else token
+                val assetToken = if (canvasHint != null) "" else token
                 val directory = materialize(activity.applicationContext, assetToken, raw, manifest, development, report)
                 if (manifest.publicRelease && manifest.miniGame?.spec?.isNativePhaser != true) {
                     File(directory, OFFLINE_MANIFEST).writeBytes(raw)
@@ -190,9 +190,6 @@ object DebugBundleVerifier {
             }
         }, "workbench-verify-fetch").apply { isDaemon = true }.start()
     }
-
-    internal fun reviewedUrl(url: HttpUrl) = PhaserNativeGate.reviewedHost &&
-        PhaserNativeGate.reviewedUrl(url, hostClientConfig.releaseOrigin)
 
     // Only the exact, host-pinned manifest URL may receive this session's bearer token.
     // A new login, even for the same user, cannot finish a previous login's request.
@@ -208,8 +205,8 @@ object DebugBundleVerifier {
 
         fun checkCurrent() { checked(store.load()) }
 
-        fun fetch(url: HttpUrl, hint: String? = null): ManifestResponse {
-            require(reviewedUrl(url) || CanvasApproval.discovers(url, hostClientConfig.releaseOrigin, hint))
+        fun fetch(url: HttpUrl, hint: String): ManifestResponse {
+            require(CanvasApproval.discovers(url, hostClientConfig.releaseOrigin, hint))
             val auth = HostAuthClient(requireNotNull(hostClientConfig.authOrigin), hostClientConfig.authKey, store)
             checked(auth.restore())
             fun request(session: HostSession): ManifestResponse {
@@ -234,10 +231,9 @@ object DebugBundleVerifier {
         val url = requireManifestUrl(requireNotNull(listing.manifestUrl).toString())
         require(sameOrigin(origin, url) && url.pathSegments[3] == listing.id)
         checkCurrent()
-        var access = if (reviewedUrl(url)) ReviewedAccess(context) else null
-        checkCurrent()
+        var access: ReviewedAccess? = null
         val (raw, proof) = try {
-            access?.fetch(url) ?: fetchManifest(url, "")
+            fetchManifest(url, "")
         } catch (challenge: CanvasLogin) {
             checkCurrent()
             val login = ReviewedAccess(context)
@@ -392,18 +388,16 @@ object DebugBundleVerifier {
         val record = store.load(owner).firstOrNull { it.appId == url.pathSegments[3] } ?: return null
         if (!store.isPresent(record)) return null
         val directory = File(File(context.cacheDir, cacheDirectory(false)), record.directory)
-        if (reviewedUrl(url) || record.nativeCanvas) {
+        if (record.nativeCanvas) {
             // Never trust an offline snapshot as evidence of authorization for native code.
             return runCatching {
                 val access = ReviewedAccess(context, owner)
                 // A local label cannot authorize a bearer request. Rediscover new IDs anonymously.
-                val hint = if (reviewedUrl(url)) null else {
+                val hint = try {
                     if (!canvasNegotiation(url)) return null
-                    try {
-                        fetchManifest(url, "")
-                        return null
-                    } catch (challenge: CanvasLogin) { challenge.hint }
-                }
+                    fetchManifest(url, "")
+                    return null
+                } catch (challenge: CanvasLogin) { challenge.hint }
                 val (raw, proof) = access.fetch(url, hint)
                 verifyPublicCache(directory, url, record, raw, authenticated = true, canvasApproval = proof)
                     ?.also { access.checkCurrent() }
@@ -481,7 +475,7 @@ object DebugBundleVerifier {
             .header("Accept", "application/json")
         if (negotiate) builder.header(CanvasApproval.HEADER, "1")
         val requestNative = if (PhaserNativeGate.reviewedHost) {
-            token.isNotBlank() && (hint != null || reviewedUrl(url))
+            token.isNotBlank() && hint != null
         } else isDevelopmentManifest(url) || token.isNotBlank()
         if (requestNative && PhaserNativeGate.host().available) {
             builder.header("X-Phub-Phaser-Native", "1")
@@ -530,7 +524,7 @@ object DebugBundleVerifier {
             throw VerifyException("开发预览构建 ID 与请求不符")
         }
         val spec = parseMiniGame(json)
-        if (PhaserNativeGate.reviewedHost && (spec?.isNativePhaser == true || reviewedUrl(manifestUrl) || canvasApproval != null)) {
+        if (PhaserNativeGate.reviewedHost && (spec?.isNativePhaser == true || canvasApproval != null)) {
             require(!development && spec?.isNativePhaser == true && PhaserNativeGate.reviewedManifest(
                 manifestUrl, hostClientConfig.releaseOrigin, json, authenticated, canvasApproval
             )) { "原生 Phaser 仅允许已登录用户运行审核通过的公开版本" }

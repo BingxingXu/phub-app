@@ -248,7 +248,7 @@ clang++ -std=c++17 -I"$LLAMA_SRC/include" -I"$LLAMA_SRC/ggml/include" \
 
 ### 外部审核表及测试资源
 
-默认从父仓库的 `workbench/shared` 读取发行输入。独立检出可通过 `-PphubDistributionDir=/path/to/shared` 指向经审核的目录。普通社区构建允许缺少该目录，缺少历史规则时拒绝无作用域的旧票据。兼容文件仅取 `legacy-storage/legacy-storage.json`。启用 `-PphaserReviewedRelease` 时必须提供 `public-phaser.json`，只加入官方 release，验证脚本检查文件数量、内容和可用的发行原件。
+默认从父仓库的 `workbench/shared` 读取发行输入。独立检出可通过 `-PphubDistributionDir=/path/to/shared` 指向经审核的目录。普通社区构建允许缺少该目录，缺少历史规则时拒绝无作用域的旧票据。兼容文件仅取 `legacy-storage/legacy-storage.json`。启用 `-PphaserReviewedRelease` 时必须提供 `canvas-review-key.txt`。只向官方 release 写入审核公钥。检查器会核对发行公钥并拒绝包含静态游戏名单的 APK。
 
 每个 Phaser 项目可使用单个 SHA-256 字符串，或由互不重复的摘要组成的非空数组。兼容升级时先发布支持数组的读取端，再并列审核旧版和新版，回退窗口结束后移除旧摘要。审核按项目隔离，禁止直接信任构建输出。
 

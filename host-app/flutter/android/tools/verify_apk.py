@@ -127,26 +127,11 @@ def check_service(apk, names, community, release):
 
 def check_review(apk, reviewed):
     key = "canvas-review-key.txt"
-    if key in apk.namelist() and (not reviewed or apk.namelist().count(key) != 1 or not re.fullmatch(
+    if "public-phaser.json" in apk.namelist():
+        raise ValueError("Static Phaser approvals are forbidden in the host")
+    if apk.namelist().count(key) != int(reviewed) or (reviewed and not re.fullmatch(
             rb"3059301306072a8648ce3d020106082a8648ce3d03010703420004[a-f0-9]{128}", apk.read(key).strip())):
-        raise ValueError("Unexpected or invalid Canvas review key")
-    name = "public-phaser.json"
-    if apk.namelist().count(name) != int(reviewed):
-        raise ValueError("Missing, duplicated or unexpected Phaser review catalog")
-    if reviewed:
-        pins = json.loads(apk.read(name))
-        def valid_versions(value):
-            versions = value if isinstance(value, list) else [value]
-            return bool(versions) and all(
-                isinstance(item, str) and re.fullmatch(r"[a-f0-9]{64}", item) for item in versions
-            ) and len(set(versions)) == len(versions)
-
-        if not isinstance(pins, dict) or (not pins and key not in apk.namelist()) or not all(
-            re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", app)
-            and valid_versions(pin)
-            for app, pin in pins.items()
-        ):
-            raise ValueError("Invalid Phaser review catalog")
+        raise ValueError("Missing, unexpected or invalid Canvas review key")
 
 
 def check(path, release, community=False, distribution=None):
@@ -164,14 +149,8 @@ def check(path, release, community=False, distribution=None):
         check_service(apk, names, community, release)
         reviewed = release and not community
         check_review(apk, reviewed)
-        source = (distribution or Path(__file__).resolve().parents[5] / "workbench/shared") / "public-phaser.json"
-        if reviewed and distribution is not None and not source.is_file():
-            raise ValueError("Missing distribution review catalog")
-        if reviewed and source.is_file() and apk.read("public-phaser.json") != source.read_bytes():
-            raise ValueError("Phaser review catalog differs from distribution input")
-        key = source.with_name("canvas-review-key.txt")
-        if reviewed and ((key.name in names) != key.is_file() or
-                         (key.is_file() and apk.read(key.name) != key.read_bytes())):
+        key = (distribution or Path(__file__).resolve().parents[5] / "workbench/shared") / "canvas-review-key.txt"
+        if reviewed and (not key.is_file() or apk.read(key.name) != key.read_bytes()):
             raise ValueError("Canvas review key differs from distribution input")
         abis = {entry.split("/")[1] for entry in names if entry.startswith("lib/") and entry.endswith(".so")}
         if len(abis) != 1:

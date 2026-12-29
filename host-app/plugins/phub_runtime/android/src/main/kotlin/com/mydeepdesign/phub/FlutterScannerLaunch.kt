@@ -46,7 +46,7 @@ internal class FlutterScannerLaunch(
         if (listing != null) {
             require(!development && listing.ownerOnly && listing.manifestUrl == url && owner.signedIn != null)
         }
-        if ((development || DebugBundleVerifier.reviewedUrl(url)) && owner.signedIn == null) return true
+        if (development && owner.signedIn == null) return true
         val title = tr(if (development) R.string.host_developer_preview else R.string.host_mini_app)
         val done = CompletableDeferred<Boolean>()
         val launcher = activity.activityResultRegistry.register("scan-open-" + UUID.randomUUID(),
@@ -83,7 +83,7 @@ internal class FlutterScannerLaunch(
     }
 
     private suspend fun authenticated(url: HttpUrl, hint: String? = null): DebugBundleVerifier.VerifiedRelease {
-        val reviewed = hint != null || DebugBundleVerifier.reviewedUrl(url)
+        val reviewed = hint != null
         val login = if (reviewed) store.load() ?: throw HostAuthMissingException() else null
         val client = if (reviewed) {
             HostAuthClient(requireNotNull(hostClientConfig.authOrigin), hostClientConfig.authKey, store).also {
@@ -113,7 +113,7 @@ internal class FlutterScannerLaunch(
         val cached = if (development || listing != null) null else withContext(Dispatchers.IO) {
             runCatching { DebugBundleVerifier.cachedPublicRelease(activity, url, owner.local) }.getOrNull()
         }
-        val release = cached ?: if (development || listing != null || DebugBundleVerifier.reviewedUrl(url)) authenticated(url) else try {
+        val release = cached ?: if (development || listing != null) authenticated(url) else try {
             // Public releases must work for guests and never receive an unsolicited bearer token.
             fetch(url, "")
         } catch (challenge: DebugBundleVerifier.CanvasLogin) {

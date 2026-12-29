@@ -74,24 +74,27 @@ class PhaserNativeGateTest {
         assertTrue(runCatching { parseGameSpec(json) }.isFailure)
     }
 
+    private val keys = java.security.KeyPairGenerator.getInstance("EC").apply {
+        initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+    }.generateKeyPair()
+    private fun hex(data: ByteArray) = data.joinToString("") { "%02x".format(it) }
+    private val key = hex(keys.public.encoded)
+    private val now = System.currentTimeMillis() / 1000
+    private val gate = PhaserNativeGate(true, true, 1, "", reviewed = true, canvasKey = key)
+
+    private fun receipt(version: String, index: String, from: Long = now - 5, until: Long = now + 600): String {
+        val message = "phub-canvas-v1|$app|$version|$build|$index|$from|$until"
+        return message + "|" + hex(java.security.Signature.getInstance("SHA256withECDSA").run {
+            initSign(keys.private)
+            update(message.toByteArray())
+            sign()
+        })
+    }
+
     @Test fun signedCanvasIndexIsBoundToTheReleaseAndSurvivesProcessTransfer() {
-        val keys = java.security.KeyPairGenerator.getInstance("EC").apply {
-            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
-        }.generateKeyPair()
         val version = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis() / 1000
-        fun hex(data: ByteArray) = data.joinToString("") { "%02x".format(it) }
-        fun receipt(from: Long = now - 5, until: Long = now + 600): String {
-            val message = "phub-canvas-v1|$app|$version|$build|$trusted|$from|$until"
-            return message + "|" + hex(java.security.Signature.getInstance("SHA256withECDSA").run {
-                initSign(keys.private)
-                update(message.toByteArray())
-                sign()
-            })
-        }
-        val key = hex(keys.public.encoded)
-        val gate = PhaserNativeGate(true, true, 1, "", reviewedPackages = emptyMap(), canvasKey = key)
-        val proof = receipt()
+        fun interval(from: Long, until: Long) = receipt(version, trusted, from, until)
+        val proof = receipt(version, trusted)
         val published = game.copy(releaseId = version, canvasApproval = proof)
         assertTrue(gate.available)
         gate.requireTrusted(MiniGamePackage.decode(published.encode()), reviewedRelease = true)
@@ -99,7 +102,7 @@ class PhaserNativeGateTest {
         val origin = "https://release.example/".toHttpUrl()
         val url = origin.resolve("/distribution/v1/apps/$app/manifest")!!
         assertTrue(CanvasApproval.discovers(url, origin, proof, key))
-        assertTrue(CanvasApproval.sameRelease(proof, receipt(now - 1, now + 800)))
+        assertTrue(CanvasApproval.sameRelease(proof, interval(now - 1, now + 800)))
         assertFalse(CanvasApproval.sameRelease(proof, proof.replace(version,app)))
         assertFalse(CanvasApproval.sameRelease(proof, proof.replace(trusted,"a".repeat(64))))
         assertFalse(CanvasApproval.discovers(url, origin, proof, key, now + 600))
@@ -111,19 +114,19 @@ class PhaserNativeGateTest {
             published.copy(spec = spec.copy(deviceOrientation = "portrait")),
             published.copy(files = game.files + MiniGameFile("extra.js", 0, digest(""))),
             published.copy(canvasApproval = proof.dropLast(2) + "ff00"),
-            published.copy(canvasApproval = receipt(now-600, now-1)),
-            published.copy(canvasApproval = receipt(now+300, now+600)),
-            published.copy(canvasApproval = receipt(now-10, now+90*86400)))) {
+            published.copy(canvasApproval = interval(now-600, now-1)),
+            published.copy(canvasApproval = interval(now+300, now+600)),
+            published.copy(canvasApproval = interval(now-10, now+90*86400)))) {
             assertTrue(runCatching { gate.requireTrusted(bad, reviewedRelease = true) }.isFailure)
         }
         assertTrue(runCatching { gate.requireTrusted(published, privateRelease = true, reviewedRelease = true) }.isFailure)
-        assertTrue(runCatching { PhaserNativeGate(true,true,1,"",reviewedPackages = emptyMap())
+        assertTrue(runCatching { PhaserNativeGate(true,true,1,"",reviewed = true)
             .requireTrusted(published, reviewedRelease = true) }.isFailure)
     }
 
     @Test fun reviewedHostBindsAppToDigestAndRejectsDebugAndPrivatePackages() {
-        val gate = PhaserNativeGate(true, true, 1, "", reviewedPackages = mapOf(app to setOf(trusted)))
-        val published = game.copy(releaseId = UUID.randomUUID().toString())
+        val release = UUID.randomUUID().toString()
+        val published = game.copy(releaseId = release, canvasApproval = receipt(release, trusted))
         assertTrue(gate.available)
         gate.requireTrusted(published, reviewedRelease = true)
         assertFalse(gate.verify(game))
@@ -140,23 +143,25 @@ class PhaserNativeGateTest {
 
     @Test fun reviewedManifestsRequireCanonicalHttpsAuthenticationAndStrictPublicFlag() {
         val origin = "https://release.example/".toHttpUrl()
-        val id = "11111111-2222-4333-8444-555555555555"
+        val id = app
+        val proof = receipt(UUID.randomUUID().toString(), trusted)
         val url = origin.resolve("/distribution/v1/apps/$id/manifest")!!
         val json = JSONObject().put("appId", id).put("public", true)
-        assertTrue(PhaserNativeGate.reviewedManifest(url, origin, json, true))
-        assertFalse(PhaserNativeGate.reviewedManifest(url, origin, json, false))
-        assertFalse(PhaserNativeGate.reviewedManifest(url, null, json, true))
+        assertFalse(PhaserNativeGate.reviewedManifest(url, origin, json, true))
+        assertTrue(PhaserNativeGate.reviewedManifest(url, origin, json, true, proof, key))
+        assertFalse(PhaserNativeGate.reviewedManifest(url, origin, json, false, proof, key))
+        assertFalse(PhaserNativeGate.reviewedManifest(url, null, json, true, proof, key))
         for (other in listOf(url.newBuilder().host("other.example").build(), url.newBuilder().query("v=1").build(),
             url.newBuilder().port(9443).build(), url.newBuilder().scheme("http").build(),
-            url.toString().replace(id, app).toHttpUrl(), url.toString().replace("/v1/", "/v2/").toHttpUrl())) {
-            assertFalse(PhaserNativeGate.reviewedManifest(other, origin, json, true))
+            url.toString().replace(id, build).toHttpUrl(), url.toString().replace("/v1/", "/v2/").toHttpUrl())) {
+            assertFalse(PhaserNativeGate.reviewedManifest(other, origin, json, true, proof, key))
         }
         for (value in listOf(false, true, JSONObject.NULL)) {
-            assertFalse(PhaserNativeGate.reviewedManifest(url, origin, json.put("phaserPrivate", value), true))
+            assertFalse(PhaserNativeGate.reviewedManifest(url, origin, json.put("phaserPrivate", value), true, proof, key))
         }
         json.remove("phaserPrivate")
         for (value in listOf(false, "true", 1, JSONObject.NULL)) {
-            assertFalse(PhaserNativeGate.reviewedManifest(url, origin, json.put("public", value), true))
+            assertFalse(PhaserNativeGate.reviewedManifest(url, origin, json.put("public", value), true, proof, key))
         }
     }
 
@@ -172,10 +177,8 @@ class PhaserNativeGateTest {
             files = game.files + MiniGameFile(file.name, data.toByteArray().size.toLong(), digest(data)))
         val a = """{"width":960,"height":640}"""
         val b = """{"height":720,"width":960}"""
-        val indexes = listOf(a,b).map { PhaserNativeGate.indexDigest(sized(it).files) }.toSet()
-        val gate = PhaserNativeGate(true,true,1,"", reviewedPackages = mapOf(app to indexes))
         for ((text,height) in listOf(a to 640, b to 720)) {
-            val selected = sized(text)
+            val selected = sized(text).let { it.copy(canvasApproval = receipt(release, PhaserNativeGate.indexDigest(it.files))) }
             file.writeText(text)
             MiniGameSession(root,"guest",app,release,build,selected,false).use { session ->
                 val size = gate.verifyCache(root,selected,session,reviewedRelease=true)
@@ -253,21 +256,10 @@ class PhaserNativeGateTest {
         assertFalse(spec.matchesMetadata(metadata, config.put("mediaHosts", "invalid")))
         assertFalse(spec.matchesMetadata(metadata, config.put("mediaHosts", org.json.JSONArray().put("example.org"))))
     }
-    @Test fun overlappingReviewsOnlyTrustExplicitIndexesAndRespectRetirement() {
-        val previous = game.copy(releaseId = UUID.randomUUID().toString())
-        val next = previous.copy(files = game.files + MiniGameFile("new.png", 2, digest("ok")))
-        val current = PhaserNativeGate.indexDigest(next.files)
-        fun gate(value: Any): PhaserNativeGate {
-            val catalog = JSONObject().put(app, value)
-            return PhaserNativeGate(true, true, 1, "", reviewedPackages = PhaserNativeGate.reviews(catalog))
-        }
-        val overlap = gate(org.json.JSONArray().put(trusted).put(current))
-        overlap.requireTrusted(previous, reviewedRelease = true)
-        overlap.requireTrusted(next, reviewedRelease = true)
-        assertTrue(runCatching { overlap.requireTrusted(next.copy(appId=build), reviewedRelease = true) }.isFailure)
-        assertTrue(runCatching { gate(current).requireTrusted(previous, reviewedRelease = true) }.isFailure)
-        for (bad in listOf("[]", """["$trusted",null]""", """["$trusted","$trusted"]""")) {
-            assertTrue(runCatching { gate(org.json.JSONArray(bad)) }.isFailure)
-        }
+    @Test fun unsignedGameIsRejectedEvenWithMatchingDevelopmentDigest() {
+        val published = game.copy(releaseId = UUID.randomUUID().toString())
+        val host = PhaserNativeGate(true, true, 1, trusted, reviewed = true, canvasKey = key)
+        assertTrue(runCatching { host.requireTrusted(published, reviewedRelease = true) }.isFailure)
+        assertFalse(PhaserNativeGate(true, true, 1, trusted, reviewed = true).available)
     }
 }

@@ -14,11 +14,11 @@ internal class PhaserNativeGate(
     private val abiVersion: Int,
     private val digest: String,
     private val webglDigest: String = "",
-    private val reviewedPackages: Map<String, Set<String>>? = null,
+    private val reviewed: Boolean = false,
     private val canvasKey: String = "",
 ) {
     val available get() = enabled && arm64 && abiVersion == 1 &&
-        (if (reviewedPackages != null) reviewedPackages.isNotEmpty() || canvasKey.isNotEmpty() else digest.matches(Regex("[a-f0-9]{64}")))
+        (if (reviewed) canvasKey.isNotEmpty() else digest.matches(Regex("[a-f0-9]{64}")))
 
     fun verify(game: MiniGamePackage): Boolean = runCatching { requireTrusted(game) }.isSuccess
 
@@ -27,13 +27,13 @@ internal class PhaserNativeGate(
         require(arm64) { "原生 Phaser 需要 arm64 设备" }
         require(abiVersion == 1) { "原生 Phaser 运行库缺失或版本不兼容" }
         require(game.spec.isNativePhaser && game.spec.requires == game.spec.nativeCapabilities) { "原生 Phaser 能力不匹配" }
-        if (reviewedPackages != null) {
+        if (reviewed) {
             require(reviewedRelease && !privateRelease && game.releaseId != game.buildId &&
                 game.spec.renderer == "canvas2d" && game.spec.deviceOrientation == "landscape") {
                 "原生 Phaser 仅允许审核通过的横屏 Canvas 版本"
             }
             val index = indexDigest(game.files)
-            require(index in reviewedPackages[game.appId].orEmpty() || CanvasApproval.approves(game, index, canvasKey)) { "原生 Phaser 项目或文件清单不受信任" }
+            require(CanvasApproval.approves(game, index, canvasKey)) { "原生 Phaser 项目或文件清单不受信任" }
             return
         }
         require(!reviewedRelease)
@@ -78,39 +78,11 @@ internal class PhaserNativeGate(
     }
 
     companion object {
-        // Only the reviewed release variant supplies this classpath resource.
-        private val approved: Map<String, Set<String>> by lazy {
-            val stream = PhaserNativeGate::class.java.getResourceAsStream("/public-phaser.json")
-                ?: return@lazy emptyMap()
-            runCatching {
-                reviews(JSONObject(stream.bufferedReader().use { it.readText() }))
-            }.getOrDefault(emptyMap())
-        }
-
-        internal fun reviews(pins: JSONObject): Map<String, Set<String>> =
-            pins.keys().asSequence().associateWith { id ->
-                require(java.util.UUID.fromString(id).toString() == id)
-                val raw = pins.get(id)
-                val versions = if (raw is org.json.JSONArray) List(raw.length()) { raw.get(it) } else listOf(raw)
-                require(versions.isNotEmpty())
-                versions.map { value ->
-                    require(value is String && value.matches(Regex("[a-f0-9]{64}")))
-                    value
-                }.toSet().also { require(it.size == versions.size) }
-            }
-
         val reviewedHost get() = !BuildConfig.DEBUG && BuildConfig.PHASER_REVIEWED_RELEASE
 
-        internal fun reviewedApp(appId: String) = reviewedHost && appId in approved
-
-        internal fun reviewedUrl(url: HttpUrl, origin: HttpUrl?): Boolean {
-            val appId = url.pathSegments.getOrNull(3) ?: return false
-            return appId in approved && origin != null && origin.isHttps &&
-                url == origin.newBuilder().addPathSegments("distribution/v1/apps/$appId/manifest").build()
-        }
-
-        internal fun reviewedManifest(url: HttpUrl, origin: HttpUrl?, json: JSONObject, authenticated: Boolean, approval: String? = null) =
-            authenticated && (reviewedUrl(url, origin) || CanvasApproval.discovers(url, origin, approval)) && json.opt("appId") == url.pathSegments[3] &&
+        internal fun reviewedManifest(url: HttpUrl, origin: HttpUrl?, json: JSONObject, authenticated: Boolean, approval: String? = null,
+                                      publicKey: String = CanvasApproval.key) =
+            authenticated && CanvasApproval.discovers(url, origin, approval, publicKey) && json.opt("appId") == url.pathSegments[3] &&
                 json.opt("public") == true && !json.has("phaserPrivate")
 
         fun host(): PhaserNativeGate {
@@ -118,7 +90,7 @@ internal class PhaserNativeGate(
             val arm64 = enabled && Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" && android.os.Process.is64Bit()
             val version = if (arm64) runCatching { PhaserJni.version() }.getOrDefault(0) else 0
             return PhaserNativeGate(enabled, arm64, version, BuildConfig.PHASER_DIGEST,
-                BuildConfig.PHASER_WEBGL_DIGEST, approved.takeIf { reviewedHost }, CanvasApproval.key)
+                BuildConfig.PHASER_WEBGL_DIGEST, reviewedHost, CanvasApproval.key)
         }
 
         // MiniGamePackage restricts both paths and hashes to ASCII, without quotes or escapes.

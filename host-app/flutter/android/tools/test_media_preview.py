@@ -88,57 +88,22 @@ class MediaPreviewTest(unittest.TestCase):
         for names in (set(), {"assets/media-session.lynx.bundle"}):
             check_service(None, names, community=False, release=True)
 
-class CatalogTest(unittest.TestCase):
-    def test_canvas_key_requires_reviewed_build_and_pinned_spki(self):
+class ReviewTest(unittest.TestCase):
+    def test_official_requires_only_one_public_key_and_no_static_games(self):
         from verify_apk import check_review
         from io import BytesIO
         from zipfile import ZipFile
         key = '3059301306072a8648ce3d020106082a8648ce3d03010703420004' + '12'*64
-        for value in (key, '1234', key + '00'):
-            if value == key:
+        for value in (None, key, '1234', key + '00'):
+            for reviewed in (False, True):
                 with ZipFile(BytesIO(), 'w') as apk:
-                    apk.writestr('canvas-review-key.txt',value)
-                    apk.writestr('public-phaser.json','{}')
-                    check_review(apk, True)
-            with ZipFile(BytesIO(), 'w') as apk:
-                apk.writestr('canvas-review-key.txt',value)
-                with self.assertRaises(ValueError):
-                    check_review(apk, False)
-                apk.writestr('public-phaser.json','{"11111111-2222-4333-8444-555555555555":"'+'b'*64+'"}')
-                if value == key:
-                    check_review(apk, True)
-                else:
+                    if value is not None:
+                        apk.writestr('canvas-review-key.txt', value)
+                    if value == (key if reviewed else None):
+                        check_review(apk, reviewed)
+                    else:
+                        with self.assertRaises(ValueError):
+                            check_review(apk, reviewed)
+                    apk.writestr('public-phaser.json', '{}')
                     with self.assertRaises(ValueError):
-                        check_review(apk, True)
-
-    def test_public_review_only_in_official_release(self):
-        from verify_apk import check_review
-        from io import BytesIO
-        from zipfile import ZipFile
-        with ZipFile(BytesIO(), 'w') as apk:
-            with self.assertRaises(ValueError):
-                check_review(apk, True)
-            check_review(apk, False)
-            apk.writestr('public-phaser.json','{"11111111-1111-4111-8111-111111111111":"'+'b'*64+'"}')
-            check_review(apk, True)
-            with self.assertRaises(ValueError):
-                check_review(apk, False)
-        for bad in ('{}', '{"app":"unreviewed"}', 'not json'):
-            with ZipFile(BytesIO(), 'w') as apk:
-                apk.writestr('public-phaser.json',bad)
-                with self.assertRaises(ValueError):
-                    check_review(apk, True)
-
-    def test_multiple_versions_are_explicit_and_distinct(self):
-        from verify_apk import check_review
-        from io import BytesIO
-        from zipfile import ZipFile
-        import json
-        def verify(value):
-            with ZipFile(BytesIO(), 'w') as apk:
-                apk.writestr('public-phaser.json',json.dumps({'11111111-2222-4333-8444-555555555555':value}))
-                check_review(apk, True)
-        verify(['a'*64,'b'*64])
-        for bad in ([],['a'*64,'a'*64],['a'*64,None]):
-            with self.assertRaises(ValueError):
-                verify(bad)
+                        check_review(apk, reviewed)

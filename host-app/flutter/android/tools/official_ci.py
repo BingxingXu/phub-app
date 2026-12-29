@@ -11,7 +11,7 @@ import tempfile
 ANDROID = Path(__file__).resolve().parents[1]
 APK = Path("app/build/outputs/apk/official/release/app-official-arm64-v8a-release-unsigned.apk")
 CLIENT = {"WORKBENCH_RELEASE_ORIGIN", "WORKBENCH_AUTH_ORIGIN", "WORKBENCH_AUTH_KEY", "GOOGLE_WEB_CLIENT_ID"}
-FILES = {"device-profiles.sha256", "public-phaser.json", "legacy-storage/legacy-storage.json"}
+FILES = {"device-profiles.sha256", "canvas-review-key.txt", "legacy-storage/legacy-storage.json"}
 
 
 def prepare(data, directory):
@@ -19,13 +19,13 @@ def prepare(data, directory):
     if set(client) != CLIENT or not all(client[name] for name in CLIENT - {"GOOGLE_WEB_CLIENT_ID"}):
         raise ValueError("Expected official client configuration")
     files = data["files"]
-    if set(files) not in (FILES, FILES | {"canvas-review-key.txt"}):
+    if set(files) != FILES:
         raise ValueError("Unexpected distribution files")
     for name, content in files.items():
         target = directory / name
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(content.encode("utf-8"))
-    # The Android Gradle project validates publishable keys, IDs and catalog pins.
+    # The Android Gradle project validates publishable keys, IDs and the Canvas review public key.
     return client, [
         "-Ptarget-platform=android-arm64", "-PphaserReviewedRelease", "-PphubAlignedGodot",
         "-PphubRetiredDeviceId=" + data["retiredDeviceId"],
