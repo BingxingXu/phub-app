@@ -4,6 +4,10 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
+      windows_only:
+        description: Verify the Windows host and offline media without building or signing other platforms
+        type: boolean
+        default: false
       sign_android:
         description: Request approval to sign the official Android APK
         type: boolean
@@ -50,6 +54,7 @@ jobs:
           retention-days: 1
 
   android:
+    if: github.event_name == 'push' || !inputs.windows_only
     needs: release
     environment: android-build
     runs-on: ubuntu-latest
@@ -161,7 +166,7 @@ jobs:
           retention-days: 1
 
   sign-android:
-    if: github.event_name == 'push' || inputs.sign_android
+    if: github.event_name == 'push' || (!inputs.windows_only && inputs.sign_android)
     needs: [android, apple, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -208,6 +213,7 @@ jobs:
           retention-days: 14
 
   apple:
+    if: github.event_name == 'push' || !inputs.windows_only
     needs: interpreter
     strategy:
       fail-fast: false

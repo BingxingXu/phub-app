@@ -53,6 +53,11 @@ if(WIN32)
   target_compile_definitions(phub_windows_media PUBLIC _WIN32_WINNT=0x0A00 NOMINMAX UNICODE _UNICODE)
   target_link_libraries(phub_windows_media PUBLIC phub_media_policy
     winhttp crypt32 bcrypt ws2_32 advapi32 user32 gdi32 ole32 uuid mf evr comctl32 mfplat mfplay mfuuid)
+  if(MSVC)
+    # EVR's MR_VIDEO_RENDER_SERVICE and MR_VIDEO_MIXER_SERVICE identifiers
+    # are supplied by the DirectShow GUID library in the Windows SDK.
+    target_link_libraries(phub_windows_media PUBLIC strmiids)
+  endif()
 endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)

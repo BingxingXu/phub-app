@@ -1,5 +1,7 @@
 # Windows 原生网络和 MP4 组件
 
+在 GitHub Actions 的 Host packages 手动运行时，可选 `windows_only` 单独检查 Windows 桌面宿主、离线媒体构建和八项测试。该模式不运行 Android 签名。推送版本标签仍会构建四端。
+
 ### 可选的窗口实播验证
 
 在有桌面和音频输出的 Windows 测试会话中，在现有独立构建目录运行
