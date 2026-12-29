@@ -689,6 +689,22 @@ struct WindowsBusiness::Impl {
       return Value(Map{{Value("status"), Value("回到 PHub 后可重新扫描。")}});
     }
     if (!available || !local::BleSession::Available()) throw Failure{"unavailable"};
+    if (action == "radioRecords" || action == "radioSave" || action == "radioForget") {
+      const auto key = action == "radioRecords" ? std::string() : Text(args, "key");
+      if (action != "radioRecords" &&
+          (key.empty() || key.size() > 15 || key.find_first_not_of("0123456789") != key.npos))
+        throw Failure{"invalid"};
+      const auto name = action == "radioSave" ? Text(args, "name") : std::string();
+      if (action == "radioSave" && (name.empty() || name.size() > 320)) throw Failure{"invalid"};
+      local::SavedDevices links;
+      auto records = local::DeviceBookmarks(account.owner, key, name,
+          args.count(Value("binding")) ? Text(args, "binding") : std::string(), &links);
+      List items;
+      for (const auto& row : records)
+        items.emplace_back(Map{{Value("id"),Value(row.first)}, {Value("title"),Value(row.second)},
+                               {Value("installation"),Value(links[row.first])}});
+      return Value(Map{{Value("items"),Value(items)}});
+    }
     if (!ble) {
       auto next = std::make_unique<local::BleSession>();
       if (!SetTimer(window, reinterpret_cast<UINT_PTR>(this), 500, nullptr)) throw Failure{"unavailable"};
@@ -1662,6 +1678,7 @@ struct WindowsBusiness::Impl {
 #ifdef PHUB_BLE
     if (available && local::BleSession::Available()) {
       capabilities.emplace_back("devices");
+      capabilities.emplace_back("sharedBle");
       capabilities.emplace_back("bleSession");
       capabilities.emplace_back("deviceList");
       capabilities.emplace_back("bleProbe");

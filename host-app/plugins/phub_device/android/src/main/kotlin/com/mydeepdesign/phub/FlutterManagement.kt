@@ -1,9 +1,7 @@
 package com.mydeepdesign.phub
 
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -19,11 +17,8 @@ internal class FlutterManagement(
     private val services = FlutterDeviceServices(activity, account, inventory, ::requireOwner)
     private val catalog = FlutterDeviceCatalog(activity, owner, inventory, auth, ::requireOwner)
     private val addresses by lazy { HostDeviceAddressStore(activity) }
+    private val manualOwner = java.util.UUID.randomUUID().toString()
     private val found = linkedMapOf<String, HostBleDevice>()
-    private var pending: CompletableDeferred<Boolean>? = null
-    private val permissions = activity.activityResultRegistry.register(
-        "host-device-permissions", ActivityResultContracts.RequestMultiplePermissions()
-    ) { pending?.complete(it.isNotEmpty() && it.values.all { allowed -> allowed }) }
     private val bluetooth = lazy {
         HostBleManager(activity).apply {
             listener = object : HostBleManager.Listener {
@@ -41,17 +36,9 @@ internal class FlutterManagement(
         if (!current() || HostOwner.read(activity) != owner) throw BusinessFailure("account_changed")
     }
 
-    private suspend fun authorize() {
-        if (pending != null) throw BusinessFailure("busy")
-        if (!ble.hasPermissions(activity)) {
-            val result = CompletableDeferred<Boolean>()
-            pending = result
-            try {
-                permissions.launch(ble.missingPermissions(activity).toTypedArray())
-                if (!result.await()) throw BusinessFailure("permission_denied")
-            } finally { pending = null }
-            requireOwner()
-        }
+    private fun authorize() {
+        // Flutter requests permissions. Keep the native guard against revocation.
+        if (!ble.hasPermissions(activity)) throw BusinessFailure("permission_denied")
         if (!ble.enabled) throw BusinessFailure("bluetooth_off")
     }
 
@@ -64,8 +51,7 @@ internal class FlutterManagement(
         activity.lifecycle.removeObserver(this)
         services.cancelProbe()
         catalog.close()
-        pending?.cancel()
-        permissions.unregister()
+        HostBleBroker.get(activity).releaseManual(manualOwner)
         if (bluetooth.isInitialized()) ble.close()
         found.clear()
     }
@@ -82,6 +68,27 @@ internal class FlutterManagement(
                     requireOwner()
                     return@withContext detail
                 }
+                if (action == "enable" || action == "disable") {
+                    val broker = HostServiceBroker.get(activity)
+                    val record = broker.installer.inventory(account).singleOrNull {
+                        inventory.handle("service", it.first.installationId) == id
+                    }?.first ?: throw BusinessFailure("unavailable")
+                    require(record.accountId == account && record.deviceProfileFile.isNotEmpty())
+                    val enabled = action == "enable"
+                    if (!enabled && broker.runningForHost(account, record.serviceId)) throw BusinessFailure("busy")
+                    if (enabled) {
+                        val dep = ServiceDependency(record.serviceId, record.version, record.apiVersion,
+                            emptyList(), emptyList(), HostServiceDependencies.EMPTY_DIGEST)
+                        val verified = broker.installer.verifyInstalled(account, dep, record.releaseId, requireOpenPolicy = false)
+                        require(verified.installationId == record.installationId)
+                        requireBleDeviceProfile(verified.profile)
+                        HostXor8FrameGate(verified.profile, verified.profileJson)
+                    }
+                    requireOwner()
+                    broker.installer.setDeviceEnabled(account, record.serviceId, enabled)
+                    if (!enabled) broker.closeService(account, record.serviceId, "device service disabled")
+                    return@withContext mapOf("items" to inventory.services())
+                }
                 if (action == "uninstall") {
                     val installer = HostServiceBroker.get(activity).installer
                     val record = installer.inventory(account).singleOrNull {
@@ -97,6 +104,29 @@ internal class FlutterManagement(
             "devices" -> {
                 var message: String? = null
                 when(action) {
+                    "radioPlatform" -> return mapOf("sdk" to android.os.Build.VERSION.SDK_INT)
+                    "radioRecords" -> {
+                        val peers = (args["unnamed"] as? List<*>)?.filterIsInstance<String>().orEmpty()
+                        val names = mutableMapOf<String, String>()
+                        if (peers.isNotEmpty()) {
+                            val adapter = activity.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+                            for (address in peers.take(200)) {
+                                // Read only names already cached by Android. Never connect to identify a row.
+                                val name = runCatching { adapter?.getRemoteDevice(address)?.name }.getOrNull()
+                                if (!name.isNullOrBlank()) names[address] = name
+                            }
+                        }
+                        return mapOf("items" to inventory.devices(management = true), "names" to names)
+                    }
+                    "reserve", "release" -> {
+                        val address = args["radio"] as? String ?: throw BusinessFailure("invalid")
+                        val radio = HostBleBroker.get(activity)
+                        if (action == "reserve") {
+                            require(addresses.read(account).values.any { it.equals(address, ignoreCase = true) })
+                            if (!radio.reserveManual(address, manualOwner)) throw BusinessFailure("busy")
+                        } else radio.releaseManual(manualOwner, address)
+                        return emptyMap()
+                    }
                     "scan" -> {
                         authorize()
                         if (!ble.startScan()) throw BusinessFailure("unavailable")
@@ -106,7 +136,10 @@ internal class FlutterManagement(
                     "detail" -> return services.detail(id)
                     "probe" -> {
                         val candidate = if (args["nearby"] == true) {
-                            found[id] ?: throw BusinessFailure("unavailable")
+                            val address = args["radio"] as? String
+                            if (address != null && android.bluetooth.BluetoothAdapter.checkBluetoothAddress(address))
+                                HostBleDevice(address, (args["label"] as? String)?.take(80), 0)
+                            else found[id] ?: throw BusinessFailure("unavailable")
                         } else null
                         authorize()
                         ble.stopScan()

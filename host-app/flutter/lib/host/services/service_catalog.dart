@@ -547,7 +547,13 @@ class ServiceCatalog {
         'storageOnly': device || !serviceRuntimeAvailable,
       };
     }
-    if (!const {'install', 'list', 'uninstall'}.contains(action)) {
+    if (!const {
+      'install',
+      'list',
+      'uninstall',
+      'enable',
+      'disable',
+    }.contains(action)) {
       throw PlatformException(code: 'invalid');
     }
     final stored = await send('read', '');
@@ -597,13 +603,32 @@ class ServiceCatalog {
         'title': offer.title,
         'description': ?offer.description,
         'publisher': ?offer.publisher,
-        if (m['deviceProfileFile'] != null) 'installation': _deviceToken(),
+        if (m['deviceProfileFile'] != null) ...{
+          'installation': _deviceToken(),
+          'enabled': false,
+        },
         'version': m['version'],
         'manifest': m,
         'payload': payload,
       });
       await save(offer.grant);
       return {'version': m['version']};
+    }
+    if (action == 'enable' || action == 'disable') {
+      final versions = archive.where((r) => r['id'] == id).toList();
+      _check(
+        versions.isNotEmpty &&
+            versions.last['manifest']['deviceProfileFile'] != null,
+      );
+      if (action == 'enable') {
+        _check(
+          _driver(versions.last, stored['origin'] as String, _profiles) != null,
+        );
+      }
+      for (final row in versions) {
+        row['enabled'] = action == 'enable' && identical(row, versions.last);
+      }
+      await save();
     }
     if (action == 'uninstall') {
       _check(id != null && archive.any((r) => r['id'] == id));
@@ -615,14 +640,26 @@ class ServiceCatalog {
       final key = row['id'] as String;
       final device = row['manifest']['deviceProfileFile'] != null;
       final runnable = !device && serviceRuntimeAvailable;
+      _Driver? driver;
+      if (device && devices.enabled) {
+        try {
+          driver = _driver(row, stored['origin'] as String, _profiles);
+        } catch (_) {
+          /* Untrusted packages remain storage-only. */
+        }
+      }
       rows[key] = {
         'id': key,
         'title': row['title'],
         'version': row['version'],
         'apiVersion': 1,
-        'connected': false,
+        'connected': driver != null && row['enabled'] != false,
+        if (driver != null) ...{
+          'canEnable': true,
+          'installation': driver.installation,
+        },
         'device': device,
-        'storageOnly': !runnable,
+        'storageOnly': !runnable && driver == null,
         ..._installedTools(row),
         'publisher': ?row['publisher'],
         if (key == dependency?.id &&

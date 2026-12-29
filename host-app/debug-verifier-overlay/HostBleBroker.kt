@@ -152,6 +152,17 @@ internal class HostBleBroker private constructor(context: Context) {
     private val suspendedControl = HashSet<String>()
     private val opIds = AtomicLong(0L)
 
+    private val manual = mutableMapOf<String, String>()
+    fun reserveManual(address: String, owner: String): Boolean = synchronized(lock) {
+        val id = key(address)
+        if (sessions.containsKey(id) || manual.containsKey(id)) return@synchronized false
+        manual[id] = owner
+        true
+    }
+    fun releaseManual(owner: String, address: String? = null) = synchronized(lock) {
+        manual.entries.removeAll { it.value == owner && (address == null || it.key == key(address)) }
+    }
+
     private fun key(address: String): String = address.lowercase()
 
     val supported: Boolean get() = adapter != null
@@ -223,6 +234,8 @@ internal class HostBleBroker private constructor(context: Context) {
         val probes = listener?.probeProfiles.orEmpty().toSet()
         val responses = listener?.responses
         synchronized(lock) {
+            if (manual.containsKey(addressKey))
+                return BrokerConnectResult.Busy("device_busy", tr(R.string.device_another_page_is_using_this_bluetooth_device))
             val existing = sessions[addressKey]
             if (existing != null) {
                 if (existing.owner != owner || existing.spec != spec ||

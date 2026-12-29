@@ -469,6 +469,8 @@ internal class HostServiceBroker(
             val verified = installer.verifyInstalled(
                 context.accountId, dependency, pinned, requireOpenPolicy = false,
             )
+            if (!installer.deviceEnabled(context.accountId, dependency.serviceId))
+                throw HostServiceException(HostServiceErrors.SERVICE_UNAVAILABLE, "device service disabled")
             val facts = factsOf(verified)
             grant = authorizeSession?.invoke(context, verified, deviceId)
             val decision = grant?.decision(clock())
@@ -487,6 +489,8 @@ internal class HostServiceBroker(
                     if (synchronized(lock) { pages[context.pageScope]?.context != context }) {
                         throw HostServiceException(HostServiceErrors.SESSION_CLOSED, "page closed while opening")
                     }
+                    if (!installer.deviceEnabled(context.accountId, dependency.serviceId))
+                        throw HostServiceException(HostServiceErrors.SERVICE_UNAVAILABLE, "device service disabled")
                     installer.requireCurrent(verified)
                     val current = grant?.decision(clock())
                         ?: policy.decision(context.accountId, request.serviceId, wallClock())
@@ -2949,7 +2953,10 @@ internal class HostServiceBroker(
         terminateInstance(instance, HostServiceErrors.SESSION_CLOSED, "device was unbound")
     }
 
-    fun onServiceUninstalled(accountId: String, serviceId: String) {
+    fun onServiceUninstalled(accountId: String, serviceId: String) =
+        closeService(accountId, serviceId, "service was uninstalled")
+
+    fun closeService(accountId: String, serviceId: String, reason: String) {
         sessionRouter.endService(accountId, serviceId)
         val matching = synchronized(lock) {
             instances.values.filter {
@@ -2957,7 +2964,7 @@ internal class HostServiceBroker(
             }
         }
         matching.forEach {
-            terminateInstance(it, HostServiceErrors.SERVICE_UNAVAILABLE, "service was uninstalled")
+            terminateInstance(it, HostServiceErrors.SERVICE_UNAVAILABLE, reason)
         }
     }
 

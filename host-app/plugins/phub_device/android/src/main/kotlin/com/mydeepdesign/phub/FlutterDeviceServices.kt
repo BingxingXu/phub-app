@@ -138,6 +138,7 @@ internal class FlutterDeviceServices(
         select: (GattIdentitySpec, VerifiedServiceInstallation) -> T?,
     ): Map<String, T> {
         return devicePairingOptions(account, broker.installer.inventory(account)) { record ->
+            if (!broker.installer.deviceEnabled(account, record.serviceId)) return@devicePairingOptions null
             val dependency = ServiceDependency(record.serviceId, record.version, record.apiVersion,
                 emptyList(), emptyList(), HostServiceDependencies.EMPTY_DIGEST)
             val installed: VerifiedServiceInstallation

@@ -57,7 +57,7 @@ class ServiceDetailPage extends StatefulWidget {
 
 class _ServiceDetailPageState extends State<ServiceDetailPage> {
   Business get b => widget.business;
-  Map get item => widget.item;
+  late Map item = widget.item;
   late final String owner;
   bool get active => mounted && b.scope == owner;
   Map? detail;
@@ -68,6 +68,7 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
   void initState() {
     super.initState();
     owner = b.scope;
+    if (item['canEnable'] == true) _loadDevices();
     if (b.supports('androidPlugins')) {
       _read();
     } else {
@@ -91,8 +92,114 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
     }
   }
 
+  List<Map> linked = [];
+  String? operationError;
+  bool changing = false;
+
+  Future<void> _loadDevices() async {
+    try {
+      final rows = await b.connectedItems(false);
+      if (!active) return;
+      setState(
+        () => linked = rows
+            .where(
+              (r) =>
+                  (item['bound'] as List?)?.contains(r['id']) == true ||
+                  (item['installation'] != null &&
+                      item['installation'] == r['installation']),
+            )
+            .toList(),
+      );
+    } catch (e) {
+      if (active) setState(() => operationError = deviceError(e));
+    }
+  }
+
+  Future<void> _perform(String action, [Map? device]) async {
+    if (!active || changing || removing) return;
+    setState(() {
+      changing = true;
+      operationError = null;
+    });
+    try {
+      if (action == 'manage') {
+        await b.nativePage('devices');
+        if (!active) return;
+        final rows = await b.connectedItems(true);
+        if (!active) return;
+        item = rows.singleWhere((row) => row['id'] == item['id']);
+      } else if (device != null) {
+        await b.androidCall('hostManagement', {
+          'page': 'devices',
+          'action': action,
+          'id': device['id'],
+        });
+      } else {
+        item = await b.setDeviceService(item, action == 'enable');
+      }
+      if (active) await _loadDevices();
+    } catch (e) {
+      if (active) setState(() => operationError = deviceError(e));
+    } finally {
+      if (active) setState(() => changing = false);
+    }
+  }
+
+  Widget _deviceActions() {
+    final enabled = item['connected'] == true;
+    final busy = changing || removing;
+    return _section(context.tr('蓝牙设备'), [
+      Text(context.tr('启用后可关联匹配设备。小程序控制设备仍需单独授权。')),
+      if (!b.supports('androidPlugins'))
+        Text(context.tr('当前平台支持只读检测和关联，暂不支持设备控制。')),
+      if (enabled) ...[
+        for (final device in linked)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(device['title']),
+            subtitle: Text(
+              context.tr(device['connected'] == true ? '已连接' : '未连接'),
+            ),
+            trailing: TextButton(
+              onPressed: busy
+                  ? null
+                  : () => _perform(
+                      device['connected'] == true ? 'disconnect' : 'connect',
+                      device,
+                    ),
+              child: Text(
+                context.tr(device['connected'] == true ? '断开连接' : '连接设备'),
+              ),
+            ),
+          ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed: busy ? null : () => _perform('manage'),
+          icon: Icon(linked.isEmpty ? Icons.add : Icons.bluetooth),
+          label: Text(context.tr(linked.isEmpty ? '添加设备' : '管理设备')),
+        ),
+        TextButton(
+          onPressed: busy ? null : () => _perform('disable'),
+          child: Text(context.tr('停用服务')),
+        ),
+      ] else ...[
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: busy ? null : () => _perform('enable'),
+          child: Text(context.tr('启用服务')),
+        ),
+      ],
+      if (changing) const LinearProgressIndicator(),
+      if (operationError != null)
+        Text(
+          context.tr(operationError!),
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ]);
+  }
+
   Future<void> _remove({bool legacy = false}) async {
-    if (!active || removing) return;
+    if (!active || removing || changing) return;
     final answer = await showModalBottomSheet<bool>(
       context: context,
       useSafeArea: true,
@@ -191,7 +298,7 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
       final description = serviceLabel(context, item, 'description');
       final color = Theme.of(context).colorScheme;
       return PopScope(
-        canPop: !removing,
+        canPop: !removing && !changing,
         child: Scaffold(
           appBar: HostAppBar(title: Text(context.tr('服务详情'))),
           body: SafeArea(
@@ -241,6 +348,7 @@ class _ServiceDetailPageState extends State<ServiceDetailPage> {
                         ),
                       ],
                     ]),
+                    if (item['canEnable'] == true) _deviceActions(),
                     _section(context.tr('提供的工具'), [
                       if (error != null) ...[
                         Text(

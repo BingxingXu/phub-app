@@ -375,7 +375,7 @@ final class DeviceBusiness {
     func fail(_ code: String) { reply(FlutterError(code: code, message: nil, details: nil)) }
     let args = call.arguments as? [String: Any] ?? [:]
     if call.method == "state" {
-      var capabilities = presenter == nil ? ["voice"] : ["voice", "profile.voice", "profile.lexicon", "roles", "localRoles", "rolePhotoEdit", "roleVoice", "rolePortrait", "role.create", "role.edit", "shareText", "devices", "bleSession", "bleProbe", "deviceList"]
+      var capabilities = presenter == nil ? ["voice"] : ["voice", "profile.voice", "profile.lexicon", "roles", "localRoles", "rolePhotoEdit", "roleVoice", "rolePortrait", "role.create", "role.edit", "shareText", "devices", "sharedBle", "bleSession", "bleProbe", "deviceList"]
       capabilities += ["conversations", "allConversations", "chatScene", "threads", "newThread", "replayVoice"]
       if runtime != nil { capabilities += ["market", "downloads", "installedIcons", "entryIcons", "apps.home", "storedVisits"] }
       if runtime != nil && catalog.contains(where: DeviceMarket.isMedia) {

@@ -67,6 +67,11 @@ void main() {
           }
           expect(call.arguments['id'], 'two');
           expect(call.arguments['page'], 'services');
+          if (call.arguments['action'] == 'enable' ||
+              call.arguments['action'] == 'disable') {
+            services.single['connected'] = call.arguments['action'] == 'enable';
+            return {'items': services};
+          }
           if (call.arguments['action'] == 'uninstall') {
             services.clear();
             return {'items': []};
@@ -274,6 +279,43 @@ void main() {
     await tester.tap(find.text('计分板'));
     await tester.pumpAndSettle();
     expect(find.text('服务详情'), findsOneWidget);
+  });
+
+  testWidgets('BLE service toggles without a scan or control grant', (
+    tester,
+  ) async {
+    capabilities = [
+      'services',
+      'serviceList',
+      'deviceList',
+      'devices',
+      'flutterPages',
+      'androidPlugins',
+    ];
+    services.single.addAll({
+      'device': true,
+      'canEnable': true,
+      'title': 'SKG 蓝牙',
+    });
+    await mount(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SKG 蓝牙'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('启用服务'));
+    await tester.pumpAndSettle();
+    expect(services.single['connected'], true);
+    expect(find.text('添加设备'), findsOneWidget);
+    await tester.ensureVisible(find.text('停用服务'));
+    await tester.tap(find.text('停用服务'));
+    await tester.pumpAndSettle();
+    expect(services.single['connected'], false);
+    expect(find.text('启用服务'), findsOneWidget);
+    expect(
+      calls
+          .where((c) => c.method == 'hostManagement')
+          .map((c) => c.arguments['action']),
+      ['detail', 'enable', 'disable'],
+    );
   });
 
   testWidgets(

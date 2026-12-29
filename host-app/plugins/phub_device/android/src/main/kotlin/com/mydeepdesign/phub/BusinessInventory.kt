@@ -19,7 +19,7 @@ internal class BusinessInventory(
             "connected" to connected,
         )
 
-    fun devices(): List<Map<String, Any>> {
+    fun devices(management: Boolean = false): List<Map<String, Any>> {
         val store = HostDeviceAddressStore(context)
         val addresses = store.read(account)
         val bindings = linkedServiceNames(context, account)
@@ -35,6 +35,7 @@ internal class BusinessInventory(
             }
             row("device", device.id, inventoryTitle(device.name, tr(R.string.device_bluetooth_device)),
                 tr(R.string.host_bluetooth, tr(status)), state == HostBleState.CONNECTED) + buildMap<String, Any> {
+                if (management) addresses[device.id]?.let { put("radio", it.uppercase()) }
                 put("connectionState", state.name.lowercase())
                 put("addressMissing", device.id !in addresses)
                 put("hasLinkedService", device.id in bindings)
@@ -58,6 +59,7 @@ internal class BusinessInventory(
         val pair = legacyDevicePair(records)
         val counterpart = pair?.market
         val legacy = pair?.local
+        val bindings = BindingStore(context).load(account).groupBy { it.serviceId }
         for ((record, enabled) in installed) {
             if (counterpart != null && record == legacy) continue
             if (record.accountId != account || record.serviceId in setOf(HostAvatarService.ID, VideoService.ID)) continue
@@ -69,7 +71,11 @@ internal class BusinessInventory(
             val previous = if (record == counterpart && legacy != null) {
                 mapOf("legacyId" to handle("service", legacy.installationId), "legacyVersion" to legacy.version)
             } else emptyMap()
-            add(row("service", record.installationId, title, description, enabled) + previous +
+            val selected = if (device) HostServiceBroker.get(context).installer.deviceEnabled(account, record.serviceId) else enabled
+            val bound = bindings[record.serviceId].orEmpty()
+                .map { handle("device", it.deviceId) }
+            add(row("service", record.installationId, title, description, selected) + previous +
+                mapOf("bound" to bound, "canEnable" to device) +
                 mapOf("version" to version, "apiVersion" to record.apiVersion, "device" to device,
                     "publisher" to info.getString("${record.serviceId}.publisher", null).orEmpty()))
         }

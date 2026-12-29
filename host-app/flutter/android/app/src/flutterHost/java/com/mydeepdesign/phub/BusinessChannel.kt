@@ -169,7 +169,7 @@ internal class BusinessChannel(
             if (hostClientConfig.configured) add("apps.scan")
             add("permissions")
             add("localApps")
-            addAll(listOf("deviceList", "serviceList", "conversations", "threads", "newThread"))
+            addAll(listOf("sharedBle", "deviceList", "serviceList", "conversations", "threads", "newThread"))
             addAll(profiles)
             addAll(market.capabilities())
             addAll(webMarket.capabilities())

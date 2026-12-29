@@ -194,7 +194,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
             key: ValueKey((b.scope, services, list)),
             revision: services
                 ? (_serviceRevision, b.serviceRevision, scoreState(b.score))
-                : _deviceRevision,
+                : (_deviceRevision, b.serviceRevision),
             services: services,
             business: b,
             market: services && market != null ? _importService : null,

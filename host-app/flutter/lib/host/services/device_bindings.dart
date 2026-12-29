@@ -215,6 +215,7 @@ class DeviceBindings {
       _catalog._profiles.retiredId,
     );
     if (hidden != null) drivers.remove(hidden);
+    drivers.removeWhere((row, _) => row['enabled'] == false);
     return drivers.values.toList();
   }
 

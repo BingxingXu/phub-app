@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'avatar_runtime.dart';
+import 'ble_manager.dart';
 import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
 import 'local_apps.dart';
@@ -541,13 +542,42 @@ class Business extends ChangeNotifier {
 
   void closeLocalService() => _catalog.cancel();
 
+  BleManager? _ble;
+  BleManager get _radio {
+    final owner = scope;
+    return _ble ??= BleManager((args) {
+      if (_closed || owner != scope) {
+        throw PlatformException(code: 'account_changed');
+      }
+      return _call<Map>('hostManagement', args);
+    }, android: supports('androidPlugins'));
+  }
+
+  Future<Map> setDeviceService(Map item, bool enable) async {
+    final owner = scope;
+    final result = await androidCall('hostManagement', {
+      'page': 'services',
+      'action': enable ? 'enable' : 'disable',
+      'id': item['id'],
+    });
+    if (owner != scope) throw PlatformException(code: 'account_changed');
+    final row = (result['items'] as List).cast<Map>().singleWhere(
+      (r) => r['id'] == item['id'],
+    );
+    serviceRevision++;
+    _update();
+    return row;
+  }
+
   bool get usesServiceInventory =>
       supports('builtInServices') || supports('serviceCatalog');
 
   Future<Map<String, dynamic>> _servicePage(String action, String? id) async {
     final owner = scope;
     if (action != 'list' &&
-        (action != 'uninstall' || !signedIn || !supports('serviceCatalog'))) {
+        (!const {'uninstall', 'enable', 'disable'}.contains(action) ||
+            !signedIn ||
+            !supports('serviceCatalog'))) {
       throw PlatformException(code: 'invalid');
     }
     final result = signedIn && supports('serviceCatalog')
@@ -637,6 +667,19 @@ class Business extends ChangeNotifier {
         supports('roleVoice')) {
       await _call<bool>(method, args);
       return {};
+    }
+    if (method == 'hostManagement' &&
+        args['page'] == 'devices' &&
+        supports('sharedBle')) {
+      final radio = _radio;
+      final owner = scope;
+      final result = supports('androidPlugins')
+          ? await radio.call(args)
+          : await _catalog.devices.handle(args, radio.call);
+      if (_closed || owner != scope) {
+        throw PlatformException(code: 'account_changed');
+      }
+      return Map<String, dynamic>.from(result);
     }
     if (method == 'hostManagement' &&
         args['page'] == 'devices' &&
@@ -1074,6 +1117,8 @@ class Business extends ChangeNotifier {
   VideoQueue? _videoQueue;
 
   void _reset() {
+    _ble?.dispose();
+    _ble = null;
     _videoQueue?.close();
     _videoQueue = null;
     _lexiconRevision++;
@@ -1617,6 +1662,10 @@ class Business extends ChangeNotifier {
     final owner = scope;
     try {
       await _page(page);
+      if (page == 'devices' && owner == scope && supports('sharedBle')) {
+        serviceRevision++;
+        _update();
+      }
       if (page == 'roles') await refresh();
     } catch (e) {
       if (scope != owner) return;
@@ -1706,9 +1755,12 @@ class Business extends ChangeNotifier {
       return ((await _servicePage('list', null))['items'] as List).cast<Map>();
     }
     final owner = scope;
-    final rows = (await _call<List>(
-      services ? 'services' : 'devices',
-    )).cast<Map>();
+    final rows = !services && supports('sharedBle')
+        ? ((await _radio.snapshot())['items'] as List)
+              .cast<Map>()
+              .where((row) => row['remembered'] == true)
+              .toList()
+        : (await _call<List>(services ? 'services' : 'devices')).cast<Map>();
     if (!services &&
         supports('bleProbe') &&
         signedIn &&
@@ -1725,6 +1777,7 @@ class Business extends ChangeNotifier {
       _call<bool>('verifyLaunch', {'id': id});
   @override
   void dispose() {
+    _ble?.dispose();
     _videoQueue?.close();
     if (score != null) unawaited(scoreAction('close').catchError((_) {}));
     if (busy) unawaited(_stop(_turn!));

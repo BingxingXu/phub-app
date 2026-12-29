@@ -42,6 +42,20 @@ internal class HostServiceInstaller(
     private val policy: HostServicePolicyMachine = HostServicePolicyMachine(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val switches by lazy { context.getSharedPreferences("device-service-switches", Context.MODE_PRIVATE) }
+    // Keep previously bound devices usable across the upgrade. This preference
+    // never replaces the signed policy and device grant checked at open.
+    private val deviceContext = context.applicationContext
+    fun deviceEnabled(account: String, id: String): Boolean {
+        val key = "$account:$id"
+        if (switches.contains(key)) return switches.getBoolean(key, false)
+        return BindingStore(deviceContext).load(account).any { it.serviceId == id }
+    }
+
+    fun setDeviceEnabled(account: String, id: String, enabled: Boolean) {
+        check(switches.edit().putBoolean("$account:$id", enabled).commit())
+    }
+
     /** Local snapshot only. Never install, start or renew a service just to render a list. */
     internal fun inventory(accountId: String): List<Pair<ServiceInstalledRecord, Boolean>> =
         registry.installedReleases(accountId).groupBy { it.serviceId }.map { (id, releases) ->

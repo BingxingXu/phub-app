@@ -461,6 +461,32 @@ final class MacDevices: NSObject, CBCentralManagerDelegate {
 
   func handle(_ args: [String: Any]) throws -> [String: Any]? {
     guard args["page"] as? String == "devices" else { return nil }
+    // Keep existing per-owner bookmark keys without starting another CBCentralManager.
+    if let op = args["action"] as? String, ["radioRecords", "radioSave", "radioForget"].contains(op) {
+      let peers = args["peers"] as? [String] ?? []
+      guard peers.count <= 256 else { return nil }
+      var keys = [String:String]()
+      for raw in peers {
+        guard let uuid = UUID(uuidString: raw) else { return nil }
+        keys[raw] = saved.key(uuid)
+      }
+      if op != "radioRecords" {
+        guard foreground, current(), let key = args["key"] as? String else { return nil }
+        if op == "radioForget" {
+          guard try saved.read()[key] != nil else { return nil }
+          try saved.update(key, name: nil)
+        } else {
+          guard keys.values.contains(key), let name = args["name"] as? String,
+            !name.isEmpty, name.count <= 80 else { return nil }
+          try saved.update(key, name: name, binding: args["binding"] as? String)
+        }
+      }
+      let links = try saved.bindings()
+      let items: [[String: Any]] = try saved.read().map { key, name in
+        ["id": key, "title": name, "installation": links[key] ?? ""]
+      }
+      return ["keys":keys, "items":items]
+    }
     if let action = args["action"] as? String, ["probe","probeStatus","cancelProbe","bind"].contains(action) {
       return try inspect(args, action:action)
     }

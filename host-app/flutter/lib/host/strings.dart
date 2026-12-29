@@ -230,6 +230,15 @@ const _english = <String, String>{
   '已关联服务': 'Service linked',
   '已保存设备记录': 'Device saved',
   '已保存配对信息': 'Pairing saved',
+  '启用服务': 'Enable service',
+  '停用服务': 'Disable service',
+  '连接设备': 'Connect device',
+  '添加设备': 'Add device',
+  '当前平台支持只读检测和关联，暂不支持设备控制。':
+      'This platform supports read-only inspection and linking, but not device control.',
+  '启用后可关联匹配设备。小程序控制设备仍需单独授权。':
+      'Enable to link compatible devices. Mini apps still need separate permission to control them.',
+  '打开系统设置': 'Open system settings',
   '蓝牙设备': 'Bluetooth device',
   '{0} 未确认停止，请使用设备上的实体停止按钮。':
       '{0} Stop unconfirmed. Use the physical stop button on the device.',

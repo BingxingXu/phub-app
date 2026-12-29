@@ -315,6 +315,25 @@ void main() {
         catalog.transport,
         trustedProfile: sha256.convert(files['profile.json']!).toString(),
       );
+      expect((await host.devices.handle(probe, native))['verified'], false);
+      await host.call('enable', id);
+    });
+    test('disable persists and invalidates pending bindings', () async {
+      final pending = await choose();
+      await host.call('disable', id);
+      expect(
+        (await host.call('list', null))['items'].single['connected'],
+        false,
+      );
+      await expectLater(host.devices.handle(pending, native), rejected);
+      expect((await host.devices.handle(probe, native))['verified'], false);
+      await host.call('enable', id);
+      expect(
+        (await host.call('list', null))['items'].single['connected'],
+        true,
+      );
+      await choose();
+      expect(committed, isEmpty);
     });
     test(
       'reviewed BLE profiles are scoped to a service and checked again on bind',

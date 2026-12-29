@@ -1,6 +1,9 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
 import 'dart:async';
+import 'dart:io';
+import 'package:permission_handler/permission_handler.dart'
+    show openAppSettings;
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
@@ -596,6 +599,13 @@ class _ManagementState extends State<_Management> {
           children: [
             if (busy && data.isEmpty) const LinearProgressIndicator(),
             if (error != null) Text(context.tr(error!)),
+            if (page == 'devices' &&
+                (Platform.isAndroid || Platform.isIOS) &&
+                error == '请在系统设置中允许 PHub 访问附近设备。')
+              TextButton(
+                onPressed: openAppSettings,
+                child: Text(context.tr('打开系统设置')),
+              ),
             if (page == 'devices' && !ble)
               ...androidDevices(items, nearby, scanning)
             else if (ble) ...[

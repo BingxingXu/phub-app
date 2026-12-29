@@ -189,7 +189,7 @@ final class MacBusiness {
   }
 
   private var state: [String: Any] {
-    var capabilities = ["profile.lexicon", "market", "downloads", "installedIcons", "entryIcons", "apps.home", "storedVisits", "localRoles", "roles", "rolePhotoEdit", "roleVoice", "rolePortrait", "role.create", "role.edit", "voice", "profile.voice", "replayVoice", "shareText", "devices", "bleSession", "bleProbe", "deviceList", "conversations", "allConversations", "chatScene", "threads", "newThread"]
+    var capabilities = ["profile.lexicon", "market", "downloads", "installedIcons", "entryIcons", "apps.home", "storedVisits", "localRoles", "roles", "rolePhotoEdit", "roleVoice", "rolePortrait", "role.create", "role.edit", "voice", "profile.voice", "replayVoice", "shareText", "devices", "sharedBle", "bleSession", "bleProbe", "deviceList", "conversations", "allConversations", "chatScene", "threads", "newThread"]
     #if DEBUG
     if demoHelper != nil { capabilities.append("serviceDemo") }
     #endif

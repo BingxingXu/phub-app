@@ -16,7 +16,15 @@ plugins {
     alias(libs.plugins.android.library) apply false
 }
 
+// Use the pinned host toolchain for the BLE plugin's legacy buildscript too.
 subprojects {
+    if (name == "bluetooth_low_energy_android" || name == "permission_handler_android") {
+        buildscript.configurations.configureEach {
+            // Already supplied by the root plugins block above.
+            exclude(group = "com.android.tools.build", module = "gradle")
+            exclude(group = "org.jetbrains.kotlin", module = "kotlin-gradle-plugin")
+        }
+    }
     plugins.withId("com.android.library") {
         if (name == "jni" || name == "jni_flutter") {
             extensions.configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
