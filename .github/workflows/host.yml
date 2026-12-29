@@ -197,8 +197,8 @@ jobs:
             --out phub-latest.apk app-official-arm64-v8a-release-unsigned.apk
           unset KS_PASSWORD
           "$sdk/zipalign" -c -P 16 4 phub-latest.apk
-          signer=$("$sdk/apksigner" verify --print-certs phub-latest.apk | grep -E '^Signer #[0-9]+ certificate SHA-256 digest:')
-          test "$signer" = 'Signer #1 certificate SHA-256 digest: d4118dc00cfb3f61b1d81071330cbbfde62d7cdb07082cd654f5979d879a1e85'
+          "$sdk/apksigner" verify --print-certs phub-latest.apk > certs
+          awk '/certificate SHA-256 digest:/ { n++; if ($0 !~ /^(Signer #1|V3\.0 Signer:) certificate SHA-256 digest: d4118dc00cfb3f61b1d81071330cbbfde62d7cdb07082cd654f5979d879a1e85$/) bad=1 } END { exit (n!=1 || bad) }' certs || { echo "Unexpected signing certificate" >&2; exit 1; }
           sha256sum phub-latest.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
