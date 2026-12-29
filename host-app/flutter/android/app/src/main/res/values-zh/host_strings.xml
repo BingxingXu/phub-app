@@ -979,7 +979,7 @@
     <string name="host_capture_closed">"采集会话已关闭"</string>
     <string name="host_capture_unknown">"未知采集操作"</string>
     <string name="host_capture_page_closed">"页面已关闭"</string>
-    <string name="device_legacy_service_name">SKG 蓝牙</string>
+    <string name="device_legacy_service_name">旧版蓝牙服务</string>
     <string name="device_property_broadcast">广播</string>
     <string name="device_property_read">读取</string>
     <string name="device_property_writewithoutresponse">无响应写入</string>

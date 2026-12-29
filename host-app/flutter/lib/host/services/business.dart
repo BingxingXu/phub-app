@@ -591,7 +591,7 @@ class Business extends ChangeNotifier {
     result['items'] = [
       if (supports('builtInServices')) ...[
         {
-          'id': '74e207ce-cac6-4e55-b582-c8648abc5cc9',
+          'id': avatarServiceId,
           'title': 'Live2D · 内置',
           'description': 'v1.0.0 · API 1',
           'version': '1.0.0',

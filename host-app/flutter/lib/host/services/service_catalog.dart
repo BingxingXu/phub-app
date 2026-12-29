@@ -62,10 +62,12 @@ class ServiceDependency {
       );
 }
 
+const avatarServiceId = '74e207ce-cac6-4e55-b582-c8648abc5cc9';
+
 Set<String> get _reserved => {
   for (final row in ServicePresentation.all)
     if (row.fields['id'] case final String id) id,
-  '74e207ce-cac6-4e55-b582-c8648abc5cc9', // avatar
+  avatarServiceId,
 };
 const _admission = {'public', 'allowlist', 'owner-only'};
 void _check(bool ok) {

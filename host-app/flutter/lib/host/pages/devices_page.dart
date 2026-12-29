@@ -1,5 +1,6 @@
 import '../strings.dart';
 import '../services/distribution.dart';
+import '../services/service_catalog.dart' show avatarServiceId;
 import 'android_device.dart';
 import 'service_detail.dart';
 import '../widgets/host_glass.dart';
@@ -536,7 +537,7 @@ class _ServiceIcon extends StatelessWidget {
     final active = !stored && row['connected'] == true;
     final icon = switch (row['id']) {
       'phub.video' => CupertinoIcons.play_rectangle,
-      '74e207ce-cac6-4e55-b582-c8648abc5cc9' => CupertinoIcons.smiley_fill,
+      avatarServiceId => CupertinoIcons.smiley_fill,
       _ =>
         row['device'] == true
             ? CupertinoIcons.bluetooth
