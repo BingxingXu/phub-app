@@ -67,6 +67,6 @@ Windows 真机需在安装目录执行 `PHubSmoke.exe phaser-stars`，其余入�
 
 ## GitHub Actions 测试包
 
-推送到宿主仓库 main 或手动运行 [Host packages](../../../.github/workflows/host.yml) 后，在对应运行的 Artifacts 下载 PHub-windows-x64 压缩包。解压整个目录，在 Windows x64 上打开 phub_desktop.exe，保留同目录的 DLL 和 data。附件保留 14 天。
+推送版本标签或手动运行 [Host packages](../../../.github/workflows/host.yml) 后，在对应运行的 Artifacts 下载 PHub-windows-x64 压缩包。解压整个目录，在 Windows x64 上打开 phub_desktop.exe，保留同目录的 DLL 和 data。附件保留 14 天。
 
 这是未签名的独立宿主 Release 构建，默认使用空审核清单和访客模式。未预装模型，也未配置可选应用运行器。CI 校验安装目录中的关键文件，窗口、设备和应用功能需另行回归。

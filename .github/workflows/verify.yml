@@ -20,6 +20,7 @@ jobs:
           bun test sdk/minigame/tests ./host-app/flutter/android/tools/preview_inputs.test.ts
           python3 -B -m unittest discover -s tools -p test_host_boundary.py
           python3 -B tools/host_boundary.py
+          python3 -B host-app/flutter/android/tools/test_official_ci.py
           python3 -B -m unittest discover -s host-app/flutter/android/tools -p test_media_preview.py
           bun host-app/native/phaser-runtime/tests/host.js
       - name: Check Windows package isolation and routing

@@ -26,11 +26,13 @@ bun run build
 
 ## 构建宿主
 
-[Host packages](.github/workflows/host.yml) 包含各端的 SDK 版本、原生依赖准备步骤、校验和打包命令。可在自己的仓库中从 **Actions → Host packages → Run workflow** 手动构建，完成后在该次运行的 **Artifacts** 下载对应平台的产物。文件名包含提交哈希，方便比对同一版本。
+[Host packages](.github/workflows/host.yml) 在推送 `v主版本.次版本.补丁号` 标签时自动运行。标签必须指向已合入 `main` 的提交，并与该提交的 Flutter 版本名一致。普通 `main` 推送不会打包。也可从 **Actions → Host packages → Run workflow** 选择 `main` 或对应版本标签手动运行，取消 `sign_android` 可只验证构建。PR 使用独立的 [Verify](.github/workflows/verify.yml)。
+
+在运行的 **Artifacts** 下载对应平台的产物。Android 签名需要维护者在四端构建成功后审批。请忽略 `unsigned-for-signing` 和 `interpreter` 中间产物。工作流不自动创建 GitHub Release 或发布到官网。
 
 | 平台 | 工作流目标 | 使用说明 |
 | --- | --- | --- |
-| [Android](host-app/flutter/android/README.md) | arm64 社区版 APK | CI 使用临时测试证书。不同构建的签名可能不同，不能保证覆盖安装。 |
+| [Android](host-app/flutter/android/README.md) | arm64 正式版 APK | 从 `PHub-android-arm64-…` 中获取 `phub-latest.apk`，签名证书与官网一致。自行构建社区版请参考 Android 文档。 |
 | [iOS](host-app/flutter/ios/README.md) | arm64 设备 IPA | 未签名，安装到设备前需要有效的签名和描述文件。 |
 | [macOS](host-app/flutter/README.md) | Apple Silicon 应用 ZIP | 保留完整的 .app 目录。CI 测试包未经公证。 |
 | [Windows](host-app/flutter/windows/README.md) | x64 便携版 | 解压完整目录，保留 DLL 和 data，再启动 phub_desktop.exe。 |

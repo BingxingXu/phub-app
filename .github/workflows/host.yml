@@ -1,12 +1,37 @@
 name: Host packages
 on:
   push:
-    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
+    inputs:
+      sign_android:
+        description: Request approval to sign the official Android APK
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
+  release:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release ref and version
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          version=$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' host-app/flutter/pubspec.yaml)
+          test -n "$version"
+          if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+            echo "::error::Expected main or tag v$version on main history"
+            exit 1
+          fi
+
   interpreter:
+    needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -25,8 +50,12 @@ jobs:
           retention-days: 1
 
   android:
+    needs: release
+    environment: android-build
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    outputs:
+      apk_sha256: ${{ steps.apk.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,7 +126,13 @@ jobs:
             host-app/flutter/android/app/src/main/jniLibs/arm64-v8a/libphub_llm.so
             host-app/flutter/android/app/src/main/assets/licenses/llama.cpp.txt
           key: llama-android-v1-${{ hashFiles('host-app/flutter/android/build-llama.sh', 'host-app/flutter/android/app/src/main/cpp/llm*') }}
-      - name: Build community arm64 Release
+      - name: Build reviewed Phaser runtime
+        working-directory: host-app/native/phaser-runtime
+        run: |
+          rustup target add aarch64-linux-android
+          export ANDROID_NDK="$ANDROID_NDK_HOME"
+          bash tools/android.sh
+      - name: Prepare Android host
         env:
           PHUB_REUSE_LLAMA: ${{ steps.llama.outputs.cache-hit }}
         working-directory: host-app/flutter
@@ -108,18 +143,67 @@ jobs:
           bash prepare.sh
           rm -rf .gradle/phub-llm ../../native/rig-runtime/target
           df -h "$RUNNER_TEMP"
-          ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process "-Dorg.gradle.jvmargs=-Xmx4096m -XX:ActiveProcessorCount=2" :app:assembleCommunityRelease
-          apk=app/build/outputs/apk/community/release/app-community-arm64-v8a-release-unsigned.apk
-          sdk="$ANDROID_HOME/build-tools/37.0.0"
-          "$sdk/zipalign" -c -P 16 4 "$apk"
-          python3 tools/verify_apk.py --community --release --dexdump "$sdk/dexdump" "$apk"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/ci.jks" -storepass android -keypass android -alias ci -keyalg RSA -keysize 3072 -dname "CN=PHub CI" -validity 30
-          "$sdk/apksigner" sign --ks "$RUNNER_TEMP/ci.jks" --ks-pass pass:android --out PHub-community-arm64.apk "$apk"
-          "$sdk/apksigner" verify PHub-community-arm64.apk
+      - name: Test and verify official arm64 Release
+        id: apk
+        working-directory: host-app/flutter/android
+        env:
+          PHUB_ANDROID_INPUTS: ${{ secrets.PHUB_ANDROID_INPUTS }}
+        run: |
+          python3 tools/official_ci.py
+          apk=app/build/outputs/apk/official/release/app-official-arm64-v8a-release-unsigned.apk
+          echo "sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' || inputs.sign_android
+        with:
+          name: unsigned-for-signing-${{ github.sha }}
+          path: host-app/flutter/android/app/build/outputs/apk/official/release/app-official-arm64-v8a-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-android:
+    if: github.event_name == 'push' || inputs.sign_android
+    needs: [android, apple, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: android-official
+    permissions: {}
+    steps:
+      # No source checkout, dependency builds or shared caches on the signing runner.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-for-signing-${{ github.sha }}
+      - name: Check APK digest and package before signing
+        env:
+          EXPECTED_SHA256: ${{ needs.android.outputs.apk_sha256 }}
+        run: |
+          apk=app-official-arm64-v8a-release-unsigned.apk
+          test "$(sha256sum "$apk" | cut -d' ' -f1)" = "$EXPECTED_SHA256"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" > badging
+          grep -q "^package: name='com\.mydeepdesign\.phub' " badging
+      - name: Sign and verify the website certificate
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          : "${KEYSTORE_B64:?Missing signing keystore}" "${KS_PASSWORD:?Missing signing password}"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/signing.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          unset KEYSTORE_B64
+          sdk="$ANDROID_HOME/build-tools/37.0.0"
+          "$sdk/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass env:KS_PASSWORD \
+            --out phub-latest.apk app-official-arm64-v8a-release-unsigned.apk
+          unset KS_PASSWORD
+          "$sdk/zipalign" -c -P 16 4 phub-latest.apk
+          signer=$("$sdk/apksigner" verify --print-certs phub-latest.apk | grep -E '^Signer #[0-9]+ certificate SHA-256 digest:')
+          test "$signer" = 'Signer #1 certificate SHA-256 digest: d4118dc00cfb3f61b1d81071330cbbfde62d7cdb07082cd654f5979d879a1e85'
+          sha256sum phub-latest.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PHub-android-arm64-${{ github.sha }}
-          path: host-app/flutter/android/PHub-community-arm64.apk
+          path: phub-latest.apk
           if-no-files-found: error
           retention-days: 14
 
