@@ -26,13 +26,13 @@ internal data class PhubSpeech(val user: String, val model: String, private val 
     fun synthesize(context: Context, text: String, call: HostChatCall): SpeechAudio {
         val session = HostSessionStore(context)
         fun checkActive() = check(!call.isCancelled && session.load()?.userId == user)
-        val api = HostApiClient(requireNotNull(hostClientConfig.releaseOrigin))
+        val api = HostNewApi.shared
         val tmp = File.createTempFile("phub-speech-", ".audio", context.cacheDir)
         try {
             checkActive()
             auth.forUser(user) { token ->
                 checkActive()
-                api.speech(token, model, text, call, tmp)
+                api.speech(user, token, model, text, call, tmp)
             }
             checkActive()
             return decodeCloudSpeech(tmp, call).also { checkActive() }

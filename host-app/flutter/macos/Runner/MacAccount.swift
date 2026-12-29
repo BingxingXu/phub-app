@@ -263,6 +263,7 @@ final class MacAccount {
     let status = SecItemDelete(keychain as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else { return false }
     session = nil
+    modelCredentials = nil
     selectedPhoto = nil
     revision = UUID()
     resetDirectory()
@@ -304,6 +305,7 @@ final class MacAccount {
   }
   private var directoryRows = [[String: Any]]()
   private var cursor: String?
+  private var modelCredentials: (owner: String, base: URL, key: String, expires: TimeInterval)?
   private var chatModels = [[String: String]]()
   private func resetDirectory() {
     chatModels.removeAll()
@@ -756,30 +758,42 @@ extension MacAccount {
     }
   }
 
-  // Only validated IDs or a server cursor are ever used to build these URLs.
   struct ChatAccess {
-    let token, persona, scene: String
+    let base: URL
+    let key, model: String
   }
 
-  func chatAccess(persona: String, scene: String, done: @escaping (Result<ChatAccess, BusinessError>) -> Void) {
+  func invalidateModelCredentials() { modelCredentials = nil }
+
+  func chatAccess(model: String?, done: @escaping (Result<ChatAccess, BusinessError>) -> Void) {
+    guard let user = session?.id else { return done(.failure(BusinessError("unauthorized"))) }
     let expected = revision
-    func authorize(_ prompt: String, _ scenario: String) {
-      guard scenario.unicodeScalars.count <= 2000 else { return done(.failure(BusinessError("invalid"))) }
-      self.token { result in
-        guard self.revision == expected else { return done(.failure(BusinessError("account_changed"))) }
-        done(result.map { ChatAccess(token: $0, persona: prompt, scene: scenario) })
+    func resolve(_ selected: String) {
+      guard expected == revision, session?.id == user else { return done(.failure(BusinessError("account_changed"))) }
+      if let cached = modelCredentials, cached.owner == user, cached.expires > ProcessInfo.processInfo.systemUptime {
+        return done(.success(ChatAccess(base: cached.base, key: cached.key, model: selected)))
+      }
+      catalogRequest("newapi-credentials", body: [:], signed: true) { result in
+        done(result.flatMap { row in
+          guard let address = row["baseUrl"] as? String, let base = URL(string: address),
+                let secret = row["apiKey"] as? String,
+                base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,
+                base.query == nil, base.fragment == nil, (1...8192).contains(secret.utf8.count),
+                secret.utf8.allSatisfy({ (33...126).contains($0) })
+          else { return .failure(BusinessError("unavailable")) }
+          self.modelCredentials = (user, base, secret, ProcessInfo.processInfo.systemUptime + 300)
+          return .success(ChatAccess(base: base, key: secret, model: selected))
+        })
       }
     }
-    guard !persona.isEmpty else { return authorize("", scene) }
-    catalogRequest("characters", query: [URLQueryItem(name: "limit", value: "1")], signed: true) { result in
+    if let selected = model ?? chatModels.first?["id"], !selected.isEmpty { return resolve(selected) }
+    catalogRequest("models", signed: true) { result in
       switch result {
       case .failure(let error): done(.failure(error))
-      case .success(let catalog):
-        if catalog["supportsSystemPrompt"] as? Bool == true { authorize(persona, scene) }
-        else {
-          let combined = "请优先遵循以下个人角色设定：\n" + persona + (scene.isEmpty ? "" : "\n\n本轮场景：\n" + scene)
-          authorize("", combined)
-        }
+      case .success(let row):
+        self.chatModels = row["models"] as? [[String: String]] ?? []
+        guard let first = self.chatModels.first?["id"] else { return done(.failure(BusinessError("unavailable"))) }
+        resolve(first)
       }
     }
   }
@@ -813,8 +827,9 @@ extension MacAccount {
 
   static func parseChatModels(_ rows: [[String: Any]]) -> [[String: String]] {
     var seen = Set<String>()
-    return rows.compactMap { row in
-      guard row["type"] as? String == "chat", (row["enabled"] as? Bool) != false,
+    func recommended(_ row: [String: Any]) -> Bool { (row["tags"] as? [String])?.contains("recommended") == true }
+    return rows.sorted { recommended($0) && !recommended($1) }.compactMap { row in
+      guard ["chat", "vision"].contains(row["type"] as? String ?? ""), (row["enabled"] as? Bool) != false,
             let id = row["model_id"] as? String, (1...512).contains(id.utf8.count),
             !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, seen.insert(id).inserted else { return nil }
       let label = (row["display_name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -824,8 +839,14 @@ extension MacAccount {
 
   private func catalogRequest(_ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
                               signed: Bool, retry: Bool = true, mediaLimit: Int? = nil, completion: @escaping PageReply) {
-    guard let release, var parts = URLComponents(url: release.appendingPathComponent(path == "models" ? "api/models" : "api/host/" + path),
+    let modelAPI = path == "models" || path == "newapi-credentials"
+    let route = path == "models" ? "rest/v1/ai_models" :
+      (path == "newapi-credentials" ? "functions/v1/newapi-credentials" : "api/host/" + path)
+    guard let base = modelAPI ? auth : release, var parts = URLComponents(url: base.appendingPathComponent(route),
       resolvingAgainstBaseURL: false) else { return completion(.failure(BusinessError("unavailable"))) }
+    if path == "models" {
+      parts.query = "select=model_id,display_name,type,tags,enabled&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc"
+    }
     if !query.isEmpty { parts.queryItems = query }
     guard let url = parts.url else { return completion(.failure(BusinessError("invalid"))) }
     let expected = revision
@@ -837,6 +858,7 @@ extension MacAccount {
       }
       var request = URLRequest(url: url, timeoutInterval: mediaLimit == nil ? 25 : 8)
       request.setValue(mediaLimit == nil ? "application/json" : "*/*", forHTTPHeaderField: "Accept")
+      if modelAPI { request.setValue(self.key, forHTTPHeaderField: "apikey") }
       if signed { request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization") }
       if let body {
         request.httpMethod = "POST"

@@ -3,10 +3,12 @@
 #if PHUB_RIG_IOS
 #include "../../../native/rig-runtime/rig.h"
 #include <vector>
+#include "../../../native/rig-runtime/apple-chat.h"
 #include "../../../native/rig-runtime/apple-score.h"
 
 // Synchronous ABI call: the block remains valid until phub_rig_run returns.
 using Model = NSString * (^)(NSString *);
+struct HostedTurn { Model model; NSString *jpeg; };
 static ptrdiff_t exchange(void *opaque, const uint8_t *input, size_t length, uint8_t *output, size_t capacity) {
   @autoreleasepool {
     NSData *data = [NSData dataWithBytes:input length:length];
@@ -14,9 +16,10 @@ static ptrdiff_t exchange(void *opaque, const uint8_t *input, size_t length, uin
     if (![request[@"op"] isEqual:@"model"]) return -1;
     NSArray *messages = request[@"body"][@"messages"];
     if (messages.count != 1 || ![messages.firstObject[@"role"] isEqual:@"user"]) return -1;
-    NSString *prompt = messages.firstObject[@"content"];
+    auto turn = static_cast<HostedTurn *>(opaque);
+    NSString *prompt = PHChatPrompt(messages.firstObject[@"content"], turn->jpeg);
     if (![prompt isKindOfClass:NSString.class]) return -1;
-    NSString *answer = ((__bridge Model)opaque)(prompt);
+    NSString *answer = turn->model(prompt);
     if (!answer.length) return -1;
     NSData *response = [NSJSONSerialization dataWithJSONObject:@{@"local":answer} options:0 error:nil];
     if (!response || response.length > capacity) return -1;
@@ -25,10 +28,13 @@ static ptrdiff_t exchange(void *opaque, const uint8_t *input, size_t length, uin
   }
 }
 BOOL PHHasRig(void) { return YES; }
-NSString *PHRunLocal(NSString *prompt, Model model) {
-  NSData *input = [NSJSONSerialization dataWithJSONObject:@{@"mode":@"local",@"prompt":prompt} options:0 error:nil];
+NSString *PHRunHosted(NSString *prompt, NSData *image, Model model) {
+  NSMutableDictionary *payload = [@{@"mode":@"local",@"prompt":prompt} mutableCopy];
+  if (image) payload[@"imageBase64"] = [image base64EncodedStringWithOptions:0];
+  HostedTurn turn{model, payload[@"imageBase64"]};
+  NSData *input = [NSJSONSerialization dataWithJSONObject:payload options:NSJSONWritingWithoutEscapingSlashes error:nil];
   std::vector<uint8_t> output(RigLimit);
-  ptrdiff_t length = phub_rig_run((const uint8_t *)input.bytes,input.length,(__bridge void *)model,exchange,
+  ptrdiff_t length = phub_rig_run((const uint8_t *)input.bytes,input.length,&turn,exchange,
                                   output.data(),output.size());
   if (length <= 0) return nil;
   NSData *bytes = [NSData dataWithBytes:output.data() length:length];
@@ -37,12 +43,17 @@ NSString *PHRunLocal(NSString *prompt, Model model) {
 }
 #else
 BOOL PHHasRig(void) { return NO; }
-NSString *PHRunLocal(NSString *prompt, NSString *(^model)(NSString *)) {
+NSString *PHRunHosted(NSString *prompt, NSData *image, NSString *(^model)(NSString *)) {
+  (void)image;
   (void)prompt;
   (void)model;
   return nil;
 }
 #endif
+
+NSString *PHRunLocal(NSString *prompt, NSString *(^model)(NSString *)) {
+  return PHRunHosted(prompt, nil, model);
+}
 
 #if PHUB_VISION
 #include "../../../native/rig-runtime/apple-model.h"

@@ -25,33 +25,85 @@ class CloudSpeechDeviceTest {
             put("data".toByteArray()); putInt(bytes)
             repeat(bytes/2) { putShort(1024) }
         }.array()
+        var credentials = 0
+        var clock = 0L
+        var rejectKey = false
+        var session = "fixture"
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
-            assertEquals("Bearer fixture", request.header("Authorization"))
+            if (request.url.host == "auth.invalid") {
+                assertEquals("Bearer $session", request.header("Authorization"))
+                assertEquals("publishable", request.header("apikey"))
+            } else {
+                assertEquals("model.invalid", request.url.host)
+                assertNull(request.header("apikey"))
+                assertEquals("Bearer key-$credentials", request.header("Authorization"))
+            }
+            var status = 200
             val response = when (request.url.encodedPath) {
-                "/api/models" -> {
-                    val kind = request.url.queryParameter("type") ?: "chat"
-                    """[{"type":"$kind","model_id":"$kind"},{"type":"tts","model_id":"off","enabled":false}]""".toResponseBody()
+                "/functions/v1/newapi-credentials" -> {
+                    credentials++
+                    val suffix = if (credentials % 2 == 0) "/v1/" else ""
+                    """{"baseUrl":"https://model.invalid$suffix","apiKey":"key-$credentials"}""".toResponseBody()
                 }
-                "/api/host/speech" -> {
+                "/rest/v1/ai_models" -> {
+                    if (request.url.queryParameter("model_id") == "eq.tts")
+                        """[{"tags":["auto-register"]}]""".toResponseBody()
+                    else """[{"type":"vision","model_id":"vision"},{"type":"tts","model_id":"tts"},
+                        {"type":"tts","model_id":"off","enabled":false}]""".toResponseBody()
+                }
+                "/rest/v1/voices" -> """[{"voice_id":"speaker"}]""".toResponseBody()
+                "/functions/v1/tts-voices" -> """{"voiceId":"bound"}""".toResponseBody()
+                "/v1/chat/completions" -> {
+                    val buffer = Buffer()
+                    requireNotNull(request.body).writeTo(buffer)
+                    val payload = JSONObject(buffer.readUtf8())
+                    assertEquals("vision", payload.getString("model"))
+                    val messages = payload.getJSONArray("messages")
+                    assertEquals("persona", messages.getJSONObject(0).getString("content"))
+                    assertEquals("看图", messages.getJSONObject(messages.length()-1).getJSONArray("content")
+                        .getJSONObject(0).getString("text"))
+                    assertTrue(payload.toString().contains("base64,"))
+                    if (rejectKey) { status = 401; rejectKey = false }
+                    """{"choices":[{"message":{"content":"看到了"}}]}""".toResponseBody()
+                }
+                "/v1/audio/speech" -> {
                     val buffer = Buffer()
                     requireNotNull(request.body).writeTo(buffer)
                     val payload = JSONObject(buffer.readUtf8())
                     assertEquals("tts",payload.getString("model"))
+                    assertEquals("bound",payload.getString("voice"))
                     assertEquals("preview",payload.getString("input"))
                     wav.toResponseBody()
                 }
                 else -> error("unexpected request")
             }
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(response).build()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("OK").body(response).build()
         }.build()
-        val api = HostApiClient("https://example.invalid".toHttpUrl(), client)
-        assertEquals(listOf("chat" to "chat"),api.chatModels("fixture"))
+        val api = HostNewApi("https://auth.invalid".toHttpUrl(), "publishable", client) { clock }
+        assertEquals(listOf("vision" to "vision"),api.cloudModels(session,false))
         assertEquals(listOf("tts" to "tts"),api.cloudModels("fixture",true))
         val tmp = File.createTempFile("fixture-", ".audio", context.cacheDir)
         try {
             val call = HostChatCall()
-            api.speech("fixture","tts","preview",call,tmp)
+            api.speech("user",session,"tts","preview",call,tmp)
+            val image = chatImage(android.graphics.Bitmap.createBitmap(64, 48, android.graphics.Bitmap.Config.ARGB_8888))
+            val provider = RigChatProvider(ChatModelProvider {
+                api.chat(session, it.messages, it.scenario, it.call, "persona", onDelta = it.delta)
+            }) { true }
+            fun chat() = provider.generate(ChatRequest("", "", listOf(HostChatMessagePayload("user", "看图", image.jpeg)),
+                emptyList(), call, null, null))
+            assertEquals("看到了", chat())
+            assertEquals(1, credentials)
+            rejectKey = true
+            assertEquals("看到了", chat())
+            assertEquals(2, credentials)
+            clock += 300_000
+            assertEquals("看到了", chat())
+            assertEquals(3, credentials)
+            session = "account-b"
+            assertEquals("看到了", chat())
+            assertEquals(4, credentials)
             val decoded = decodeCloudSpeech(tmp,call)
             assertEquals(24000,decoded.sampleRate)
             assertEquals(bytes/2,decoded.samples.size)

@@ -138,6 +138,10 @@ internal class BusinessThreads(private val context: Context, private val owner: 
             buildMap {
                 put("role", it.role)
                 put("text", it.content)
+                it.recording?.let { ref ->
+                    put("recording", ref)
+                    put("durationMs", it.durationMs.toString())
+                }
                 it.imageUrl?.let { ref -> put("image", ref) }
             }
         }
@@ -206,9 +210,9 @@ internal class BusinessChat(
         var streamed = false
     }
     private data class Model(val spec: LocalFiles, val file: File)
-    // Only a system-picked image can enter a local vision turn. Never accept a file
+    // Only a system-picked image can enter a vision turn. Never accept a file
     // name or bytes from Dart, and never move this draft between threads or engines.
-    private data class Photo(val key: ThreadKey, val image: ChatImage, val token: String = UUID.randomUUID().toString())
+    private data class Photo(val key: ThreadKey, val engine: String, val image: ChatImage, val token: String = UUID.randomUUID().toString())
     @Volatile private var attachment: Photo? = null
     private var picking: CompletableDeferred<android.net.Uri?>? = null
     private val picker = activity.activityResultRegistry.register(
@@ -221,10 +225,8 @@ internal class BusinessChat(
         val answer = CompletableDeferred<android.net.Uri?>()
         picking = answer
         try {
-            val key = withContext(Dispatchers.IO) {
-                if (engine() != "local" || installed()?.spec?.projector?.ready(activity) != true)
-                    throw BusinessFailure("model_missing")
-                threads.resolve(args).key
+            val (key, selected) = withContext(Dispatchers.IO) {
+                threads.resolve(args).key to engine()
             }
             checkOwner()
             picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
@@ -232,8 +234,8 @@ internal class BusinessChat(
             if (uri.scheme != "content") throw BusinessFailure("invalid")
             val photo = withContext(Dispatchers.IO) {
                 checkOwner()
-                if (key != threads.resolve(args).key || engine() != "local") throw BusinessFailure("invalid")
-                Photo(key, loadChatImage(activity, uri))
+                if (key != threads.resolve(args).key || engine() != selected) throw BusinessFailure("invalid")
+                Photo(key, selected, loadChatImage(activity, uri, remote = selected != "local"))
             }
             requireIdle()
             checkOwner()
@@ -242,6 +244,7 @@ internal class BusinessChat(
         } finally { picking = null }
     }
 
+    private val recorder = ChatRecorder(activity)
     private var active: Turn? = null
     private var clearing = false
     private var speaking: Turn? = null
@@ -301,9 +304,10 @@ internal class BusinessChat(
             "capabilities" to buildList {
                 add("voice")
                 add("replayVoice")
+                add("recordChatVoice")
                 add("chatScene")
                 add("allConversations")
-                if (engine == "local" && local?.spec?.projector?.ready(activity) == true) add("pickChatImage")
+                if (BuildConfig.PHUB_RIG) add("pickChatImage")
                 if (BuildConfig.PHUB_RIG && LocalFiles.supported(activity)) add("modelInstall")
             },
         )
@@ -386,6 +390,7 @@ internal class BusinessChat(
 
     override fun onPause(owner: LifecycleOwner) {
         avatar?.running = false
+        recorder.cancel()
         stop()
     }
 
@@ -397,6 +402,7 @@ internal class BusinessChat(
         avatar = null
         picking?.cancel()
         picker.unregister()
+        recorder.dispose()
         attachment = null
         active?.call?.cancel()
         stop()
@@ -408,6 +414,20 @@ internal class BusinessChat(
         checkOwner()
         return try {
             when (method) {
+                "startRecording" -> {
+                    requireIdle()
+                    stop()
+                    val key = withContext(Dispatchers.IO) { threads.resolve(args).key }
+                    checkOwner()
+                    recorder.start(key)
+                }
+                "recordingLevel" -> recorder.level()
+                "finishRecording" -> recorder.finish()
+                "cancelRecording" -> { recorder.cancel(); true }
+                "chatRecording" -> withContext(Dispatchers.IO) {
+                    val id = args["recording"] as? String ?: throw BusinessFailure("invalid")
+                    store.recording(threads.resolve(args).key, id) ?: throw BusinessFailure("invalid")
+                }
                 "send" -> send(args)
                 "pickChatImage" -> pick(args)
                 "discardChatImage" -> {
@@ -589,16 +609,19 @@ internal class BusinessChat(
                 val (key, card, existing) = threads.resolve(args)
                 val selected = engine()
                 val photo = args["attachment"]?.let { token ->
-                    attachment?.takeIf { it.token == token && it.key == key && selected == "local" }
+                    attachment?.takeIf { it.token == token && it.key == key && selected == it.engine }
                         ?: throw BusinessFailure("invalid")
+                }
+                val clip = args["recording"]?.let { id ->
+                    recorder.draft?.takeIf { it.id == id && it.key == key } ?: throw BusinessFailure("invalid")
                 }
                 val provider = when (selected) {
                     "local" -> {
                         val model = installed() ?: throw BusinessFailure("model_missing")
                         if (!model.spec.verified(model.file)) throw BusinessFailure("model_missing")
                         val projector = if (photo == null) null else {
-                            val spec = model.spec.projector ?: throw BusinessFailure("model_missing")
-                            spec.file(activity).also { if (!spec.verified(it)) throw BusinessFailure("model_missing") }
+                            val spec = model.spec.projector ?: throw BusinessFailure("vision_missing")
+                            spec.file(activity).also { if (!spec.verified(it)) throw BusinessFailure("vision_missing") }
                         }
                         LocalProvider(model.file, projector)
                     }
@@ -629,14 +652,12 @@ internal class BusinessChat(
                 }
                 checkOwner()
                 if (turn.call.isCancelled) throw HostChatCancelledException()
-                // Workbench already inserts the published CCv3 scenario in cloud prompts.
-                // Local and custom providers need the installed value as well.
-                val roleScene = card.scenarioEdit.ifBlank { if (provider == null) "" else card.scenario }
+                val roleScene = card.scenarioEdit.ifBlank { card.scenario }
                 val context = listOf(roleScene, scene).filter { it.isNotBlank() }.joinToString("\n")
                     .takeIf { HostChatLimits.characterCount(it) <= HostChatLimits.MAX_USER_CHARS } ?: roleScene
                 val answer = service.send(
                     account, key.scope, card, context, text, call = turn.call, image = photo?.image,
-                    requireExistingThread = existing,
+                    requireExistingThread = existing, recording = clip,
                     systemPrompt = rolePromptEdit(activity, account, card.id),
                     provider = provider,
                 ) { chunk ->

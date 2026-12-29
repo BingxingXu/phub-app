@@ -400,8 +400,8 @@ final class DeviceBusiness {
       if presenter != nil && Self.supportsQwen {
         if !qwenReady { capabilities.append("qwenInstall") }
         if weight?.vision != nil && !visionReady { capabilities.append("visionInstall") }
-        if visionReady && engine == "local" { capabilities.append("pickChatImage") }
       }
+      if presenter != nil && (Self.supportsQwen || Self.supportsRemote) { capabilities.append("pickChatImage") }
       if cloudReady || Self.supportsQwen || appleReady { capabilities.append("profile.model") }
       let custom = PHHasRig() ? HostCustomModel.read(Self.account(auth)) : nil
       if Self.supportsRemote { capabilities.append("profile.api") }
@@ -883,12 +883,13 @@ final class DeviceBusiness {
           return reply(FlutterStandardTypedData(bytes: try store.storedChatImage(args, role: role.id, thread: thread)))
         }
         if call.method == "pickChatImage" {
-          guard foreground, pending == nil && !installing, engine == "local", visionReady else { throw GuestInputError.unavailable }
+          let source = engine
+          guard foreground, pending == nil && !installing else { throw GuestInputError.unavailable }
           let identity = scope
           return chooseImage { [self] url in
             guard url != nil else { return reply([:]) }
             MacAccount.rolePhoto(url, chat: true) { [self] data in
-              guard self.scope == identity, pending == nil && !installing, engine == "local", visionReady, let data,
+              guard self.scope == identity, pending == nil && !installing, engine == source, let data,
                     let token = try? store.selectChatImage(role.id, thread: thread, jpeg: data)
                 else { return reply(FlutterError(code: "invalid", message: nil, details: nil)) }
               reply(["token": token, "bytes": FlutterStandardTypedData(bytes: data)])
@@ -921,7 +922,8 @@ final class DeviceBusiness {
         guard !installing, !benchmark.busy else { return fail("busy") }
         let image = try store.attachment(args, role: role.id, thread: thread)
         let privateCommand = ReviewedCounter.isPrivate(text)
-        if image != nil && (remote || !visionReady || privateCommand) { return fail("invalid") }
+        if image != nil && privateCommand { return fail("invalid") }
+        if image != nil && !remote && !visionReady { return fail("vision_missing") }
         if privateCommand {
           guard let counter = ReviewedCounter.all.first(where: { $0.command == text }) else { return fail("unavailable") }
           guard !remote, role.id == MacRole.xiaopi.id else { return fail("score_local_only") }
@@ -958,6 +960,7 @@ final class DeviceBusiness {
         let complete: @MainActor (String?, String?) -> Void = { [weak self] answer, error in
           guard let self, self.scope == identity, self.pending?.turn === turn else { return }
           self.pending = nil
+          if hosted && error == "model_auth" { self.auth?.invalidateModelCredentials() }
           guard let answer, answer.utf8.count <= 65536,
                 !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fail(error ?? "failed") }
           do { try self.store.append(role.id, thread: thread, question: text, answer: answer, image: image) }
@@ -973,26 +976,26 @@ final class DeviceBusiness {
         search.chat(text) { [weak self] text in
           guard let self, self.scope == identity, self.pending?.turn === turn else { return }
           func start(_ request: URLRequest) {
-            turn.cloud(prompt: text, request: request, custom: custom != nil, delta: { [weak self, weak turn] piece in
+            turn.cloud(prompt: text, image: image, request: request, custom: custom != nil, delta: { [weak self, weak turn] piece in
               guard let self, let turn, self.scope == identity, self.pending?.turn === turn else { return }
               self.delta?(["scope": identity, "requestId": id, "text": piece])
             }, done: complete)
           }
           if let custom {
-            do { start(try custom.request(persona: persona, history: history, prompt: text, scene: scene)) }
+            do { start(try custom.request(persona: persona, history: history, prompt: text, scene: scene, image: image)) }
             catch { complete(nil, "invalid") }
             return
           }
           if hosted {
             guard let auth = self.auth else { return complete(nil, "unauthorized") }
-            auth.chatAccess(persona: role.cloudOverride, scene: scene) { [weak self] result in
+            auth.chatAccess(model: self.store.preferences.cloudModel) { [weak self] result in
               guard let self, self.scope == identity, self.pending?.turn === turn else { return }
               switch result {
               case .failure(let error): complete(nil, error.code)
               case .success(let access):
                 do {
-                  let request = try RigCloud.request(origin: auth.release, token: access.token, model: self.store.preferences.cloudModel, role: role.id,
-                    persona: access.persona, history: history, prompt: text, scene: access.scene)
+                  let request = try RigCloud.request(origin: access.base, token: access.key, model: access.model, role: role.id,
+                    persona: persona, history: history, prompt: text, scene: scene, image: image)
                   start(request)
                 } catch let error as BusinessError { complete(nil, error.code) }
                 catch { complete(nil, "invalid") }
@@ -1063,10 +1066,10 @@ private final class DeviceTurn: @unchecked Sendable {
 
   // Rig invokes the model synchronously on a worker. Only authenticated,
   // complete responses are returned to Rig. Deltas remain provisional.
-  func cloud(prompt: String, request: URLRequest, custom: Bool, delta: @escaping @MainActor (String) -> Void,
+  func cloud(prompt: String, image: Data?, request: URLRequest, custom: Bool, delta: @escaping @MainActor (String) -> Void,
              done: @escaping @MainActor (String?, String?) -> Void) {
     DispatchQueue.global(qos: .userInitiated).async { [self] in
-      let output = PHRunLocal(prompt) { [self] value in
+      let output = PHRunHosted(prompt, image) { [self] value in
         guard value == prompt else { return nil }
         DispatchQueue.main.async { [self] in beginCloud(request, custom: custom, delta: delta) }
         guard ready.wait(timeout: .now() + 95) == .success else { cancel(); return nil }

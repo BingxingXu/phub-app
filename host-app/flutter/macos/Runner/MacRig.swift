@@ -52,7 +52,7 @@ final class MacRig {
               completion: @escaping (Result<String,BusinessError>) -> Void) {
         guard active == nil, !installing else { return completion(.failure(BusinessError("busy"))) }
         guard available else { return completion(.failure(BusinessError("unavailable"))) }
-        guard !prompt.isEmpty, prompt.unicodeScalars.count <= 2000, persona.unicodeScalars.count <= (token == nil ? 16200 : 8000),
+        guard !prompt.isEmpty, prompt.unicodeScalars.count <= 2000, persona.unicodeScalars.count <= 16200,
               scene.unicodeScalars.count <= 2000 else {
             return completion(.failure(BusinessError("invalid")))
         }
@@ -71,8 +71,8 @@ final class MacRig {
         }
         if history.first?["role"] == "assistant" { history.removeFirst() }
         var request: [String:Any] = ["prompt":prompt, "context":history, "persona":persona]
-        if let image {
-            guard custom == nil, token == nil, origin == nil, scoreRead == nil, !ReviewedCounter.isPrivate(prompt),
+        if let image, custom == nil, token == nil {
+            guard origin == nil, scoreRead == nil, !ReviewedCounter.isPrivate(prompt),
                   visionReady, let projector = selectedWeight()?.vision?.file,
                   !image.isEmpty, image.count <= 256 * 1024 else {
                 return completion(.failure(BusinessError("unavailable")))
@@ -83,12 +83,12 @@ final class MacRig {
         var cloud: URLRequest?
         if let custom {
             guard token == nil, origin == nil else { return completion(.failure(BusinessError("invalid"))) }
-            do { cloud = try custom.request(persona: persona, history: history, prompt: prompt, scene: scene) }
+            do { cloud = try custom.request(persona: persona, history: history, prompt: prompt, scene: scene, image: image) }
             catch { return completion(.failure(BusinessError("invalid"))) }
         } else if let token = token {
             do {
                 cloud = try RigCloud.request(origin: origin, token: token, model: cloudModel, role: role, persona: persona,
-                                             history: history, prompt: prompt, scene: scene)
+                                             history: history, prompt: prompt, scene: scene, image: image)
             } catch let error as BusinessError { return completion(.failure(error)) }
             catch { return completion(.failure(BusinessError("invalid"))) }
         } else {
@@ -96,6 +96,7 @@ final class MacRig {
             request["file"] = file.path
             if !scene.isEmpty { request["persona"] = persona + "\n当前场景：" + scene }
         }
+        if cloud != nil, let image { request["imageBase64"] = image.base64EncodedString() }
         if scoreRead != nil {
             request["mode"] = "score"
             request["persona"] = ""
@@ -260,35 +261,26 @@ private final class RigTurn {
 
 #endif
 
-/// Convert the PHub character chat event format into the Rig helper stream.
+/// Convert OpenAI-compatible completions into the Rig helper stream.
 /// An interrupted HTTP response must never be committed as a complete turn.
 final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    static func request(origin: URL?, token: String, model: String? = nil, role: String, persona: String,
-                        history: [[String: String]], prompt: String, scene: String) throws -> URLRequest {
+    static func request(origin: URL?, token: String, model: String?, role: String, persona: String,
+                        history: [[String: String]], prompt: String, scene: String, image: Data? = nil) throws -> URLRequest {
         guard let origin, origin.scheme == "https", origin.host != nil, origin.user == nil,
               origin.password == nil, origin.query == nil, origin.fragment == nil,
               !token.isEmpty, !role.isEmpty, !role.hasPrefix("local:") else { throw BusinessError("unauthorized") }
         guard (1...2000).contains(prompt.unicodeScalars.count), !ReviewedCounter.isPrivate(prompt),
-              persona.unicodeScalars.count <= 2000, scene.unicodeScalars.count <= 2000 else {
+              persona.unicodeScalars.count <= 16200, scene.unicodeScalars.count <= 2000 else {
             throw BusinessError("invalid")
         }
-        let messages = Self.messages(history, prompt)
-        var api = URLRequest(url: origin.appendingPathComponent("api/host/characters/chat"))
-        api.httpMethod = "POST"
-        api.timeoutInterval = 60
-        api.setValue("Bearer " + token, forHTTPHeaderField:"Authorization")
-        api.setValue("application/json", forHTTPHeaderField:"Content-Type")
-        api.setValue("text/event-stream", forHTTPHeaderField:"Accept")
-        var body: [String: Any] = ["characterId":role, "messages":messages]
-        if !persona.isEmpty { body["systemPrompt"] = persona }
-        if !scene.isEmpty { body["scenario"] = scene }
-        body["model"] = model
-        api.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return api
+        guard let model else { throw BusinessError("unavailable") }
+        let base = origin.lastPathComponent == "v1" ? origin : origin.appendingPathComponent("v1")
+        return try HostCustomModel(address: base.absoluteString, model: model, secret: token)
+            .request(persona: persona, history: history, prompt: prompt, scene: scene, image: image)
     }
 
-    static func messages(_ history: [[String: String]], _ prompt: String) -> [[String: String]] {
-        var messages = [[String: String]]()
+    static func messages(_ history: [[String: String]], _ prompt: String, image: Data?) throws -> [[String: Any]] {
+        var messages = [[String: Any]]()
         var budget = 24000 - prompt.utf8.count
         for message in history.suffix(18).reversed() {
             guard let content = message["text"], let speaker = message["role"],
@@ -296,8 +288,17 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             messages.insert(["role":speaker, "content":content], at:0)
             budget -= content.utf8.count
         }
-        if messages.first?["role"] == "assistant" { messages.removeFirst() }
-        messages.append(["role":"user", "content":prompt])
+        if messages.first?["role"] as? String == "assistant" { messages.removeFirst() }
+        if let image {
+            guard !image.isEmpty, image.count <= 256 * 1024 else { throw BusinessError("invalid") }
+            let parts: [[String: Any]] = [
+                ["type":"text", "text":prompt],
+                ["type":"image_url", "image_url":["url":"data:image/jpeg;base64," + image.base64EncodedString()]]
+            ]
+            messages.append(["role":"user", "content":parts])
+        } else {
+            messages.append(["role":"user", "content":prompt])
+        }
         return messages
     }
 
@@ -330,7 +331,7 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             completionHandler(.cancel)
             let unauthorized = (response as? HTTPURLResponse)?.statusCode == 401
-            return fail(unauthorized && !custom ? "unauthorized" : "failed")
+            return fail(unauthorized && !custom ? "model_auth" : "failed")
         }
         sse = response.mimeType == "text/event-stream"
         completionHandler(.allow)
@@ -344,35 +345,20 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     private func dispatch() {
         defer { event = ""; payload.removeAll() }
-        if custom {
-            guard event != "error" else { return fail() }
-            guard !payload.isEmpty else { return }
-            let raw = payload.joined(separator:"\n").trimmingCharacters(in:.whitespacesAndNewlines)
-            if raw == "[DONE]" {
-                ended = true
-                return emit(.success(["end":true]))
-            }
-            guard let row = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any],
-                  row["error"] == nil, let choices = row["choices"] as? [[String:Any]] else { return fail() }
-            guard !choices.isEmpty else { return }
-            guard let delta = choices.first?["delta"] as? [String:Any] else { return fail() }
-            guard let content = delta["content"], !(content is NSNull) else { return }
-            guard let piece = content as? String else { return fail() }
-            if !piece.isEmpty { emit(.success(["text":piece])) }
-            return
-        }
-        switch event {
-        case "delta":
-            let data = Data(payload.joined(separator:"\n").utf8)
-            guard let row = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-                  let delta = row["text"] as? String else { return fail() }
-            if !delta.isEmpty { emit(.success(["text":delta])) }
-        case "done":
+        guard event != "error" else { return fail() }
+        guard !payload.isEmpty else { return }
+        let raw = payload.joined(separator:"\n").trimmingCharacters(in:.whitespacesAndNewlines)
+        if raw == "[DONE]" {
             ended = true
-            emit(.success(["end":true]))
-        case "error": fail()
-        default: break
+            return emit(.success(["end":true]))
         }
+        guard let row = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any],
+              row["error"] == nil, let choices = row["choices"] as? [[String:Any]] else { return fail() }
+        guard !choices.isEmpty else { return }
+        guard let delta = choices.first?["delta"] as? [String:Any] else { return fail() }
+        guard let content = delta["content"], !(content is NSNull) else { return }
+        guard let piece = content as? String else { return fail() }
+        if !piece.isEmpty { emit(.success(["text":piece])) }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -400,7 +386,7 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         } else {
             guard let row = try? JSONSerialization.jsonObject(with:buffer) as? [String:Any], row["error"] == nil else { return fail() }
             let message = (row["choices"] as? [[String:Any]])?.first?["message"] as? [String:Any]
-            guard let reply = (custom ? message?["content"] : row["reply"]) as? String, !reply.isEmpty else { return fail() }
+            guard let reply = message?["content"] as? String, !reply.isEmpty else { return fail() }
             emit(.success(["text":reply]))
             ended = true
             emit(.success(["end":true]))
@@ -499,12 +485,12 @@ struct HostCustomModel: Codable {
         return request
     }
 
-    func request(persona: String, history: [[String: String]], prompt: String, scene: String) throws -> URLRequest {
+    func request(persona: String, history: [[String: String]], prompt: String, scene: String, image: Data? = nil) throws -> URLRequest {
         guard let url = URL(string: address), !ReviewedCounter.isPrivate(prompt) else { throw BusinessError("invalid") }
-        var messages = [[String: String]]()
+        var messages = [[String: Any]]()
         if !persona.isEmpty { messages.append(["role":"system", "content":persona]) }
         if !scene.isEmpty { messages.append(["role":"system", "content":"本轮场景：" + scene]) }
-        messages += RigCloud.messages(history, prompt)
+        messages += try RigCloud.messages(history, prompt, image: image)
         var api = URLRequest(url: url)
         api.httpMethod = "POST"
         api.timeoutInterval = 90

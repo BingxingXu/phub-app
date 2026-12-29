@@ -40,6 +40,9 @@ func testFrames() throws {
     let chat = try exchange(["prompt":"hi"], frames:[["text":"你"], ["text":"好"], ["end":true]])
     precondition(chat.first?["op"] as? String == "model" && chat.first?["prompt"] as? String == "hi")
     stream(Array(chat.dropFirst()), choices:["你好"])
+    let photo = try exchange(["prompt":"看图", "imageBase64":"/9j/2Q=="], frames:[["text":"收到"], ["end":true]])
+    precondition(photo.first?["prompt"] as? String == "看图")
+    stream(Array(photo.dropFirst()), choices:["收到"])
 
     var action: Frame = ["file":file, "persona":"只按要求输出动作。", "context":[], "prompt":"请选择 play4。"]
     for choices in [["pass","play4","_x-7"], ["a","ab"], [String(repeating:"A",count:40)],

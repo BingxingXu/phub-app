@@ -175,7 +175,7 @@ internal class LocalFiles(
     }
 }
 
-internal fun readLocalImage(context: Context, uri: Uri): android.graphics.Bitmap {
+internal fun readLocalImage(context: Context, uri: Uri, maxEdge: Int = 512): android.graphics.Bitmap {
     val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     fun decode() = checkNotNull(context.contentResolver.openInputStream(uri)).use {
         android.graphics.BitmapFactory.decodeStream(it, null, options)
@@ -185,11 +185,11 @@ internal fun readLocalImage(context: Context, uri: Uri): android.graphics.Bitmap
     require(edge in 1..65536) { tr(R.string.host_local_image_failed) }
     require(edge <= minOf(options.outHeight, options.outWidth) * 32) { tr(R.string.host_local_image_failed) }
     options.inJustDecodeBounds = false
-    while (edge / options.inSampleSize.coerceAtLeast(1) > 1024) {
+    while (edge / options.inSampleSize.coerceAtLeast(1) > maxEdge * 2) {
         options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
     }
     val bitmap = checkNotNull(decode()) { tr(R.string.host_local_image_failed) }
-    val ratio = minOf(1f, 512f / maxOf(bitmap.width, bitmap.height))
+    val ratio = minOf(1f, maxEdge.toFloat() / maxOf(bitmap.width, bitmap.height))
     return android.graphics.Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1),
         (bitmap.height * ratio).toInt().coerceAtLeast(1), true)
 }

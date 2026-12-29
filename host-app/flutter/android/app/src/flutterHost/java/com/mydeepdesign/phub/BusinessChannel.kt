@@ -236,6 +236,7 @@ internal class BusinessChannel(
                     "installedIcons", "market", "openPrivate", "download", "downloads", "remove" -> market.call(call.method, args)
                     "conversations", "newThread", "history", "clear", "send", "cancel", "stopVoice",
                     "allConversations", "restoreConversation", "discardConversation",
+                    "startRecording", "finishRecording", "recordingLevel", "cancelRecording", "chatRecording",
                     "pickChatImage", "discardChatImage", "chatImage", "replayVoice", "settings", "installModel" ->
                         chat.call(call.method, args)
                     else -> return@launch result.notImplemented()

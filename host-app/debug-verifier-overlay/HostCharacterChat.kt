@@ -15,6 +15,8 @@ internal data class HostChatMessage(
     val createdAt: Long,
     val rowId: Long = 0,
     val imageUrl: String? = null,
+    val recording: String? = null,
+    val durationMs: Int = 0,
 )
 
 internal data class HostChatPreview(
@@ -135,7 +137,9 @@ internal class HostChatStore private constructor(context: Context) {
                     "description TEXT NOT NULL, persona TEXT NOT NULL, greeting TEXT NOT NULL, voice TEXT NOT NULL," +
                     "published INTEGER NOT NULL, PRIMARY KEY(account, ordinal))")
                 // Existing messages remain text-only. Deleting a row deletes its attachment too.
-                db.execSQL("ALTER TABLE messages ADD COLUMN image_jpeg BLOB")
+                if (db.version < 4) db.execSQL("ALTER TABLE messages ADD COLUMN image_jpeg BLOB")
+                db.execSQL("ALTER TABLE messages ADD COLUMN recording_id TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN recording_wav BLOB")
                 db.version = VERSION
                 db.setTransactionSuccessful()
             } finally {
@@ -154,7 +158,7 @@ internal class HostChatStore private constructor(context: Context) {
         val bounded = limit.coerceIn(1, MAX_READ_MESSAGES)
         val result = ArrayList<HostChatMessage>()
         database.rawQuery(
-            "SELECT role, content, created_at, id, image_jpeg IS NOT NULL FROM messages " +
+            "SELECT role, content, created_at, id, image_jpeg IS NOT NULL, recording_id, length(recording_wav) FROM messages " +
                 "WHERE account = ? AND scope = ? AND character_id = ? " +
                 "ORDER BY id DESC LIMIT ?",
             arrayOf(account, scope, characterId, bounded.toString()),
@@ -165,6 +169,8 @@ internal class HostChatStore private constructor(context: Context) {
                     content = cursor.getString(1),
                     createdAt = cursor.getLong(2),
                     rowId = cursor.getLong(3),
+                    recording = cursor.getString(5),
+                    durationMs = (cursor.getInt(6) - 44).coerceAtLeast(0) / 32,
                     imageUrl = if (cursor.getInt(4) != 0) "phub-image:${cursor.getLong(3)}" else null,
                 )
             }
@@ -181,6 +187,13 @@ internal class HostChatStore private constructor(context: Context) {
             "SELECT image_jpeg FROM messages WHERE id=? AND account=? AND scope=? AND character_id=? AND role='user'",
             arrayOf(id.toString(), key.account, key.scope, key.character),
         ).use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getBlob(0) else null }
+    }
+
+    fun recording(key: ThreadKey, id: String): ByteArray? = synchronized(lock) {
+        database.rawQuery(
+            "SELECT recording_wav FROM messages WHERE recording_id=? AND account=? AND scope=? AND character_id=? AND role='user'",
+            arrayOf(id, key.account, key.scope, key.character),
+        ).use { if (it.moveToFirst()) it.getBlob(0) else null }
     }
 
     fun catalog(account: String): HostCharacterCatalog? = synchronized(lock) {
@@ -284,6 +297,7 @@ internal class HostChatStore private constructor(context: Context) {
         now: Long,
         imageJpeg: ByteArray? = null,
         requireExistingThread: Boolean = false,
+        recording: ChatRecording? = null,
     ) = synchronized(lock) {
         val db = database
         db.beginTransaction()
@@ -300,7 +314,7 @@ internal class HostChatStore private constructor(context: Context) {
                 arrayOf(account, characterId, character.name),
             )
             if (!userText.isNullOrBlank()) {
-                insert(db, account, scope, characterId, "user", userText, now, imageJpeg)
+                insert(db, account, scope, characterId, "user", userText, now, imageJpeg, recording)
             }
             insert(db, account, scope, characterId, "assistant", reply, now + 1)
             db.setTransactionSuccessful()
@@ -368,6 +382,7 @@ internal class HostChatStore private constructor(context: Context) {
         content: String,
         createdAt: Long,
         imageJpeg: ByteArray? = null,
+        recording: ChatRecording? = null,
     ) {
         db.insertOrThrow(
             "messages",
@@ -379,6 +394,11 @@ internal class HostChatStore private constructor(context: Context) {
                 put("role", role)
                 put("content", content)
                 put("created_at", createdAt)
+                if (recording != null) {
+                    require(recording.key == ThreadKey(account, scope, characterId))
+                    put("recording_id", recording.id)
+                    put("recording_wav", recording.wav)
+                }
                 if (imageJpeg != null) put("image_jpeg", imageJpeg)
             },
         )
@@ -387,7 +407,7 @@ internal class HostChatStore private constructor(context: Context) {
     companion object {
         private const val DATABASE_NAME = "host-character-chat.db"
         // v2 hosts already have home thread labels but do not have a role directory.
-        private const val VERSION = 4
+        private const val VERSION = 5
         private const val MAX_READ_MESSAGES = 500
         @Volatile private var instance: HostChatStore? = null
         fun get(context: Context): HostChatStore = instance ?: synchronized(this) {
@@ -523,6 +543,7 @@ internal class HostChatService(
         avatarReply: ChatAvatarReply? = null,
         frame: AgentFrame? = null,
         requireExistingThread: Boolean = false,
+        recording: ChatRecording? = null,
         onDelta: ((String) -> Unit)? = null,
     ): String {
         val text = userText.trim()
@@ -554,16 +575,16 @@ internal class HostChatService(
         val prompt = HostPromptComposer.compose(role, PromptTask.CHAT, frame.takeUnless { home }, HostPromptComposer.CLOUD)
         val cloud = ChatModelProvider { request ->
             authorized(account) { token ->
-                checkNotNull(api).chat(
-                    token, character.id, request.messages, request.scenario.ifBlank { null }, request.call,
+                HostNewApi.shared.chat(
+                    token, request.messages, request.scenario.ifBlank { null }, request.call,
                     model = if (home) preferences.getString("model-$account", null) else null,
                     experiences = request.experiences,
-                    systemPrompt = role.override, agentContext = prompt.context, onDelta = request.delta,
+                    systemPrompt = request.prompt, agentContext = prompt.context, onDelta = request.delta,
                 )
             }
         }
         val selected = provider?.takeIf { home } ?: cloud
-        require(image == null || selected is LocalProvider)
+        require(image == null || home)
         val reaction = avatarReply?.takeIf { home &&
             scenarioText.length + it.instruction.length + 1 <= HostChatLimits.MAX_USER_CHARS }
         // The same scenario crosses the native, custom API and cloud paths. Keep
@@ -588,14 +609,18 @@ internal class HostChatService(
         if (web.isNotEmpty() && web.length + text.length + 1 <= HostChatLimits.MAX_USER_CHARS) {
             payload[payload.lastIndex] = HostChatMessagePayload("user", web + "\n" + text)
         }
+        // Attach only after search has finalized this turn. History remains text-only.
+        if (image != null && selected !is LocalProvider) {
+            payload[payload.lastIndex] = payload.last().copy(jpeg = image.jpeg)
+        }
         val raw = generator.generate(ChatRequest(
             prompt.system, scene,
-            HostChatLimits.bounded(payload), references(), activeCall, stream, image?.let { { it.bitmap } }
+            HostChatLimits.bounded(payload), references(), activeCall, stream, image?.takeIf { selected is LocalProvider }?.let { { it.bitmap } }
         ))
         if (call?.isCancelled == true) throw HostChatCancelledException()
         val reply = reaction?.finish(raw) ?: raw
         store.appendTurn(account, scope, character, text, reply.trim(), System.currentTimeMillis(),
-            image?.jpeg, requireExistingThread = requireExistingThread)
+            image?.jpeg, requireExistingThread = requireExistingThread, recording = recording)
         return reply.trim()
     }
 

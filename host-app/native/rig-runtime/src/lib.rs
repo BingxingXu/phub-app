@@ -160,7 +160,35 @@ async fn run(input: Value) -> Result<Value, &'static str> {
         }
         return Err("voice limit");
     }
-    let prompt = input["prompt"].as_str().ok_or("prompt")?;
+    use rig_core::completion::message::{
+        DocumentSourceKind, Image, ImageMediaType, Message, UserContent,
+    };
+    let text = input["prompt"].as_str().ok_or("prompt")?;
+    let prompt = match input.get("imageBase64") {
+        None => Message::user(text),
+        Some(Value::String(data))
+            if matches!(mode, "stream" | "local")
+                && data.starts_with("/9j/")
+                && data.len() <= (256 * 1024usize).div_ceil(3) * 4
+                && data.len() % 4 == 0
+                && data
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) =>
+        {
+            Message::User {
+                content: vec![
+                    UserContent::text(text),
+                    UserContent::Image(Image {
+                        data: DocumentSourceKind::base64(data),
+                        media_type: Some(ImageMediaType::JPEG),
+                        detail: None,
+                        native: None,
+                    }),
+                ],
+            }
+        }
+        _ => return Err("image"),
+    };
     let model = OpenAIConfig::new("host")
         .with_base_url("https://host.invalid/v1")
         .connect(Native)
@@ -172,7 +200,7 @@ async fn run(input: Value) -> Result<Value, &'static str> {
         _ => return Err("mode"),
     };
     if mode == "stream" {
-        let mut stream = agent.prompt(prompt.to_owned()).max_turns(1).stream();
+        let mut stream = agent.prompt(prompt).max_turns(1).stream();
         while let Some(item) = stream.next().await {
             match item.map_err(|_| "stream")? {
                 MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
@@ -193,7 +221,7 @@ async fn run(input: Value) -> Result<Value, &'static str> {
         return Err("truncated");
     }
     let r = agent
-        .prompt(prompt.to_owned())
+        .prompt(prompt)
         .max_turns(if mode == "score" { 2 } else { 1 })
         .await
         .map_err(|_| "completion")?;

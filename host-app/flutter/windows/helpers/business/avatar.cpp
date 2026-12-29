@@ -122,8 +122,8 @@ std::vector<uint8_t> PickAvatar(HWND owner, Photo* photo) {
   return Resize(path.c_str(), photo);
 }
 
-std::string AvatarURL(const std::vector<uint8_t>& bytes) {
-  if (bytes.empty() || bytes.size() > 192 * 1024) throw Failure{"invalid_image"};
+std::string JpegURL(const std::vector<uint8_t>& bytes, bool chat) {
+  if (bytes.empty() || bytes.size() > (chat ? 256u : 192u) * 1024) throw Failure{"invalid_image"};
   DWORD length = 0;
   const auto n = static_cast<DWORD>(bytes.size());
   constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;

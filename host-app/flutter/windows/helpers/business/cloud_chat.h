@@ -7,7 +7,8 @@
 namespace phub::local {
 inline nlohmann::json ChatBody(const std::string& role, const std::string& persona,
                                const std::vector<Message>& history, const std::string& prompt,
-                               const std::string& scene, const std::string& model = std::string()) {
+                               const std::string& scene, const std::string& model = std::string(),
+                               const std::string& jpeg = {}) {
   if (model.empty() && role != kBuiltin && !CardId(role)) throw Failure{"unauthorized"};
   if (prompt.empty() || PhPrivateCommand(prompt) || prompt.size() > 8000 || scene.size() > 8000)
     throw Failure{"invalid"};
@@ -20,7 +21,15 @@ inline nlohmann::json ChatBody(const std::string& role, const std::string& perso
   }
   if (!messages.empty() && messages.back().at("role") == "assistant") messages.pop_back();
   std::reverse(messages.begin(), messages.end());
-  messages.push_back({{"role", "user"}, {"content", prompt}});
+  nlohmann::json content = prompt;
+  if (!jpeg.empty()) {
+    if (jpeg.rfind("data:image/jpeg;base64,", 0) != 0) throw Failure{"invalid_image"};
+    content = nlohmann::json::array({
+        {{"type","text"}, {"text",prompt}},
+        {{"type","image_url"}, {"image_url",{{"url",jpeg}}}}
+    });
+  }
+  messages.push_back({{"role", "user"}, {"content", content}});
   if (!model.empty()) {
     if (!scene.empty()) messages.insert(messages.begin(), nlohmann::json{{"role","system"}, {"content","本轮场景：" + scene}});
     if (!persona.empty()) messages.insert(messages.begin(), nlohmann::json{{"role","system"}, {"content",persona}});

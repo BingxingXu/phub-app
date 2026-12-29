@@ -53,6 +53,33 @@ class RigChatProviderTest {
         }
     }
 
+    @Test fun rigKeepsCurrentPhotoAndDoesNotResendItInHistory() {
+        val service = service()
+        val role = BuiltinRole.card(app)
+        val scope = HostChatLimits.newSession()
+        val image = chatImage(android.graphics.Bitmap.createBitmap(64, 48, android.graphics.Bitmap.Config.ARGB_8888))
+        try {
+            val provider = ChatModelProvider { request ->
+                assertNull(request.image)
+                val parts = request.messages.last().wireContent() as org.json.JSONArray
+                assertEquals("看图", parts.getJSONObject(0).getString("text"))
+                val url = parts.getJSONObject(1).getJSONObject("image_url").getString("url")
+                assertEquals("data:image/jpeg;base64," +
+                    android.util.Base64.encodeToString(image.jpeg, android.util.Base64.NO_WRAP), url)
+                "收到图片"
+            }
+            service.send(HOST_GUEST, scope, role, "", "看图", provider = provider, image = image)
+            val next = ChatModelProvider { request ->
+                assertTrue(request.messages.all { it.wireContent() is String })
+                "收到"
+            }
+            service.send(HOST_GUEST, scope, role, "", "接着聊", provider = next)
+            assertNotNull(service.history(HOST_GUEST, scope, role.id).first().imageUrl)
+        } finally {
+            service.clearThread(HOST_GUEST, scope, role.id)
+        }
+    }
+
     @Test fun cancelledAndRevokedTurnsDoNotCommit() {
         var current = true
         val service = service { current }

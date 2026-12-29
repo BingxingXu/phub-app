@@ -132,7 +132,14 @@ internal val HOST_VOICE_PRESETS = setOf("natural", "warm", "bright")
 internal data class AgentRole(val id: String, val name: String, val version: String, val persona: String = "")
 internal data class AgentCatalog(val roles: List<AgentRole>, val models: List<String>)
 
-internal data class HostChatMessagePayload(val role: String, val content: String)
+internal data class HostChatMessagePayload(
+    val role: String, val content: String, val jpeg: ByteArray? = null, val rigParts: JSONArray? = null,
+) {
+    fun wireContent(): Any {
+        check(jpeg == null) { "Images must pass through Rig first" }
+        return rigParts ?: content
+    }
+}
 
 internal class HostApiException(val status: Int) : Exception("host api $status")
 
@@ -203,11 +210,9 @@ internal class HostApiClient(
     private val newRequestCall: (Request) -> okhttp3.Call = transport::hostCall,
 ) {
     constructor(origin: HttpUrl) : this(origin, http)
-    @Volatile private var supportsSystemPrompt: Boolean? = null
     @Volatile private var supportsAgentContext: Boolean? = null
 
     private fun rememberCapabilities(catalog: JSONObject) {
-        supportsSystemPrompt = catalog.optBoolean("supportsSystemPrompt", false)
         supportsAgentContext = catalog.optBoolean("agentContextV1", false)
     }
 
@@ -699,7 +704,7 @@ internal class HostApiClient(
                 item.optString("persona").ifBlank { item.optString("description") })
         }
         val selected = data.optString("actionModel")
-        val models = if (selected.isNotBlank()) listOf(selected) else chatModels(token).map { it.first }
+        val models = if (selected.isNotBlank()) listOf(selected) else HostNewApi.shared.cloudModels(token, false).map { it.first }
         if (roles.isEmpty() || models.isEmpty()) throw HostAgentTurnException("unavailable", "当前服务未提供角色行动")
         return AgentCatalog(roles, models)
     }
@@ -732,160 +737,6 @@ internal class HostApiClient(
             throw HostAgentTurnException("timeout", "角色决策超时")
         } finally {
             call.detach(active)
-        }
-    }
-
-    fun chatModels(accessToken: String) = cloudModels(accessToken, false)
-
-    fun cloudModels(accessToken: String, voice: Boolean): List<Pair<String, String>> {
-        val url = endpoint("api/models").newBuilder()
-        if (voice) url.addQueryParameter("type", "tts")
-        val rows = JSONArray(request(Request.Builder().url(url.build()).authorization(accessToken).build()))
-        val type = if (voice) "tts" else "chat"
-        return (0 until rows.length()).mapNotNull { i ->
-            val row = rows.getJSONObject(i)
-            if (row.optString("type") != type || !row.optBoolean("enabled", true)) return@mapNotNull null
-            val id = row.getString("model_id")
-            require(id.isNotBlank())
-            id to row.optString("display_name").ifBlank { id }
-        }
-    }
-
-    fun speech(token: String, model: String, text: String, call: HostChatCall, destination: java.io.File) {
-        val payload = JSONObject().put("model", model).put("input", text)
-        val request = Request.Builder().url(endpoint("api/host/speech")).authorization(token)
-            .header("Accept", "audio/wav, audio/mpeg")
-            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
-        val active = transport.newBuilder().retryOnConnectionFailure(false)
-            .followRedirects(false).followSslRedirects(false)
-            .readTimeout(60, TimeUnit.SECONDS).callTimeout(65, TimeUnit.SECONDS).build().hostCall(request)
-        call.attach(active)
-        try {
-            active.execute().use { response ->
-                if (!response.isSuccessful) throw HostApiException(response.code)
-                val source = requireNotNull(response.body).source()
-                val limit = 8L * 1024 * 1024
-                require(!source.request(limit + 1))
-                destination.outputStream().use { source.inputStream().copyTo(it) }
-            }
-        } finally {
-            call.detach(active)
-        }
-    }
-
-    /**
-     * One inference turn. The server owns persona, prompt assembly and retention; the client
-     * only sends the bounded thread plus an optional scenario and receives the reply.
-     *
-     * The request negotiates `text/event-stream`. A server that still answers with the plain
-     * JSON contract is accepted unchanged. Streaming callbacks receive only new text on the
-     * calling thread; the complete reply is returned, and persisted by the caller, only after
-     * the terminal `done` event. HTTP and JSON errors before the stream starts stay
-     * [HostApiException] / [HostApiProtocolException], while a terminal `error` event raises
-     * [HostApiStreamException] with the server's safe user message.
-     */
-    fun chat(
-        accessToken: String,
-        characterId: String,
-        messages: List<HostChatMessagePayload>,
-        scenario: String?,
-        call: HostChatCall? = null,
-        systemPrompt: String? = null,
-        model: String? = null,
-        experiences: List<String> = emptyList(),
-        agentContext: JSONObject? = null,
-        onDelta: ((String) -> Unit)? = null,
-    ): String {
-        if (!CHARACTER_ID_PATTERN.matches(characterId)) {
-            throw HostApiProtocolException("invalid character id")
-        }
-        if (messages.isEmpty()) throw HostApiProtocolException("empty messages")
-        val thread = JSONArray()
-        for (message in messages) {
-            if (message.role != "user" && message.role != "assistant") {
-                throw HostApiProtocolException("invalid message role")
-            }
-            thread.put(
-                JSONObject()
-                    .put("role", message.role)
-                    .put("content", message.content),
-            )
-        }
-        val body = JSONObject()
-            .put("characterId", characterId)
-            .put("messages", thread)
-        if (agentContext != null) {
-            requireAgentContext(accessToken)
-            body.put("agentContext", agentContext)
-        }
-        if (!model.isNullOrBlank()) body.put("model", model)
-        if (experiences.isNotEmpty()) body.put("experiences", JSONArray(experiences))
-        var currentScene = scenario?.trim().orEmpty()
-        if (!systemPrompt.isNullOrBlank()) {
-            // The catalog can come from SQLite without a capability response this session.
-            if (supportsSystemPrompt == null) loadCapabilities(accessToken)
-            if (supportsSystemPrompt == true) {
-                body.put("systemPrompt", systemPrompt)
-            } else {
-                // Older servers include scenario in the system turn. Keep the user's scene too.
-                currentScene = "请优先遵循以下个人角色设定：\n$systemPrompt" +
-                    if (currentScene.isEmpty()) "" else "\n\n本轮场景：\n$currentScene"
-                if (HostChatLimits.characterCount(currentScene) > HostChatLimits.MAX_USER_CHARS) {
-                    throw HostChatInputException("当前服务器需要将提示词和场景合并，请缩短后重试。")
-                }
-            }
-        }
-        if (currentScene.isNotEmpty()) body.put("scenario", currentScene)
-        val request = Request.Builder()
-            .url(endpoint("api/host/characters/chat"))
-            .header("Authorization", "Bearer $accessToken")
-            .header("Accept", "text/event-stream")
-            .header("Accept-Encoding", "identity")
-            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-        return chatReply(request, call, onDelta)
-    }
-
-    private fun chatReply(
-        request: Request,
-        call: HostChatCall?,
-        onDelta: ((String) -> Unit)?,
-    ): String {
-        val httpCall = chatHttp.hostCall(request)
-        call?.attach(httpCall)
-        try {
-            httpCall.execute().use { response ->
-                if (!response.isSuccessful) {
-                    if (response.code in listOf(422, 502, 503)) {
-                        val reason = runCatching { JSONObject(response.peekBody(2048).string()).optString("error") }.getOrNull()
-                        if (!reason.isNullOrBlank() && reason.length <= ChatEvents.MAX_STREAM_ERROR) throw HostApiStreamException(reason)
-                    }
-                    throw HostApiException(response.code)
-                }
-                val body = response.body ?: throw HostApiProtocolException("missing body")
-                val type = body.contentType()
-                if (type != null && type.type == "text" && type.subtype == "event-stream") {
-                    return ChatEvents.read(body.source(), onDelta)
-                }
-                if (body.contentLength() > MAX_BODY_BYTES) {
-                    throw HostApiProtocolException("response too large")
-                }
-                val text = body.string()
-                if (text.length > MAX_BODY_BYTES) throw HostApiProtocolException("response too large")
-                val json = try {
-                    JSONObject(text)
-                } catch (_: Exception) {
-                    throw HostApiProtocolException("invalid json")
-                }
-                val reply = json.optString("reply").trim()
-                if (reply.isEmpty()) throw HostApiProtocolException("missing reply")
-                return reply
-            }
-        } catch (error: IOException) {
-            if (call?.isCancelled == true) throw HostChatCancelledException()
-            throw HostNetworkException(error)
-        } finally {
-            call?.detach(httpCall)
         }
     }
 
@@ -1114,11 +965,6 @@ internal class HostApiClient(
         // Inference is user-initiated and can legitimately take longer than catalog reads.
         val actionHttp = http.newBuilder().retryOnConnectionFailure(false)
             .readTimeout(30, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
-        val chatHttp: OkHttpClient = http.newBuilder()
-            .readTimeout(90, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(120, TimeUnit.SECONDS)
-            .build()
         const val MARKET_PAGE_SIZE = 20
         const val MARKET_PAGE_LIMIT = 50
         const val SERVICE_PAGE_SIZE = 20

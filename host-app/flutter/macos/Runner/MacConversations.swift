@@ -126,8 +126,6 @@ struct MacRole: Codable {
     persona: "你是小皮，戴着企鹅帽，活泼、体贴，偶尔调皮。像朋友一样接住对方的感受，用简短自然的中文聊天。看电影时不剧透，玩游戏时不指挥、不责怪。只谈你实际知道的内容，不编造画面或操作。"
   )
 
-  var cloudOverride: String { original != nil && persona != original ? persona : "" }
-
   func instructions(firstTurn: Bool) -> String {
     if id == Self.xiaopi.id { return persona }
     var value = "你是\(name)。\n" + persona
@@ -469,13 +467,13 @@ final class MacConversations {
     return rows.sorted { ($0["updatedAt"] as? Int ?? 0) > ($1["updatedAt"] as? Int ?? 0) }
   }
 
-  private var photo: (role: String, thread: String?, token: String, jpeg: Data)?
+  private var photo: (role: String, thread: String?, token: String, jpeg: Data, engine: String)?
 
   func selectChatImage(_ role: String, thread: String?, jpeg: Data) throws -> String {
     guard roles.contains(where: { $0.id == role }), !jpeg.isEmpty, jpeg.count <= 256 * 1024
       else { throw GuestInputError.invalid }
     let token = UUID().uuidString
-    photo = (role, try resolveThread(role, thread), token, jpeg)
+    photo = (role, try resolveThread(role, thread), token, jpeg, preferences.engine ?? "local")
     return token
   }
 
@@ -485,7 +483,7 @@ final class MacConversations {
 
   func attachment(_ args: [String: Any], role: String, thread: String?) throws -> Data? {
     guard let raw = args["attachment"] else { return nil }
-    guard let photo, raw as? String == photo.token, photo.role == role, photo.thread == thread
+    guard let photo, raw as? String == photo.token, photo.engine == (preferences.engine ?? "local"), photo.role == role, photo.thread == thread
       else { throw GuestInputError.invalid }
     return photo.jpeg
   }

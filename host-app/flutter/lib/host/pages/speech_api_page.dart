@@ -108,7 +108,7 @@ class _SpeechApiPageState extends State<SpeechApiPage> {
                 context.tr(
                   tts
                       ? '启用后，试听和聊天朗读的文本将发送至此服务，可能产生费用。'
-                      : '在聊天输入栏选择音频并确认后，文件将发送至此服务，可能产生费用。识别结果会填入草稿。',
+                      : '在聊天中按住说话，确认后录音将发送至此服务进行识别，可能产生费用。',
                 ),
               ),
               const SizedBox(height: 12),

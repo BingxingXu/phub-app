@@ -63,12 +63,12 @@ struct CustomModel {
   std::string Video(const std::string& body,const std::atomic<bool>& cancelled) const;
   std::string Send(const std::string& persona, const std::vector<Message>& history,
                    const std::string& prompt, const std::string& scene,
-                   const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta) const;
+                   const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg = {}) const;
 };
 
 std::string CloudChat(Account& account, const std::string& model, const std::string& role, const std::string& persona,
                       const std::vector<Message>& history, const std::string& prompt, const std::string& scene,
-                      const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta);
+                      const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg = {});
 std::string VoiceKey(const std::string& id);
 bool CatalogConfigured();
 std::string ProxyAddress(std::string value);

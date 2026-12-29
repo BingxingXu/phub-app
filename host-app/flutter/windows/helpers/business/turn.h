@@ -25,7 +25,7 @@ std::string GameInference(const std::string& path, const std::string& prompt,
                           const std::vector<std::string>& actions, const std::atomic<bool>& cancelled, const std::string& companionStyle = std::string());
 
 std::string RunHosted(const std::string& prompt, const std::atomic<bool>& cancelled,
-                      const std::function<std::string()>& model);
+                      const std::function<std::string()>& model, const std::string& jpeg = {});
 
 // Only trusted native callers may provide a file path. The Windows host pins
 // a verified, read-only file handle for the whole synchronous exchange.

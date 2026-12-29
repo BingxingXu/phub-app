@@ -17,6 +17,8 @@ int main(int argc, char** argv) {
   auto model = [&] { ++requests; return std::string("answer"); };
   assert(phub::local::RunHosted("/score", cancelled, model).empty() && requests == 0);
   assert(phub::local::RunHosted("question", cancelled, model) == "answer" && requests == 1);
+  assert(phub::local::RunHosted("photo", cancelled, model, "data:image/jpeg;base64,/9j/2Q==") == "answer" && requests == 2);
+  assert(phub::local::RunHosted("photo", cancelled, model, "https://invalid").empty() && requests == 2);
   std::string streamed;
   auto first = phub::local::Generate(argv[1], {}, "从一数到二十", cancelled, [&](auto chunk) {
     streamed += chunk;

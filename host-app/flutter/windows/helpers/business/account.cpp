@@ -22,6 +22,7 @@
 #include <chrono>
 #include <algorithm>
 #include <memory>
+#include <mutex>
 #include <iomanip>
 #include <sstream>
 #include <string_view>
@@ -154,6 +155,8 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
   DWORD status = 0, length = sizeof(status);
   Network(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                               nullptr, &status, &length, nullptr) != FALSE);
+  if (custom && status == 401 && custom->revision.empty()) throw Failure{"model_auth"};
+  if (!api && !bearer.empty() && status == 401) throw Failure{"unauthorized"};
   if (custom && status != 200 && status != 429) throw Failure{"failed"};
   if (status == 429) throw Failure{"rate_limited"};
   if (api) {
@@ -463,7 +466,7 @@ void RequestMail(const std::string& action, const std::string& email, const std:
 
 namespace {
 Json Authorized(Account& account, const wchar_t* path, const wchar_t* verb, const Json& body,
-                std::vector<uint8_t>* media = nullptr, ChatStream* chat = nullptr, size_t media_limit = 1000000) {
+                std::vector<uint8_t>* media = nullptr, ChatStream* chat = nullptr, size_t media_limit = 1000000, bool supabase = false) {
   if (chat) chat->Check();
   if (!account.SignedIn()) throw Failure{"unauthorized"};
   auto refresh = [&] {
@@ -473,12 +476,12 @@ Json Authorized(Account& account, const wchar_t* path, const wchar_t* verb, cons
   };
   if (account.Expired()) refresh();
   try {
-    return Request(path, body, account.access, verb, true, false, media, media_limit, chat);
+    return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
   } catch (Failure error) {
     if (std::string(error.code) != "unauthorized") throw;
     if (chat) chat->Check();
     refresh();
-    return Request(path, body, account.access, verb, true, false, media, media_limit, chat);
+    return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
   }
 }
 
@@ -856,34 +859,69 @@ std::string CustomModel::Video(const std::string& raw,const std::atomic<bool>& c
 
 std::string CustomModel::Send(const std::string& persona, const std::vector<Message>& history,
                               const std::string& prompt, const std::string& scene,
-                              const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta) const {
+                              const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg) const {
   auto path = CustomPath(*this);
   ChatStream stream(cancelled, delta, true);
-  auto body = ChatBody("", persona, history, prompt, scene, model);
+  auto body = ChatBody("", persona, history, prompt, scene, model, jpeg);
   return Request(path.c_str(), body, "", L"POST", true, false, nullptr, 0, &stream, this).get<std::string>();
+}
+
+static Json ModelCatalog(Account& account) {
+  auto rows = Authorized(account, L"/rest/v1/ai_models?select=model_id,display_name,type,tags,enabled"
+      L"&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc",
+      L"GET", nullptr, nullptr, nullptr, 0, true);
+  if (!rows.is_array()) throw Failure{"failed"};
+  auto& models = rows.get_ref<Json::array_t&>();
+  std::stable_partition(models.begin(), models.end(), [](const Json& row) {
+    return row.contains("tags") && row["tags"].is_array() &&
+        std::find(row["tags"].begin(), row["tags"].end(), "recommended") != row["tags"].end();
+  });
+  return rows;
 }
 
 std::string CloudChat(Account& account, const std::string& model, const std::string& role, const std::string& persona,
                       const std::vector<Message>& history, const std::string& prompt, const std::string& scene,
-                      const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta) {
+                      const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg) {
   if (!LoginConfigured() || !account.SignedIn() || RestoreAccount().owner != account.owner)
     throw Failure{"unauthorized"};
-  ChatStream stream(cancelled, delta);
-  auto body = ChatBody(role, persona, history, prompt, scene);
-  if (!persona.empty()) {
-    stream.Check();
-    auto catalog = Authorized(account, L"/api/host/characters?limit=1", L"GET", nullptr);
-    if (!catalog.value("supportsSystemPrompt", false)) {
-      const auto combined = "请优先遵循以下个人角色设定：\n" + persona +
-          (scene.empty() ? std::string() : "\n\n本轮场景：\n" + scene);
-      if (std::count_if(combined.begin(), combined.end(), [](unsigned char c) { return (c & 0xc0) != 0x80; }) > 2000)
-        throw Failure{"invalid"};
-      body.erase("systemPrompt");
-      body["scenario"] = combined;
+  if (role != kBuiltin && !CardId(role)) throw Failure{"unauthorized"};
+  struct Cached {
+    std::string session, address, key, fallback;
+    ULONGLONG expires = 0;
+  };
+  static std::mutex lock;
+  static Cached cached;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    CustomModel endpoint;
+    {
+      std::lock_guard<std::mutex> guard(lock);
+      if (cancelled) throw Failure{"cancelled"};
+      if (cached.session != account.access || cached.expires <= GetTickCount64() || account.Expired()) {
+        cached = {};
+        const auto data = Authorized(account, L"/functions/v1/newapi-credentials", L"POST",
+                                     Json::object(), nullptr, nullptr, 0, true);
+        auto base = data.at("baseUrl").get<std::string>();
+        while (!base.empty() && base.back() == '/') base.pop_back();
+        if (base.size() < 3 || base.compare(base.size() - 3, 3, "/v1")) base += "/v1";
+        cached = {account.access, base + "/chat/completions", data.at("apiKey").get<std::string>(), "", GetTickCount64() + 300000};
+      }
+      if (model.empty() && cached.fallback.empty()) {
+        auto rows = ModelCatalog(account);
+        if (rows.empty()) throw Failure{"unavailable"};
+        cached.fallback = rows.front().at("model_id").get<std::string>();
+      }
+      endpoint = {cached.address, model.empty() ? cached.fallback : model, cached.key, ""};
+    }
+    if (cancelled || RestoreAccount().owner != account.owner) throw Failure{"cancelled"};
+    try {
+      return endpoint.Send(persona, history, prompt, scene, cancelled, delta, jpeg);
+    } catch (Failure error) {
+      if (std::string(error.code) != "model_auth") throw;
+      std::lock_guard<std::mutex> guard(lock);
+      if (cached.session == account.access && cached.key == endpoint.key) cached = {};
     }
   }
-  if (!model.empty()) body["model"] = model;
-  return Authorized(account, L"/api/host/characters/chat", L"POST", body, nullptr, &stream).get<std::string>();
+  throw Failure{"model_auth"};
 }
 
 std::vector<uint8_t> RoleModelPackage(Account& account, const Card& card) {
@@ -1023,11 +1061,11 @@ void AccountPage::Run(Account& account) {
   }
   if (!account.SignedIn()) throw Failure{"unauthorized"};
   if (page == "profile.model") {
-    const auto rows = Authorized(account, L"/api/models", L"GET", nullptr);
+    const auto rows = ModelCatalog(account);
     if (!rows.is_array()) throw Failure{"failed"};
     std::set<std::string> seen;
     for (const auto& row : rows) {
-      if (!row.is_object() || row.value("type", "") != "chat" || !row.value("enabled", true)) continue;
+      if (!row.is_object() || (row.value("type", "") != "chat" && row.value("type", "") != "vision") || !row.value("enabled", true)) continue;
       auto id = row.value("model_id", "");
       if (id.size() > 512 || id.find_first_not_of(" \t\r\n") == std::string::npos || !seen.insert(id).second) continue;
       auto label = row.value("display_name", "");

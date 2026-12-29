@@ -4,6 +4,7 @@
 #include "apple-model.h"
 #include "../../flutter/native/distribution/generated/Engines.h"
 #include "apple-score.h"
+#include "apple-chat.h"
 #include <iostream>
 
 namespace {
@@ -60,7 +61,7 @@ struct Turn : phub::AppleModel, phub::ScoreProtocol {
             }, [](NSDictionary *request) -> NSDictionary * { return emit(request) ? readFrame() : nil; });
         NSString *op = event[@"op"];
         if ([op isEqual:@"model"]) {
-            NSString *prompt = [event[@"body"][@"messages"] lastObject][@"content"];
+            NSString *prompt = PHChatPrompt([event[@"body"][@"messages"] lastObject][@"content"], request[@"imageBase64"]);
             return [prompt isKindOfClass:NSString.class] && prepare(prompt, actions) ? @{} : nil;
         }
         if ([op isEqual:@"delta"]) return emit(event) ? @{@"continue":@YES} : nil;
@@ -123,7 +124,12 @@ int main() {
         } else if (![mode isEqual:@"stream"]) return 1;
         if (turn.request[@"actions"] && (!turn.request[@"file"] ||
             !actionGrammar(turn.request[@"actions"], turn.actions))) return 1;
-        NSData *input = [NSJSONSerialization dataWithJSONObject:@{@"mode":mode, @"prompt":prompt} options:0 error:nil];
+        NSMutableDictionary *payload = [@{@"mode":mode, @"prompt":prompt} mutableCopy];
+        if (NSString *jpeg = turn.request[@"imageBase64"]) {
+            if (turn.scoring || turn.request[@"file"] || ![jpeg isKindOfClass:NSString.class]) return 1;
+            payload[@"imageBase64"] = jpeg;
+        }
+        NSData *input = [NSJSONSerialization dataWithJSONObject:payload options:NSJSONWritingWithoutEscapingSlashes error:nil];
         std::vector<uint8_t> out(RigLimit);
         auto n = phub_rig_run((const uint8_t *)input.bytes, input.length, &turn, exchange, out.data(), out.size());
         if (n <= 0) return 2;

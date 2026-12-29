@@ -75,11 +75,17 @@ internal fun ChatComposer(
 
 internal class ChatImage(val bitmap: Bitmap, val jpeg: ByteArray)
 
-// Flutter receives the bounded JPEG. Model inference uses only the sampled bitmap.
-internal fun loadChatImage(context: Context, uri: Uri): ChatImage = chatImage(readLocalImage(context, uri))
+// Flutter receives the bounded JPEG. Leave room for Base64 and the prompt in the 512 KiB Rig frame.
+internal fun loadChatImage(context: Context, uri: Uri, remote: Boolean = false): ChatImage =
+    chatImage(readLocalImage(context, uri, if (remote) 1024 else 512))
 
 internal fun chatImage(bitmap: Bitmap): ChatImage {
     val bytes = ByteArrayOutputStream()
-    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, bytes))
+    for (quality in listOf(85, 72, 55, 40, 25, 15)) {
+        bytes.reset()
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, bytes))
+        if (bytes.size() <= 256 * 1024) break
+    }
+    require(bytes.size() <= 256 * 1024)
     return ChatImage(bitmap, bytes.toByteArray())
 }

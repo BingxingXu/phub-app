@@ -75,6 +75,29 @@ fn invalid_mode_and_transport_failure_are_closed() {
 }
 
 #[test]
+fn jpeg_is_sent_in_the_current_rig_message_only() {
+    for mode in ["stream", "local"] {
+        let (_, events) = turn(
+            json!({"mode":mode,"prompt":"看图","imageBase64":"/9j/2Q=="}),
+            vec![],
+        );
+        let parts = &events[0]["body"]["messages"][0]["content"];
+        assert_eq!(parts[0], json!({"type":"text","text":"看图"}));
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(
+            parts[1]["image_url"]["url"],
+            "data:image/jpeg;base64,/9j/2Q=="
+        );
+    }
+    let (r, events) = turn(
+        json!({"mode":"stream","prompt":"看图","imageBase64":"https://invalid"}),
+        vec![],
+    );
+    assert!(events.is_empty());
+    assert_eq!(r["error"], "image");
+}
+
+#[test]
 fn cancelled_stream_stops_pulling_before_done() {
     let frame = json!({"id":"x","model":"m","object":"chat.completion.chunk","created":0,
         "choices":[{"index":0,"delta":{"content":"你"},"finish_reason":null}]});

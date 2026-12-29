@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:phub_desktop/host/services/speech_api.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phub_desktop/host/services/host_state.dart';
 import 'package:phub_desktop/host/services/business.dart';
 import 'package:phub_desktop/host/pages/chat_page.dart';
+
+class _VoiceBusiness extends Business {
+  _VoiceBusiness({required super.channel});
+  @override
+  Future<String> recognizeRecording(
+    Uint8List wav,
+    SpeechApi api,
+    SpeechConfig? config,
+    String language,
+  ) async => '语音测试';
+}
 
 void main() {
   final messenger =
@@ -26,6 +38,7 @@ void main() {
   int settings = 0;
   final playbacks = <Completer<bool>>[];
   bool replaySupported = false;
+  var engine = 'local';
   bool images = false;
   final photo = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -40,6 +53,7 @@ void main() {
     settings = 0;
     playbacks.clear();
     replaySupported = false;
+    engine = 'local';
     images = false;
     requests = [];
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -49,13 +63,16 @@ void main() {
         'state' => {
           'scope': scope,
           'name': '访客',
-          'engine': 'local',
+          'engine': engine,
+          'cloudReady': true,
+          'customReady': true,
           'model': 'Qwen',
           'localReady': local,
           'voice': voice,
           'capabilities': [
             'voice',
             'role.edit',
+            'recordChatVoice',
             if (images) ...['pickChatImage', 'chatScene'],
             if (replaySupported) ...['replayVoice', 'threads', 'shareText'],
           ],
@@ -71,7 +88,12 @@ void main() {
         },
         'history' => history,
         'pickChatImage' => {'token': 'picked', 'bytes': photo},
-        'discardChatImage' => true,
+        'finishRecording' => {
+          'token': 'clip',
+          'wav': Uint8List(44 + 32000 * 6),
+        },
+        'recordingLevel' => 500,
+        'discardChatImage' || 'startRecording' || 'cancelRecording' => true,
         'chatImage' => photo,
         'replayVoice' => (playbacks..add(Completer<bool>())).last.future,
         'send' => (reply = Completer<Map<String, dynamic>>()).future,
@@ -87,7 +109,7 @@ void main() {
         _ => throw UnimplementedError(call.method),
       };
     });
-    business = Business(channel: channel);
+    business = _VoiceBusiness(channel: channel);
     await business.refresh();
   });
   tearDown(() {
@@ -159,6 +181,137 @@ void main() {
       'settings',
       'stopVoice',
     ]);
+  });
+
+  for (final mode in ['cloud', 'custom']) {
+    testWidgets('$mode can send a photo without typing and retry safely', (
+      t,
+    ) async {
+      engine = mode;
+      images = true;
+      await business.refresh();
+      await mount(t, const Size(360, 740));
+      await t.tap(find.byTooltip('添加图片'));
+      await t.pumpAndSettle();
+      expect(find.byTooltip('移除图片'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('chat-send')));
+      await t.pump();
+      final args =
+          requests.singleWhere((c) => c.method == 'send').arguments as Map;
+      expect(args['attachment'], 'picked');
+      expect(args['text'], isNotEmpty);
+      reply.completeError(PlatformException(code: 'offline'));
+      await t.pumpAndSettle();
+      expect(business.draft, isEmpty);
+      expect(business.attachment, isNotNull);
+      engine = 'local';
+      await business.refresh();
+      await t.pumpAndSettle();
+      expect(business.attachment, isNull);
+    });
+  }
+
+  testWidgets(
+    'Voice mode replaces the file picker and supports slide to cancel',
+    (t) async {
+      await mount(t, const Size(360, 740));
+      expect(find.byTooltip('音频转文字'), findsNothing);
+      await t.tap(find.byTooltip('语音输入'));
+      await t.pumpAndSettle();
+      final press = await t.startGesture(t.getCenter(find.text('按住 说话')));
+      await t.pump(const Duration(milliseconds: 450));
+      await t.pump();
+      expect(find.text('松手 发语音'), findsOneWidget);
+      await press.moveTo(t.getCenter(find.text('取消')));
+      await t.pump();
+      expect(find.text('松手 取消'), findsOneWidget);
+      await press.up();
+      await t.pumpAndSettle();
+      expect(requests.map((e) => e.method), contains('cancelRecording'));
+      expect(requests.map((e) => e.method), isNot(contains('send')));
+      expect(business.draft, isEmpty);
+    },
+  );
+
+  testWidgets('Backgrounding a compact recording cancels without sending', (
+    t,
+  ) async {
+    images = true;
+    await business.refresh();
+    await mount(t, const Size(320, 215), scale: 2);
+    await t.tap(find.byTooltip('语音输入'));
+    await t.pumpAndSettle();
+    final press = await t.startGesture(t.getCenter(find.text('按住 说话')));
+    await t.pump(const Duration(milliseconds: 450));
+    await t.pump();
+    expect(find.text('松手 发语音'), findsOneWidget);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    await press.up();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    expect(find.text('松手 发语音'), findsNothing);
+    expect(requests.map((e) => e.method), contains('cancelRecording'));
+    expect(requests.map((e) => e.method), isNot(contains('finishRecording')));
+  });
+
+  testWidgets('Sliding right edits the transcript and keeps a typed draft', (
+    t,
+  ) async {
+    business.draft = '开头';
+    await mount(t, const Size(360, 740));
+    await t.tap(find.byTooltip('语音输入'));
+    await t.pumpAndSettle();
+    final press = await t.startGesture(t.getCenter(find.text('按住 说话')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump();
+    await press.moveTo(t.getCenter(find.text('滑到这里 转文字')));
+    await t.pump();
+    expect(find.text('松手 编辑'), findsOneWidget);
+    await press.up();
+    await t.pumpAndSettle();
+    expect(requests.map((e) => e.method), isNot(contains('send')));
+    expect(business.draft, '开头\n语音测试');
+    expect(find.byKey(input), findsOneWidget);
+  });
+
+  testWidgets('Release sends a playable clip and preserves typed text', (
+    t,
+  ) async {
+    replaySupported = true;
+    await business.refresh();
+    business.draft = '草稿';
+    await mount(t, const Size(360, 740));
+    await t.tap(find.byTooltip('语音输入'));
+    await t.pumpAndSettle();
+    final press = await t.startGesture(t.getCenter(find.text('按住 说话')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump();
+    await press.up();
+    await t.pump();
+    final args =
+        requests.singleWhere((e) => e.method == 'send').arguments as Map;
+    expect(args['text'], '语音测试');
+    expect(args['recording'], 'clip');
+    expect(args.values.whereType<Uint8List>(), isEmpty);
+    reply.complete({'text': '收到'});
+    await t.pumpAndSettle();
+    expect(business.draft, '草稿');
+    expect(find.text('6″'), findsOneWidget);
+    expect(business.canReplay(business.messages.first), isTrue);
+    history = [
+      {
+        'role': 'user',
+        'text': '语音测试',
+        'recording': 'clip',
+        'durationMs': '6000',
+      },
+      {'role': 'assistant', 'text': '收到'},
+    ];
+    await business.refresh();
+    await t.pumpAndSettle();
+    expect(find.text('6″'), findsOneWidget);
+    expect(business.canReplay(business.messages.first), isTrue);
   });
 
   testWidgets('Chat image belongs to its conversation and has no scene input', (

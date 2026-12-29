@@ -109,6 +109,24 @@ final class RunnerTests: XCTestCase {
     XCTAssertTrue(try first.bindings().isEmpty)
   }
 
+  func testOnlyCurrentTurnCarriesPhoto() throws {
+    let endpoint = try HostCustomModel(address: "https://example.org/v1", model: "vision", secret: "test")
+    let photo = Data([1,2,3])
+    let history = [["role":"user","text":"old"]]
+    for request in [
+      try endpoint.request(persona:"", history:history, prompt:"看图", scene:"", image:photo),
+      try RigCloud.request(origin:URL(string:"https://example.org"), token:"test", model:"vision", role:"guide",
+                           persona:"", history:history, prompt:"看图", scene:"", image:photo)
+    ] {
+      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:Any])
+      let messages = try XCTUnwrap(body["messages"] as? [[String:Any]])
+      XCTAssertEqual(messages.first?["content"] as? String, "old")
+      let parts = try XCTUnwrap(messages.last?["content"] as? [[String:Any]])
+      XCTAssertEqual(parts.first?["text"] as? String, "看图")
+      XCTAssertEqual((parts.last?["image_url"] as? [String:String])?["url"], "data:image/jpeg;base64,AQID")
+    }
+  }
+
   func testCustomChatIsolatesEndpointAndSecret() throws {
     let endpoint = try HostCustomModel(address: "https://example.org/v1/", model: "example", secret: "private-key")
     XCTAssertEqual(endpoint.address, "https://example.org/v1/chat/completions")
@@ -144,7 +162,7 @@ final class RunnerTests: XCTestCase {
   func testCloudChatBoundsHistoryAndRejectsLocalInputs() throws {
     let origin = URL(string: "https://workbench.example")!
     func request(_ role: String, _ prompt: String, _ endpoint: URL?) throws -> URLRequest {
-      try RigCloud.request(origin: endpoint, token: "test-token", role: role, persona: "测试",
+      try RigCloud.request(origin: endpoint, token: "test-token", model: "chat", role: role, persona: "测试",
         history: [["role": "assistant", "text": "orphan"],
                   ["role": "user", "text": "hello", "image": "private"],
                   ["role": "assistant", "text": "world"]], prompt: prompt, scene: "scene")
@@ -153,12 +171,12 @@ final class RunnerTests: XCTestCase {
     XCTAssertThrowsError(try request("role", "/score", origin))
     XCTAssertThrowsError(try request("role", "hello", URL(string: "http://workbench.example")))
     let api = try request("role", "next", origin)
-    XCTAssertEqual(api.url?.path, "/api/host/characters/chat")
+    XCTAssertEqual(api.url?.path, "/v1/chat/completions")
     XCTAssertEqual(api.value(forHTTPHeaderField: "Accept"), "text/event-stream")
     let body = try XCTUnwrap(api.httpBody)
     let row = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
     let messages = try XCTUnwrap(row["messages"] as? [[String: String]])
-    XCTAssertEqual(messages.compactMap { $0["content"] }, ["hello", "world", "next"])
+    XCTAssertEqual(messages.compactMap { $0["content"] }, ["测试", "本轮场景：scene", "hello", "world", "next"])
     XCTAssertTrue(messages.allSatisfy { $0["image"] == nil })
   }
 
@@ -305,11 +323,12 @@ final class RunnerTests: XCTestCase {
     business.presenter = presenter
     let state = try XCTUnwrap(call("state") as? [String: Any])
     var expected = pages + chats + services + custom + HostPreferences.capabilities
+    if DeviceBusiness.supportsQwen || DeviceBusiness.supportsRemote { expected.append("pickChatImage") }
     if DeviceBusiness.supportsQwen {
       if HostWeight.model.file == nil { expected.append("qwenInstall") }
       let selected = usingApple ? (HostWeight.model.file != nil ? HostWeight.model : nil) : HostWeight.selected(nil)
       if let projector = selected?.vision {
-        expected.append(projector.file == nil ? "visionInstall" : "pickChatImage")
+        if projector.file == nil { expected.append("visionInstall") }
       }
     }
     XCTAssertEqual(Set(state["capabilities"] as? [String] ?? []), Set(expected))

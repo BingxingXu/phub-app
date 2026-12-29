@@ -253,16 +253,17 @@ ptrdiff_t Exchange(void* context, const uint8_t* data, size_t size, uint8_t* out
 // The local Rig adapter makes exactly one model request. Only the native
 // provider sees the account credential. Never substitute a local answer.
 std::string RunHosted(const std::string& prompt, const std::atomic<bool>& cancelled,
-                      const std::function<std::string()>& model) {
+                      const std::function<std::string()>& model, const std::string& jpeg) {
   if (cancelled || prompt.empty() || PhPrivateCommand(prompt)) return {};
   struct Request {
     const std::string& prompt;
     const std::atomic<bool>& cancelled;
     const std::function<std::string()>& model;
+    const std::string& jpeg;
     std::exception_ptr error{};
     std::string answer{};
     bool called = false;
-  } state{prompt, cancelled, model};
+  } state{prompt, cancelled, model, jpeg};
   auto callback = [](void* opaque, const uint8_t* data, size_t size, uint8_t* out, size_t capacity) noexcept -> ptrdiff_t {
     auto& request = *static_cast<Request*>(opaque);
     if (request.cancelled || request.called) return -1;
@@ -271,7 +272,13 @@ std::string RunHosted(const std::string& prompt, const std::atomic<bool>& cancel
       const auto event = Json::parse(data, data + size);
       const auto& messages = event.at("body").at("messages");
       if (event.at("op") != "model" || !messages.is_array() || messages.size() != 1 ||
-          messages.front().at("role") != "user" || messages.front().at("content") != request.prompt) return -1;
+          messages.front().at("role") != "user") return -1;
+      const auto& content = messages.front().at("content");
+      if (request.jpeg.empty()) {
+        if (content != request.prompt) return -1;
+      } else if (!content.is_array() || content.size() != 2 ||
+                 content.at(0).at("text") != request.prompt ||
+                 content.at(1).at("image_url").at("url") != request.jpeg) return -1;
       request.answer = request.model();
       if (request.cancelled || request.answer.empty() || request.answer.size() > 65536) return -1;
       const auto payload = Json{{"local", request.answer}}.dump();
@@ -283,7 +290,13 @@ std::string RunHosted(const std::string& prompt, const std::atomic<bool>& cancel
       return -1;
     }
   };
-  auto input = Json{{"mode", "local"}, {"prompt", prompt}}.dump();
+  Json turn{{"mode", "local"}, {"prompt", prompt}};
+  if (!jpeg.empty()) {
+    const std::string prefix = "data:image/jpeg;base64,";
+    if (jpeg.rfind(prefix, 0) != 0) return {};
+    turn["imageBase64"] = jpeg.substr(prefix.size());
+  }
+  auto input = turn.dump();
   std::vector<uint8_t> output(RigLimit);
   auto length = phub_rig_run(reinterpret_cast<const uint8_t*>(input.data()), input.size(), &state, callback,
                              output.data(), output.size());

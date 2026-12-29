@@ -263,6 +263,22 @@ class SpeechPlayback {
     if (player != null) unawaited(player.dispose().catchError((_) {}));
   }
 
+  Future<void> playRecording(Uint8List wav) async {
+    stop();
+    final cancel = _cancel = Completer<void>();
+    final player = _player = AudioPlayer();
+    try {
+      final done = player.onPlayerComplete.first;
+      await player.play(BytesSource(wav, mimeType: 'audio/wav'));
+      await Future.any([
+        done,
+        cancel.future,
+      ]).timeout(const Duration(seconds: 65));
+    } finally {
+      if (_player == player) stop();
+    }
+  }
+
   Future<void> play(SpeechConfig config, String text) async {
     stop();
     final cancel = _cancel = Completer<void>();

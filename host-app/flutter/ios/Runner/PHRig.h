@@ -3,6 +3,7 @@
 NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT BOOL PHHasRig(void);
 /// Invoke from a worker. Model callbacks never cross the UI channel.
+FOUNDATION_EXPORT NSString *_Nullable PHRunHosted(NSString *prompt, NSData *_Nullable image, NSString *_Nullable (^model)(NSString *));
 FOUNDATION_EXPORT NSString *_Nullable PHRunLocal(NSString *prompt, NSString *_Nullable (^model)(NSString *));
 FOUNDATION_EXPORT NSString *_Nullable PHRunScore(NSString *_Nullable file, NSString *_Nonnull command,
     NSString *_Nullable (^model)(NSString *, NSString *),

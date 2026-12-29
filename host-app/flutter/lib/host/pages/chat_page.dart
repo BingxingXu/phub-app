@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../services/business.dart';
 import 'android_roles.dart';
 import '../widgets/chat/transcript.dart';
+import '../widgets/chat/voice_input.dart';
 import '../widgets/avatar_view.dart';
 import '../widgets/chat_avatar_scene.dart';
 
@@ -30,6 +31,7 @@ class _ChatPageState extends State<ChatPage> {
   final _focus = FocusNode();
   final _avatar = GlobalKey<ChatAvatarSceneState>();
   bool _avatarVisible = false;
+  bool _voiceMode = false;
   bool _hasAvatar(ChatRole? role) =>
       role != null &&
       role.avatarRevision.isNotEmpty &&
@@ -76,7 +78,15 @@ class _ChatPageState extends State<ChatPage> {
     super.dispose();
   }
 
+  void _editText() {
+    setState(() => _voiceMode = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
   void _suggest(String text) {
+    if (_voiceMode) _editText();
     b.draft = text;
     _input.value = TextEditingValue(
       text: text,
@@ -87,7 +97,12 @@ class _ChatPageState extends State<ChatPage> {
 
   void _send() {
     final text = _input.text.trim();
-    if (text.isEmpty || b.busy || b.loadingHistory || b.roleId.isEmpty) return;
+    if ((text.isEmpty && b.attachment == null) ||
+        b.busy ||
+        b.loadingHistory ||
+        b.roleId.isEmpty) {
+      return;
+    }
     if (!_ready) {
       widget.onSettings();
       return;
@@ -188,7 +203,13 @@ class _ChatPageState extends State<ChatPage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            context.tr('仅供本地模型识别'),
+                            context.tr(
+                              b.engine == 'local'
+                                  ? '仅供本地模型识别'
+                                  : b.engine == 'custom'
+                                  ? '发送至自定义 API'
+                                  : '发送至云端模型',
+                            ),
                             style: TextStyle(
                               color: Theme.of(
                                 context,
@@ -385,98 +406,72 @@ class _ChatPageState extends State<ChatPage> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        IconButton(
-          tooltip: context.tr('音频转文字'),
-          icon: b.transcribing
-              ? const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(CupertinoIcons.waveform),
-          onPressed: b.busy || b.transcribing || b.roleId.isEmpty
-              ? null
-              : () => b.transcribeAudio((file, destination) async {
-                  if (!mounted) return false;
-                  return await showDialog<bool>(
-                        context: context,
-                        builder: (c) => AlertDialog(
-                          title: Text(c.tr('音频转文字')),
-                          scrollable: true,
-                          content: Text(
-                            destination.isEmpty
-                                ? c.tr(
-                                    '用 TinyASR 在本机识别「{0}」并填入草稿？支持 16 位 PCM WAV，无需联网。',
-                                    [file],
-                                  )
-                                : c.tr('将「{0}」上传至 {1} 进行识别？结果将填入聊天草稿。', [
-                                    file,
-                                    destination,
-                                  ]),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(c, false),
-                              child: Text(c.tr('取消')),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.pop(c, true),
-                              child: Text(
-                                c.tr(destination.isEmpty ? '本地识别' : '确认上传'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ) ??
-                      false;
-                }),
-        ),
-        if (b.supports('pickChatImage') || b.supports('modelInstall'))
+        if (b.supports('recordChatVoice'))
+          IconButton(
+            tooltip: context.tr(_voiceMode ? '键盘输入' : '语音输入'),
+            icon: Icon(
+              _voiceMode ? CupertinoIcons.keyboard : CupertinoIcons.waveform,
+            ),
+            color: Theme.of(context).colorScheme.primary,
+            onPressed: b.transcribing && !b.busy
+                ? null
+                : () {
+                    if (_voiceMode) {
+                      _editText();
+                      return;
+                    }
+                    _focus.unfocus();
+                    setState(() => _voiceMode = true);
+                  },
+          ),
+        if (b.supports('pickChatImage'))
           IconButton(
             tooltip: context.tr('添加图片'),
             icon: const Icon(CupertinoIcons.photo),
-            onPressed: b.busy || b.pickingImage || b.roleId.isEmpty
+            onPressed:
+                b.busy || b.transcribing || b.pickingImage || b.roleId.isEmpty
                 ? null
                 : () {
-                    if (b.supports('pickChatImage') && b.engine == 'local') {
-                      b.pickImage();
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(context.tr('请先选择支持图片的本地模型并安装视觉组件。')),
-                        ),
-                      );
-                    }
+                    if (_voiceMode) setState(() => _voiceMode = false);
+                    b.pickImage();
                   },
           ),
         Expanded(
-          child: TextField(
-            key: const ValueKey('chat-input'),
-            controller: _input,
-            focusNode: _focus,
-            onChanged: (text) => b.draft = text,
-            onSubmitted: (_) => _send(),
-            onEditingComplete: () {},
-            textInputAction: TextInputAction.send,
-            keyboardType: TextInputType.multiline,
-            minLines: 1,
-            maxLines: compact ? 1 : 4,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurface,
-              fontSize: 16,
-            ),
-            decoration: InputDecoration(
-              filled: false,
-              focusedBorder: InputBorder.none,
-              border: InputBorder.none,
-              hintText: b.attachment == null
-                  ? context.tr('输入消息')
-                  : context.tr('想了解图片中的什么？'),
-              hintStyle: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
-            ),
-          ),
+          child: _voiceMode && b.supports('recordChatVoice')
+              ? VoiceInput(
+                  key: ValueKey((b.scope, b.selected, b.engine)),
+                  business: b,
+                  onEdit: _editText,
+                  onUnavailable: widget.onSettings,
+                )
+              : TextField(
+                  key: const ValueKey('chat-input'),
+                  controller: _input,
+                  focusNode: _focus,
+                  onChanged: (text) => b.draft = text,
+                  onSubmitted: (_) => _send(),
+                  onEditingComplete: () {},
+                  textInputAction: TextInputAction.send,
+                  keyboardType: TextInputType.multiline,
+                  minLines: 1,
+                  maxLines: compact ? 1 : 4,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                    fontSize: 16,
+                  ),
+                  decoration: InputDecoration(
+                    filled: false,
+                    focusedBorder: InputBorder.none,
+                    border: InputBorder.none,
+                    hintText: b.attachment == null
+                        ? context.tr('输入消息')
+                        : context.tr('想了解图片中的什么？'),
+                    hintStyle: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
         ),
         if (b.busy)
           IconButton.filled(
@@ -488,7 +483,7 @@ class _ChatPageState extends State<ChatPage> {
             onPressed: b.cancel,
             icon: Icon(CupertinoIcons.stop_fill),
           )
-        else
+        else if (!_voiceMode)
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: _input,
             builder: (context, value, _) => IconButton.filled(
@@ -499,7 +494,7 @@ class _ChatPageState extends State<ChatPage> {
                 foregroundColor: Theme.of(context).colorScheme.onPrimary,
               ),
               onPressed:
-                  value.text.trim().isEmpty ||
+                  (value.text.trim().isEmpty && b.attachment == null) ||
                       b.pickingImage ||
                       b.loadingHistory ||
                       b.roleId.isEmpty
@@ -673,48 +668,71 @@ class _Bubble extends StatelessWidget {
                         line: line!,
                         business: business,
                       ),
-                    text.isEmpty
-                        ? Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              context.tr('正在思考…'),
+                    if (user && line?.recording != null)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Theme.of(
+                            context,
+                          ).colorScheme.onPrimary,
+                          disabledForegroundColor: Theme.of(
+                            context,
+                          ).colorScheme.onPrimary,
+                          minimumSize: const Size(88, 36),
+                          padding: EdgeInsets.zero,
+                        ),
+                        onPressed: business.canReplay(line!)
+                            ? () => business.replayVoice(line!)
+                            : null,
+                        icon: Icon(
+                          identical(business.replaying, line)
+                              ? CupertinoIcons.stop_circle
+                              : CupertinoIcons.waveform,
+                        ),
+                        label: Text('${(line!.durationMs / 1000).ceil()}″'),
+                      )
+                    else if (!user || text.isNotEmpty)
+                      text.isEmpty
+                          ? Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                context.tr('正在思考…'),
+                                style: TextStyle(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            )
+                          : SelectableText(
+                              text,
+                              contextMenuBuilder: (_, editable) =>
+                                  AdaptiveTextSelectionToolbar.buttonItems(
+                                    anchors: editable.contextMenuAnchors,
+                                    buttonItems: [
+                                      ...editable.contextMenuButtonItems.where(
+                                        (item) =>
+                                            item.type !=
+                                            ContextMenuButtonType.share,
+                                      ),
+                                      ContextMenuButtonItem(
+                                        label: context.tr('复制整条'),
+                                        onPressed: () {
+                                          editable.hideToolbar();
+                                          Clipboard.setData(
+                                            ClipboardData(text: text),
+                                          );
+                                        },
+                                      ),
+                                    ],
+                                  ),
                               style: TextStyle(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                fontSize: 16,
+                                height: 1.45,
+                                color: user
+                                    ? Theme.of(context).colorScheme.onPrimary
+                                    : Theme.of(context).colorScheme.onSurface,
                               ),
                             ),
-                          )
-                        : SelectableText(
-                            text,
-                            contextMenuBuilder: (_, editable) =>
-                                AdaptiveTextSelectionToolbar.buttonItems(
-                                  anchors: editable.contextMenuAnchors,
-                                  buttonItems: [
-                                    ...editable.contextMenuButtonItems.where(
-                                      (item) =>
-                                          item.type !=
-                                          ContextMenuButtonType.share,
-                                    ),
-                                    ContextMenuButtonItem(
-                                      label: context.tr('复制整条'),
-                                      onPressed: () {
-                                        editable.hideToolbar();
-                                        Clipboard.setData(
-                                          ClipboardData(text: text),
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                            style: TextStyle(
-                              fontSize: 16,
-                              height: 1.45,
-                              color: user
-                                  ? Theme.of(context).colorScheme.onPrimary
-                                  : Theme.of(context).colorScheme.onSurface,
-                            ),
-                          ),
                   ],
                 ),
               ),

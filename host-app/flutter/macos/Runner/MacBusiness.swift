@@ -213,7 +213,7 @@ final class MacBusiness {
     if rig.available { capabilities.append("profile.api") }
     if rig.available { capabilities.append("modelInstall") }
     if rig.supportsVision && rig.selectedWeight()?.vision != nil && !rig.visionReady { capabilities.append("visionInstall") }
-    if rig.visionReady && engine == "local" { capabilities.append("pickChatImage") }
+    if rig.available { capabilities.append("pickChatImage") }
     return [
       "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
       "scope": scope, "storageKey": MacConversations.hash(account), "name": auth.session?.name ?? "访客",
@@ -752,12 +752,13 @@ final class MacBusiness {
         return reply(FlutterStandardTypedData(bytes: try store.storedChatImage(args, role: role.id, thread: thread)))
       }
       if call.method == "pickChatImage" {
-        guard foreground, active == nil && engine == "local", rig.visionReady else { throw GuestInputError.unavailable }
+        let source = engine
+        guard foreground, active == nil, rig.available else { throw GuestInputError.unavailable }
         let identity = scope
         return chooseImage { [self] url in
           guard url != nil else { return reply([:]) }
           MacAccount.rolePhoto(url, chat: true) { [self] data in
-            guard self.scope == identity, active == nil && engine == "local", rig.visionReady, let data,
+            guard self.scope == identity, active == nil, engine == source, let data,
                   let token = try? store.selectChatImage(role.id, thread: thread, jpeg: data)
               else { return reply(FlutterError(code: "invalid", message: nil, details: nil)) }
             reply(["token": token, "bytes": FlutterStandardTypedData(bytes: data)])
@@ -791,7 +792,8 @@ final class MacBusiness {
     let counter = ReviewedCounter.all.first { $0.command == text }
     if scoreTurn && counter == nil { throw BusinessError("unavailable") }
     let image = try store.attachment(args, role: role.id, thread: thread)
-    if image != nil && (remote || scoreTurn || !rig.visionReady) { throw BusinessError("invalid") }
+    if image != nil && scoreTurn { throw BusinessError("invalid") }
+    if image != nil && !remote && !rig.visionReady { throw BusinessError("vision_missing") }
     let scene: String
     if scoreTurn { scene = "" }
     else if remote && auth.session == nil { scene = try MacConversations.scene(args) }
@@ -823,7 +825,9 @@ final class MacBusiness {
       self.active = nil
       defer { if let grant = turn.scoreRead { self.services?.release(grant) } }
       switch result {
-      case let .failure(failure): reply(self.error(failure.code))
+      case let .failure(failure):
+        if hosted && failure.code == "model_auth" { self.auth.invalidateModelCredentials() }
+        reply(self.error(failure.code))
       case let .success(answer):
         guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, answer.utf8.count <= 65536 else {
           return reply(self.error("failed"))
@@ -853,10 +857,10 @@ final class MacBusiness {
       search.chat(text) { [weak self] prompt in
         guard let self, self.active === turn, self.scope == turn.scope else { return }
         self.rig.send(prompt: prompt, context: context, role: role.id,
-                    persona: access?.persona ?? role.instructions(firstTurn: context.isEmpty),
-                    scene: access?.scene ?? scene, image: image,
-                    token: access?.token, origin: hosted ? self.auth.release : nil,
-                    cloudModel: self.store.preferences.cloudModel, custom: custom, scoreRead: turn.scoreRead?.read,
+                    persona: role.instructions(firstTurn: context.isEmpty),
+                    scene: scene, image: image,
+                    token: access?.key, origin: access?.base,
+                    cloudModel: access?.model, custom: custom, scoreRead: turn.scoreRead?.read,
                     delta: { [weak self] piece in
         guard let self = self, self.active === turn, self.scope == turn.scope, turn.scoreRead == nil else { return }
         self.channel.invokeMethod("delta", arguments: ["scope": turn.scope, "requestId": request, "text": piece])
@@ -864,7 +868,7 @@ final class MacBusiness {
       }
     }
     if hosted {
-      auth.chatAccess(persona: role.cloudOverride, scene: scene) { result in
+      auth.chatAccess(model: store.preferences.cloudModel) { result in
         switch result {
         case let .success(token): start(token)
         case let .failure(failure): complete(.failure(failure))

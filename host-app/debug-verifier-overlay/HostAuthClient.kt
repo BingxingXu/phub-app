@@ -305,6 +305,7 @@ internal class HostAuthClient(
     }
 
     private fun clearLocked() {
+        HostNewApi.signedOut()
         session = null
         store.clear()
     }

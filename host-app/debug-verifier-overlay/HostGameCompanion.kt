@@ -501,8 +501,8 @@ internal class HostGameCompanion(
                 val prompt = compose(profile, PromptTask.DECISION, frame.copy(config = search.game(frame.config, title, call)))
                 generate(prompt.copy(choiceCount = ballot?.count ?: 0), call) {
                     authorization.run(call) { token ->
-                        api.chat(token, selected.id, listOf(HostChatMessagePayload("user", decision.input)),
-                            PromptTask.DECISION.instruction, call, systemPrompt = profile.override,
+                        HostNewApi.shared.chat(token, listOf(HostChatMessagePayload("user", decision.input)),
+                            null, call, systemPrompt = prompt.system,
                             agentContext = prompt.context).trim()
                     }
                 }
@@ -649,10 +649,10 @@ internal class HostGameCompanion(
                     generate(enhanced, call) {
                         authorization.run(call) { token ->
                             check(live())
-                            api.chat(token, selected.id, buildList {
+                            HostNewApi.shared.chat(token, buildList {
                                 if (previous.isNotEmpty()) add(HostChatMessagePayload("assistant", previous))
                                 add(HostChatMessagePayload("user", event))
-                            }, scene, call, systemPrompt = profile.override, agentContext = context).trim()
+                            }, scene, call, systemPrompt = prompt.system, agentContext = context).trim()
                         }
                     }
                 } catch (e: HostAgentTurnException) {

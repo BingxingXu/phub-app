@@ -5,8 +5,14 @@
 ## 宿主集成
 
 - Android 使用 [JNI](jni.cpp)。在已配置 NDK 27、Android Rust 目标和依赖缓存的 Linux 机器上设置 `ANDROID_NDK_HOME`，运行 `bash android.sh`。Android Gradle 的 `phubRigRoot` 指向输出的 `out/jniLibs` 绝对路径。
-- macOS 的 [MacRig.swift](../../flutter/macos/Runner/MacRig.swift) 对每次发送启动一个 [PHubRig 子进程](mac-chat.mm)，取消时终止进程并撤销网络请求。云端由宿主请求 `api/host/characters/chat`，令牌保留在宿主。本地使用 llama.cpp。模型文件可通过原生下载器或系统文件选择器安装并核验大小和 SHA-256，也可在验收包中预装。
+- macOS 的 [MacRig.swift](../../flutter/macos/Runner/MacRig.swift) 对每次发送启动一个 [PHubRig 子进程](mac-chat.mm)，取消时终止进程并撤销网络请求。本地使用 llama.cpp。模型文件可通过原生下载器或系统文件选择器安装并核验大小和 SHA-256，也可在验收包中预装。
 - [独立验收入口](tests/probe/mac.mm)仅用于 `PHUB_RIG_PROBE=1` 构建的 PHubLynxRig。调试计分工具、验收通道与麦克风脚本不参与普通聊天。
+
+## 云端聊天
+
+Android、iOS、macOS 和 Windows 在登录后按需调用 Supabase 的 `newapi-credentials`，读取用户的模型地址与密钥。宿主直接调用 `/v1/chat/completions`。会话令牌与模型密钥都留在原生宿主，Rig 和 Flutter 不接收凭据。
+
+当前轮可在 `stream` 或 `local` 模式附带 `imageBase64`。宿主先将图片压缩为 256 KiB 以内的 JPEG，Rig 组装 `text` 和 `image_url`。宿主核对回调里的文字和图片，再带上角色提示词与文字历史请求模型。设备本地视觉推理沿用原生图像输入。
 
 ## 可选的 SearXNG 搜索
 

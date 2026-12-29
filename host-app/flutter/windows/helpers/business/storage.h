@@ -39,7 +39,7 @@ std::string ReadVoice(const std::string& owner, const std::string& id);
 void WriteVoice(const std::string& owner, const std::string& id, const std::string& bytes);
 Path ChooseModel(HWND window, int index = 0);
 std::vector<uint8_t> PickAvatar(HWND window, Photo* photo = nullptr);
-std::string AvatarURL(const std::vector<uint8_t>& bytes);
+std::string JpegURL(const std::vector<uint8_t>& bytes, bool chat = false);
 std::vector<uint8_t> AvatarPreview(const std::string& url);
 bool ModelPresent(int index = 0);
 void Install(const Path& source, const std::atomic<bool>& cancelled, int index = 0);

@@ -68,8 +68,8 @@ const _english = <String, String>{
   '自定义语音识别 API': 'Custom speech recognition API',
   '启用后，试听和聊天朗读的文本将发送至此服务，可能产生费用。':
       'Previews and spoken chat replies send text to this service. Charges may apply.',
-  '在聊天输入栏选择音频并确认后，文件将发送至此服务，可能产生费用。识别结果会填入草稿。':
-      'Select an audio file in chat and confirm the upload to this service. Charges may apply. The transcript goes into your draft.',
+  '在聊天中按住说话，确认后录音将发送至此服务进行识别，可能产生费用。':
+      'Chat recordings are sent to this service only after confirmation. Charges may apply.',
   '服务地址': 'Service URL',
   '音色 ID': 'Voice ID',
   '保存并启用': 'Save and enable',
@@ -77,9 +77,22 @@ const _english = <String, String>{
   '删除此服务的配置和密钥？': 'Delete the settings and key for this service?',
   '删除配置': 'Delete settings',
   '今天终于等到你了，我们一起去看海吧。': 'Good to see you. Let’s take a walk by the sea.',
-  '音频转文字': 'Transcribe audio',
-  '将「{0}」上传至 {1} 进行识别？结果将填入聊天草稿。':
-      'Upload “{0}” to {1} for transcription? The text will go into your draft.',
+  '语音输入': 'Voice input',
+  '键盘输入': 'Keyboard input',
+  '按住 说话': 'Hold to talk',
+  '松手 发语音': 'Release to send',
+  '松手 取消': 'Release to cancel',
+  '松手 编辑': 'Release to edit',
+  '滑到这里 转文字': 'Slide to transcribe',
+  '语音识别': 'Speech recognition',
+  '将本次录音上传至 {0} 进行识别？': 'Upload this recording to {0} for transcription?',
+  '请允许使用麦克风后再按住说话。': 'Allow microphone access, then hold to talk.',
+  '说话时间太短，请重试。': 'Recording too short. Please try again.',
+  '没有识别到语音。': 'No speech detected.',
+  '当前本地模型缺少视觉组件，请安装组件或切换模型。':
+      'Install the local vision component or switch models.',
+  '发送至自定义 API': 'Send to custom API',
+  '发送至云端模型': 'Send to cloud model',
   '确认上传': 'Upload',
   '已关闭自动登录，市场将以访客身份打开。':
       'Automatic sign-in is off. The market opens as a guest.',
@@ -824,8 +837,6 @@ const _english = <String, String>{
       'Cloud model unavailable. Check your sign-in or switch to a local model.',
   '设置': 'Settings',
   '添加图片': 'Attach image',
-  '请先选择支持图片的本地模型并安装视觉组件。':
-      'Choose a local model that supports images and install the vision component.',
   '输入消息': 'Message',
   '想了解图片中的什么？': 'What would you like to know about this image?',
   '停止生成': 'Stop generating',

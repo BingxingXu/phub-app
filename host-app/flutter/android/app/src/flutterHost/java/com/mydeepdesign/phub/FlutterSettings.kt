@@ -215,7 +215,7 @@ internal class FlutterSettings(
     private fun refreshCatalog(voice: Boolean): Map<String, Any> {
         val user = owner.signedIn ?: throw BusinessFailure("unauthorized")
         val client = auth ?: throw BusinessFailure("unauthorized")
-        val api = HostApiClient(hostClientConfig.releaseOrigin ?: throw BusinessFailure("unavailable"))
+        val api = HostNewApi.shared
         val rows = client.forUser(user) { token ->
             checkOwner()
             api.cloudModels(token, voice)

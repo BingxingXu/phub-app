@@ -213,6 +213,14 @@ void CheckCloud() {
   assert(Guest::Read(guest.Write(), false).engine == "cloud");
   guest.engine = "custom";
   assert(Guest::Read(guest.Write(), false).engine == "custom");
+  for (const auto& model : {"", "custom-id"}) {
+    const auto media = ChatBody(kBuiltin, "", {{"user","prior"}}, "photo", "", model, "data:image/jpeg;base64,AQID");
+    const auto& messages = media.at("messages");
+    assert(messages.front().at("content") == "prior");
+    const auto& parts = messages.back().at("content");
+    assert(parts[0]["text"] == "photo");
+    assert(parts[1]["image_url"]["url"] == "data:image/jpeg;base64,AQID");
+  }
   auto body = ChatBody(kBuiltin, "test", {{"assistant","orphan"},{"user","q","private"},{"assistant","a"}},
                        "next", "scene");
   assert(body.at("messages").size() == 3 && body.dump().find("private") == std::string::npos);

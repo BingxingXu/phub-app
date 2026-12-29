@@ -5,6 +5,7 @@ import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'avatar_runtime.dart';
 import 'channel.dart' show RecentGame;
@@ -65,8 +66,11 @@ class ChatLine {
     this.temporary = false,
     this.image,
     this.preview,
+    this.recording,
+    this.durationMs = 0,
   });
-  final String? image;
+  final String? image, recording;
+  final int durationMs;
   final Uint8List? preview;
   final bool temporary;
   final String role, text;
@@ -96,6 +100,9 @@ class StoreItem {
 String businessError(Object e) =>
     switch (e is PlatformException ? e.code : '') {
       'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
+      'vision_missing' => '当前本地模型缺少视觉组件，请安装组件或切换模型。',
+      'microphone' => '请允许使用麦克风后再按住说话。',
+      'record_short' => '说话时间太短，请重试。',
       'model_missing' => '请先在「我的」中安装模型或切换到可用模型。',
       'unavailable' => '此设备暂不支持这项功能。',
       'foreground_required' => '请将 PHub 切回前台，再打开服务管理。',
@@ -158,61 +165,109 @@ class Business extends ChangeNotifier {
     _update();
   }
 
-  Future<void> transcribeAudio(
-    Future<bool> Function(String name, String destination) confirm,
+  Future<bool> startRecording() async {
+    if (busy || transcribing || !ready || pickingImage || loadingHistory) {
+      return false;
+    }
+    final owner = scope;
+    final key = selected;
+    try {
+      if (_replaying != null) await stopVoice();
+      if (owner != scope || key != selected) return false;
+      error = null;
+      return await _call<bool>('startRecording', _target(key));
+    } catch (e) {
+      if (owner == scope && key == selected) {
+        error = businessError(e);
+        _update();
+      }
+      return false;
+    }
+  }
+
+  Future<int> recordingLevel() => _call<int>('recordingLevel');
+
+  Future<void> cancelRecording() async {
+    try {
+      await _call<bool>('cancelRecording');
+    } on PlatformException {
+      // The native lifecycle also stops capture on pause or account change.
+    }
+  }
+
+  Future<String> recognizeRecording(
+    Uint8List wav,
+    SpeechApi api,
+    SpeechConfig? config,
+    String language,
   ) async {
-    final language = speech.language;
-    final config = speech.active(SpeechKind.asr);
-    if (_importing || transcribing || !ready) return;
+    final dir = await (await getTemporaryDirectory()).createTemp('chat-mic-');
+    try {
+      final file = await File('${dir.path}/voice.wav').writeAsBytes(wav);
+      if (config != null) return await api.transcribe(config, file);
+      await TinyAsr.install(language);
+      return await TinyAsr.recognize(file, language: language);
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  }
+
+  Future<void> finishRecording({
+    required bool edit,
+    required Future<bool> Function(String destination) confirm,
+    required bool Function() active,
+  }) async {
     final owner = scope;
     final target = selected;
-    final native = _nativePicker;
-    bool current() =>
-        !_closed &&
-        scope == owner &&
-        target == selected &&
-        language == speech.language &&
-        config == speech.active(SpeechKind.asr);
+    final source = engine;
+    final language = speech.language;
+    final config = speech.active(SpeechKind.asr);
     final api = _transcriber = SpeechApi();
-    _importing = true;
-    String path = '';
-    error = null;
+    bool current() =>
+        active() &&
+        !_closed &&
+        owner == scope &&
+        target == selected &&
+        source == engine &&
+        language == speech.language &&
+        config == speech.active(SpeechKind.asr) &&
+        api == _transcriber;
     _update();
     try {
-      path = native
-          ? await _call<String>('localApps.pick', {'audio': true})
-          : await LocalApps.selectAudio();
-      if (!current() || path.isEmpty) return;
-      final file = File(path);
-      if (!await confirm(file.uri.pathSegments.last, config?.base ?? '') ||
-          !current()) {
-        return;
-      }
-      if (config == null) {
-        await TinyAsr.install(speech.language);
-        if (!current()) return;
-      }
-      final text = config == null
-          ? await TinyAsr.recognize(file, language: speech.language)
-          : await api.transcribe(config, file);
+      final clip = await _call<Map>('finishRecording');
+      if (!current()) return;
+      if (config != null && (!await confirm(config.base) || !current())) return;
+      final wav = clip['wav'] as Uint8List;
+      final text = (await recognizeRecording(
+        wav,
+        api,
+        config,
+        language,
+      )).trim();
+      if (!current()) return;
       if (text.isEmpty) throw PlatformException(code: 'speech_empty');
-      if (current()) draft = draft.isEmpty ? text : '$draft\n$text';
+      if (edit) {
+        draft = draft.isEmpty ? text : '$draft\n$text';
+      } else {
+        await send(
+          text,
+          recording: clip['token'] as String,
+          durationMs: (wav.length - 44) ~/ 32,
+        );
+      }
     } catch (e) {
       if (current()) {
-        error = config != null
-            ? businessError(
-                e is PlatformException && e.code == 'invalid'
-                    ? PlatformException(code: 'speech_file')
-                    : e,
-              )
+        error = e is PlatformException && e.code != 'speech_empty'
+            ? businessError(e)
             : tinyMessage(e);
       }
     } finally {
       api.close();
-      if (_transcriber == api) _transcriber = null;
-      _importing = false;
-      _update();
-      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
+      if (_transcriber == api) {
+        _transcriber = null;
+        await cancelRecording();
+        _update();
+      }
     }
   }
 
@@ -773,7 +828,7 @@ class Business extends ChangeNotifier {
   List<ChatLine> messages = const [];
   Set<String> _capabilities = {};
   final _drafts = <ChatKey, String>{};
-  ({String token, Uint8List bytes, ChatKey key})? _photo;
+  ({String token, Uint8List bytes, ChatKey key, String engine})? _photo;
   bool pickingImage = false;
   Uint8List? get attachment =>
       _photo?.key == selected && !busy ? _photo?.bytes : null;
@@ -795,15 +850,12 @@ class Business extends ChangeNotifier {
   }
 
   Future<void> pickImage() async {
-    if (busy ||
-        pickingImage ||
-        roleId.isEmpty ||
-        engine != 'local' ||
-        !supports('pickChatImage')) {
+    if (busy || pickingImage || roleId.isEmpty || !supports('pickChatImage')) {
       return;
     }
     final owner = scope;
     final key = selected;
+    final source = engine;
     pickingImage = true;
     _update();
     try {
@@ -812,12 +864,17 @@ class Business extends ChangeNotifier {
       final token = result['token'] as String;
       if (selected != key ||
           busy ||
-          engine != 'local' ||
+          engine != source ||
           !supports('pickChatImage')) {
         await _discardPhoto(token);
         return;
       }
-      _photo = (token: token, bytes: result['bytes'] as Uint8List, key: key);
+      _photo = (
+        token: token,
+        bytes: result['bytes'] as Uint8List,
+        key: key,
+        engine: source,
+      );
       error = null;
     } catch (e) {
       if (scope == owner && key == selected) error = businessError(e);
@@ -987,7 +1044,7 @@ class Business extends ChangeNotifier {
             !cards.any((card) => card.id == key.role),
       );
       if (_photo != null &&
-          (engine != 'local' ||
+          (engine != _photo?.engine ||
               !supports('pickChatImage') ||
               !cards.any((r) => r.id == _photo?.key.role))) {
         removeAttachment();
@@ -1071,6 +1128,8 @@ class Business extends ChangeNotifier {
             row['role'] as String,
             row['text'] as String,
             image: row['image'] as String?,
+            recording: row['recording'] as String?,
+            durationMs: int.tryParse('${row['durationMs']}') ?? 0,
           ),
       ];
       hasMore = messages.length >= _limit && _limit < 200;
@@ -1138,13 +1197,22 @@ class Business extends ChangeNotifier {
     }
   }
 
-  Future<void> send(String text) async {
+  Future<void> send(
+    String text, {
+    String? recording,
+    int durationMs = 0,
+  }) async {
     text = text.trim();
-    if (text.isEmpty || busy || pickingImage || roleId.isEmpty || _closed) {
+    if ((text.isEmpty && attachment == null) ||
+        busy ||
+        pickingImage ||
+        roleId.isEmpty ||
+        _closed) {
       return;
     }
     final photo = _photo?.key == selected ? _photo : null;
-    if (photo != null && (engine != 'local' || !supports('pickChatImage'))) {
+    if (photo != null &&
+        (engine != photo.engine || !supports('pickChatImage'))) {
       return;
     }
     if (_replaying != null) unawaited(stopVoice());
@@ -1155,9 +1223,18 @@ class Business extends ChangeNotifier {
     loadingHistory = false;
     error = null;
     partial = '';
-    draft = '';
+    if (recording == null) draft = '';
     final previous = messages;
-    messages = [...previous, ChatLine('user', text, preview: photo?.bytes)];
+    messages = [
+      ...previous,
+      ChatLine(
+        'user',
+        text,
+        preview: photo?.bytes,
+        recording: recording,
+        durationMs: durationMs,
+      ),
+    ];
     _update();
     try {
       final context = _sharedLexicon && photo == null
@@ -1170,9 +1247,10 @@ class Business extends ChangeNotifier {
         if (customVoice != null) 'externalSpeech': true,
         ..._target(selected),
         'requestId': request,
-        'text': text,
+        'text': text.isEmpty ? '请描述这张图片。' : text,
         if (context.isNotEmpty && supports('chatScene')) 'scene': context,
         'attachment': ?photo?.token,
+        'recording': ?recording,
       });
       if (request != _turn) return;
       final reply = result['text'] as String;
@@ -1185,6 +1263,8 @@ class Business extends ChangeNotifier {
           text,
           temporary: result['temporary'] == true,
           preview: photo?.bytes,
+          recording: recording,
+          durationMs: durationMs,
         ),
         ChatLine('assistant', reply, temporary: result['temporary'] == true),
       ];
@@ -1222,7 +1302,8 @@ class Business extends ChangeNotifier {
       supports('replayVoice') &&
       !busy &&
       !loadingHistory &&
-      line.role == 'assistant' &&
+      (line.role == 'assistant' ||
+          (line.role == 'user' && line.recording != null)) &&
       !line.temporary &&
       line.text.trim().isNotEmpty &&
       messages.reversed.take(200).contains(line);
@@ -1247,8 +1328,11 @@ class Business extends ChangeNotifier {
   Future<void> replayVoice(ChatLine line) async {
     if (_closed || !canReplay(line)) return;
     if (identical(line, _replaying)) return stopVoice();
-    if (speech.active(SpeechKind.tts) case final config?) {
-      return _playReply(config, line);
+    final tts = speech.active(SpeechKind.tts);
+    if (line.recording == null && tts != null) return _playReply(tts, line);
+    if (line.recording != null || _replaying?.recording != null) {
+      await stopVoice();
+      if (!canReplay(line)) return;
     }
     // Native playback replaces its predecessor. A delayed completion must
     // never clear a newer play request, even for two identical replies.
@@ -1257,6 +1341,16 @@ class Business extends ChangeNotifier {
     error = null;
     _update();
     try {
+      if (line.recording != null) {
+        final wav = await _call<Uint8List>('chatRecording', {
+          ..._target(selected),
+          'recording': line.recording,
+        });
+        if (revision == _voiceRevision && canReplay(line)) {
+          await playback.playRecording(wav);
+        }
+        return;
+      }
       await _call<bool>('replayVoice', {
         ..._target(selected),
         'text': line.text,

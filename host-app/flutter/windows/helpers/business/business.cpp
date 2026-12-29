@@ -184,13 +184,14 @@ struct Job {
           }
         }
         if (engine != "local") {
+          const auto jpeg = image ? local::JpegURL(image->jpeg, true) : std::string();
           answer = local::RunHosted(question, cancelled, [&] {
             if (engine == "custom") {
               if (local::CustomModel::Load(account.owner).revision != custom.revision) throw Failure{"cancelled"};
-              return custom.Send(persona, history, question, scene, cancelled, delta);
+              return custom.Send(persona, history, question, scene, cancelled, delta, jpeg);
             }
-            return local::CloudChat(account, cloudModel, target.role, persona, history, question, scene, cancelled, delta);
-          });
+            return local::CloudChat(account, cloudModel, target.role, persona, history, question, scene, cancelled, delta, jpeg);
+          }, jpeg);
         } else {
           answer = local::RunVerified(history, question, cancelled, delta, persona, scene, image.get(), Reader(), weight);
         }
@@ -653,7 +654,7 @@ struct WindowsBusiness::Impl {
 #endif
   std::shared_ptr<local::Photo> attachment;
   local::Target attachmentTarget;
-  std::string attachmentToken;
+  std::string attachmentToken, attachmentEngine;
   std::string photoId, photo, rolePhoto, rolePhotoId, rolePhotoTarget;
   std::string zipToken, zipTarget, zipDigest;
   std::vector<uint8_t> zipBytes;
@@ -1759,8 +1760,8 @@ struct WindowsBusiness::Impl {
     const std::string localName = selectedIndex > 0 ? phub_weight_info(selectedIndex).title : "Qwen3.5 0.8B";
 #ifdef PHUB_VISION
     if (Vision(selectedIndex) >= 0 && !local::ModelPresent(Vision(selectedIndex))) capabilities.emplace_back("visionInstall");
-    else if (Vision(selectedIndex) >= 0 && selectedEngine == "local") capabilities.emplace_back("pickChatImage");
 #endif
+    if (available) capabilities.emplace_back("pickChatImage");
     drafts.Prune(guest);
     List roles;
     bool found = false;
@@ -2071,7 +2072,7 @@ struct WindowsBusiness::Impl {
           throw Failure{"invalid"};
       }
       auto bytes = ChooseFile(false);
-      rolePhoto = local::AvatarURL(bytes);
+      rolePhoto = local::JpegURL(bytes);
       rolePhotoId = local::Scope();
       rolePhotoTarget = target;
       return Value(Map{{Value("photo"), Value(bytes)}, {Value("selection"), Value(rolePhotoId)}});
@@ -2439,7 +2440,7 @@ struct WindowsBusiness::Impl {
         if (page == "profile.profile" && action == "pick") {
           if (job) throw Failure{"busy"};
           auto bytes = ChooseFile(false);
-          auto encoded = local::AvatarURL(bytes);
+          auto encoded = local::JpegURL(bytes);
           photoId = local::Scope();
           photo = std::move(encoded);
           return reply->Success(Value(Map{{Value("preview"), Value(bytes)}, {Value("selection"), Value(photoId)}}));
@@ -2880,25 +2881,24 @@ struct WindowsBusiness::Impl {
     }
     if (method == "chatImage")
       return reply->Success(Value(local::ChatImage(account.owner, TargetFrom(args), Text(args, "image"))));
-#ifdef PHUB_VISION
     if (method == "pickChatImage") {
       const auto target = TargetFrom(args);
-      if (selectedEngine != "local" || job || !(selected == target) || !Foreground() || !local::ModelPresent(Vision(local::SelectedWeight(local::LoadGuest(account.owner).localModel))))
-        throw Failure{"unavailable"};
+      if (job || !(selected == target) || !Foreground()) throw Failure{"unavailable"};
+      const auto engine = selectedEngine;
       auto image = std::make_shared<local::Photo>();
       try { image->jpeg = ChooseFile(false, image.get()); }
       catch (Failure error) {
         if (std::string(error.code) == "cancelled") return reply->Success(Value(Map{}));
         throw;
       }
-      if (job || !(selected == target)) throw Failure{"cancelled"};
+      if (engine != selectedEngine || job || !(selected == target)) throw Failure{"cancelled"};
       local::LoadGuest(account.owner).History(target, drafts);
+      attachmentEngine = engine;
       attachmentToken = local::Scope();
       attachmentTarget = target;
       attachment = image;
       return reply->Success(Value(Map{{Value("token"), Value(attachmentToken)}, {Value("bytes"), Value(image->jpeg)}}));
     }
-#endif
     if (method == "history") {
       auto limit = Argument<int32_t>(args, "limit");
       if (limit < 1 || limit > 200) throw Failure{"invalid"};
@@ -2966,8 +2966,10 @@ struct WindowsBusiness::Impl {
       if (selectedEngine != guest.engine) throw Failure{"cancelled"};
       if (selectedEngine == "local") next->weight = local::SelectedWeight(guest.localModel);
       if (args.count(Value("attachment"))) {
-        if (selectedEngine != "local" || !attachment || attachmentToken != Text(args, "attachment") ||
+        if (selectedEngine != attachmentEngine || !attachment || attachmentToken != Text(args, "attachment") ||
             !(attachmentTarget == next->target) || counterRead) throw Failure{"invalid"};
+        if (selectedEngine == "local" && (Vision(next->weight) < 0 || !local::ModelPresent(Vision(next->weight))))
+          throw Failure{"vision_missing"};
         next->image = attachment;
       }
       if (next->id.empty() || next->id.size() > 128 || next->prompt.empty() ||
@@ -3018,9 +3020,9 @@ struct WindowsBusiness::Impl {
         if (!CloudReady() || (card.id != local::kBuiltin && !local::CardId(card.id))) throw Failure{"unauthorized"};
         next->account = account;
         next->cloudModel = guest.cloudModel;
-        if (card.id != local::kBuiltin && card.persona != card.original) next->persona = card.persona;
+        next->persona = card.persona;
       }
-      if (selectedEngine != "cloud" && card.id != local::kBuiltin) {
+      if (card.id != local::kBuiltin) {
         next->persona = "你是" + card.name + "。\n" + card.persona;
         if (!card.greeting.empty() && next->history.empty()) next->persona += "\n开场白：" + card.greeting;
       }

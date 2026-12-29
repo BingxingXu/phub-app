@@ -10,7 +10,7 @@ import org.json.JSONObject
 /**
  * One Rig agent per turn. The native provider keeps the role prompt, approved
  * experiences, credentials, model choice and prior messages on the host.
- * Only the current prompt and the generated text cross the Rust ABI.
+ * Only the current prompt, optional JPEG and generated text cross the Rust ABI.
  */
 internal class RigChatProvider(
     private val provider: ChatModelProvider,
@@ -25,6 +25,7 @@ internal class RigChatProvider(
         val call = checkNotNull(request.call)
         val original = request.messages.last()
         require(original.role == "user")
+        val image = original.jpeg?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
         val packets = ArrayBlockingQueue<Packet>(16)
         val closed = AtomicBoolean(false)
         fun checkActive() {
@@ -46,16 +47,20 @@ internal class RigChatProvider(
             val messages = body.getJSONArray("messages")
             val message = messages.getJSONObject(0)
             check(messages.length() == 1 && message.getString("role") == "user")
-            val prompt = message.getString("content")
-            check(prompt == original.content)
+            val parts = if (image == null) {
+                check(message.get("content") == original.content)
+                null
+            } else message.getJSONArray("content").also {
+                check(it.length() == 2 && it.getJSONObject(0).getString("text") == original.content)
+                check(it.getJSONObject(1).getJSONObject("image_url").getString("url") == "data:image/jpeg;base64,$image")
+            }
             started = true
             thread(name = "PHub-Rig-provider", isDaemon = true) {
                 var streamed = false
                 val result = runCatching {
                     checkActive()
-                    val last = HostChatMessagePayload("user", prompt)
                     val text = provider.generate(request.copy(
-                        messages = request.messages.dropLast(1) + last,
+                        messages = request.messages.dropLast(1) + original.copy(jpeg = null, rigParts = parts),
                         delta = { chunk ->
                             if (chunk.isNotEmpty()) {
                                 streamed = true
@@ -102,7 +107,7 @@ internal class RigChatProvider(
                     "cancel" -> { call.cancel(); JSONObject() }
                     else -> error("Unexpected Rig callback")
                 }
-            }.invoke(JSONObject().put("mode", "stream").put("prompt", original.content))
+            }.invoke(JSONObject().put("mode", "stream").put("prompt", original.content).put("imageBase64", image))
             checkActive()
             val reply = result.getString("text").trim()
             check(finished && reply == finalText)

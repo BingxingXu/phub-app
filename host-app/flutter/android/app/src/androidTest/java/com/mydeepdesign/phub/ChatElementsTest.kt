@@ -49,6 +49,26 @@ class ChatElementsTest {
         assertNull(store.image(key, url))
     }
 
+    @Test fun recordingPlaysOnlyWithinItsThreadAndClearsWithHistory() {
+        val store = HostChatStore.get(InstrumentationRegistry.getInstrumentation().targetContext)
+        val role = HostCharacter("voice-role", "Test", "", "", "", "natural", false)
+        val key = ThreadKey("test", HostChatLimits.newSession(), role.id)
+        val clip = ChatRecording(key, ByteArray(44 + 60 * 32000))
+        try {
+            store.appendTurn(key.account, key.scope, role, "语音", "好", 1, recording = clip)
+            val lines = store.history(key.account, key.scope, role.id)
+            assertEquals(60000, lines.first().durationMs)
+            assertEquals(clip.id, lines.first().recording)
+            assertNull(lines.last().recording)
+            assertArrayEquals(clip.wav, store.recording(key, clip.id))
+            assertNull(store.recording(key.copy(account = "other"), clip.id))
+            assertNull(store.recording(key.copy(scope = HostChatLimits.newSession()), clip.id))
+        } finally {
+            store.clearThread(key.account, key.scope, key.character)
+        }
+        assertNull(store.recording(key, clip.id))
+    }
+
     @Test fun changingRoleKeepsPhotosAndSeparatesLegacyChats() {
         val store = HostChatStore.get(InstrumentationRegistry.getInstrumentation().targetContext)
         val role = HostCharacter("old", "Old", "", "", "", "natural", false)
