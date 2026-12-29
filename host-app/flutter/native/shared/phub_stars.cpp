@@ -56,7 +56,8 @@ PhGame *ph_stage_open(PhStarsHost *host, PhError *error, PhStageEmit emit) {
   config.abi = PH_ABI_VERSION;
   config.width = stage->width;
   config.height = stage->height;
-  if (emit) config.host_json = R"({"recentProgressV1":true})";
+  if (emit) config.host_json = host->lanV1
+      ? R"({"recentProgressV1":true,"lanV1":true})" : R"({"recentProgressV1":true})";
   return ph_open(&config, {host, readResource, emit, play}, error);
 }
 #else

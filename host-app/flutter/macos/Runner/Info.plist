@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>你允许小游戏联机后，PHub 会在局域网内查找、创建或加入房间，与其他玩家交换游戏数据。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用于扫描 PHub 小程序发布码或开发预览码。</string>
 	<key>NSMicrophoneUsageDescription</key>

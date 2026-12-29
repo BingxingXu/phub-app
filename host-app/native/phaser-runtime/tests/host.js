@@ -159,3 +159,47 @@ console.log('Phaser host event, storage, lifecycle and AgentContext tests passed
   legacy.receive('viewport',{width:330,height:666});
   assert.equal(legacy.tt.getSystemInfoSync().windowWidth,800);
 }
+
+{
+  assert.equal(boot().phub.lan.available, false);
+  assert.equal(boot().phub.lan.host(), false);
+  const { phub: {lan}, sent, receive } = boot({lanV1:true});
+  const events = [];
+  const off = lan.onEvent(({ event, value }) => events.push([event, value]));
+  assert.equal(lan.available, true);
+  for (const ip of ['8.8.8.8','localhost','100.128.1.1','10.0.0.1:80','10.0.0.01','127.0.0.1'])
+    assert.equal(lan.join(ip), false);
+  assert.equal(lan.browse(), true);
+  receive('lan', {event:'room',value:'100.72.0.1'});
+  assert.equal(lan.join('100.72.0.1'), true);
+  for (const body of ['','字'.repeat(321),'x\0y','\ud800',null])
+    assert.equal(lan.send(body), false);
+  assert.equal(lan.send('🍎'.repeat(240)), true);
+  assert.deepEqual(sent.map(m=>[m.type,m.op]), [['lan','scan'],['lan','join'],['lan','data']]);
+  receive('hide');
+  assert.equal(lan.host(), false);
+  receive('lan', {event:'data', value:'old'});
+  receive('show');
+  receive('lan', {event:'error', value:'denied'});
+  off();
+  receive('lan', {event:'data', value:'old'});
+  receive('destroy');
+  assert.equal(lan.host(), false);
+  assert.deepEqual(events, [['room','100.72.0.1'],['closed','hidden'],['error','denied']]);
+}
+
+{
+  const { phub: {lan}, receive } = boot({lanV1:true});
+  lan.host();
+  lan.close();
+  lan.browse();
+  receive('lan', {event:'closed',value:'self'});
+  lan.join('192.168.1.2');
+  receive('lan', {event:'connected',value:'guest'});
+  assert.equal(lan.send('start'), true);
+  lan.close();
+  lan.host();
+  receive('lan', {event:'closed',value:'self'});
+  receive('lan', {event:'connected',value:'host'});
+  assert.equal(lan.send('restart'), true);
+}

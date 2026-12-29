@@ -8,6 +8,14 @@ macOS 在 host-app/flutter 运行 `bash native/web/embed.sh "$APP"`。将独立�
 
 宿主在挂载时通过 `recentProgressV1` 声明独立数字上报能力。校验页面、主框架、会话及递增序号后，前台页面可发送 `recentProgress`，载荷只含请求 ID 和数字进度帧。结果通过 `agentResult` 返回。运行 `bash native/tests/check-web-update.sh` 可验证临时签名网页的进度、回执、存档和回退。
 
+## 局域网联机
+
+已审核的 Web 与 Phaser 游戏共用[授权和会话管理](../phaser/AppleLan.h)。宿主通过 `lanV1` 声明支持，只有创建、查找或加入房间可以触发原生授权。拒绝后本次打开期间不会再次询问。房间由宿主绑定到已审核的应用标识，页面隐藏或关闭时停止网络活动。网页继续使用 `connect-src 'none'`，不开放通用地址、端口或网络请求。
+
+iOS 只启用单播。无法自动发现时，可输入对方的局域网或 Tailscale IPv4 地址。需要验证授权、隔离和消息回传时，在 Flutter 目录运行 `bash native/phaser/check-apple-lan.sh --ios`。该测试不打开网络或界面。实际权限提示、发现与双端对局仍需在设备上验证。
+
+## Web 窗口与存档验证
+
 在有图形会话的 Mac 上运行 `bash native/web/smoke.sh` 可测试实际独立窗口。脚本另行编译带测试代码的临时版本，依次测试单人开局、暂停恢复、导航拦截、存档刷新、同一账号重开和另一账号隔离。正式嵌入脚本不启用测试代码。
 
 当多个窗口同时打开时，游戏可能在 load 之前失去焦点，SDK 会停止所有游戏计时器。宿主在收到 ready 之后要求 WebKit 输出低分辨率截图。只有截图中包含有色差的实际内容才报告 firstScreen，截图不落盘。独立测试在挂载前主动发送 hide，验证失焦时的首屏，同时不恢复游戏计时器。

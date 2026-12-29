@@ -56,6 +56,20 @@ class MiniGameAssetsTest {
         assertNull(assets.response(assets.base + "?v=1", true))
     }
 
+    @Test fun lanPacketsRequireCurrentTopFrameSessionAndSequence() {
+        val session = session("game")
+        val origin = MiniGameAssets(session).origin
+        val channel = MiniGameChannel(session, origin)
+        val packet = JSONObject().put("v", 1).put("sessionId", session.sessionId).put("seq", 1)
+            .put("type", "lan").put("payload", JSONObject("""{"op":"scan","value":""}"""))
+        assertNull(channel.accept(origin, false, packet.toString()))
+        assertNull(channel.accept("https://other.invalid", true, packet.toString()))
+        assertNotNull(channel.accept(origin, true, packet.toString()))
+        assertNull(channel.accept(origin, true, packet.toString()))
+        session.close()
+        assertNull(channel.accept(origin, true, packet.put("seq", 2).toString()))
+    }
+
     @Test fun onlyCurrentMainFrameMaySendIncreasingSequence() {
         val session = session("game")
         val origin = MiniGameAssets(session).origin

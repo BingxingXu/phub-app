@@ -33,7 +33,7 @@ PhGame* Open(PhPackageHost* host, PhError* error, PhPackageEmit emit) {
   PhHost callbacks{};
   callbacks.user = host;
   callbacks.emit = emit;
-  if (emit) config.host_json = R"({"recentProgressV1":true})";
+  if (emit) config.host_json = R"({"recentProgressV1":true,"lanV1":true})";
   callbacks.read = [](void*, bool engine, const char* path, size_t* length) -> uint8_t* {
     const auto* item = Find(engine ? -1 : Slot,path);
     if (!item) return nullptr;

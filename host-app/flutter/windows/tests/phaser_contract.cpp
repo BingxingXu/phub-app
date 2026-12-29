@@ -13,7 +13,7 @@ extern "C" PhGame* ph_open(const PhConfig* config, PhHost host, PhError*) {
   assert(config->width == (frames ? 360u : 800u));
   assert(config->height == (frames ? 640u : 600u));
   if (frames == 1) {
-    assert(host.emit && config->host_json && std::string(config->host_json)==R"({"recentProgressV1":true})");
+    assert(host.emit && config->host_json && std::string(config->host_json)==R"({"recentProgressV1":true,"lanV1":true})");
     host.emit(host.user,"recentProgress",R"({"frame":"p5","id":1})");
   } else assert(!host.emit && !config->host_json);
   size_t size = 0;

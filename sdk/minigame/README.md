@@ -1,5 +1,16 @@
 # MiniGame SDK · Phaser 3.90.0
 
+## 双人局域网房间
+
+在 WebView 和原生 Phaser 里先检查 `phub.lan?.available === true`，旧宿主隐藏联机入口。首次调用建房、查找或加入时，系统询问用户是否允许这次联机。拒绝后本次运行不再询问。请在玩家操作时调用，保留单人入口。
+
+- `const off = phub.lan.onEvent(({event,value}) => { ... })` 订阅消息。退出房间时调用 `close()`，卸载页面时调用 `off()`。
+- `host()` 报告一个或多个 `address`。另一端用 `browse()` 等待周期性的 `room` 事件，按 IP 去重。点击房间或手动输入后调用 `join(ip)`。iOS 使用单播，查找返回 `error/manual`。异地玩家自行连接 Tailscale，手填对方的 100.64.0.0/10 地址。
+- 收到 `connected` 后以 `host` 或 `guest` 身份收发。`send(text)` 仅接受 1–960 字节的 UTF-8 文本，禁止 NUL。消息通过 `data` 按序交付。方法返回 true 只表示已向宿主发出请求，`error/busy` 表示发送窗口已满或操作过快。游戏需自行校验版本、席位、输入边界和进度，收到 `closed` 时暂停，重新连接需恢复或重开。
+- 宿主隐藏即关房。只有宿主审核的应用标识相同才可互联，跨端内置包应使用相同的市场 UUID。通信使用固定 UDP 38746，支持私网 IPv4 及 Tailscale 地址，保守排除末段 0 和 255。无应用层公网中继、身份认证或加密，请仅与受信任的玩家联机，勿传凭据。房间协议不开放通用网络接口。
+
+在 `host-app/flutter/native/shared` 以 C++17 编译 `LanRoomTest.cpp`，无参数时在本机私网接口验证两个实例。双机测试分别传 `host` 与 `scan`，也可替换后者为房主 IP。
+
 [Android 最近使用进度](../recent-progress.md) 支持主动上报当前值和总量、百分比或清空进度。
 
 ## Android 原生 Phaser 画布

@@ -1,4 +1,4 @@
-#include "packages.h"
+#include "lan_win.h"
 // Local-only WebView2 helper. No URL argument or exposed host object.
 #include <windows.h>
 #include "pet_menu.h"
@@ -23,6 +23,7 @@ using Microsoft::WRL::ComPtr;
 using phub::web::Session;
 using phub::web::Result;
 std::unique_ptr<Session> session;
+std::unique_ptr<phub::WindowLan> lan;
 const phub::packages::Game* package = nullptr;
 std::wstring entry, bootstrap;
 std::string document;
@@ -30,6 +31,7 @@ UINT64 navigation = 0;
 bool active = false, loaded = false, ready = false, closing = false;
 constexpr UINT kFinish = WM_APP + 41;
 constexpr UINT_PTR kTimeout = 1;
+constexpr UINT_PTR kLanPoll = 2;
 constexpr wchar_t kHeaders[] =
     L"Content-Type: text/html; charset=utf-8\r\n"
     L"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
@@ -133,7 +135,15 @@ void Send() {
 }
 void Visibility() {
   if (!window || closing) return;
-  session->Visibility(active && !IsIconic(window));
+  const bool visible = active && !IsIconic(window);
+  if (!visible) {
+    KillTimer(window, kLanPoll);
+    lan->channel.Suspend();
+  } else if (lan->channel.Busy() && !SetTimer(window,kLanPoll,20,nullptr)) {
+    Fail();
+    return;
+  }
+  session->Visibility(visible);
   Send();
 }
 void ShowWhenReady() {
@@ -276,6 +286,9 @@ HRESULT Ready(HRESULT hr, ICoreWebView2Environment* value) {
 LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   if (phub::pet::Forward(hwnd, msg, w)) return 0;
   switch (msg) {
+    case phub::kLanPrompt:
+      if (!closing) lan->Prompt(hwnd,package->caption);
+      return 0;
     case WM_SIZE:
       Resize();
       if (controller) controller->put_IsVisible(w != SIZE_MINIMIZED);
@@ -288,12 +301,21 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     case WM_CLOSE:
       if (closing) return 0;
       closing = true;
+      KillTimer(hwnd,kLanPoll);
+      lan->channel.Suspend();
       if (!session->Close()) DestroyWindow(hwnd);
       else if (!SetTimer(hwnd, kTimeout, 2000, nullptr)) Fail();
       else Send();
       return 0;
     case WM_TIMER:
       if (w == kTimeout) Fail();
+      if (w == kLanPoll && active && !closing && !IsIconic(hwnd) && hwnd == GetForegroundWindow()) {
+        lan->Tick(hwnd, [](const auto& event, const auto& value) {
+          return session->LanEvent(event,value);
+        });
+        if (!lan->channel.Busy()) KillTimer(hwnd,kLanPoll);
+        Send();
+      }
       return 0;
     case kFinish:
       DestroyWindow(hwnd);
@@ -302,6 +324,9 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
       if (controller) controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
       break;
     case WM_DESTROY:
+      closing = true;
+      KillTimer(hwnd,kLanPoll);
+      lan->channel.Suspend();
       KillTimer(hwnd, kTimeout);
       session->Finish();
       window = nullptr;
@@ -345,10 +370,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
   if (nonce.empty() || token.empty() || !store.Read(saved)) return 1;
   phub::ProgressSlot progress;
   progress.AttachInherited();
+  lan = std::make_unique<phub::WindowLan>(*package);
   session = std::make_unique<Session>(nonce, token,
       [&store](const auto& bytes) { return store.Save(bytes); },
       [&progress](const auto& value) {
         return window && GetForegroundWindow() == window && !IsIconic(window) && progress.Send(value);
+      },
+      [](const auto& op, const auto& value) {
+        if (!window || closing || !active || GetForegroundWindow() != window || IsIconic(window)) return false;
+        const bool idle = !lan->channel.Busy();
+        if (!lan->channel.Receive(op,value)) return false;
+        if (idle && lan->channel.Busy() && !SetTimer(window,kLanPoll,20,nullptr)) {
+          lan->channel.Suspend();
+          return false;
+        }
+        return true;
       });
   entry = Wide(session->Entry());
   bootstrap = Wide(session->Bootstrap(ResourceBytes(102), saved));

@@ -131,9 +131,65 @@
       try { emit(standalone ? 'recentProgress' : 'agentContext', json); } catch { finish(null, 'unavailable'); }
     });
   }
+  // Same public interface and limits as sdk/minigame/src/lan.ts.
+  function localAddress(ip) {
+    if (typeof ip !== 'string' || ip.length > 15) return false;
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.join('.') !== ip || !parts.every(x => Number.isInteger(x) && x>=0 && x<=255))
+      return false;
+    const [a,b,,d] = parts;
+    return d>0 && d<255 && (a===10 || (a===192 && b===168) ||
+      (a===172 && b>=16 && b<=31) || (a===100 && b>=64 && b<=127));
+  }
+  function localRoom(foreground) {
+    const listeners = new Set();
+    const available = boot.lanV1 === true;
+    let started = false;
+    function submit(op, value = '') {
+      if (!available || !foreground() || typeof value !== 'string') return false;
+      if (op === 'join' && !localAddress(value)) return false;
+      if (op === 'data' && (!started || !value || value.length > 960 ||
+          /[\0\ud800-\udfff]/u.test(value) || storageBytes(value) > 960)) return false;
+      const previous = started;
+      started = op !== 'close';
+      try { emit('lan', JSON.stringify({op, value})); }
+      catch { started = previous; return false; }
+      return true;
+    }
+    function receive({event, value}) {
+      if (!available || (!foreground() && event !== 'closed') || typeof value !== 'string' ||
+          !['address','room','connected','data','closed','error'].includes(event)) return;
+      if (event === 'closed' && !started && value !== 'self') return;
+      if (event === 'closed' && started && value === 'self') return;
+      if (event === 'connected') started = true;
+      if (event === 'closed' || (event === 'error' && value === 'denied')) started = false;
+      for (const fn of [...listeners]) fn({event, value});
+    }
+    return {
+      api: {
+        available,
+        host: () => submit('host'),
+        browse: () => submit('scan'),
+        join: (ip) => submit('join',ip),
+        send: (data) => typeof data === 'string' && submit('data',data),
+        close: () => submit('close'),
+        onEvent(fn) {
+          listeners.add(fn);
+          return () => { listeners.delete(fn); };
+        },
+      },
+      receive,
+      hide() {
+        if (started) receive({event:'closed', value:'hidden'});
+      },
+      destroy() { listeners.clear(); },
+    };
+  }
+  const lan = localRoom(() => !closed && visible);
   root.GameGlobal = root;
   root.tt = tt;
   root.phub = {
+    lan: lan.api,
     game: {
       ready() {
         if (closed || !visible || ready) return;
@@ -154,6 +210,7 @@
   root.__phPost = (type, json) => {
     if (closed) return;
     const payload = JSON.parse(json || '{}');
+    if (type === 'lan' && payload) lan.receive(payload);
     if (type === 'viewport' && responsive) {
       const {width, height} = payload;
       if (![width,height].every(v => Number.isFinite(v) && v > 0) ||
@@ -168,6 +225,7 @@
     if (type === 'storageError') console.error(payload.text);
     if (type === 'destroy') {
       closed = true;
+      lan.destroy();
       show.clear();
       hide.clear();
       resize.clear();
@@ -175,6 +233,7 @@
     }
     if ((type === 'show' || type === 'hide') && visible !== (type === 'show')) {
       visible = type === 'show';
+      if (!visible) lan.hide();
       if (visible) root.__phResumeAudio?.();
       if (!visible) for (const cancel of pending.values()) cancel();
       for (const fn of [...(visible ? show : hide)]) fn();

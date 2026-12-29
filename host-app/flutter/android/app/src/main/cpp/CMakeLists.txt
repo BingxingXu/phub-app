@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 project(phub_ltvox LANGUAGES CXX ASM)
+add_library(phub_lan SHARED lan-jni.cpp)
+target_compile_features(phub_lan PRIVATE cxx_std_17)
+target_include_directories(phub_lan PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native/shared")
+target_link_options(phub_lan PRIVATE -Wl,-z,max-page-size=16384)
+
 add_library(phub_ltvox SHARED ltvox-jni.cpp ltvox/assets.S
     ltvox/engine/live8.cpp ltvox/engine/stream8.cpp ltvox/engine/text8.cpp)
 target_compile_features(phub_ltvox PRIVATE cxx_std_17)

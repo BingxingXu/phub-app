@@ -19,7 +19,7 @@ internal class MiniGameChannel(private val session: MiniGameSession, private val
         if (packet.length() != 5 || packet.opt("v") != 1 ||
             !session.accepts(packet.opt("sessionId") as? String ?: return null) ||
             packet.getLong("seq") <= received || packet.optJSONObject("payload") == null ||
-            packet.opt("type") !in setOf("ready", "error", "lifecycle", "storage", "flushed", "snapshot", "event", "avatar", "agentContext", "auth")) return null
+            packet.opt("type") !in setOf("ready", "error", "lifecycle", "storage", "flushed", "snapshot", "event", "avatar", "agentContext", "auth", "lan")) return null
         received = packet.getLong("seq")
         return packet
     }
@@ -86,7 +86,7 @@ internal class MiniGameBridge(
                 }
                 else -> {
                     val type = packet.getString("type")
-                    if ((type == "snapshot" || type == "event") && raw.length > 8192) return@addWebMessageListener
+                    if ((type == "snapshot" || type == "event" || type == "lan") && raw.length > 8192) return@addWebMessageListener
                     port.receive(packet.getString("sessionId"), 0, type, payload)?.let(::send)
                 }
             }
@@ -100,8 +100,8 @@ internal class MiniGameBridge(
 
     fun visibility(show: Boolean) {
         visible = show
-        port.visibility(show)
         send(JSONObject().put("type", if (show) "show" else "hide"))
+        port.visibility(show)
     }
 
     fun send(data: JSONObject) {

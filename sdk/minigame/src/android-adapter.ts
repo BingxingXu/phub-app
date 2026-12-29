@@ -1,7 +1,7 @@
 import { launchGame, type GameSpec, type HostMessage } from './browser-adapter';
 
 // Lexical bindings supplied only in the document-start script. No host credentials.
-declare const boot: { recentProgressV1?: boolean; authV1?: boolean; agentContext?: boolean; agentContextPullV1?: boolean; spec: GameSpec; safeTop: number; sessionId: string; storage: Record<string, unknown> };
+declare const boot: { lanV1?: boolean; recentProgressV1?: boolean; authV1?: boolean; agentContext?: boolean; agentContextPullV1?: boolean; spec: GameSpec; safeTop: number; sessionId: string; storage: Record<string, unknown> };
 declare const phubGamePort: {
   postMessage(data: string): void;
   onmessage: ((message: MessageEvent<string>) => void) | null;
@@ -23,6 +23,7 @@ if (window === top && location.pathname === '/') {
     initialStorage: boot.storage,
     safeTop: boot.safeTop,
     authV1: boot.authV1 === true,
+    lanV1: boot.lanV1 === true,
     agentContextPullV1: boot.agentContextPullV1 === true,
     recentProgressV1: boot.recentProgressV1 === true,
     agentContext: boot.agentContext === true,

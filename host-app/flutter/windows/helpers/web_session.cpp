@@ -35,9 +35,9 @@ bool Positive(const Json& number) {
 }
 }  // namespace
 
-Session::Session(std::string nonce, std::string token, Save save, Progress progress)
+Session::Session(std::string nonce, std::string token, Save save, Progress progress, Lan lan)
     : entry_("https://" + nonce + ".game.phub.invalid/"), token_(std::move(token)), save_(std::move(save)),
-      progress_(std::move(progress)) {}
+      progress_(std::move(progress)), lan_(std::move(lan)) {}
 
 bool Session::Navigate(const std::string& url, bool main_frame) {
   if (closed_ || closing_ || navigated_ || !main_frame || url != entry_) return false;
@@ -54,7 +54,8 @@ bool Session::Serve(const std::string& url, const std::string& method, bool docu
 std::string Session::Bootstrap(const std::string& sdk, const std::string& saved) const {
   auto storage = Object(saved, kMaxSave);
   if (!storage.is_object() || sdk.empty() || sdk.size() > 512 * 1024 || closed_ || navigated_) return {};
-  Json boot = {{"recentProgressV1", static_cast<bool>(progress_)}, {"sessionId", token_}, {"safeTop", 0}, {"storage", storage},
+  Json boot = {{"lanV1", static_cast<bool>(lan_)}, {"recentProgressV1", static_cast<bool>(progress_)},
+      {"sessionId", token_}, {"safeTop", 0}, {"storage", storage},
       {"spec", {{"entrypoint", "index.html"}, {"miniGame", {
           {"protocol", 1}, {"mode", "html"}, {"engine", "none"}, {"renderer", "web"},
           {"deviceOrientation", "portrait"}, {"requires", Json::array()}, {"webOnly", true}}}}}};
@@ -89,6 +90,11 @@ Result Session::Receive(const std::string& source, bool top, const std::string& 
     if (kind != "lifecycle" || p != Json{{"type", "attached"}}) return Result::Rejected;
     attached_ = true;
     Send(visible_ ? "show" : "hide");
+  } else if (kind == "lan") {
+    if (!lan_ || !visible_ || closing_ || !ready_ || body.size() > 6400 || p.size() != 2 ||
+        !p["op"].is_string() || !p["value"].is_string() ||
+        !lan_(p["op"].get_ref<const std::string&>(),p["value"].get_ref<const std::string&>()))
+      return Result::Rejected;
   } else if (kind == "recentProgress") {
     RecentProgress value;
     if (p.size() != 2 || !Positive(p["id"]) || !p["frame"].is_string() ||
@@ -124,6 +130,14 @@ Result Session::Receive(const std::string& source, bool top, const std::string& 
   }
   received_ = msg["seq"].get<uint64_t>();
   return result;
+}
+
+bool Session::LanEvent(const std::string& event, const std::string& value) {
+  if (!lan_ || !visible_ || !attached_ || !ready_ || closing_ || closed_) return false;
+  const Json payload{{"type","lan"},{"event",event},{"value",value}};
+  outgoing_.push_back(Json{{"v",1},{"seq",++sent_},{"type","lifecycle"},
+                           {"sessionId",token_},{"payload",payload}}.dump());
+  return true;
 }
 
 void Session::Visibility(bool visible) {

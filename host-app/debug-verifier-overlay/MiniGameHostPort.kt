@@ -21,6 +21,7 @@ internal class MiniGameHostPort(
     private val persist: (String, String, (Boolean) -> Unit) -> Unit,
     private val notifyFailure: (String) -> Unit,
     private val scheduleTimeout: (() -> Unit) -> Unit,
+    private val lan: MiniGameLan? = null,
 ) {
     constructor(
         session: MiniGameSession,
@@ -38,6 +39,7 @@ internal class MiniGameHostPort(
         },
         notifyFailure = { Toast.makeText(context.applicationContext, it, Toast.LENGTH_SHORT).show() },
         scheduleTimeout = { callback -> Handler(Looper.getMainLooper()).postDelayed({ callback() }, 2000) },
+        lan = (context as? MiniGameActivity)?.bindLan(session, send),
     )
 
     private val events = MiniGameEvents(session.spec.engine)
@@ -47,12 +49,17 @@ internal class MiniGameHostPort(
     private var finishing: (() -> Unit)? = null
     private var awaitingAck = false
     val active: Boolean get() = visible && !closed && finishing == null && session.accepts(session.sessionId)
+    val lanPrompting get() = lan?.prompting == true
 
-    fun visibility(show: Boolean) { visible = show }
+    fun visibility(show: Boolean) {
+        visible = show
+        lan?.visibility(active)
+    }
 
     fun receive(sessionId: String, generation: Int, type: String, payload: JSONObject): JSONObject? {
         if (closed || generation != this.generation || !session.accepts(sessionId)) return null
         when (type) {
+            "lan" -> if (active) lan?.receive(payload)
             "snapshot", "event" -> {
                 if (!active || payload.length() != (if (type == "snapshot") 1 else 2) ||
                     payload.toString().length > 8192) return null
@@ -101,6 +108,7 @@ internal class MiniGameHostPort(
         if (closed) return done()
         if (finishing != null) return
         finishing = done
+        lan?.close()
         awaitingAck = session.storage && requestAck != null
         if (!awaitingAck && writes.settled) return finishFlush()
         scheduleTimeout {
@@ -120,6 +128,7 @@ internal class MiniGameHostPort(
 
     fun close() {
         closed = true
+        lan?.close()
         finishing = null
         awaitingAck = false
     }

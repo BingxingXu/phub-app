@@ -6,10 +6,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef struct {
+typedef struct PhStarsHost {
   const char *appID;  // Immutable; must outlive the session.
   void *user;
   void (*audio)(void *, const uint8_t *, size_t, double);
+#ifdef __cplusplus
+  bool lanV1 = false;
+#else
+  _Bool lanV1;
+#endif
 } PhStarsHost;
 
 typedef void (*PhStageEmit)(void *, const char *, const char *);

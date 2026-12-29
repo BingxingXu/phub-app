@@ -6,6 +6,9 @@ trap 'rm -rf "$out"' EXIT
 contents="$out/Scene.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$out/native/distribution/generated"
 cp -R native/web native/apple "$out/native/"
+mkdir -p "$out/native"/{phaser,shared}
+cp native/phaser/AppleLan.h "$out/native/phaser/"
+cp native/shared/lan_room.h "$out/native/shared/"
 cp native/web/Info.plist "$contents/"
 bun build ../../sdk/minigame/src/android-adapter.ts --target=browser --format=iife --outfile="$out/sdk.js"
 python3 -B - "$out" <<'PY'

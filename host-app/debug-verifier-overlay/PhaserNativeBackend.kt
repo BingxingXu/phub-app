@@ -93,12 +93,13 @@ internal class PhaserNativeBackend(
     private fun update() {
         if (closed || !::port.isInitialized) return
         val surface = view.target
-        val active = shown && view.hasWindowFocus() && surface?.isValid == true
+        // The consent dialog temporarily owns focus. A JS hide here would cancel the LAN request.
+        val active = shown && (view.hasWindowFocus() || port.lanPrompting) && surface?.isValid == true
         if (active == presentation.running) return
         presentation.visibility(active)
         view.acceptInput(active)
-        port.visibility(active)
         if (!active) {
+            port.visibility(false)
             choreographer.removeFrameCallback(this)
             enqueue {
                 sounds?.stop()
@@ -124,6 +125,7 @@ internal class PhaserNativeBackend(
                 PhaserJni.visible(handle, true)
             }
         }
+        port.visibility(true) // Deliver any deferred LAN result after the VM receives onShow.
         resize(stage.width, stage.height, 1f)
         while (deferred.isNotEmpty()) {
             val (type, payload) = deferred.removeFirst()
@@ -186,7 +188,7 @@ internal class PhaserNativeBackend(
 
     override fun emit(type: String, json: String) {
         if (closed || json.length > 132_000 ||
-            ((type == "snapshot" || type == "event") && json.length > 8192)) return
+            ((type == "snapshot" || type == "event" || type == "lan") && json.length > 8192)) return
         val payload = JSONObject(json)
         if (type == "phaserAudio") {
             sounds?.command(payload)

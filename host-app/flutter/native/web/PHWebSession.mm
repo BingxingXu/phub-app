@@ -3,6 +3,7 @@
 #import "../apple/PHLynxApproval.h"
 #import <CommonCrypto/CommonDigest.h>
 #import "../distribution/generated/Engines.h"
+#include "../phaser/AppleLan.h"
 
 static const NSUInteger MaxSave = 64 * 1024;
 static NSString *const Scheme = @"phub-game";
@@ -40,7 +41,8 @@ static NSDictionary *accepted(NSURL *entry, NSURL *source, BOOL mainFrame, NSStr
   if (packet.count != 5 || !positive(packet[@"v"]) || ![packet[@"v"] isEqual:@1] ||
       ![packet[@"sessionId"] isEqual:session] || !positive(seq) || seq.longLongValue <= received ||
       ![payload isKindOfClass:NSDictionary.class] || ![kind isKindOfClass:NSString.class] ||
-      ![@[@"lifecycle",@"ready",@"error",@"event",@"snapshot",@"recentProgress",@"storage",@"flushed"] containsObject:kind]) return nil;
+      ![@[@"lifecycle",@"ready",@"error",@"event",@"snapshot",@"recentProgress",@"storage",@"flushed",@"lan"] containsObject:kind]) return nil;
+  if ([kind isEqual:@"lan"] && !phub::validLanCommand(payload)) return nil;
   return packet;
 }
 
@@ -63,6 +65,7 @@ static BOOL trustedHTML(NSData *html, NSString *appID) {
   NSURL *_directory, *_store, *_entry;
   NSString *_session;
   NSData *_document, *_approved;
+  std::shared_ptr<phub::LanPage<>> _lan;
   void (^_event)(NSString *);
   void (^_finish)(void);
   BOOL _navigated, _served, _visible, _attached, _ready, _screen, _closed, _closing;
@@ -124,7 +127,16 @@ static BOOL trustedHTML(NSData *html, NSString *appID) {
   NSData *saved = [NSData dataWithContentsOfURL:_store];
   NSDictionary *storage = object(saved, MaxSave);
   if (saved && !storage) { _event(@"error storage"); return; }
-  NSDictionary *boot = @{@"sessionId":_session, @"recentProgressV1":@(self.onProgress != nil), @"safeTop":@0, @"storage":storage ?: @{},
+  NSDictionary *profile = PHWebPackage(_directory.lastPathComponent);
+  __weak PHWebSession *weak = self;
+  _lan = std::make_shared<phub::LanPage<>>(profile[@"marketId"] ?: profile[@"id"],
+      phub::askForLan(_view, profile[@"title"]), ^(NSString *event, NSString *value) {
+        PHWebSession *page = weak;
+        if (page && page->_visible && !page->_closing)
+          [page send:@{@"type":@"lan", @"event":event, @"value":value}];
+      });
+  _lan->visible(_visible);
+  NSDictionary *boot = @{@"sessionId":_session, @"lanV1":@YES, @"recentProgressV1":@(self.onProgress != nil), @"safeTop":@0, @"storage":storage ?: @{},
     @"spec":@{@"entrypoint":@"index.html", @"miniGame":@{@"protocol":@1, @"mode":@"html",
       @"engine":@"none", @"renderer":@"web", @"deviceOrientation":@"portrait",
       @"requires":@[], @"webOnly":@YES}}};
@@ -198,6 +210,7 @@ static BOOL trustedHTML(NSData *html, NSString *appID) {
 
 - (void)visibility:(BOOL)visible {
   _visible = visible;
+  if (_lan) _lan->visible(visible && !_closing);
   [self send:@{@"type":visible ? @"show" : @"hide"}];
 }
 
@@ -292,6 +305,8 @@ static BOOL hasContent(CGImageRef image) {
   } else if ([kind isEqual:@"snapshot"] && payload.count == 1 && [message.body length] <= 8192 &&
              [payload[@"state"] isKindOfClass:NSDictionary.class]) {
     // Accepted game state; this packet is suspended when the game loses focus.
+  } else if ([kind isEqual:@"lan"]) {
+    if (_visible && !_closing && _lan) _lan->command(payload);
   } else if ([kind isEqual:@"recentProgress"]) {
     if (!progressPayload(payload)) return;
     BOOL ok = _visible && !_closing && self.onProgress && self.onProgress(payload[@"frame"]);
@@ -333,6 +348,7 @@ static BOOL hasContent(CGImageRef image) {
     return;
   }
   _closing = YES;
+  if (_lan) _lan->close();
   _finish = [completion copy];
   if (!_attached) { [self finish]; return; }
   [self visibility:NO];

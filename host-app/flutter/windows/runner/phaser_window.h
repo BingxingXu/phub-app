@@ -1,6 +1,7 @@
 #ifndef RUNNER_PHASER_WINDOW_H_
 #define RUNNER_PHASER_WINDOW_H_
 
+#include "../helpers/lan_win.h"
 #include <condition_variable>
 #include <mutex>
 #include <vector>
@@ -47,6 +48,7 @@ class PhaserWindow final : public Win32Window {
   phub::PhaserProgress progress_;
   phub::PhaserFocus progress_focus_;
   phub::ProgressSlot progressSlot_;
+  phub::WindowLan lan_{entry_};
   bool presented_ = false;
   bool active_ = false;
   bool paused_ = false;

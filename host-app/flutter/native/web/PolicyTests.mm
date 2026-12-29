@@ -32,6 +32,14 @@ int main(int argc, char **argv) {
     assert(!progressPayload(@{@"id":@YES,@"frame":@"p2"}));
     assert(!progressPayload(@{@"id":@1,@"frame":@"p2",@"extra":@1}));
     assert(progressPayload(packet[@"payload"]));
+    packet[@"type"] = @"lan";
+    packet[@"payload"] = @{@"op":@"host",@"value":@""};
+    assert(accepted(url,url,YES,@"s",1,json(packet)));
+    assert(!accepted(url,url,NO,@"s",1,json(packet)));
+    assert(!accepted(url,url,YES,@"s",3,json(packet)));
+    assert(!accepted(url,url,YES,@"t",1,json(packet)));
+    packet[@"payload"] = @{@"op":@"host",@"value":@"",@"appId":@"another"};
+    assert(!accepted(url,url,YES,@"s",1,json(packet)));
     packet[@"type"] = @"launch";
     assert(!accepted(url,url,YES,@"s",1,json(packet)));
     packet[@"type"] = @"ready";

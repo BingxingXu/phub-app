@@ -6,6 +6,7 @@ import { canvasFactory } from './canvas';
 import { gameClock } from './clock';
 import { gameEvents } from './game-events';
 import { bindInput } from './input';
+import { localRoom, type LocalRoom } from './lan';
 import { resources } from './resources';
 import type { GameSession, GameSpec, HostPort } from './runtime';
 import { storageMirror } from './storage';
@@ -29,7 +30,7 @@ function callbacks() {
 export type TTGameAPI = ReturnType<typeof startTT>['tt'];
 export type MiniGameGlobals = {
   tt: TTGameAPI;
-  phub: { auth: GameAuth; agent: ReturnType<typeof agentClient>['api']; avatar: ReturnType<typeof avatarClient>['api']; game: ReturnType<typeof gameEvents>['api'] & { ready?: () => void } };
+  phub: { lan: LocalRoom; auth: GameAuth; agent: ReturnType<typeof agentClient>['api']; avatar: ReturnType<typeof avatarClient>['api']; game: ReturnType<typeof gameEvents>['api'] & { ready?: () => void } };
   GameGlobal: Window & MiniGameGlobals;
 };
 
@@ -50,6 +51,7 @@ export function startTT(port: HostPort, spec?: GameSpec['miniGame']) {
   let destroyed = false,
     hidden = false;
   const auth = gameAuth(port, () => !hidden && !destroyed);
+  const lan = localRoom(port, () => !hidden && !destroyed);
   const agent = agentClient(port, () => !hidden && !destroyed);
   const avatar = avatarClient(port, () => !hidden && !destroyed);
   const input = bindInput(() => !hidden);
@@ -87,7 +89,7 @@ export function startTT(port: HostPort, spec?: GameSpec['miniGame']) {
     ...Object.keys(tt),
     ...Object.keys(tt.getFileSystemManager()).map((key) => 'getFileSystemManager.' + key),
   ]);
-  const globals = { GameGlobal: window, tt, phub: { auth: auth.api, agent: agent.api, game: events.api, avatar: avatar.api } };
+  const globals = { GameGlobal: window, tt, phub: { lan: lan.api, auth: auth.api, agent: agent.api, game: events.api, avatar: avatar.api } };
   Object.assign(window, globals);
 
   // Compatibility with existing HTML games only. Direct game events do not poll.
@@ -109,6 +111,7 @@ export function startTT(port: HostPort, spec?: GameSpec['miniGame']) {
     hide() {
       if (destroyed || hidden) return;
       hidden = true;
+      lan.hide();
       agent.cancel();
       avatar.cancel();
       clock?.hide();
@@ -128,6 +131,7 @@ export function startTT(port: HostPort, spec?: GameSpec['miniGame']) {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      lan.destroy();
       resizeListeners.clear();
       auth.destroy();
       agent.destroy();
@@ -150,6 +154,9 @@ export function startTT(port: HostPort, spec?: GameSpec['miniGame']) {
   unsubscribe = port.onMessage((message) => {
     if (destroyed) return;
     switch (message.type) {
+      case 'lan':
+        lan.receive(message);
+        break;
       case 'agentContextPullV1':
         agent.pull(message.requestId);
         break;

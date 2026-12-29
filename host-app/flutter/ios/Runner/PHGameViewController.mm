@@ -1,6 +1,7 @@
 #import "PHGameViewController.h"
 #import <AVFoundation/AVFoundation.h>
 #include "SessionThread.h"
+#include "PhaserLan.h"
 #include "phub_stars.h"
 #include "phaser_progress.h"
 #include "../../native/distribution/generated/Engines.h"
@@ -33,6 +34,7 @@ UIImage *imageForFrame(NSData *pixels, uint32_t kWidth, uint32_t kHeight) {
   CADisplayLink *_clock;
   AVAudioPlayer *_player;
   SessionThread _session;
+  phub::PhaserLan _lan;
   PhStarsHost _host;
   phub::PhaserProgress _progress;
   phub::PhaserFocus _progressFocus;
@@ -110,13 +112,16 @@ static void play(void *user, const uint8_t *wav, size_t length, double rate) {
     _active = YES;
     _host.user = (__bridge void *)self;
     _host.audio = play;
+    _host.lanV1 = true;
+    _lan.start(@(_host.appID), PHStageTitle(@(_host.appID)), self.view, &_session);
+    _lan.visible(UIApplication.sharedApplication.applicationState == UIApplicationStateActive);
     _session.start();
     _session.post(^{
       PhError error = {};
       self->_session.game = ph_stage_open(&self->_host, &error, [](void *ptr, const char *type, const char *json) {
-        if (strcmp(type, "recentProgress")) return;
         PHGameViewController *page = (__bridge PHGameViewController *)static_cast<PhStarsHost *>(ptr)->user;
-        page->_progress.Receive(page->_progressFocus, json);
+        if (!strcmp(type, "lan")) page->_lan.receive(json);
+        else if (!strcmp(type, "recentProgress")) page->_progress.Receive(page->_progressFocus, json);
       });
       if (!self->_session.game) {
         NSString *message = [NSString stringWithUTF8String:error.message];
@@ -172,6 +177,7 @@ static void play(void *user, const uint8_t *wav, size_t length, double rate) {
 - (void)setGameActive:(BOOL)active {
   if (!_started || _closing || _active == active) return;
   _active = active;
+  _lan.visible(active);
   _progressFocus.Set(active);
   _clock.paused = !active;
   if (!active) {
@@ -203,6 +209,7 @@ static void play(void *user, const uint8_t *wav, size_t length, double rate) {
 - (void)finish:(NSString *)message {
   if (_closing) return;
   _closing = YES;
+  _lan.close();
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [_clock invalidate];
   _clock = nil;

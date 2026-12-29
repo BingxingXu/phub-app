@@ -5,7 +5,9 @@ cd "$(dirname "$0")/../.."
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 root="$temp/phub-app/host-app/flutter/native"
-mkdir -p "$root"/{web,godot,distribution,shared} "$temp/tools/distribution"
+mkdir -p "$root"/{web,godot,distribution,shared,phaser} "$temp/tools/distribution"
+cp native/phaser/AppleLan.h "$root/phaser/"
+cp native/shared/lan_room.h "$root/shared/"
 cp native/shared/recent_progress.h native/shared/phub_stars.{cpp,h} "$root/shared/"
 export PHUB_DISTRIBUTION_DIR="$temp/tools/distribution"
 cp native/distribution/review.py "$root/distribution/"

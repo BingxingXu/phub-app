@@ -1,4 +1,6 @@
 import type { GameAuthRequest } from './game-auth';
+import type { LanCommand, LanEvent } from './lan';
+export type { LanEvent, LocalRoom } from './lan';
 export type { GameAuth } from './game-auth';
 export { AuthError, type HostAuth, type SignInOptions, type SignedInUser, type AuthCode, type AuthOptions, type AuthScope, type AuthSetting, type AuthStateChange } from './auth';
 import type { AgentContextRequest, AgentContextResponse, AgentContextError } from './agent-context';
@@ -26,6 +28,7 @@ export interface GameSpec {
   };
 }
 export type HostMessage =
+  | ({ type: 'lan' } & LanEvent)
   | { type: 'authResult'; id: number; result: Record<string, unknown> }
   | { type: 'authState'; change: string }
   | { type: 'agentContextPullV1'; requestId: number }
@@ -36,6 +39,7 @@ export type HostMessage =
   | { type: 'storageSaved'; revision: number }
   | { type: 'storageError'; text: string };
 export type GameMessage =
+  | ({ type: 'lan' } & LanCommand)
   | { type: 'auth'; id: number; request: GameAuthRequest }
   | { type: 'recentProgress'; id: number; frame: string }
   | ({ type: 'agentContext' } & AgentContextRequest)
@@ -50,6 +54,7 @@ export interface HostPort {
   /** Absolute URL of the validated package directory, including a trailing slash. */
   resourceBase: string;
   safeTop?: number;
+  lanV1?: boolean;
   authV1?: boolean;
   recentProgressV1?: boolean;
   agentContext?: boolean;

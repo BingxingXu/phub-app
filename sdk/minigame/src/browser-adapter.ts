@@ -10,6 +10,7 @@ export function launchGame(spec: GameSpec, port: HostPort): GameSession {
   const session = mountGame(spec, {
     resourceBase: port.resourceBase,
     safeTop: port.safeTop,
+    lanV1: port.lanV1,
     authV1: port.authV1,
     agentContextPullV1: port.agentContextPullV1,
     recentProgressV1: port.recentProgressV1,

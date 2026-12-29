@@ -1,4 +1,5 @@
 #include "../helpers/web_session.h"
+#include "../helpers/lan_session.h"
 
 #include <nlohmann/json.hpp>
 #include <cassert>
@@ -24,6 +25,7 @@ void Policy() {
   assert(!s.Serve(entry, "GET", true));
   assert(!s.Navigate(entry, false));
   assert(s.Bootstrap("sdk", "[]").empty());
+  assert(s.Bootstrap("sdk", "{}").find(R"(\"lanV1\":false)") != std::string::npos);
   assert(s.Bootstrap("sdk", std::string(kMaxSave + 1, ' ')).empty());
   assert(s.Bootstrap("sdk", "{\"a\":true,\"a\":false}").empty());
   for (const auto& bad : std::vector<std::string>{"about:blank", "file:///tmp", "https://another.invalid/",
@@ -116,6 +118,103 @@ void Policy() {
   assert(send(report)==Result::Accepted && changes==1);
 }
 
+struct TestRoom {
+  int opens = 0, closes = 0, writes = 0, reads = 0;
+  static bool valid_address(const std::string& ip) { return ip == "100.64.1.2"; }
+  bool open(const std::string& id) { assert(id == "trusted"); ++opens; return true; }
+  void close() { ++closes; }
+  void command(const std::string&, const std::string&) { ++writes; }
+  bool poll(std::string& event, std::string& value) {
+    ++reads;
+    event = "data";
+    value = "test";
+    return true;
+  }
+};
+
+void Lan() {
+  TestRoom room;
+  phub::LanSession<TestRoom> lan(room, "trusted");
+  int prompts = 0, denials = 0;
+  auto ask = [&]() { ++prompts; return true; };
+  auto reply = [&](const std::string& event, const std::string& value) {
+    ++denials;
+    assert(event == "error" && value == "denied");
+    return true;
+  };
+  for (auto raw : {R"({"op":"host"})", R"({"op":"host","value":"","id":"untrusted"})",
+                   R"({"op":"host","op":"scan","value":""})", R"({"op":"join","value":2})",
+                   R"({"op":"join","value":"8.8.8.8"})", R"({"op":"host","value":"extra"})",
+                   R"({"op":"data","value":""})", R"({"op":"send","value":"x"})"})
+    assert(!lan.FromGame(raw));
+  assert(!lan.Receive("data","message") && lan.Receive("close",""));
+  lan.Tick(ask,reply);
+  assert(prompts == 0 && !room.opens);
+  assert(lan.FromGame(R"({"op":"scan","value":""})"));
+  lan.Tick(ask,reply);
+  assert(prompts == 1 && !room.opens);
+  lan.Answer(false);
+  lan.Tick(ask,reply);
+  assert(lan.Receive("host",""));
+  lan.Tick(ask,reply);
+  assert(prompts == 1 && denials == 2 && !room.opens && !room.reads);
+
+  phub::LanSession<TestRoom> allowed(room, "trusted");
+  Session s("abc","abc",[](auto&){return false;},{},
+            [&](const auto& op, const auto& value){return allowed.Receive(op,value);});
+  const auto& entry = s.Entry();
+  assert(s.Bootstrap("sdk","{}").find(R"(\"lanV1\":true)") != std::string::npos);
+  assert(s.Navigate(entry,true) && s.Serve(entry,"GET",true));
+  auto send = [&](Json packet){return s.Receive(entry,true,packet.dump());};
+  auto join = Packet(3,"lan",{{"op","join"},{"value","100.64.1.2"}});
+  assert(send(Packet(1,"lifecycle",{{"type","attached"}})) == Result::Accepted);
+  assert(send(join) == Result::Rejected);
+  assert(send(Packet(2,"ready",{{"orientation","portrait"}})) == Result::Ready);
+  assert(send(join) == Result::Rejected);
+  s.Visibility(true);
+  s.Drain();
+  auto invalid = join;
+  invalid["payload"]["project"] = "fake";
+  assert(send(invalid) == Result::Rejected);
+  assert(send(join) == Result::Accepted && send(join) == Result::Rejected);
+  auto post = [&](auto& event, auto& value){return s.LanEvent(event,value);};
+  allowed.Tick(ask,post);
+  assert(prompts == 2 && !room.opens);
+  // The owned Windows permission dialog temporarily takes foreground focus.
+  allowed.Suspend();
+  assert(allowed.Busy());
+  allowed.Answer(true);
+  allowed.Tick(ask,post);
+  assert(room.opens == 1 && room.writes == 1 && room.reads == 16);
+  auto out = s.Drain();
+  assert(out.size() == 16);
+  const auto first = Json::parse(out[0]);
+  assert(first["sessionId"] == "abc" && first["type"] == "lifecycle");
+  assert(first["payload"] == Json({{"type","lan"},{"event","data"},{"value","test"}}));
+  assert(!allowed.Receive("data",std::string(958,'x')+"界"));
+  assert(allowed.Receive("data",std::string(957,'x')+"界"));
+  assert(room.writes == 2);
+  allowed.Suspend();
+  assert(room.closes == 1);
+  s.Visibility(false);
+  assert(!s.LanEvent("data","hidden"));
+  s.Visibility(true);
+  allowed.Tick(ask,post);
+  const auto closed = Json::parse(s.Drain().back());
+  assert(closed["payload"]["event"] == "closed" && closed["payload"]["value"] == "hidden");
+  assert(!allowed.Busy());
+  assert(allowed.Receive("host",""));
+  allowed.Tick(ask,post);
+  assert(prompts == 2 && room.opens == 2 && room.reads == 32);
+  assert(allowed.Receive("close",""));
+  assert(room.closes == 2 && !allowed.Receive("data","after-close"));
+  allowed.Tick(ask,post);
+  assert(Json::parse(s.Drain().back())["payload"]["value"] == "self");
+  assert(s.Close() && !s.LanEvent("data","closed"));
+  join["seq"] = 4;
+  assert(send(join) == Result::Rejected);
+}
+
 // Duplex line transport for exercising the actual bundled MiniGame SDK in
 // Node. The production EXE exposes only the WebView2 events.
 void Exchange(const char* path) {
@@ -150,6 +249,7 @@ int main(int argc, char** argv) {
   if (argc == 2) Exchange(argv[1]);
   else {
     Policy();
+    Lan();
     std::cout << "PASS Windows Web navigation, framing, replay, packet shape, save quota and close\n";
   }
 }

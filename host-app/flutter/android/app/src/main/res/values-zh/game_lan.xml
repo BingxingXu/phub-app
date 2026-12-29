@@ -1,0 +1,6 @@
+<resources>
+    <string name="game_lan_title">允许局域网联机？</string>
+    <string name="game_lan_request">%1$s 可以通过局域网或 Tailscale 查找、创建和加入房间，与其他玩家交换游戏数据。其他玩家可看到你的网络地址。请只在可信网络中使用。</string>
+    <string name="game_lan_allow">本次允许</string>
+    <string name="game_lan_note">每次打开游戏，首次使用局域网联机时需经你同意。</string>
+</resources>

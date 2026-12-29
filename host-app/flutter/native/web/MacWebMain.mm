@@ -94,7 +94,11 @@ static void report(NSString *line) {
 
 - (BOOL)windowShouldClose:(NSWindow *)sender { (void)sender; [self shutdown]; return NO; }
 - (void)windowDidBecomeKey:(NSNotification *)note { (void)note; [_session visibility:YES]; }
-- (void)windowDidResignKey:(NSNotification *)note { (void)note; [_session visibility:NO]; }
+- (void)windowDidResignKey:(NSNotification *)note {
+  (void)note;
+  // A native permission sheet temporarily owns the key window.
+  if (!_window.attachedSheet) [_session visibility:NO];
+}
 - (void)applicationDidHide:(NSNotification *)note { (void)note; [_session visibility:NO]; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
   (void)sender;

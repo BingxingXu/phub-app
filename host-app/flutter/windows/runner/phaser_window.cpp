@@ -1,6 +1,5 @@
-#include "../helpers/packages.h"
-#include "../helpers/pet_menu.h"
 #include "phaser_window.h"
+#include "../helpers/pet_menu.h"
 
 #include <mmsystem.h>
 #include <process.h>
@@ -46,6 +45,7 @@ bool PhaserWindow::Open() {
 }
 
 void PhaserWindow::OnDestroy() {
+  progress_focus_.Set(false);
   if (worker_) {
     {
       std::lock_guard lock(mutex_);
@@ -96,9 +96,13 @@ void PhaserWindow::Render() {
   PhError error{};
   PhGame* game = ph_package_open_events(entry_.id, entry_.digest, &host, &error,
       [](void* ptr, const char* type, const char* json) {
-        if (std::strcmp(type, "recentProgress")) return;
         auto* self = static_cast<PhaserWindow*>(static_cast<PhPackageHost*>(ptr)->user);
-        self->progress_.Receive(self->progress_focus_, json);
+        if (!std::strcmp(type, "recentProgress")) {
+          self->progress_.Receive(self->progress_focus_, json);
+        } else if (!std::strcmp(type, "lan") && (self->progress_focus_.Epoch() & 1) &&
+                   self->target_ == GetForegroundWindow() && !IsIconic(self->target_)) {
+          self->lan_.channel.FromGame(json);
+        }
       });
   if (!game) {
     error_ = error.message[0] ? error.message : "Unable to start Phaser.";
@@ -115,7 +119,10 @@ void PhaserWindow::Render() {
       showing = !hide_pending_ && visible_;
       hide_pending_ = false;
       lock.unlock();
-      if (!showing) PlaySoundA(nullptr, nullptr, 0);
+      if (!showing) {
+        lan_.channel.Suspend();
+        PlaySoundA(nullptr, nullptr, 0);
+      }
       ph_visible(game, showing);
       next = steady_clock::now();
       lock.lock();
@@ -135,10 +142,21 @@ void PhaserWindow::Render() {
     lock.unlock();
     PhFrame frame{back.data(), width_, height_, width_ * 4, PH_BGRA, bytes_, 0};
     const auto us = duration_cast<microseconds>(now.time_since_epoch()).count();
-    const auto status = ph_step(game, us, batch.data(), batch.size(), &frame);
+    auto status = ph_step(game, us, batch.data(), batch.size(), &frame);
     if (status >= 0) progress_.Flush(game, progress_focus_, [this](const auto& value) {
       return target_ == GetForegroundWindow() && !IsIconic(target_) && progressSlot_.Send(value);
     });
+    if (status >= 0 && lan_.channel.Busy() && (progress_focus_.Epoch() & 1) &&
+        target_ == GetForegroundWindow() && !IsIconic(target_)) {
+      lan_.Tick(target_, [&](const auto& event, const auto& value) {
+        if (!(progress_focus_.Epoch() & 1)) return false;
+        const auto json = nlohmann::json{{"event",event},{"value",value}}.dump();
+        const PhMessage message{"lan",json.c_str()};
+        const auto result = ph_post(game, &message);
+        if (result < 0) status = result;
+        return result >= 0;
+      });
+    }
     batch.clear();
     lock.lock();
     if (stopping_) break;
@@ -157,6 +175,7 @@ void PhaserWindow::Render() {
   }
   game_ = nullptr;
   lock.unlock();
+  lan_.channel.Suspend();
   ph_close(game);
   PlaySoundA(nullptr, nullptr, 0);
 }
@@ -249,6 +268,9 @@ LRESULT PhaserWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam,
                                      LPARAM lparam) noexcept {
   if (phub::pet::Forward(hwnd, message, wparam)) return 0;
   switch (message) {
+    case phub::kLanPrompt:
+      lan_.Prompt(hwnd,entry_.caption);
+      return 0;
     case WM_PAINT:
       Paint(hwnd);
       return 0;

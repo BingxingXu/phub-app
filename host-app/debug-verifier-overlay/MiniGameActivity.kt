@@ -107,6 +107,7 @@ open class MiniGameActivity : FragmentActivity() {
     )
     private var request: Launch? = null
     private var backend: MiniGameRuntime? = null
+    private var lan: MiniGameLan? = null
     private var loading: Job? = null
     private var generation = 0
     private var readyGeneration = -1
@@ -118,6 +119,29 @@ open class MiniGameActivity : FragmentActivity() {
     private val timeout = Runnable { failure("小游戏加载超时") }
     internal var publicState: JSONObject? = null
         private set
+
+    internal fun bindLan(session: MiniGameSession, send: (JSONObject) -> Unit): MiniGameLan? {
+        if (!MiniGameLanJni.supported || request?.game?.appId != session.appId ||
+            agentContext?.isCurrentPage() != true) return null
+        val main = Handler(Looper.getMainLooper())
+        return MiniGameLan(session, MiniGameLanJni(), ::askForLan,
+            { tick -> main.postDelayed({ tick() }, 20) }, send).also { lan = it }
+    }
+
+    private fun askForLan(decide: (Boolean) -> Unit): () -> Unit {
+        val sheet = HostSheet(this, HostTheme(this), tr(R.string.game_lan_title),
+            tr(R.string.game_lan_request, gameName))
+        var allowed = false
+        sheet.action(tr(R.string.host_cancel)) { sheet.dismiss() }
+        sheet.action(tr(R.string.game_lan_allow), primary = true) {
+            allowed = foreground && !leaving && !isFinishing && !isDestroyed &&
+                agentContext?.isCurrentPage() == true
+            sheet.dismiss()
+        }
+        sheet.onClosed = { decide(allowed) }
+        sheet.show()
+        return sheet::dismiss
+    }
 
     override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences =
         if (SlotProcess.index != null && sharedNamespace(name)) applicationContext.getSharedPreferences(name,mode)
@@ -204,6 +228,7 @@ open class MiniGameActivity : FragmentActivity() {
         if (!foreground || leaving) avatar?.activate(false)
         agentContext?.setForeground(false)
         backend?.onHide()
+        lan?.background()
         companion?.cancelLocalPrompt()
     }
 
@@ -273,6 +298,7 @@ open class MiniGameActivity : FragmentActivity() {
         page.setForeground(foreground && menu == null && !leaving && !configuring)
         fun changed() {
             if (agentContext !== page) return
+            lan?.close()
             page.destroy()
             avatar?.activate(false)
             feedback.enabled = false
@@ -422,8 +448,11 @@ open class MiniGameActivity : FragmentActivity() {
                 }
                 add(tr(R.string.game_native_access))
             }
-            else if (request?.storage == true) add(tr(R.string.device_local_storage))
-            else add(tr(R.string.device_this_mini_app_has_no_native_capabilities))
+            else {
+                if (request?.storage == true) add(tr(R.string.device_local_storage))
+                if (lan != null) add(tr(R.string.game_lan_note))
+                if (isEmpty()) add(tr(R.string.device_this_mini_app_has_no_native_capabilities))
+            }
         }
         val actions = buildList<Pair<String, () -> Unit>> {
             add(tr(R.string.host_reload) to { leave(true) })
@@ -533,6 +562,7 @@ open class MiniGameActivity : FragmentActivity() {
                         getSharedPreferences("miniGame", MODE_PRIVATE).getString(current.storageKey, null)
                     } else null
                     val config = JSONObject().put("storage", JSONObject(saved ?: "{}"))
+                        .put("lanV1", MiniGameLanJni.supported)
                     val script = if (native) {
                         config.put("storageGranted", current.storage).put("safeTop", 0).toString()
                     } else {
@@ -657,6 +687,8 @@ open class MiniGameActivity : FragmentActivity() {
         loading?.cancel()
         backend?.close()
         backend = null
+        lan?.close()
+        lan = null
         if (::buddy.isInitialized) updateBuddy()
         publicState = null
     }

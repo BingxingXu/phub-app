@@ -7,6 +7,7 @@
 #include <sys/resource.h>
 #include "Package.h"
 #include "SessionThread.h"
+#include "PhaserLan.h"
 #include "../shared/phaser_progress.h"
 #include "Viewport.h"
 
@@ -43,6 +44,7 @@ struct Slot {
   NSWindow *_host;
   NSSize _canvas;
   SessionThread _session;
+  phub::PhaserLan _lan;
   phub::PhaserProgress _progress;
   phub::PhaserFocus _progressFocus;
   NSDictionary *_engine, *_package;
@@ -90,6 +92,10 @@ static uint8_t *readAsset(void *opaque, bool engine, const char *path, size_t *l
 
 static void receive(void *opaque, const char *type, const char *json) {
   GameView *view = (__bridge GameView *)opaque;
+  if (!strcmp(type, "lan")) {
+    view->_lan.receive(json);
+    return;
+  }
   if (!strcmp(type, "recentProgress")) {
     view->_progress.Receive(view->_progressFocus, json);
     return;
@@ -149,7 +155,7 @@ static void play(void *opaque, const char *path, double rate) {
   }
   PhConfig config = {};
   config.abi = PH_ABI_VERSION;
-  config.host_json = R"({"nativeBackdrop":true,"recentProgressV1":true})";
+  config.host_json = R"({"nativeBackdrop":true,"recentProgressV1":true,"lanV1":true})";
   config.width = _canvas.width;
   config.height = _canvas.height;
   PhError error = {};
@@ -280,9 +286,11 @@ static void play(void *opaque, const char *path, double rate) {
 - (void)windowDidBecomeKey:(NSNotification *)n {
   _focusedOnce = true;
   _progressFocus.Set(!_hidden);
+  _lan.visible(!_hidden);
 }
 - (void)windowDidResignKey:(NSNotification *)n {
   _progressFocus.Set(false);
+  if (!_host.attachedSheet) _lan.visible(false);
   [self cancelDrag];
 }
 - (void)windowDidChangeBackingProperties:(NSNotification *)n { self.needsDisplay = YES; }
@@ -292,6 +300,7 @@ static void play(void *opaque, const char *path, double rate) {
   if (_hidden == hidden || _closing) return;
   _hidden = hidden;
   _progressFocus.Set(!hidden && _host.keyWindow);
+  _lan.visible(!hidden && _host.keyWindow);
   _lastDraw = 0;
   if (hidden) {
     _dragging = false;
@@ -345,6 +354,7 @@ static void play(void *opaque, const char *path, double rate) {
   _host.contentMinSize = NSMakeSize(400, 200);
   _host.contentView = self;
   _host.delegate = self;
+  _lan.start(@(stage->key), PHStageTitle(@(stage->key)), self, &_session);
   [_host center];
   [_host makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
@@ -368,6 +378,7 @@ static void play(void *opaque, const char *path, double rate) {
 }
 - (void)applicationWillTerminate:(NSNotification *)note {
   _closing = true;
+  _lan.close();
   [_timer invalidate];
   [_player stop];
   _session.stop();

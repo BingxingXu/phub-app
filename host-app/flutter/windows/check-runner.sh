@@ -20,18 +20,18 @@ tool="${CMAKE:-cmake}"
 "$tool" "-DOUT=$out/runtime_pins.h" -P runner/pins.cmake
 sources=(runner/*.cpp helpers/phaser_main.cpp tests/runtime_smoke.cpp flutter/generated_plugin_registrant.cc)
 extra=()
+for plugin in flutter/ephemeral/.plugin_symlinks/*/windows/include; do
+  if [[ -d "$plugin" ]]; then extra+=(-isystem "$plugin"); fi
+done
 if [[ -n "${PHUB_WEBVIEW2_SDK:-}" ]]; then
   extra+=(-isystem "$PHUB_WEBVIEW2_SDK/build/native/include")
   sources+=(helpers/web_main.cpp helpers/web_session.cpp tests/web_store_smoke.cpp)
 fi
 if [[ -n "${PHUB_GODOT_TEMPLATE:-}" ]]; then extra+=(-DPHUB_GODOT_BRIDGE=1); fi
-if [[ -n "${PHUB_WEBVIEW2_SDK:-}${PHUB_GODOT_TEMPLATE:-}" ]]; then
-  json_include="${JSON_INCLUDE:-${LLAMA_SRC:-$PWD/.cache}/vendor}"
-  if [[ ! -f "$json_include/nlohmann/json.hpp" ]]; then json_include="$PWD/.cache/deps"; fi
-  [[ -f "$json_include/nlohmann/json.hpp" ]] || { echo "Set JSON_INCLUDE to nlohmann's parent" >&2; exit 1; }
-  extra+=(-isystem "$json_include")
-
-fi
+json_include="${JSON_INCLUDE:-${LLAMA_SRC:-$PWD/.cache}/vendor}"
+if [[ ! -f "$json_include/nlohmann/json.hpp" ]]; then json_include="$PWD/.cache/deps"; fi
+[[ -f "$json_include/nlohmann/json.hpp" ]] || { echo "Set JSON_INCLUDE to nlohmann's parent" >&2; exit 1; }
+extra+=(-isystem "$json_include")
 for source in "${sources[@]}"; do
   echo "Compiling $source"
   "${ZIG:-zig}" c++ -target x86_64-windows-gnu -std=c++17 \
@@ -57,14 +57,17 @@ PY
 zig=${ZIG:-zig}
 "$zig" dlltool -m i386:x86-64 -d "$out/phaser.def" -l "$out/phaser.lib"
 "$zig" c++ -target x86_64-windows-gnu -municode -Wl,--subsystem,windows "$out"/{phaser_main,phaser_window,win32_window}.cpp.obj \
-  "$out/phaser.lib" -ldwmapi -lshcore -lwinmm -lshell32 -lole32 -luuid -luser32 -lgdi32 -ladvapi32 -o "$out/PHubPhaser.exe"
+  "$out/phaser.lib" -ldwmapi -lshcore -lwinmm -lshell32 -lole32 -luuid -luser32 -lgdi32 -ladvapi32 -lws2_32 -liphlpapi -o "$out/PHubPhaser.exe"
 "$zig" c++ -target x86_64-windows-gnu "$out"/{runtime_smoke,runtime_manager}.cpp.obj \
   -lbcrypt -luser32 -o "$out/PHubSmoke.exe"
 python3 tests/check_pe.py "$out"/{PHubPhaser,PHubSmoke}.exe
 if [[ -n "${PHUB_WEBVIEW2_SDK:-}" ]]; then
-  "$zig" rc -- "$out/entry.rc" "$out/entry.res"
+  # Resource compilers may interpret an absolute Unix input as an option.
+  rc=("$zig" rc)
+  if [[ -n "${PHUB_TEST_RESINATOR:-}" ]]; then rc=("$PHUB_TEST_RESINATOR"); fi
+  (cd "$out"; "${rc[@]}" -- entry.rc entry.res)
   "$zig" c++ -target x86_64-windows-gnu -municode -Wl,--subsystem,windows "$out/web_main.cpp.obj" "$out/web_session.cpp.obj" "$out/entry.res" \
-    -lole32 -lshlwapi -lshell32 -luuid -luser32 -lbcrypt -o "$out/PHubWeb.exe"
+    -lole32 -lshlwapi -lshell32 -luuid -luser32 -lbcrypt -lws2_32 -liphlpapi -o "$out/PHubWeb.exe"
   "$zig" c++ -target x86_64-windows-gnu "$out/web_store_smoke.cpp.obj" -o "$out/PHubWebStoreTest.exe"
   python3 tests/check_pe.py "$out/PHubWeb.exe" "$out/PHubWebStoreTest.exe"
 fi
