@@ -62,7 +62,9 @@ internal class HostTheme(private val activity: Activity) {
     }
     val surfaceContainer = color(R.color.host_surface_container)
     val outline = color(R.color.host_outline)
-    val accent = color(R.color.host_accent)
+    val accent = if (android.os.Build.VERSION.SDK_INT >= 31)
+        color(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+    else color(R.color.host_accent)
     val error = color(R.color.host_error)
     private val primaryGradient = intArrayOf(color(R.color.host_primary_0), color(R.color.host_primary_1), color(R.color.host_primary_2))
 

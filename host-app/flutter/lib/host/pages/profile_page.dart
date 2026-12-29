@@ -209,6 +209,7 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget identity() {
+    final palette = Theme.of(context).colorScheme;
     final account = b.supports('profile.account');
     final canSignIn = b.signedIn ? !account : b.supports('login');
     final photo = summary['preview'] as Uint8List?;
@@ -226,12 +227,12 @@ class _ProfilePageState extends State<ProfilePage> {
         width: 52,
         height: 52,
         alignment: Alignment.center,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           shape: BoxShape.circle,
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xffac72ee), Color(0xff7131ac)],
+            colors: [palette.primary.withValues(alpha: .85), palette.primary],
           ),
         ),
         child: photo != null
@@ -248,7 +249,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   b.signedIn ? name.characters.first : 'P',
                   textScaler: TextScaler.noScaling,
                   style: TextStyle(
-                    color: Colors.white,
+                    color: palette.onPrimary,
                     fontSize: 23,
                     fontWeight: FontWeight.w600,
                   ),
@@ -376,12 +377,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   Widget build(BuildContext context) {
-    const purple = Color(0xff715ddd);
     final colors = Theme.of(context).colorScheme;
-    final blue = colors.primary;
-    const teal = Color(0xff008980);
-    const pink = Color(0xffd83d61);
-    const orange = Color(0xffc0730a);
     final hasModels = b.supports('profile.model');
     final canChoose =
         b.localReady ||
@@ -415,13 +411,13 @@ class _ProfilePageState extends State<ProfilePage> {
                     'profile.profile',
                     context.tr('编辑资料'),
                     Icons.edit_outlined,
-                    blue,
+                    colors.primary,
                   ),
                   ?native(
                     'profile.redeem',
                     context.tr('兑换码充值'),
                     Icons.redeem_outlined,
-                    teal,
+                    colors.primary,
                   ),
                 ],
               ]),
@@ -431,14 +427,14 @@ class _ProfilePageState extends State<ProfilePage> {
                   'profile.appearance',
                   context.tr('外观'),
                   Icons.light_mode_outlined,
-                  orange,
+                  colors.primary,
                   context.tr('主题与深色模式'),
                 ),
                 ?native(
                   'profile.language',
                   context.tr('语言'),
                   Icons.language_rounded,
-                  teal,
+                  colors.primary,
                 ),
               ]),
               group([
@@ -446,19 +442,19 @@ class _ProfilePageState extends State<ProfilePage> {
                   'profile.model',
                   context.tr('对话模型'),
                   Icons.tune_rounded,
-                  purple,
+                  colors.primary,
                   b.model,
                 ),
                 ?native(
                   'profile.voice',
                   context.tr('语音模型'),
                   Icons.graphic_eq_rounded,
-                  pink,
+                  colors.primary,
                 ),
                 tile(
                   context.tr('语音识别模型'),
                   Icons.mic_none_rounded,
-                  blue,
+                  colors.primary,
                   () =>
                       act(() => openAndroidSettings(context, b, 'profile.asr')),
                   detail:
@@ -471,7 +467,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   tile(
                     context.tr('对话模型'),
                     Icons.memory_outlined,
-                    blue,
+                    colors.primary,
                     canChoose ? chooseModel : null,
                     detail: b.model,
                   ),
@@ -481,13 +477,13 @@ class _ProfilePageState extends State<ProfilePage> {
                   'profile.lexicon',
                   context.tr('陪玩词典'),
                   Icons.menu_book_rounded,
-                  teal,
+                  colors.primary,
                 ),
                 ?native(
                   'profile.videos',
                   context.tr('下载与分析'),
                   Icons.play_circle_outline_rounded,
-                  purple,
+                  colors.primary,
                   b.supports('flutterPages')
                       ? context.tr('离线播放、陪看备课与声音分析')
                       : context.tr('视频下载、离线播放与本地分析'),
@@ -498,34 +494,34 @@ class _ProfilePageState extends State<ProfilePage> {
                   'profile.storage',
                   context.tr('数据与缓存'),
                   Icons.grid_view_rounded,
-                  blue,
+                  colors.primary,
                 ),
                 if (b.supports('profile.network'))
                   ?native(
                     'profile.network',
                     context.tr('应用代理'),
                     Icons.public_rounded,
-                    teal,
+                    colors.primary,
                   )
                 else if (ProxySettings.supported)
                   tile(
                     context.tr('应用代理'),
                     Icons.public_rounded,
-                    teal,
+                    colors.primary,
                     openProxy,
                   ),
                 ?native(
                   'apps.scan',
                   context.tr('扫一扫'),
                   Icons.qr_code_scanner_rounded,
-                  blue,
+                  colors.primary,
                 ),
                 if (!b.supports('profile.account'))
                   ?native(
                     'settings',
                     context.tr('更多设置'),
                     Icons.tune_rounded,
-                    purple,
+                    colors.primary,
                   ),
               ]),
               if (b.appVersion.isNotEmpty)

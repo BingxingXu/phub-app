@@ -139,7 +139,7 @@ class _StorePageState extends State<StorePage> {
     }
   }
 
-  Widget row(StoreItem item) {
+  Widget row(StoreItem item, ColorScheme palette) {
     final active = widget.active(item.target);
     final info = downloads
         ? item.bytes < 1048576
@@ -283,10 +283,11 @@ class _StorePageState extends State<StorePage> {
               else
                 TextButton(
                   style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xffeacfff),
-                    disabledForegroundColor: const Color(0xffbdabcb),
-                    backgroundColor: const Color(0x19ce95ff),
-                    side: const BorderSide(color: Color(0x52e3b2ff)),
+                    foregroundColor: palette.primary,
+                    backgroundColor: palette.primary.withValues(alpha: .10),
+                    side: BorderSide(
+                      color: palette.primary.withValues(alpha: .35),
+                    ),
                   ),
                   onPressed: disabled ? null : () => change(item),
                   child: Text(label),
@@ -364,14 +365,17 @@ class _StorePageState extends State<StorePage> {
         )
         .toList();
     final theme = Theme.of(context);
+    // The market has a dark illustrated backdrop even in light mode.
+    final palette = ColorScheme.fromSeed(
+      seedColor: theme.colorScheme.primary,
+      brightness: Brightness.dark,
+      surface: const Color(0xff201539),
+    );
     return Theme(
       data: downloads
           ? theme
           : theme.copyWith(
-              colorScheme: const ColorScheme.dark(
-                primary: Color(0xffe0bbff),
-                surface: Color(0xff201539),
-              ),
+              colorScheme: palette,
               scaffoldBackgroundColor: const Color(0xff140c2c),
               textTheme: theme.textTheme.apply(
                 bodyColor: Colors.white,
@@ -379,9 +383,7 @@ class _StorePageState extends State<StorePage> {
               ),
               iconTheme: const IconThemeData(color: Colors.white),
               textButtonTheme: TextButtonThemeData(
-                style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xffeacfff),
-                ),
+                style: TextButton.styleFrom(foregroundColor: palette.primary),
               ),
             ),
       child: Scaffold(
@@ -497,17 +499,14 @@ class _StorePageState extends State<StorePage> {
                                             label: Text(entry.value),
                                             labelStyle: TextStyle(
                                               color: category == entry.key
-                                                  ? const Color(0xff250e42)
-                                                  : const Color(0xffddcfef),
+                                                  ? palette.onPrimary
+                                                  : palette.onSurfaceVariant,
                                             ),
                                             side: BorderSide.none,
                                             shape: const StadiumBorder(),
-                                            backgroundColor: const Color(
-                                              0xff382452,
-                                            ),
-                                            selectedColor: const Color(
-                                              0xffdab2ff,
-                                            ),
+                                            backgroundColor:
+                                                palette.surfaceContainerHigh,
+                                            selectedColor: palette.primary,
                                             selected: category == entry.key,
                                             onSelected: (_) => setState(
                                               () => category = entry.key,
@@ -549,7 +548,8 @@ class _StorePageState extends State<StorePage> {
                               itemCount: items.length,
                               separatorBuilder: (_, _) =>
                                   const SizedBox(height: 12),
-                              itemBuilder: (_, index) => row(items[index]),
+                              itemBuilder: (_, index) =>
+                                  row(items[index], palette),
                             ),
                           ),
                       ],

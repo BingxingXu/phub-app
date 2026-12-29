@@ -979,7 +979,7 @@
     <string name="host_capture_closed">"Capture session closed"</string>
     <string name="host_capture_unknown">"Unknown capture action"</string>
     <string name="host_capture_page_closed">"Page closed"</string>
-    <string name="device_legacy_service_name">Legacy Bluetooth service</string>
+    <string name="device_legacy_service_name">SKG BLE</string>
     <string name="device_property_broadcast">Broadcast</string>
     <string name="device_property_read">Read</string>
     <string name="device_property_writewithoutresponse">Write without response</string>

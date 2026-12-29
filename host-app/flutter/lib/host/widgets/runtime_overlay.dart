@@ -23,7 +23,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
   Timer? timer;
   String? layoutKey;
   bool get supportsCharacter => Platform.isIOS || avatarAvailable;
-  bool get android => Platform.isAndroid || state['buttons'] != null;
+  bool get android => Platform.isAndroid || state.containsKey('buttons');
   @override
   void initState() {
     super.initState();
@@ -121,26 +121,93 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
     });
   }
 
-  Widget capsule(Rect rect, List<Widget> children, {bool active = false}) =>
-      Positioned.fromRect(
-        rect: rect,
-        child: Center(
-          child: Material(
-            color: Color(active ? 0xf0096156 : 0xe3202631),
-            shape: StadiumBorder(
-              side: BorderSide(color: Color(active ? 0xff91f7d2 : 0x99ffffff)),
+  Widget capsule(Rect rect, List<Widget> children) => Positioned.fromRect(
+    rect: rect,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        Center(
+          child: Container(
+            height: 35,
+            decoration: ShapeDecoration(
+              color: Color.alphaBlend(
+                Colors.black.withValues(alpha: .55),
+                Theme.of(context).colorScheme.primary.withValues(alpha: .52),
+              ),
+              shape: const StadiumBorder(
+                side: BorderSide(color: Colors.white38),
+              ),
+              shadows: const [
+                BoxShadow(
+                  color: Colors.black12,
+                  blurRadius: 5,
+                  offset: Offset(0, 1),
+                ),
+              ],
             ),
-            clipBehavior: Clip.antiAlias,
-            child: SizedBox(
-              height: 34,
-              child: IconTheme(
-                data: const IconThemeData(color: Colors.white, size: 21),
-                child: Row(children: children),
+          ),
+        ),
+        IconTheme(
+          data: const IconThemeData(color: Colors.white, size: 21),
+          child: Row(textDirection: TextDirection.ltr, children: children),
+        ),
+      ],
+    ),
+  );
+
+  Widget get separator => const SizedBox(
+    width: 1,
+    height: 16,
+    child: ColoredBox(color: Colors.white38),
+  );
+
+  Widget companion(bool active) {
+    final colors = Theme.of(context).colorScheme;
+    final enabled = state['enabled'] != false;
+    return Expanded(
+      child: Semantics(
+        label: android ? '陪玩' : '立绘',
+        button: true,
+        toggled: active,
+        enabled: enabled,
+        child: InkResponse(
+          radius: 21,
+          onTap: enabled
+              ? () {
+                  if (android) {
+                    _bridge.invokeMethod('buddy');
+                  } else {
+                    toggle();
+                  }
+                }
+              : null,
+          child: Center(
+            child: Opacity(
+              opacity: enabled ? 1 : .45,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 36,
+                height: 27,
+                alignment: Alignment.center,
+                decoration: ShapeDecoration(
+                  color: active ? colors.primary : Colors.transparent,
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: active ? Colors.white70 : Colors.transparent,
+                    ),
+                  ),
+                ),
+                child: CustomPaint(
+                  size: const Size.square(23),
+                  painter: _CatIcon(active, colors.primary, colors.onPrimary),
+                ),
               ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 
   Widget panel(Map sheet) {
     final items = (sheet['items'] as List).cast<Map>();
@@ -344,14 +411,12 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
         ? null
         : Rect.fromLTWH(r[0] / ratio, r[1] / ratio, r[2] / ratio, r[3] / ratio);
     final top = MediaQuery.paddingOf(context).top;
+    final padding = MediaQuery.paddingOf(context);
+    final hasBuddy = android ? state['buddy'] != null : supportsCharacter;
+    final width = hasBuddy ? 144.0 : 96.0;
     final buttons = android
         ? box(state['buttons'])
-        : Rect.fromLTWH(size.width - 104, top, 96, 48);
-    final buddy = android
-        ? box(state['buddy'])
-        : supportsCharacter
-        ? Rect.fromLTWH(8, top, 84, 48)
-        : null;
+        : Rect.fromLTWH(size.width - padding.right - 8 - width, top, width, 48);
     final active = android ? state['active'] == true : shown;
     final w = size.shortestSide * .34 * zoom;
     final span = Offset(size.width - w, size.height - w * 1.5);
@@ -384,7 +449,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
         : null;
     if (!android) {
       final boxes = [
-        for (final r in [?buttons, ?buddy, if (shown) body]) ...[
+        for (final r in [?buttons, if (shown) body]) ...[
           r.left,
           r.top,
           r.width,
@@ -447,68 +512,9 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                 ),
               ),
             ),
-          if (buddy != null)
-            capsule(buddy, [
-              Expanded(
-                child: Semantics(
-                  toggled: active,
-                  button: true,
-                  child: InkWell(
-                    onTap: state['enabled'] == false
-                        ? null
-                        : () => android
-                              ? _bridge.invokeMethod('buddy')
-                              : toggle(),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(
-                          child: FittedBox(
-                            child: Text(
-                              android ? (state['label'] ?? '陪玩') : '立绘',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          width: 25,
-                          height: 15,
-                          padding: const EdgeInsets.all(2),
-                          decoration: BoxDecoration(
-                            color: active
-                                ? const Color(0xff99f4cf)
-                                : Colors.white38,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: AnimatedAlign(
-                            duration: const Duration(milliseconds: 140),
-                            alignment: active
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: active
-                                    ? const Color(0xff085548)
-                                    : Colors.white,
-                              ),
-                              child: const SizedBox.square(dimension: 11),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ], active: active),
           if (buttons != null)
             capsule(buttons, [
+              if (hasBuddy) ...[companion(active), separator],
               Expanded(
                 child: IconButton(
                   tooltip: '更多',
@@ -525,12 +531,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                   icon: const Icon(Icons.more_horiz_rounded),
                 ),
               ),
-              const VerticalDivider(
-                width: 1,
-                indent: 9,
-                endIndent: 9,
-                color: Colors.white38,
-              ),
+              separator,
               Expanded(
                 child: IconButton(
                   tooltip: '关闭应用',
@@ -545,6 +546,54 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
       ),
     );
   }
+}
+
+class _CatIcon extends CustomPainter {
+  const _CatIcon(this.active, this.accent, this.foreground);
+  final bool active;
+  final Color accent, foreground;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final pen = Paint()
+      ..strokeWidth = 1.8
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = active ? foreground : Colors.white
+      ..style = active ? PaintingStyle.fill : PaintingStyle.stroke;
+    final head = Path()
+      ..moveTo(4, 9)
+      ..lineTo(4, 3)
+      ..lineTo(9.5, 6)
+      ..lineTo(14.5, 6)
+      ..lineTo(20, 3)
+      ..lineTo(20, 9)
+      ..cubicTo(25, 20, 14, 20, 12, 20)
+      ..cubicTo(10, 20, -1, 20, 4, 9)
+      ..close();
+    canvas.drawPath(head, pen);
+    pen
+      ..style = PaintingStyle.stroke
+      ..color = active ? accent : Colors.white;
+    for (final x in [7.0, 15.0]) {
+      final eye = Path()
+        ..moveTo(x, 13)
+        ..quadraticBezierTo(x + 1, active ? 11 : 13, x + 2, 13);
+      canvas.drawPath(eye, pen);
+    }
+    canvas.drawPath(
+      Path()
+        ..moveTo(11, 15)
+        ..quadraticBezierTo(12, active ? 16.8 : 15, 13, 15),
+      pen,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CatIcon old) =>
+      old.active != active ||
+      old.accent != accent ||
+      old.foreground != foreground;
 }
 
 // Apple builds without the optional model SDK use the bundled idle cycle.

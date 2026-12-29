@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/pages/apps_page.dart';
+import 'package:phub_desktop/host/bootstrap.dart' show hostTheme;
 import 'package:phub_desktop/host/services/business.dart';
 import 'package:phub_desktop/host/services/channel.dart' show RecentGame;
 import 'package:phub_desktop/host/widgets/host_glass.dart';
@@ -479,6 +480,26 @@ void main() {
   tearDown(() {
     messenger.setMockMethodCallHandler(events, null);
     messenger.setMockMethodCallHandler(commands, null);
+  });
+
+  testWidgets('open button uses system primary in both appearances', (
+    tester,
+  ) async {
+    for (final brightness in Brightness.values) {
+      final theme = hostTheme(
+        brightness,
+        systemColor: brightness == Brightness.dark ? 0xffffbd98 : 0xffa23900,
+      );
+      await tester.pumpWidget(
+        MaterialApp(theme: theme, home: const AppsPage()),
+      );
+      await tester.pumpAndSettle();
+      final button = find.widgetWithText(FilledButton, '打开').first;
+      final fill = tester.widget<Material>(
+        find.descendant(of: button, matching: find.byType(Material)).first,
+      );
+      expect(fill.color, theme.colorScheme.primary);
+    }
   });
 
   Future<void> launch(WidgetTester tester) async {

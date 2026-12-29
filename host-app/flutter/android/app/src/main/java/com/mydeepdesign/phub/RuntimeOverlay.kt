@@ -17,6 +17,18 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 
+internal fun Activity.registerHostTheme(engine: FlutterEngine) {
+    MethodChannel(engine.dartExecutor.binaryMessenger, "phub/theme").setMethodCallHandler { call, result ->
+        if (call.method != "read") return@setMethodCallHandler result.notImplemented()
+        val colors = mutableMapOf<String, Any>("appearance" to HostEnvironment.appearance(this))
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            colors["light"] = getColor(android.R.color.system_accent1_600)
+            colors["dark"] = getColor(android.R.color.system_accent1_200)
+        }
+        result.success(colors)
+    }
+}
+
 /** One engine per foreground runtime page. No plugins or access to the business channel. */
 internal class RuntimeOverlay private constructor(private val host: ComponentActivity) :
     FrameLayout(host), DefaultLifecycleObserver, ViewTreeObserver.OnPreDrawListener {
@@ -53,9 +65,10 @@ internal class RuntimeOverlay private constructor(private val host: ComponentAct
     private var player: AvatarTexture? = null
     private var texture: Long? = null
     private val capsuleBounds = Rect()
-    private val buddyBounds = Rect()
+
 
     private fun start() {
+        host.registerHostTheme(engine)
         flutter.setBackgroundColor(Color.TRANSPARENT)
         addView(flutter, LayoutParams(-1,-1))
         flutter.attachToFlutterEngine(engine)
@@ -132,10 +145,15 @@ internal class RuntimeOverlay private constructor(private val host: ComponentAct
     override fun onPreDraw(): Boolean {
         if (!ready || !isAttachedToWindow) return true
         getLocationInWindow(windowOrigin)
+        val anchorBox = box(controls, capsuleBounds)
+        val companion = buddy?.takeIf { it.isAttachedToWindow && it.width > 0 }
+        if (companion != null && anchorBox != null) {
+            companion.visibility = INVISIBLE
+            capsuleBounds.left -= capsuleBounds.width() / 2
+        }
         val state = mapOf(
-            "buttons" to box(controls, capsuleBounds),
-            "buddy" to box(buddy, buddyBounds),
-            "label" to buddy?.text?.toString(),
+            "buttons" to anchorBox?.let { listOf(capsuleBounds.left, capsuleBounds.top, capsuleBounds.width(), capsuleBounds.height()) },
+            "buddy" to companion?.let { true },
             "enabled" to buddy?.isEnabled,
             "active" to buddy?.isActivated,
             "sheet" to sheet?.overlayData(),
@@ -158,7 +176,7 @@ internal class RuntimeOverlay private constructor(private val host: ComponentAct
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN && sheet == null &&
-            !capsuleBounds.contains(e.x.toInt(),e.y.toInt()) && !buddyBounds.contains(e.x.toInt(),e.y.toInt())) return false
+            !capsuleBounds.contains(e.x.toInt(),e.y.toInt())) return false
         super.dispatchTouchEvent(e)
         return true
     }

@@ -42,6 +42,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<phub::WindowsBusiness> business_;
   std::unique_ptr<flutter::EventChannel<flutter::EncodableValue>> events_;
   std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> sink_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> theme_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 };
 

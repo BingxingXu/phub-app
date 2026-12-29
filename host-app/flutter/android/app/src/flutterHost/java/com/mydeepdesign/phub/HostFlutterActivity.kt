@@ -22,6 +22,7 @@ class HostFlutterActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         check(SlotProcess.index == null)
         super.configureFlutterEngine(flutterEngine)
+        registerHostTheme(flutterEngine)
         val id = flutterEngine.engineId
         if (BuildConfig.DEBUG) {
             observed.add(id)

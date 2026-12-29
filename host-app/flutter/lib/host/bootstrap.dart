@@ -39,30 +39,103 @@ SystemUiOverlayStyle hostOverlay(Brightness brightness) =>
           systemNavigationBarContrastEnforced: false,
         );
 
-ThemeData hostTheme(Brightness brightness) {
+// Both the home engine and the transparent runtime engine resolve the same palette.
+class HostThemes extends StatefulWidget {
+  const HostThemes({super.key, required this.builder});
+  final Widget Function(ThemeData light, ThemeData dark, ThemeMode mode)
+  builder;
+  @override
+  State<HostThemes> createState() => _HostThemesState();
+}
+
+class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
+  static const channel = MethodChannel('phub/theme');
+  Map? palette;
+  int generation = 0;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'changed') await refresh();
+    });
+    refresh();
+  }
+
+  Future<void> refresh() async {
+    final request = ++generation;
+    try {
+      final next = await channel.invokeMapMethod<String, dynamic>('read');
+      if (mounted &&
+          request == generation &&
+          (palette?['light'] != next?['light'] ||
+              palette?['dark'] != next?['dark'] ||
+              palette?['appearance'] != next?['appearance'])) {
+        setState(() => palette = next);
+      }
+    } on MissingPluginException {
+      // Test and standalone engines can use the default host palette.
+    } on PlatformException {
+      // Retain the last available system colors.
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) refresh();
+  }
+
+  @override
+  void didChangePlatformBrightness() => refresh();
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(
+    hostTheme(Brightness.light, systemColor: palette?['light']),
+    hostTheme(Brightness.dark, systemColor: palette?['dark']),
+    switch (palette?['appearance']) {
+      'dark' => ThemeMode.dark,
+      'light' => ThemeMode.light,
+      _ => ThemeMode.system,
+    },
+  );
+}
+
+ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
   final dark = brightness == Brightness.dark;
-  final accent = Color(dark ? 0xffd9a7ff : 0xff7929a8);
+  final seed = Color(systemColor ?? (dark ? 0xffd9a7ff : 0xff7929a8));
   final background = Color(dark ? 0xff101114 : 0xfff2f2f6);
   final surface = Color(dark ? 0xff1b1d22 : 0xffffffff);
   final ink = Color(dark ? 0xfff5f5f7 : 0xff15151a);
-  final scheme = ColorScheme.fromSeed(seedColor: accent, brightness: brightness)
-      .copyWith(
-        primary: accent,
-        secondary: accent,
-        onPrimary: dark ? background : Colors.white,
-        primaryContainer: Color.alphaBlend(
-          accent.withValues(alpha: .14),
-          surface,
-        ),
-        onPrimaryContainer: ink,
-        surface: surface,
-        surfaceContainerLowest: surface,
-        surfaceContainerLow: Color(dark ? 0xff292b32 : 0xfff5f6f8),
-        onSurface: ink,
-        onSurfaceVariant: Color(dark ? 0xffbdbec6 : 0xff62636d),
-        outline: Color(dark ? 0xff35373e : 0xffe1e2e7),
-        error: Color(dark ? 0xffffa7ad : 0xffac243e),
-      );
+  final generated = ColorScheme.fromSeed(
+    seedColor: seed,
+    brightness: brightness,
+  );
+  // Pale system tints need a darker tone on white, and vice versa.
+  final accent =
+      (dark ? seed.computeLuminance() < .26 : seed.computeLuminance() > .183)
+      ? generated.primary
+      : seed;
+  final scheme = generated.copyWith(
+    primary: accent,
+    secondary: accent,
+    onPrimary: dark ? background : Colors.white,
+    onSecondary: dark ? background : Colors.white,
+    primaryContainer: Color.alphaBlend(accent.withValues(alpha: .14), surface),
+    onPrimaryContainer: ink,
+    surface: surface,
+    surfaceContainerLowest: surface,
+    surfaceContainerLow: Color(dark ? 0xff292b32 : 0xfff5f6f8),
+    onSurface: ink,
+    onSurfaceVariant: Color(dark ? 0xffbdbec6 : 0xff62636d),
+    outline: Color(dark ? 0xff35373e : 0xffe1e2e7),
+    error: Color(dark ? 0xffffa7ad : 0xffac243e),
+  );
   final theme = ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
@@ -142,36 +215,38 @@ class HostApp extends StatelessWidget {
   final bool nativeMac;
   @override
   Widget build(BuildContext context) => ProviderScope(
-    child: Consumer(
-      builder: (context, ref, _) {
-        final (appearance, language) = ref.watch(
-          businessProvider.select((b) => (b.appearance, b.language)),
-        );
-        return MaterialApp(
-          themeMode: switch (appearance) {
-            'light' => ThemeMode.light,
-            'dark' => ThemeMode.dark,
-            _ => ThemeMode.system,
-          },
-          darkTheme: hostTheme(Brightness.dark),
-          locale: language.isEmpty ? null : Locale(language),
+    child: HostThemes(
+      builder: (light, dark, _) => Consumer(
+        builder: (context, ref, _) {
+          final (appearance, language) = ref.watch(
+            businessProvider.select((b) => (b.appearance, b.language)),
+          );
+          return MaterialApp(
+            themeMode: switch (appearance) {
+              'light' => ThemeMode.light,
+              'dark' => ThemeMode.dark,
+              _ => ThemeMode.system,
+            },
+            darkTheme: dark,
+            locale: language.isEmpty ? null : Locale(language),
 
-          builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-            value: hostOverlay(Theme.of(context).brightness),
-            child: child!,
-          ),
-          title: 'PHub',
-          supportedLocales: const [Locale('zh'), Locale('en')],
-          localizationsDelegates: const [
-            HostStrings.delegate,
-            ...GlobalMaterialLocalizations.delegates,
-          ],
-          debugShowCheckedModeBanner: false,
-          restorationScopeId: 'phub',
-          theme: hostTheme(Brightness.light),
-          home: HostShell(sessions: sessions, nativeMac: nativeMac),
-        );
-      },
+            builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+              value: hostOverlay(Theme.of(context).brightness),
+              child: child!,
+            ),
+            title: 'PHub',
+            supportedLocales: const [Locale('zh'), Locale('en')],
+            localizationsDelegates: const [
+              HostStrings.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            debugShowCheckedModeBanner: false,
+            restorationScopeId: 'phub',
+            theme: light,
+            home: HostShell(sessions: sessions, nativeMac: nativeMac),
+          );
+        },
+      ),
     ),
   );
 }

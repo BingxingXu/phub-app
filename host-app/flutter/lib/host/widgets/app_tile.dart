@@ -8,10 +8,6 @@ import '../services/channel.dart';
 import '../services/market_icon_cache.dart';
 import '../services/session.dart';
 
-const ink = Color(0xff16203d);
-const secondary = Color(0xff4c5975);
-const activeColor = Color(0xff006149);
-
 String commandError(String? code) => switch (code) {
   'stale_session' => '应用状态已变化，请重试',
   'stale_entry' || 'account_changed' => '账号或应用列表已更新，请重新选择',
@@ -41,6 +37,7 @@ class AppTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final state = session?.state;
     final active = state != null && !state.terminal;
     final running =
@@ -92,10 +89,10 @@ class AppTile extends StatelessWidget {
                 container: true,
                 child: Text(
                   entry.title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
-                    color: ink,
+                    color: colors.onSurface,
                   ),
                 ),
               ),
@@ -110,21 +107,21 @@ class AppTile extends StatelessWidget {
                 ].join(' · '),
                 style: TextStyle(
                   fontSize: 14,
-                  color: active ? activeColor : secondary,
+                  color: active ? colors.primary : colors.onSurfaceVariant,
                 ),
               ),
               if (reason == null && fallback != null)
                 Text(
                   fallback,
-                  style: const TextStyle(color: secondary, fontSize: 14),
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 14,
+                  ),
                 ),
               if (reason != null)
                 Text(
                   reason,
-                  style: const TextStyle(
-                    color: Color(0xff9f1d37),
-                    fontSize: 14,
-                  ),
+                  style: TextStyle(color: colors.error, fontSize: 14),
                 ),
             ],
           ),
@@ -138,8 +135,6 @@ class AppTile extends StatelessWidget {
         if (canOpen)
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: active ? activeColor : const Color(0xff344ccb),
-              foregroundColor: Colors.white,
               minimumSize: const Size(88, 48),
               textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
                 fontSize: 16,

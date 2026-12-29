@@ -759,8 +759,8 @@ internal class GameViewport(context: android.content.Context, private val page: 
 
 // Leave the buddy and both capsule actions reachable in either orientation.
 internal fun companionSlot(theme: HostTheme) = FrameLayout.LayoutParams(-1, -1).apply {
-    marginStart = theme.dp(COMPANION_WIDTH_DP + 12)
-    marginEnd = theme.dp(112)
+    marginStart = theme.dp(if (BuildConfig.RUNTIME_OVERLAY) 12 else COMPANION_WIDTH_DP + 12)
+    marginEnd = theme.dp(if (BuildConfig.RUNTIME_OVERLAY) 160 else 112)
 }
 
 internal class CompanionNotice(context: android.content.Context) : TextView(context) {

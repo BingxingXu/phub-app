@@ -243,6 +243,38 @@ void main() {
     expect(recent.last.arguments['scope'], scope);
   });
 
+  testWidgets('portrait services show only names and themed status icons', (
+    tester,
+  ) async {
+    capabilities = ['services', 'serviceList'];
+    services.single.addAll({'version': '1.0.0', 'device': true});
+    services.add({
+      'id': 'phub.video',
+      'title': '视频服务 · Video Service',
+      'builtIn': true,
+      'connected': true,
+    });
+    await mount(tester, window: const Size(390, 844));
+    await tester.pumpAndSettle();
+    expect(find.text('视频服务'), findsOneWidget);
+    expect(find.textContaining('项已启用'), findsNothing);
+    expect(find.text('v1.0.0'), findsNothing);
+    final video = find.byIcon(Icons.ondemand_video_rounded);
+    final colors = Theme.of(tester.element(video)).colorScheme;
+    expect(tester.widget<Icon>(video).color, colors.onPrimary);
+    expect(
+      tester.widget<Icon>(find.byIcon(Icons.bluetooth)).color,
+      colors.onSurfaceVariant,
+    );
+    expect(
+      tester.getCenter(video).dy,
+      tester.getCenter(find.byIcon(Icons.bluetooth)).dy,
+    );
+    await tester.tap(find.text('计分板'));
+    await tester.pumpAndSettle();
+    expect(find.text('服务详情'), findsOneWidget);
+  });
+
   testWidgets(
     'installed service opens verified tools directly and removes only after confirmation',
     (tester) async {
@@ -399,7 +431,8 @@ void main() {
       await mount(tester);
       await tester.pumpAndSettle();
       expect(find.text('连接失败'), findsOneWidget);
-      expect(find.text('未启用'), findsOneWidget);
+      expect(find.text('未启用'), findsNothing);
+      expect(find.text('v1.0.0'), findsNothing);
       await tester.tap(find.text('耳机'));
       await tester.pumpAndSettle();
       expect(find.textContaining('助眠服务'), findsWidgets);

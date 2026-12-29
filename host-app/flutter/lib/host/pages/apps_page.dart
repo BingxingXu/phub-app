@@ -549,7 +549,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
               textAlign: TextAlign.end,
               style: TextStyle(
                 color: active > 0
-                    ? activeColor
+                    ? Theme.of(context).colorScheme.primary
                     : Theme.of(context).colorScheme.onSurfaceVariant,
                 fontSize: 14,
               ),

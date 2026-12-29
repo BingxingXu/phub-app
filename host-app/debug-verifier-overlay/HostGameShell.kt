@@ -42,6 +42,12 @@ internal fun Activity.companionButton(open: () -> Unit) = TextView(this).apply {
 internal fun TextView.showCompanionState(active: Boolean, configuring: Boolean, available: Boolean = true) {
     val dp = resources.displayMetrics.density
     val fill = if (active) 0xf00b6557.toInt() else 0xd9202430.toInt()
+    if (BuildConfig.RUNTIME_OVERLAY && (context as? Activity)?.let { RuntimeOverlay.find(it) } != null) {
+        visibility = View.INVISIBLE
+        isActivated = active
+        isEnabled = !configuring && available
+        return
+    }
     text = if (configuring) "···" else "陪玩"
     textSize = 13f
     isActivated = active

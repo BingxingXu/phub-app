@@ -397,7 +397,7 @@ void main() {
       await t.tapAt(t.getCenter(find.bySemanticsLabel(tab).first));
       await t.pumpAndSettle();
     }
-    expect(find.text('视频服务 · Video Service'), findsOneWidget);
+    expect(find.text('视频服务'), findsOneWidget);
     expect(serviceReads, 1);
   });
 

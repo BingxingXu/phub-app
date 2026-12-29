@@ -31,14 +31,14 @@ Future<void> watchAsrMain(List<String> args) async {
 
 @pragma('vm:entry-point')
 void runtimeOverlayMain() => runApp(
-  MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xff087764)),
-    darkTheme: ThemeData(
-      colorSchemeSeed: const Color(0xff70dbbf),
-      brightness: Brightness.dark,
+  HostThemes(
+    builder: (light, dark, mode) => MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: light,
+      darkTheme: dark,
+      themeMode: mode,
+      home: const RuntimeOverlay(),
     ),
-    home: const RuntimeOverlay(),
   ),
 );
 

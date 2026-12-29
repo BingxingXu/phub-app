@@ -1071,7 +1071,9 @@ open class HostMiniappActivity : ComponentActivity() {
                     FrameLayout.LayoutParams(dp(GAME_BAR_DP), -1).apply { marginStart = dp(8) })
             }
             addView(CompanionNotice(this@HostMiniappActivity).apply { showReply(companionReply) },
-                companionSlot(theme))
+                companionSlot(theme).apply {
+                    if (agentLabel != null) marginStart = dp(GAME_BAR_DP + 12)
+                })
         }
         if (isGame && more != null && menuVisible) {
             return gameBar(theme, more, ::finish, theme.night || immersiveGame,
@@ -1092,14 +1094,15 @@ open class HostMiniappActivity : ComponentActivity() {
             } else if (!launching && agentLabel != null) {
                 addView(agentButton(agentLabel.orEmpty(), ink), FrameLayout.LayoutParams(-1,-1).apply { marginEnd = dp(if (menuVisible) 110 else 0) })
             } else if (launching || (!overlay && !isGame)) {
-                val inset = dp(if (launching) 60 else if (menuVisible) 112 else 12)
+                val combined = !launching && menuVisible && appCompanion != null && BuildConfig.RUNTIME_OVERLAY
+                val inset = dp(if (launching) 60 else if (combined) 12 else if (menuVisible) 112 else 12)
                 addView(theme.text(17f, if (launching) splashInk else barInk ?: theme.onSurface, bold = true).apply {
                     text = if (launching) name else navigationTitle ?: name
                     gravity = Gravity.CENTER
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     ViewCompat.setAccessibilityHeading(this, true)
-                }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(inset, 0, inset, 0) })
+                }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(inset, 0, if (combined) dp(160) else inset, 0) })
             }
             if (!launching && menuVisible && agentLabel == null) {
                 appCompanion?.let { open ->

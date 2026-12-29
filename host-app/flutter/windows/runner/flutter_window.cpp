@@ -9,6 +9,7 @@
 #include <flutter/event_stream_handler_functions.h>
 
 #include <optional>
+#include <dwmapi.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -80,6 +81,16 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   auto messenger = flutter_controller_->engine()->messenger();
+  theme_ = std::make_unique<flutter::MethodChannel<Value>>(
+      messenger, "phub/theme", &flutter::StandardMethodCodec::GetInstance());
+  theme_->SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() != "read") return result->NotImplemented();
+    DWORD color = 0;
+    BOOL opaque = FALSE;
+    if (FAILED(DwmGetColorizationColor(&color, &opaque))) return result->Success();
+    const Value accent(static_cast<int64_t>(color | 0xff000000u));
+    result->Success(Value(Map{{Value("light"), accent}, {Value("dark"), accent}}));
+  });
   business_ = std::make_unique<phub::WindowsBusiness>(messenger, GetHandle(), runtimes_);
   channel_ = std::make_unique<flutter::MethodChannel<Value>>(
       messenger, "phub/host/v1", &flutter::StandardMethodCodec::GetInstance());
@@ -215,6 +226,7 @@ void FlutterWindow::Detach() {
   if (events_) events_->SetStreamHandler(nullptr);
   events_.reset();
   if (channel_) channel_->SetMethodCallHandler(nullptr);
+  theme_.reset();
   channel_.reset();
   SetChildContent(nullptr);
   flutter_controller_.reset();
@@ -233,6 +245,8 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (theme_ && (message == WM_DWMCOLORIZATIONCOLORCHANGED || message == WM_SYSCOLORCHANGE))
+    theme_->InvokeMethod("changed", nullptr);
   if (message == WM_COMMAND && phub::pet::IsCommand(wparam)) {
     pet_.Command(static_cast<UINT>(wparam));
     return 0;

@@ -431,16 +431,13 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
                   .where((row) => row['connected'] == true)
                   .length;
               final complete = rows.every((row) => row['connected'] is bool);
-              final count = services
-                  ? context.tr('共 {0} 项', [rows.length])
-                  : context.tr('共 {0} 台', [rows.length]);
-              final status = services
-                  ? context.tr('{0} 项已启用', [active])
-                  : context.tr('{0} 台已连接', [active]);
+              final count = context.tr('共 {0} 台', [rows.length]);
+              final status = context.tr('{0} 台已连接', [active]);
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _description(complete ? '$count  ·  $status' : count),
+                  if (!services)
+                    _description(complete ? '$count  ·  $status' : count),
                   if (services && !wideHome(context))
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -454,28 +451,13 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
                                 width: 88,
                                 child: Column(
                                   children: [
-                                    const SizedBox(height: 10),
-                                    CircleAvatar(
-                                      radius: 24,
-                                      child: Icon(
-                                        row['device'] == true
-                                            ? Icons.bluetooth
-                                            : Icons.extension_outlined,
-                                      ),
-                                    ),
+                                    _ServiceIcon(row),
                                     const SizedBox(height: 6),
                                     Text(
-                                      serviceLabel(context, row, 'title'),
+                                      _serviceTitle(context, row),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
-                                    if (row['version'] is String)
-                                      Text(
-                                        'v${row['version']}',
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
-                                      ),
                                   ],
                                 ),
                               ),
@@ -528,6 +510,58 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
   );
 }
 
+String _serviceTitle(BuildContext context, Map row) {
+  if (row['builtIn'] == true) {
+    if (row['id'] == 'phub.video') {
+      return context.tr('视频服务 · Video Service').split(' · ').first;
+    }
+    if (row['title'] == 'Live2D · 内置' || row['title'] == 'Live2D · Built in') {
+      return 'Live2D';
+    }
+  }
+  return serviceLabel(context, row, 'title');
+}
+
+class _ServiceIcon extends StatelessWidget {
+  const _ServiceIcon(this.row);
+  final Map row;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final stored = row['storageOnly'] == true;
+    final active = !stored && row['connected'] == true;
+    final icon = switch (row['id']) {
+      'phub.video' => Icons.ondemand_video_rounded,
+      '74e207ce-cac6-4e55-b582-c8648abc5cc9' => Icons.face_rounded,
+      _ => row['device'] == true ? Icons.bluetooth : Icons.extension_outlined,
+    };
+    return Semantics(
+      value: stored
+          ? context.tr('仅保存服务包')
+          : switch (row['connected']) {
+              true => context.tr('已启用'),
+              false => context.tr('未启用'),
+              _ => null,
+            },
+      child: Container(
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: active ? colors.primary : colors.surfaceContainerLow,
+          border: active ? null : Border.all(color: colors.outline),
+        ),
+        child: Icon(
+          icon,
+          size: 27,
+          color: active ? colors.onPrimary : colors.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 /// Switching accounts removes the old rows and their expanded state together.
 class _Entry extends StatelessWidget {
   const _Entry({
@@ -543,14 +577,6 @@ class _Entry extends StatelessWidget {
   final VoidCallback? onManage;
 
   String? _status(BuildContext context) {
-    if (services) {
-      if (row['storageOnly'] == true) return context.tr('仅保存服务包');
-      return switch (row['connected']) {
-        true => context.tr('已启用'),
-        false => context.tr('未启用'),
-        _ => null,
-      };
-    }
     return switch (row['connectionState']) {
       'connected' => context.tr('已连接'),
       'connecting' => context.tr('正在连接'),
@@ -567,11 +593,18 @@ class _Entry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (services) {
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: _ServiceIcon(row),
+        title: Text(_serviceTitle(context, row)),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: onManage,
+      );
+    }
     final title = serviceLabel(context, row, 'title');
     final description = serviceLabel(context, row, 'description');
     final status = _status(context);
-    final version = row['version'];
-    final summary = services && version is String ? 'v$version' : description;
     final large = MediaQuery.textScalerOf(context).scale(16) > 20;
     final color = row['connectionState'] == 'failed'
         ? Theme.of(context).colorScheme.error
@@ -592,19 +625,11 @@ class _Entry extends StatelessWidget {
             backgroundColor: Theme.of(
               context,
             ).colorScheme.primary.withValues(alpha: .09),
-            child: services && title.isNotEmpty
-                ? Text(
-                    title.characters.first,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  )
-                : Icon(
-                    Icons.bluetooth_rounded,
-                    size: 22,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
+            child: Icon(
+              Icons.bluetooth_rounded,
+              size: 22,
+              color: Theme.of(context).colorScheme.primary,
+            ),
           );
     final heading = Text(
       title,
@@ -619,20 +644,10 @@ class _Entry extends StatelessWidget {
       runSpacing: 3,
       children: [
         if (status != null) Text(status, style: caption.copyWith(color: color)),
-        if (summary.isNotEmpty && (services || status == null))
-          Text(summary, style: caption),
+        if (description.isNotEmpty && status == null)
+          Text(description, style: caption),
       ],
     );
-    if (services) {
-      return ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: leading,
-        title: heading,
-        subtitle: subtitle,
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: onManage,
-      );
-    }
     final details = <Widget>[
       if (status != null &&
           description.isNotEmpty &&

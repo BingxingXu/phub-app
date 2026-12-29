@@ -1,6 +1,24 @@
 import Flutter
 import UIKit
 
+@MainActor
+private func installTheme(_ messenger: FlutterBinaryMessenger, view: UIView) {
+  let channel = FlutterMethodChannel(name: "phub/theme", binaryMessenger: messenger)
+  channel.setMethodCallHandler { [weak view] call, result in
+    guard call.method == "read" else { return result(FlutterMethodNotImplemented) }
+    let tint = view?.tintColor ?? UIColor.systemBlue
+    func argb(_ style: UIUserInterfaceStyle) -> Int {
+      let color = tint.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+      var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+      guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0xff007aff }
+      return 0xff000000 | (Int((r * 255).rounded()) << 16)
+        | (Int((g * 255).rounded()) << 8) | Int((b * 255).rounded())
+    }
+    result(["light": argb(.light), "dark": argb(.dark),
+            "appearance": HostPreferences.value("profile.appearance")] as [String: Any])
+  }
+}
+
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private var runtimeChannel: FlutterMethodChannel?
@@ -15,6 +33,7 @@ import UIKit
     GeneratedPluginRegistrant.register(with: self)
     let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
     if let host = window?.rootViewController as? FlutterViewController {
+      installTheme(host.binaryMessenger, view: host.view)
       let runtime = FlutterMethodChannel(name: "phub/ios-runtime/v1", binaryMessenger: host.binaryMessenger)
       let account = FlutterMethodChannel(name: "phub/business/v1", binaryMessenger: host.binaryMessenger)
       runtimeChannel = runtime
@@ -134,6 +153,7 @@ private final class PageOverlay {
   init?(_ page: UIViewController, session: String, actions: [[String: Any]],
         avatar: @escaping () -> [String: Any]?, command: @escaping (String) -> Void) {
     guard engine.run(withEntrypoint: "runtimeOverlayMain") else { return nil }
+    installTheme(engine.binaryMessenger, view: page.view)
     let channel = FlutterMethodChannel(name: "phub/runtime-overlay", binaryMessenger: engine.binaryMessenger)
     self.channel = channel
     channel.setMethodCallHandler { [weak self, weak page] call, result in

@@ -2,25 +2,25 @@ import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'artwork.dart';
+import 'host/bootstrap.dart' show HostThemes;
 import 'runner.dart';
 
 const _ink = Color(0xff16203d);
 const _muted = Color(0xff465273);
 const _active = Color(0xff00664e);
-const _accent = Color(0xff2446c6);
 
 class Desktop extends StatelessWidget {
   const Desktop(this.sessions, {super.key});
   final List<Session> sessions;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) =>
+      HostThemes(builder: (light, _, _) => _shell(light));
+
+  Widget _shell(ThemeData theme) => MaterialApp(
     title: 'PHub',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: _accent),
-      fontFamilyFallback: const ['PingFang SC'],
-    ),
+    theme: theme,
     home: SafeArea(
       child: Scaffold(
         body: CustomPaint(
@@ -286,9 +286,9 @@ class _Actions extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
-                  color: _accent,
+                  color: Theme.of(context).colorScheme.primary,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -298,7 +298,7 @@ class _Actions extends StatelessWidget {
                     ? Icons.flip_to_front_rounded
                     : Icons.north_east_rounded,
                 size: 16,
-                color: _accent,
+                color: Theme.of(context).colorScheme.primary,
               ),
             ],
           ),
@@ -365,7 +365,9 @@ class _ActionState extends State<_Action> {
         decoration: ShapeDecoration(
           shape: StadiumBorder(
             side: BorderSide(
-              color: focused ? _accent : Colors.transparent,
+              color: focused
+                  ? Theme.of(context).colorScheme.primary
+                  : Colors.transparent,
               width: 2,
             ),
           ),

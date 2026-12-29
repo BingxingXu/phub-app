@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/widgets/runtime_overlay.dart';
+import 'package:phub_desktop/host/bootstrap.dart';
 
 void main() {
   const channel = MethodChannel('phub/runtime-overlay');
@@ -26,6 +27,55 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'host and overlay adapt to system accent changes and appearance',
+    (tester) async {
+      const theme = MethodChannel('phub/theme');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var light = 0xff0054d6;
+      messenger.setMockMethodCallHandler(
+        theme,
+        (call) async => {
+          'light': light,
+          'dark': 0xffa6d0ff,
+          'appearance': 'light',
+        },
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(theme, null));
+      await tester.pumpWidget(
+        HostThemes(
+          builder: (l, d, m) => MaterialApp(
+            theme: l,
+            darkTheme: d,
+            themeMode: m,
+            home: const SizedBox.shrink(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      MaterialApp app() => tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app().theme!.colorScheme.primary, Color(light));
+      expect(app().darkTheme!.colorScheme.primary, const Color(0xffa6d0ff));
+      expect(app().themeMode, ThemeMode.light);
+      light = 0xff126646;
+      await messenger.handlePlatformMessage(
+        theme.name,
+        theme.codec.encodeMethodCall(const MethodCall('changed')),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(app().theme!.colorScheme.primary, Color(light));
+    },
+  );
+
+  test('very pale accent is toned for legibility', () {
+    final colors = hostTheme(
+      Brightness.light,
+      systemColor: 0xffffffcc,
+    ).colorScheme;
+    expect(colors.primary.computeLuminance(), lessThan(.184));
+  });
 
   testWidgets('mobile runtime routes tasks and dismisses its modal', (
     tester,
@@ -55,16 +105,33 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetDevicePixelRatio);
       final base = {
-        'buttons': [698, 0, 96, 48],
-        'buddy': [8, 0, 84, 48],
+        'buttons': [650, 0, 144, 48],
+        'buddy': true,
         'active': true,
         'label': '陪玩',
       };
       await state(tester, base);
-      await tester.tap(find.text('陪玩'));
+      expect(find.text('陪玩'), findsNothing);
+      final cat = find.bySemanticsLabel('陪玩');
+      expect(cat, findsOneWidget);
+      expect(tester.getCenter(cat).dx, closeTo(674, 1));
+      expect(tester.getCenter(find.byTooltip('更多')).dx, closeTo(722, 1));
+      await tester.tap(cat);
       expect(sent.last.method, 'buddy');
       await tester.tap(find.byTooltip('更多'));
       expect(sent.last.method, 'more');
+      await tester.tap(find.byTooltip('关闭应用'));
+      expect(sent.last.method, 'close');
+      await state(tester, {...base, 'active': false, 'enabled': false});
+      await tester.tap(cat);
+      expect(sent.last.method, 'close');
+      await state(tester, {
+        ...base,
+        'buddy': null,
+        'buttons': [698, 0, 96, 48],
+      });
+      expect(cat, findsNothing);
+      expect(tester.getCenter(find.byTooltip('更多')).dx, closeTo(722, 1));
       await state(tester, {
         ...base,
         'sheet': {
