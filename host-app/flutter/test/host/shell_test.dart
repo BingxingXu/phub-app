@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show AdaptiveLiquidGlassLayer, GlassPerformanceMonitor, GlassTabBar;
 import 'package:phub_desktop/host/bootstrap.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+class _ThemeDirectory extends PathProviderPlatform {
+  final root = Directory.systemTemp.createTempSync('phub-theme-');
+  @override
+  Future<String> getApplicationSupportPath() async => root.path;
+}
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -316,6 +324,101 @@ void main() {
       expect(find.text('语言'), findsOneWidget);
     },
   );
+
+  testWidgets('Theme below Language updates the shell and survives restart', (
+    t,
+  ) async {
+    final previous = PathProviderPlatform.instance;
+    final storage = _ThemeDirectory();
+    PathProviderPlatform.instance = storage;
+    const channel = MethodChannel('phub/theme');
+    var systemDark = 0xff7ae6c2;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {'light': 0xff006644, 'dark': systemDark},
+    );
+    language = 'zh';
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 800);
+    addTearDown(() {
+      PathProviderPlatform.instance = previous;
+      storage.root.deleteSync(recursive: true);
+      messenger.setMockMethodCallHandler(channel, null);
+      t.view.reset();
+      t.platformDispatcher.clearPlatformBrightnessTestValue();
+    });
+    Future<void> start(String label) async {
+      await t.pumpWidget(const HostApp());
+      await t.pumpAndSettle();
+      await t.tapAt(t.getCenter(find.bySemanticsLabel(label).first));
+      await t.pumpAndSettle();
+    }
+
+    Future<void> choose(String label) async {
+      await t.ensureVisible(find.text(label));
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+    }
+
+    ThemeData theme() => Theme.of(t.element(find.byType(Scaffold).last));
+    await start('我的');
+    expect(find.text('主题'), findsOneWidget);
+    expect(
+      t.getTopLeft(find.text('主题')).dy,
+      greaterThan(t.getTopLeft(find.text('语言')).dy),
+    );
+    expect(find.text('鸢尾紫'), findsOneWidget);
+    expect(theme().colorScheme.primary, const Color(0xff7929a8));
+    final purple = theme();
+    await choose('主题');
+    final accents = <Color>{};
+    for (final label in ['鸢尾紫', '冰川青', '松林绿', '琥珀橙', '玫瑰红', '海湾蓝']) {
+      await choose(label);
+      accents.add(theme().colorScheme.primary);
+    }
+    expect(accents, hasLength(6));
+    final blue = theme();
+    expect(blue.scaffoldBackgroundColor, isNot(purple.scaffoldBackgroundColor));
+    expect(blue.colorScheme.surface, isNot(purple.colorScheme.surface));
+    await binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('海湾蓝'), findsOneWidget);
+    expect(
+      t.widget<GlassTabBar>(find.byType(GlassTabBar)).selectedIconColor,
+      blue.colorScheme.primary,
+    );
+    await t.pumpWidget(const SizedBox());
+    language = 'en';
+    await start('Me');
+    expect(find.text('Blue'), findsOneWidget);
+    expect(theme().colorScheme.primary, blue.colorScheme.primary);
+    await choose('Theme');
+    t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await t.pumpAndSettle();
+    expect(theme().brightness, Brightness.dark);
+    expect(theme().colorScheme.primary, isNot(const Color(0xff7ae6c2)));
+    await choose('System default');
+    expect(theme().colorScheme.primary, const Color(0xff7ae6c2));
+    systemDark = 0xffffb87d;
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('changed')),
+      (_) {},
+    );
+    await t.pumpAndSettle();
+    expect(theme().colorScheme.primary, const Color(0xffffb87d));
+    storage.root.deleteSync(recursive: true);
+    File(storage.root.path).createSync();
+    try {
+      await choose('Rose');
+      expect(find.text("Couldn't save. Try again later."), findsOneWidget);
+      expect(theme().colorScheme.primary, const Color(0xffffb87d));
+    } finally {
+      File(storage.root.path).deleteSync();
+      storage.root.createSync();
+    }
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'language changes update the open page and previously visited tabs',

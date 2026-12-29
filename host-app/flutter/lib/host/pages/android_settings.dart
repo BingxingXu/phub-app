@@ -521,7 +521,7 @@ class _SettingsState extends State<_SettingsPage> {
           }
         : {'': context.tr('跟随系统'), 'zh': '简体中文', 'en': 'English'};
     return [
-      group(appearance ? context.tr('主题') : context.tr('界面语言'), [
+      group(appearance ? context.tr('深色模式') : context.tr('界面语言'), [
         for (final e in values.entries)
           choice(
             e.value,

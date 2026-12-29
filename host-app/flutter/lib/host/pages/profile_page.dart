@@ -1,15 +1,17 @@
-import '../strings.dart';
 import 'dart:typed_data';
-import '../widgets/host_glass.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../palette.dart';
 import '../services/business.dart';
 import '../services/speech_api.dart';
-
-import 'proxy_page.dart';
+import '../strings.dart';
+import '../widgets/host_glass.dart';
 import 'android_settings.dart';
 import 'profile_route.dart';
+import 'proxy_page.dart';
+import 'theme_page.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({
@@ -431,7 +433,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   context.tr('外观'),
                   CupertinoIcons.sun_max,
                   colors.primary,
-                  context.tr('主题与深色模式'),
+                  context.tr('深色模式'),
                 ),
                 ?native(
                   'profile.language',
@@ -439,6 +441,21 @@ class _ProfilePageState extends State<ProfilePage> {
                   CupertinoIcons.globe,
                   colors.primary,
                 ),
+                if (PaletteScope.maybeOf(context) case final palette?)
+                  tile(
+                    context.tr('主题'),
+                    CupertinoIcons.color_filter,
+                    colors.primary,
+                    () => act(
+                      () => pushProfilePage<void>(
+                        context,
+                        'profile.theme',
+                        (_) => const ThemePage(),
+                      ),
+                      navigation: true,
+                    ),
+                    detail: context.tr(palette.current.label),
+                  ),
               ]),
               group([
                 ?native(

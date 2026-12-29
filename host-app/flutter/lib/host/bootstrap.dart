@@ -5,7 +5,9 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+
 import '../runner.dart';
+import 'palette.dart';
 import 'shell.dart';
 import 'strings.dart';
 import 'services/host_state.dart';
@@ -50,7 +52,8 @@ class HostThemes extends StatefulWidget {
 
 class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
   static const channel = MethodChannel('phub/theme');
-  Map? palette;
+  Map? system;
+  HostPalette selected = HostPalette.purple;
   int generation = 0;
   @override
   void initState() {
@@ -60,6 +63,25 @@ class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
       if (call.method == 'changed') await refresh();
     });
     refresh();
+    restorePalette();
+  }
+
+  Future<void> restorePalette() async {
+    final previous = selected;
+    try {
+      final stored = await HostPalette.read();
+      if (mounted && selected == previous && stored != selected) {
+        setState(() => selected = stored);
+      }
+    } on Exception {
+      // Standalone engines and tests may have no application support directory.
+    }
+  }
+
+  Future<void> select(HostPalette next) async {
+    if (next == selected) return;
+    await next.save();
+    if (mounted) setState(() => selected = next);
   }
 
   Future<void> refresh() async {
@@ -68,10 +90,10 @@ class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
       final next = await channel.invokeMapMethod<String, dynamic>('read');
       if (mounted &&
           request == generation &&
-          (palette?['light'] != next?['light'] ||
-              palette?['dark'] != next?['dark'] ||
-              palette?['appearance'] != next?['appearance'])) {
-        setState(() => palette = next);
+          (system?['light'] != next?['light'] ||
+              system?['dark'] != next?['dark'] ||
+              system?['appearance'] != next?['appearance'])) {
+        setState(() => system = next);
       }
     } on MissingPluginException {
       // Test and standalone engines can use the default host palette.
@@ -82,7 +104,10 @@ class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) refresh();
+    if (state == AppLifecycleState.resumed) {
+      refresh();
+      restorePalette();
+    }
   }
 
   @override
@@ -95,22 +120,31 @@ class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(
-    hostTheme(Brightness.light, systemColor: palette?['light']),
-    hostTheme(Brightness.dark, systemColor: palette?['dark']),
-    switch (palette?['appearance']) {
-      'dark' => ThemeMode.dark,
-      'light' => ThemeMode.light,
-      _ => ThemeMode.system,
-    },
+  Widget build(BuildContext context) => PaletteScope(
+    current: selected,
+    hasSystemColor: system?['light'] != null || system?['dark'] != null,
+    select: select,
+    child: widget.builder(
+      hostTheme(
+        Brightness.light,
+        systemColor: selected.light ?? system?['light'],
+      ),
+      hostTheme(Brightness.dark, systemColor: selected.dark ?? system?['dark']),
+      switch (system?['appearance']) {
+        'dark' => ThemeMode.dark,
+        'light' => ThemeMode.light,
+        _ => ThemeMode.system,
+      },
+    ),
   );
 }
 
 ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
   final dark = brightness == Brightness.dark;
-  final seed = Color(systemColor ?? (dark ? 0xffd9a7ff : 0xff7929a8));
-  final background = Color(dark ? 0xff101114 : 0xfff2f2f6);
-  final surface = Color(dark ? 0xff1b1d22 : 0xffffffff);
+  final seed = Color(
+    systemColor ??
+        (dark ? HostPalette.purple.dark! : HostPalette.purple.light!),
+  );
   final ink = Color(dark ? 0xfff5f5f7 : 0xff15151a);
   final generated = ColorScheme.fromSeed(
     seedColor: seed,
@@ -121,6 +155,11 @@ ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
       (dark ? seed.computeLuminance() < .26 : seed.computeLuminance() > .183)
       ? generated.primary
       : seed;
+  // A soft wash behind the glass keeps the accent visible through clear panels.
+  Color tint(int base, double amount) =>
+      Color.alphaBlend(accent.withValues(alpha: amount), Color(base));
+  final background = dark ? tint(0xff0b0d11, .055) : tint(0xfff8f9fc, .065);
+  final surface = dark ? tint(0xff16181d, .055) : tint(0xffffffff, .016);
   final scheme = generated.copyWith(
     primary: accent,
     secondary: accent,
@@ -130,7 +169,7 @@ ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
     onPrimaryContainer: ink,
     surface: surface,
     surfaceContainerLowest: surface,
-    surfaceContainerLow: Color(dark ? 0xff292b32 : 0xfff5f6f8),
+    surfaceContainerLow: dark ? tint(0xff24262b, .06) : tint(0xfffafbfc, .045),
     onSurface: ink,
     onSurfaceVariant: Color(dark ? 0xffbdbec6 : 0xff62636d),
     outline: Color(dark ? 0xff35373e : 0xffe1e2e7),

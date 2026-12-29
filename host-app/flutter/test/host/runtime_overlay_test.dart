@@ -29,7 +29,7 @@ void main() {
   }
 
   testWidgets(
-    'host and overlay adapt to system accent changes and appearance',
+    'host and overlay default to purple even when the system accent changes',
     (tester) async {
       const theme = MethodChannel('phub/theme');
       final messenger = tester.binding.defaultBinaryMessenger;
@@ -55,8 +55,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       MaterialApp app() => tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(app().theme!.colorScheme.primary, Color(light));
-      expect(app().darkTheme!.colorScheme.primary, const Color(0xffa6d0ff));
+      expect(app().theme!.colorScheme.primary, const Color(0xff7929a8));
+      expect(app().darkTheme!.colorScheme.primary, const Color(0xffd9a7ff));
       expect(app().themeMode, ThemeMode.light);
       light = 0xff126646;
       await messenger.handlePlatformMessage(
@@ -65,7 +65,7 @@ void main() {
         (_) {},
       );
       await tester.pumpAndSettle();
-      expect(app().theme!.colorScheme.primary, Color(light));
+      expect(app().theme!.colorScheme.primary, const Color(0xff7929a8));
     },
   );
 
