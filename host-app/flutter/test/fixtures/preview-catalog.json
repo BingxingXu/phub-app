@@ -27,8 +27,7 @@
     "method": "gameIntro",
     "kind": "lynx",
     "icon": "maze",
-    "mode": "standard",
-    "androidId": "378efe96-a0ae-4a08-8fac-f46ae8f8425f"
+    "mode": "standard"
   },
   {
     "key": "tv",

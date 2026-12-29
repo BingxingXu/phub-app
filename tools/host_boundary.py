@@ -17,7 +17,7 @@ LITERAL = re.compile(
     r'"/score"|radio-v1|silent-seven|ice-x\b|bililite|libretv|meow-html|orbit-tap|phaser-stars|videoforge|'
     r'res://main\.tscn|'
     r'SKG_SERVICE_DIR|SKG-BLEK52|\bSkg(?:DeviceProfile|Frame(?:Stream)?)?\b|phubSnapshot\??\.phase|#tools button|dialog a\.button|成功解锁|损失一条生命|闯关成功|静音七秒|侦探席|剩余调档|初始调档|已公开证据|remainingInspections|黑猫换牌|接星星|点亮星环|aliyuncs\.com|cloudflarestorage\.com|'
-    r'miniapps[/\\]service-demo[/\\]|src/(?:androidTest|test)/assets/|/examples/minigames/',re.I)
+    r'miniapps[/\\]service-demo[/\\]|src/(?:androidTest|test)/assets/|[/\\]minigames[/\\]',re.I)
 # Only pre-existing storage migrations, Bluetooth SIG identifiers and the
 # platform avatar service. Do not exempt the rest of a migration file.
 COMPAT = {

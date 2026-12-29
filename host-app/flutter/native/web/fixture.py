@@ -12,7 +12,7 @@ from review import default_review, load, stage_web
 rows = [r for r in load(default_review()) if r['engine']=='Web']
 if not rows:
     sys.exit(0)
-root = Path(os.environ.get('PHUB_WEB_PROJECTS', here.parents[4]/'examples/minigames'))
+root = Path(os.environ.get('PHUB_WEB_PROJECTS', here.parents[4]/'minigames'))
 target = Path(sys.argv[1])
 legacy = os.environ.get('PHUB_MEOW_HTML')
 if legacy and len(rows) != 1:

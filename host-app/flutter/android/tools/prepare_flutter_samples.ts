@@ -51,7 +51,7 @@ async function buildWeb(name: string, dest: string) {
   const html = join(stage, 'sources', dest);
   const game = join(stage, 'compiled', dest);
   await mkdir(html,{recursive:true});
-  await cp(join(workspace, 'examples/minigames', name, 'index.html'), join(html, 'index.html'));
+  await cp(join(workspace, 'minigames', name, 'index.html'), join(html, 'index.html'));
   const result = await buildGame({
     files: new ProjectFiles(html, stage, 'minigame'), output: game,
     signal: new AbortController().signal, log: console.log,
