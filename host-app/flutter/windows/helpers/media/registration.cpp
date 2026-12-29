@@ -25,7 +25,9 @@ std::shared_ptr<Bridge> Register(Registry registry, const std::string& manifest,
     } else pair=bridge->OpenTracks(src,sources,tracks);
     auto player=std::make_unique<Player>(canvas,rect,std::move(pair.video),std::move(notify),
                                          std::move(pair.audio),false,std::move(prepared));
-    player->Mute(muted);
+    // A new player starts unmuted. Require SetMute only for explicit mute
+    // requests, including on implementations without a volume service.
+    if (muted) player->Mute(true);
     return player;
   });
   return bridge;

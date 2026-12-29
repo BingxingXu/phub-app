@@ -139,5 +139,12 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
     add_test(NAME media_native_decode COMMAND media_native_decode "${clock_fixture}")
     set_tests_properties(media_native_decode PROPERTIES TIMEOUT 60)
+    # The rendering test needs a desktop and an audio sink. Keep the eight
+    # headless checks usable on Windows workers without interactive sessions.
+    add_executable(media_window_test EXCLUDE_FROM_ALL native_window.cpp)
+    target_link_libraries(media_window_test PRIVATE phub_windows_media)
+    if(MINGW)
+      target_link_options(media_window_test PRIVATE -municode)
+    endif()
   endif()
 endif()

@@ -20,6 +20,17 @@ using Microsoft::WRL::ComPtr;
 namespace {
 void Check(HRESULT hr) { Require(SUCCEEDED(hr),"video_error"); }
 
+// MFPlay implementations return either signed or unsigned 100 ns timestamps.
+// Read the matching union member before converting to the session clock.
+int64_t Milliseconds(PROPVARIANT& value) {
+  int64_t result=-1;
+  if (value.vt==VT_I8 && value.hVal.QuadPart>=0) result=value.hVal.QuadPart/10000;
+  if (value.vt==VT_UI8) result=static_cast<int64_t>(value.uhVal.QuadPart/10000);
+  PropVariantClear(&value);
+  Require(result>=0,"video_error");
+  return result;
+}
+
 // The decoder only gets an IStream. It cannot follow a CDN URL or forward
 // cookies via an independent Media Foundation HTTP stack.
 class VideoStream final : public IStream {
@@ -256,12 +267,6 @@ class Events final : public IMFPMediaPlayerCallback {
     try {
       if (FAILED(e->hrEvent)) return notify_("error");
       switch (e->eEventType) {
-        case MFP_EVENT_TYPE_MEDIAITEM_CREATED: {
-          auto item=reinterpret_cast<MFP_MEDIAITEM_CREATED_EVENT*>(e)->pMediaItem;
-          auto tracks=tracks_.lock();
-          if (!tracks || !tracks->Bind(item) || FAILED(e->pMediaPlayer->SetMediaItem(item))) notify_("error");
-          return;
-        }
         case MFP_EVENT_TYPE_MEDIAITEM_SET:
           if (auto tracks=tracks_.lock()) {
             tracks->Resize();
@@ -451,15 +456,21 @@ struct Player::Impl {
         tracks->delivered=true;
         Require(!tracks->failed);
       }
-      if (!tracks->split) {
-        Check(self->player->CreateMediaItemFromObject(tracks->parts[0].Get(),FALSE,0,nullptr));
-        return 0;
+      IMFMediaSource* source=tracks->parts[0].Get();
+      if (tracks->split) {
+        ComPtr<IMFCollection> sources;
+        Check(MFCreateCollection(&sources));
+        for (auto& part : tracks->parts) Check(sources->AddElement(part.Get()));
+        Check(MFCreateAggregateSource(sources.Get(),&tracks->aggregate));
+        source=tracks->aggregate.Get();
       }
-      ComPtr<IMFCollection> sources;
-      Check(MFCreateCollection(&sources));
-      for (auto& part : tracks->parts) Check(sources->AddElement(part.Get()));
-      Check(MFCreateAggregateSource(sources.Get(),&tracks->aggregate));
-      Check(self->player->CreateMediaItemFromObject(tracks->aggregate.Get(),FALSE,0,nullptr));
+      // Resolve already opened each byte stream asynchronously. Wrap the
+      // resolved source directly. Wine 9 writes to the item output even in
+      // async mode, where MFPlay normally accepts a null output pointer.
+      ComPtr<IMFPMediaItem> item;
+      Check(self->player->CreateMediaItemFromObject(source,TRUE,0,&item));
+      Require(tracks->Bind(item.Get()),"video_error");
+      Check(self->player->SetMediaItem(item.Get()));
     } catch (...) {
       try { auto callback=self->notify; callback("error"); } catch (...) {}
     }
@@ -614,18 +625,14 @@ void Player::Seek(int64_t ms) {
 int64_t Player::Duration() const {
   PROPVARIANT t{};
   Check(impl_->player->GetDuration(GUID_NULL,&t));
-  int64_t result=t.vt==VT_I8 ? t.hVal.QuadPart/10000 : -1;
-  PropVariantClear(&t);
+  int64_t result=Milliseconds(t);
   Require(result>0,"video_error");
   return result;
 }
 int64_t Player::Position() const {
   PROPVARIANT t{};
   Check(impl_->player->GetPosition(GUID_NULL,&t));
-  int64_t result=t.vt==VT_I8 ? t.hVal.QuadPart/10000 : -1;
-  PropVariantClear(&t);
-  Require(result>=0,"video_error");
-  return result;
+  return Milliseconds(t);
 }
 void Player::Fullscreen(bool enabled) {
   if (impl_->full==enabled) return;

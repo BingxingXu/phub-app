@@ -25,7 +25,9 @@ test('protected video support requires numeric version 1 on a native host', asyn
   for (const version of [1, 2, true, '1', null, 0]) {
     const capabilities = {mediaDecrypt:version, clearKey:version};
     host({getVideoSupport:reply({ok:true, controlsVersion:1, capabilities})});
-    expect((await sdk.video.getSupport()).capabilities).toEqual(version === 1 ? capabilities : {});
+    expect((await sdk.video.getSupport()).capabilities).toEqual(
+      version === 1 ? {mediaDecrypt:1, clearKey:1} : {},
+    );
   }
   host({webPreview:true, getVideoSupport:reply({ok:true, controlsVersion:1, capabilities:{mediaDecrypt:1, clearKey:1}})});
   expect((await sdk.video.getSupport()).capabilities).toBeUndefined();

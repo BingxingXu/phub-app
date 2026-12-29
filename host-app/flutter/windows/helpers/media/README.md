@@ -1,5 +1,14 @@
 # Windows 原生网络和 MP4 组件
 
+### 可选的窗口实播验证
+
+在有桌面和音频输出的 Windows 测试会话中，在现有独立构建目录运行
+`cmake --build <build> --config Release --target media_window_test`。
+从 windows 目录运行 `<build>\Release\media_window_test.exe tests\fixtures\media_clock.mp4`。
+单配置生成器的程序直接位于构建目录。样本会播放短测试音，可使用独立的虚拟音频输出。
+该用例通过 Player 的 Range 读取接口加载本地样本，要求原生渲染器报告首帧、播放时间前进并自然结束。
+窗口用例独立于八项无界面测试。Wine 和虚拟音频输出可检查消息和时钟，不能验证实体声卡或原生 Windows 显卡驱动。
+
 此目录实现 Windows Lynx Helper 可链接的 C++17 库。默认的 Flutter/Phaser 应用不链接该库。主工程可通过 `-DPHUB_BUILD_WINDOWS_MEDIA=ON` 编译它。独立 CMake 工程无需 Flutter 或 Phaser。
 
 [Windows Lynx 窗口](../lynx/README.md) 默认没有网络权限。集成工程同时开启 PHUB_WINDOWS_LYNX、PHUB_BUILD_WINDOWS_MEDIA 和 PHUB_WINDOWS_MEDIA_PREVIEW 后，可选配独立的 PHubMedia.exe。构建时核对模板和清单摘要，宿主启动时核对程序和依赖。原生媒体组件可以在 Mac 交叉编译，尚需 Windows 真机验收。
