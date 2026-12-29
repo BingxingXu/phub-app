@@ -30,6 +30,29 @@ struct Framework {
   ~Framework() { MFShutdown(); }
 };
 
+// An AAC decoder can update stream metadata when it outputs the first
+// packet. Only continue if the new output is still the exact PCM layout.
+inline void CheckPcm(IMFSourceReader* reader,DWORD channel) {
+  ComPtr<IMFMediaType> actual;
+  Check(reader->GetCurrentMediaType(channel,&actual));
+  GUID format{};
+  Check(actual->GetGUID(MF_MT_SUBTYPE,&format));
+  const auto bits=MFGetAttributeUINT32(actual.Get(),MF_MT_AUDIO_BITS_PER_SAMPLE,0);
+  const auto channels=MFGetAttributeUINT32(actual.Get(),MF_MT_AUDIO_NUM_CHANNELS,0);
+  const auto rate=MFGetAttributeUINT32(actual.Get(),MF_MT_AUDIO_SAMPLES_PER_SECOND,0);
+  const auto alignment=MFGetAttributeUINT32(actual.Get(),MF_MT_AUDIO_BLOCK_ALIGNMENT,0);
+#ifdef PHUB_MEDIA_DECODE_DIAGNOSTICS
+  std::fprintf(stderr,"audio pcm=%d bits=%u channels=%u rate=%u alignment=%u\n",
+               int(format==MFAudioFormat_PCM),bits,channels,rate,alignment);
+#endif
+  Require(format==MFAudioFormat_PCM && bits==16 && channels==1 && rate==16000 && alignment==2,"pcm_format");
+}
+
+inline void CheckPcmSample(IMFSourceReader* reader,DWORD channel,DWORD flags) {
+  Require(!(flags&MF_SOURCE_READERF_ERROR),"pcm_reader");
+  if (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) CheckPcm(reader,channel);
+}
+
 // A decoder may expose NV12 without a Media Foundation RGB converter.
 // Sample the requested pixels only, including the shared 2x2 chroma cells.
 struct Nv12 {
@@ -75,7 +98,7 @@ class PrepTrack {
       :pin_(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
                         FILE_FLAG_OPEN_REPARSE_POINT,nullptr)),
        channel_(picture ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM) {
-    Require(Size(pin_.Get())>0);
+    Require(Size(pin_.Get())>0,"invalid_media_file");
     ComPtr<IMFByteStream> stream;
     Check(MFCreateFile(MF_ACCESSMODE_READ,MF_OPENMODE_FAIL_IF_NOT_EXIST,MF_FILEFLAGS_NONE,path.c_str(),&stream));
     ComPtr<IMFAttributes> options;
@@ -103,17 +126,14 @@ class PrepTrack {
       status=reader_->SetCurrentMediaType(channel_,nullptr,type.Get());
     }
     Check(status);
+    if (!picture) {
+      CheckPcm(reader_.Get(),channel_);
+      return;
+    }
     ComPtr<IMFMediaType> actual;
     Check(reader_->GetCurrentMediaType(channel_,&actual));
     GUID format{};
     Check(actual->GetGUID(MF_MT_SUBTYPE,&format));
-    if (!picture) {
-      Require(format==MFAudioFormat_PCM &&
-              MFGetAttributeUINT32(actual.Get(),MF_MT_AUDIO_BITS_PER_SAMPLE,0)==16 &&
-              MFGetAttributeUINT32(actual.Get(),MF_MT_AUDIO_NUM_CHANNELS,0)==1 &&
-              MFGetAttributeUINT32(actual.Get(),MF_MT_AUDIO_SAMPLES_PER_SECOND,0)==16000,"pcm_format");
-      return;
-    }
     Check(MFGetAttributeSize(actual.Get(),MF_MT_FRAME_SIZE,&w_,&h_));
     Require(w_ && h_ && w_<=8192 && h_<=8192);
     if (format==MFVideoFormat_NV12) {
@@ -153,9 +173,13 @@ class PrepTrack {
       ComPtr<IMFSample> sample;
       Check(reader_->ReadSample(channel_,0,nullptr,&flags,&time,&sample));
       Require(!cancelled,"cancelled");
-      Require(!(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)));
+#ifdef PHUB_MEDIA_DECODE_DIAGNOSTICS
+      if (flags) std::fprintf(stderr,"stream flags=0x%lx time=%lld\n",flags,time);
+#endif
+      if (w_) Require(!(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)),"video_format");
+      else CheckPcmSample(reader_.Get(),channel_,flags);
       if (sample) {
-        Require(time>=-864000000000LL);
+        Require(time>=-864000000000LL,"sample_time");
         if (time>=int64_t(end)*10000) return;
         ComPtr<IMFMediaBuffer> buffer;
         Check(sample->ConvertToContiguousBuffer(&buffer));
@@ -163,7 +187,7 @@ class PrepTrack {
         DWORD bytes=0;
         Check(buffer->Lock(&data,nullptr,&bytes));
         struct Unlock { IMFMediaBuffer* p; ~Unlock(){ p->Unlock(); } } unlock{buffer.Get()};
-        Require(data!=nullptr);
+        Require(data!=nullptr,"sample_buffer");
         if (nv12_.stride) nv12_.Validate(bytes);
         else if (w_) Require(uint64_t(std::abs(pitch_))*h_<=bytes,"short_rgb32");
         Require(!cancelled,"cancelled");
@@ -173,18 +197,18 @@ class PrepTrack {
       }
       if (flags&MF_SOURCE_READERF_ENDOFSTREAM) return;
     }
-    Require(false);
+    Require(false,"sample_limit");
   }
 
   std::vector<int16_t> Pcm(int start,int end,const std::atomic<bool>& cancelled,size_t* decoded=nullptr) {
     Require(!cancelled,"cancelled");
-    Require(!w_ && start>=0 && start<end && end<=86400000 && end-start<=90000);
+    Require(!w_ && start>=0 && start<end && end<=86400000 && end-start<=90000,"pcm_window");
     std::vector<int16_t> pcm((end-start)*16);
     size_t copied=0;
     // AAC decoders can discard the first access unit after seeking. Decode a
     // short preroll and clip against the original window on the 16 kHz clock.
     Read(std::max(0,start-250),end,cancelled,[&](LONGLONG t,BYTE* data,DWORD bytes) {
-      Require(bytes%2==0 && bytes<=4*1024*1024);
+      Require(bytes%2==0 && bytes<=4*1024*1024,"pcm_buffer");
       auto offset=t/625-int64_t(start)*16;
       auto first=std::max<int64_t>(0,offset);
       auto limit=std::min<int64_t>(static_cast<int64_t>(pcm.size()),offset+bytes/2);

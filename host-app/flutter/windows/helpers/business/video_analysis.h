@@ -129,13 +129,14 @@ class Analysis {
     Check(type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,2));
     Check(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,32000));
     Check(reader->SetCurrentMediaType(channel,nullptr,type.Get()));
+    CheckPcm(reader.Get(),channel);
     std::unique_ptr<void,decltype(&phub_audio_close)> job(nullptr,phub_audio_close);
     while (!cancelled_) {
       DWORD flags=0;
       LONGLONG at=0;
       ComPtr<IMFSample> sample;
       Check(reader->ReadSample(channel,0,nullptr,&flags,&at,&sample));
-      Require(!(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)));
+      CheckPcmSample(reader.Get(),channel,flags);
       if (sample) {
         if (!job) {
           job.reset(phub_audio_open(root_.c_str(),std::max<int64_t>(0,at/10000)));

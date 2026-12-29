@@ -322,14 +322,6 @@ jobs:
         with:
           name: interpreter-${{ github.sha }}
           path: host-app/native/service-runtime/video
-      - name: Install Flutter 3.50.4
-        run: |
-          $zip = "$env:RUNNER_TEMP\flutter.zip"
-          curl.exe --fail --location --retry 3 -o $zip https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.4-stable.zip
-          if ((Get-FileHash $zip).Hash -ne 'e0a7cffff696d6ecb906d4d67b1366a2b35889927f833c47aa994266693bece2') { throw 'Flutter SHA256 mismatch' }
-          7z x $zip "-o$env:RUNNER_TEMP" -bso0
-          if ($LASTEXITCODE) { throw 'Flutter extraction failed' }
-          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
       - name: Fetch the llama.cpp revision pinned by Android
         run: |
           $pin = Select-String -Path host-app/flutter/android/build-llama.sh -Pattern '^rev=([a-f0-9]{40})$'
@@ -340,6 +332,25 @@ jobs:
           git -C $src checkout --detach $rev
           if ((git -C $src rev-parse HEAD) -ne $rev) { throw 'llama.cpp revision mismatch' }
           "LLAMA_SRC=$src" >> $env:GITHUB_ENV
+      - name: Check native decoding before the full Windows build
+        if: inputs.windows_only
+        working-directory: host-app/flutter/windows
+        run: |
+          $build = "$env:RUNNER_TEMP/media-decode"
+          cmake -S helpers/media -B "$build" -G "Visual Studio 17 2022" -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build "$build" --config Release --target media_native_decode
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir "$build" -C Release --no-tests=error --verbose -R '^media_native_decode$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install Flutter 3.50.4
+        run: |
+          $zip = "$env:RUNNER_TEMP\flutter.zip"
+          curl.exe --fail --location --retry 3 -o $zip https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.4-stable.zip
+          if ((Get-FileHash $zip).Hash -ne 'e0a7cffff696d6ecb906d4d67b1366a2b35889927f833c47aa994266693bece2') { throw 'Flutter SHA256 mismatch' }
+          7z x $zip "-o$env:RUNNER_TEMP" -bso0
+          if ($LASTEXITCODE) { throw 'Flutter extraction failed' }
+          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
       # The video runtime and cached Rig staticlib must embed the same Rust std.
       - name: Identify the Rust toolchain for both MSVC libraries
         id: rust
