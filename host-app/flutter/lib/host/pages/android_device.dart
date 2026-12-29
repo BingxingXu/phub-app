@@ -3,8 +3,8 @@ import '../widgets/host_glass.dart';
 import 'dart:async';
 import '../services/service_catalog.dart' show probeModel;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../services/business.dart';
 

@@ -3,32 +3,34 @@ description: PHub Flutter host for Android, macOS, iOS and Windows native runtim
 publish_to: none
 version: 1.1.32+58
 environment:
-  sdk: ^3.11.0
-  flutter: ">=3.41.0"
+  sdk: ^3.14.0
+  flutter: ">=3.50.4"
 dependencies:
   flutter:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  flutter_chat_core: ^2.0.0
-  flutter_chat_ui: ^2.0.0
+  material_ui: ^1.14.0
+  cupertino_ui: ^1.1.8
+  flutter_chat_core: ^2.9.1
+  flutter_chat_ui: ^2.12.0
   crypto: ^3.0.8
   archive: ^4.8.3
-  file_selector_platform_interface: ^2.6.2
-  file_selector_ios: ^0.5.3
-  file_selector_macos: ^0.9.4
-  file_selector_windows: ^0.9.3
+  file_selector_platform_interface: ^2.7.0
+  file_selector_ios: ^0.5.3+7
+  file_selector_macos: ^0.9.5+2
+  file_selector_windows: ^0.9.3+6
   ffi: ^2.2.0
-  code_assets: ^1.2.1
-  hooks: ^2.0.2
-  flutter_riverpod: ^3.3.2
-  path_provider: ^2.1.6
-  liquid_glass_widgets: 1.33.0
+  code_assets: ^2.2.0
+  hooks: ^2.2.0
+  flutter_riverpod: ^3.5.0
+  path_provider: ^2.1.7
+  liquid_glass_widgets: ^1.35.0
   http: ^1.7.0
-  audioplayers: ^6.5.1
-  flutter_secure_storage: ^10.3.4
+  audioplayers: ^6.8.1
+  flutter_secure_storage: ^11.2.0
   cached_network_image_ce: ^4.14.0
-  cupertino_icons: ^1.0.9
+  cupertino_icons: ^2.0.0
 dev_dependencies:
   path_provider_platform_interface: ^2.1.3
   flutter_test:

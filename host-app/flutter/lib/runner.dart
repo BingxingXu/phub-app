@@ -115,9 +115,9 @@ Future<Session?> mediaPreview(Directory resources, [MiniApp? entry]) async {
 class Session extends ChangeNotifier {
   Session(
     this.app, {
-    StartHelper start = _startHelper,
+    this._start = _startHelper,
     this.catalogMedia = const {},
-  }) : _start = start {
+  }) {
     _ready.future.ignore();
   }
   final MiniApp app;

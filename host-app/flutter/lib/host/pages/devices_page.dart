@@ -3,8 +3,8 @@ import '../services/distribution.dart';
 import 'android_device.dart';
 import 'service_detail.dart';
 import '../widgets/host_glass.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../services/business.dart';

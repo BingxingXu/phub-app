@@ -1,7 +1,7 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The signed host and its native helpers share an app-private preference.
 /// A miniapp cannot supply this value through its manifest or request headers.

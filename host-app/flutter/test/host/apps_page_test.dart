@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/pages/apps_page.dart';
@@ -796,7 +796,7 @@ void main() {
       greaterThan(catalogReads),
     );
     await render(shared: false);
-    await tester.tap(find.byTooltip('应用市场'));
+    await tester.tap(find.text('应用市场'));
     await tester.pumpAndSettle();
     expect(native.last, 'apps.market');
     capabilities.clear();

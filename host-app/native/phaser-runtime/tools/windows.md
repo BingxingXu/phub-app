@@ -5,7 +5,7 @@
 ## 环境
 
 - Windows x64、Visual Studio 2022「使用 C++ 的桌面开发」、Windows SDK、CMake 和 LLVM 的 `clang-cl`。使用 **x64 Native Tools Command Prompt for VS 2022**，保证 `where link.exe` 首项为 MSVC 链接器。
-- 64 位 Python 3.11 以上、Rust MSVC 工具链、Git for Windows、Node.js 与 npm、Bun、Flutter 3.41.9。用 `rustup target add x86_64-pc-windows-msvc` 安装目标。首次构建需要下载锁定依赖和 Skia 预编译库。
+- 64 位 Python 3.11 以上、Rust MSVC 工具链、Git for Windows、Node.js 与 npm、Bun、Flutter 3.50.4。用 `rustup target add x86_64-pc-windows-msvc` 安装目标。首次构建需要下载锁定依赖和 Skia 预编译库。
 - 以 LF 检出两个仓库。将 Git for Windows 的 `bin` 放在系统 WSL 启动器之前，使 `bash` 运行 Git Bash。不要将 Git 的 `usr\bin` 放在 MSVC 之前。构建脚本对新克隆的 Canvas 源码单独关闭换行转换。
 - 先按[运行库说明](../README.md)生成原生夹具。也可从可信开发机复制 `artifacts/phaser-native/stars/`、`stars.index.json` 和 `stars.sha256`，放在父仓库相同位置。脚本对照源码内的受信任摘要，拒绝修改过的输入。
 

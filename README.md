@@ -39,7 +39,7 @@ bun run build
 
 ### 本地开发
 
-宿主使用 Flutter 3.41.9。先在仓库根目录准备依赖和默认的空目录配置。
+宿主使用 Flutter 3.50.4。先在仓库根目录准备依赖和默认的空目录配置。
 
 ```sh
 cd host-app/flutter

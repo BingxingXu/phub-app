@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/bootstrap.dart';
@@ -257,7 +257,7 @@ void main() {
     expect(arguments('webMarket'), hasLength(1));
     await tap(t, find.byTooltip('下载管理'));
     expect(arguments('downloads'), hasLength(1));
-    await tap(t, find.byTooltip('应用市场'));
+    await tap(t, find.text('应用市场'));
     expect(arguments('webMarket').map((a) => a['tab']), ['apps', 'apps']);
     expect(arguments('downloads'), hasLength(2));
     expect(find.text('还没有下载的应用'), findsOneWidget);

@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'package:phub_desktop/host/services/distribution.dart';
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:phub_desktop/host/pages/android_device.dart';
 import 'package:phub_desktop/host/services/service_catalog.dart'
     show probeModel;

@@ -1,8 +1,8 @@
 import '../strings.dart';
 import '../widgets/app_tile.dart' show MarketIcon;
 import '../widgets/host_glass.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import '../services/business.dart';
 
