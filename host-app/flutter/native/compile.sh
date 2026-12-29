@@ -28,11 +28,24 @@ fi
 if [[ ${PHUB_APPLE_DIRECT_PREVIEW:-0} == 1 ]]; then
   direct=1
   rig+=(-DPHUB_MAC_PINNED_HTTP=1 -lcurl)
+  if [[ ${PHUB_MEDIA_CLEARKEY:-0} == 1 ]]; then
+    media_root="${PHUB_MEDIA_FFMPEG_ROOT:-}"
+    if [[ -n "$media_root" && -s "$media_root/include/libavformat/avformat.h" &&
+          -s "$media_root/lib/libavformat.a" && -s "$media_root/lib/libavcodec.a" &&
+          -s "$media_root/lib/libavutil.a" && -s ../plugins/phub_media/native/clear_key.hpp ]]; then
+      rig+=(-DPHUB_MEDIA_CLEARKEY=1 -isystem "$media_root/include" "$media_root/lib/libavformat.a"
+            "$media_root/lib/libavcodec.a" "$media_root/lib/libavutil.a")
+    else
+      echo 'ClearKey disabled. Supply the matching static FFmpeg 8 build in PHUB_MEDIA_FFMPEG_ROOT.' >&2
+    fi
+  fi
   python3 native/apple/suffixes.py "${JAVA_HOME:?Point JAVA_HOME at an OpenJDK distribution}/lib/security/public_suffix_list.dat" build/public_suffix.txt
 fi
+# clang runs outside Xcode and would otherwise require the build machine's macOS SDK.
+MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-12.0} \
 xcrun clang++ -std=c++17 -O2 -fobjc-arc -DPHUB_APPLE_DIRECT_PREVIEW="$direct" -DUSE_WEAK_SUFFIX_NAPI -isystem .sdk/include \
   -framework Cocoa -framework ImageIO -L.sdk/lib -lLynx -Wl,-rpath,@executable_path/../Frameworks \
-  -framework Network -framework CFNetwork -framework Security -framework AVFoundation -framework CoreGraphics -framework AVKit -framework CoreMedia \
+  -framework Network -framework CFNetwork -framework Security -framework AVFoundation -framework QuartzCore -framework CoreGraphics -framework AVKit -framework CoreMedia \
   native/apple/*.mm "${lynx[@]}" native/Runner.mm ${rig[@]+"${rig[@]}"} -o "$output"
 if [[ ${1:-false} == true ]]; then
   runtime=../native/phaser-runtime

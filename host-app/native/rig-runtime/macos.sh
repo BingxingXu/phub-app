@@ -8,6 +8,20 @@ binary="$app/Helpers/PHubRig"
 libs="$app/Frameworks"
 res="$app/Resources"
 identity=${PHUB_SIGN_IDENTITY:--}
+if [[ ${PHUB_RIG_CLOUD_ONLY:-0} == 1 ]]; then
+  binary="$app/Helpers/PHubRigCloud"
+  mkdir -p "$app/Helpers"
+  rig=${PHUB_RIG_LIB:-${PHUB_VIDEO_RIG_LIB:-}}
+  if [[ -z $rig ]]; then
+    cargo build --release --locked --manifest-path "$here/Cargo.toml" --target-dir "$here/target"
+    rig="$here/target/release/libphub_rig_runtime.a"
+  fi
+  xcrun clang++ -arch arm64 -std=c++17 -O2 -fobjc-arc -DPHUB_CLOUD_ONLY=1 \
+    -framework Foundation -framework Security "$here/mac-chat.mm" "$rig" -Wl,-dead_strip -o "$binary"
+  codesign --force --sign "$identity" --entitlements "$here/../../flutter/native/inherit.plist" "$binary"
+  codesign --verify --strict "$binary"
+  exit 0
+fi
 src=${LLAMA_SRC:?set LLAMA_SRC to the pinned llama.cpp source directory}
 lib=${LLAMA_LIB:?set LLAMA_LIB to the built arm64 dylib directory}
 rig=${PHUB_RIG_LIB:-$here/out/libphub_rig_runtime.a}

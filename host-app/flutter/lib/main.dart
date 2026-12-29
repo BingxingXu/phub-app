@@ -1,7 +1,4 @@
 import 'dart:io';
-import 'package:flutter/services.dart';
-import 'host/services/video_asr.dart';
-import 'host/services/speech_api.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -13,21 +10,6 @@ import 'runner.dart';
 import 'ios_sessions.dart';
 
 export 'desktop.dart';
-
-@pragma('vm:entry-point')
-Future<void> watchAsrMain(List<String> args) async {
-  WidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('phub/watch-asr');
-  final prefs = SpeechPreferences(args.single);
-  await prefs.load();
-  final config = prefs.active(SpeechKind.asr);
-  final job = VideoAsr(config, prefs.language, () => true);
-  await channel.invokeMethod('ready', {
-    'asrDir': job.start(),
-    'service': config?.base,
-    'model': config?.model,
-  });
-}
 
 @pragma('vm:entry-point')
 void runtimeOverlayMain() => runApp(

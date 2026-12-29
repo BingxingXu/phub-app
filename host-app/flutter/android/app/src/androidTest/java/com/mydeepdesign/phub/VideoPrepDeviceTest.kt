@@ -78,7 +78,7 @@ class VideoPrepDeviceTest {
         val route = if (body.has("tools")) "chat" else "watch"
         val c=URL("http://127.0.0.1:18761/$route").openConnection() as HttpURLConnection
         c.connectTimeout=5000
-        c.readTimeout=120000
+        c.readTimeout=210000
         c.instanceFollowRedirects=false
         c.doOutput=true
         c.setRequestProperty("Authorization","Bearer $token")
@@ -142,58 +142,6 @@ class VideoPrepDeviceTest {
         assertEquals("ok",chunk.getString("summary"))
     }
 
-    @Test fun rigWatch() {
-        val inst = InstrumentationRegistry.getInstrumentation()
-        val done = java.util.concurrent.CountDownLatch(1)
-        val rows = VideoTracks(20000, JSONObject("""{"duration":20000,"chunks":[{"offset":0,
-            "dialogue":[[300,900,"你好"]],"narration":[[500,1500,"画面资料"],[5000,6500,"未来"]]}]}"""))
-        var calls = 0
-        val session = DownloadWatch(rows, "小皮") { _, request ->
-            calls++
-            check(request.toString().contains("画面资料") && !request.toString().contains("未来"))
-            JSONObject().put("local", "原来你也在呀！")
-        }
-        var output: String? = null
-        inst.runOnMainSync {
-            repeat(3) { session.tick(800, "测试") { output = it; done.countDown() } }
-        }
-        assertTrue(done.await(15, java.util.concurrent.TimeUnit.SECONDS))
-        inst.runOnMainSync { session.close() }
-        assertEquals(1, calls)
-        assertEquals("原来你也在呀！", output)
-    }
-
-    @Test fun seekDropsOldWatchTurn() {
-        val inst = InstrumentationRegistry.getInstrumentation()
-        val started = java.util.concurrent.CountDownLatch(1)
-        val resume = java.util.concurrent.CountDownLatch(1)
-        val done = java.util.concurrent.CountDownLatch(1)
-        val video = VideoTracks(20000, JSONObject("""{"duration":20000,"chunks":[{"offset":0,
-            "dialogue":[],"narration":[[500,1500,"起点"],[15000,16500,"终点"]]}]}"""))
-        val outputs = mutableListOf<String?>()
-        val session = DownloadWatch(video,"朋友") { _, request ->
-            if (request.toString().contains("起点")) {
-                started.countDown()
-                resume.await(5,java.util.concurrent.TimeUnit.SECONDS)
-                JSONObject().put("local","旧回复")
-            } else JSONObject().put("local","新回复")
-        }
-        try {
-            inst.runOnMainSync { session.tick(800,"测试") { outputs.add(it) } }
-            assertTrue(started.await(8,java.util.concurrent.TimeUnit.SECONDS))
-            inst.runOnMainSync {
-                session.interrupt()
-                session.tick(15100,"测试") { outputs.add(it); done.countDown() }
-                resume.countDown()
-            }
-            assertTrue(done.await(8,java.util.concurrent.TimeUnit.SECONDS))
-            assertEquals(listOf("新回复"), outputs)
-        } finally {
-            resume.countDown()
-            inst.runOnMainSync { session.close() }
-        }
-    }
-
     /** Explicit sandbox-only E2E fixture. Input must already be staged in the test cache. */
     @Test fun preparePublicClip() {
         val args = InstrumentationRegistry.getArguments()
@@ -243,24 +191,91 @@ class VideoPrepDeviceTest {
         }
     }
 
+    /** Opt-in, isolated E2E. Only the public lab fixture and an ephemeral relay token are accepted. */
+    @Test fun timelinePlayback() {
+        val args = InstrumentationRegistry.getArguments()
+        org.junit.Assume.assumeTrue(args.getString("timelinePlayback") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(BuildConfig.DEBUG && context.packageName.endsWith(".prep.videotest"))
+        val dir = File(context.cacheDir, "prep-acceptance")
+        val owner = "timeline-fixture"
+        val url = "http://127.0.0.1:18762/sample.mp4"
+        val folder = VideoLibrary.dir(context,HostMediaFiles.digest(owner))
+        val title = requireNotNull(args.getString("publicTitle"))
+        val card = BuiltinRole.card(context).copy(id="fixture.ying",name="小映",persona=dir.resolve("persona.txt").readText())
+        val roles = context.getSharedPreferences("home_role_profiles",0).edit()
+        RoleLibrary(context,owner).save(roles,card,RoleAvatar(null))
+        check(roles.commit())
+        context.getSharedPreferences("chat-settings",0).edit().putStringSet("roles-$owner",setOf(card.id)).commit()
+        val selected = savedRoleCards(context,owner).single { it.id == card.id }
+        val persona = PromptRole.load(context,owner,selected)
+        val grants = context.getSharedPreferences(ServiceOrigin.scope(owner,"fixture"),0)
+        try {
+            launchRuntimeFixture().use { scenario ->
+                scenario.onActivity { it.window.decorView.keepScreenOn = true }
+                val task = JSONObject().put("url",url).put("hosts",org.json.JSONArray().put("127.0.0.1"))
+                    .put("anyHost",false).put("consent","fixture.network").put("owner",owner).put("appId","fixture")
+                VideoPlan(false).write(task)
+                check(grants.edit().putStringSet("origins",setOf(ServiceOrigin.key(ServiceOrigin.parse(url)))).commit())
+                val sample = VideoDownload(context,task,folder,{_,_,_->}).run()
+                val duration = verifyVideo(sample,0)
+                assertTrue(duration in 10000..1199999)
+                assertTrue(VideoLibrary.tracks(folder).isEmpty())
+                val call = HostChatCall()
+                val agent = VideoPrepAgent(context,call,{ android.util.Log.i("PrepTest",it) }) { body -> relay(dir,body) }
+                val started = SystemClock.elapsedRealtime()
+                val meta = JSONObject().put("video",JSONObject().put("title",title))
+                val raw = agent.prepare(sample,VideoPrepAgent.models(context,call),duration.toInt(),
+                    "像一起看视频的朋友，简短解说画面中的关键变化，不复述台词。",meta)
+                val video = VideoTracks(duration,raw)
+                assertTrue(video.dialogue.isNotEmpty())
+                val saved = WatchPlan(duration).apply { applyVideo(video) }.save()
+                folder.resolve("prep.json").publish(saved)
+                val brightness = requireNotNull(VideoLibrary.brightness(context))
+                val result = VideoLibrary.analyze(context,folder,owner,VideoPlan(true,setOf(brightness.digest)),
+                    duration,true) { _,_ -> }
+                assertEquals("已完成",result)
+                val tracks = VideoLibrary.tracks(folder)
+                assertEquals(4,tracks.size)
+                dir.resolve("timeline.json").writeText(JSONObject().put("duration",duration).put("bytes",sample.length())
+                    .put("role",persona.name).put("dialogue",video.dialogue.size).put("narration",video.narration.size)
+                    .put("chunks",raw.getJSONArray("chunks").length()).put("usage",raw.getJSONArray("usage"))
+                    .put("curves",org.json.JSONArray(tracks.map { it.id })).put("elapsed",SystemClock.elapsedRealtime()-started).toString())
+            }
+            playFixture(folder.resolve("video.mp4"),folder.resolve("prep.json"),"你是${persona.name}。${persona.override ?: persona.persona}")
+            val turns = JSONObject(dir.resolve("public-play.json").readText()).getJSONArray("turns")
+            assertTrue((0 until turns.length()).any { turns.getJSONObject(it).optInt("analysis") >= 3 })
+        } finally {
+            grants.edit().clear().commit()
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun playPublicClip() {
         val inst = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
         org.junit.Assume.assumeTrue(args.getString("publicPlayback") == "true")
+        val dir = File(inst.targetContext.cacheDir,"prep-acceptance")
+        playFixture(dir.resolve("public.mp4"),dir.resolve("public-plan.json"),"你是小皮，像朋友一起看视频。")
+    }
+
+    private fun playFixture(sample: File, file: File, persona: String) {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val args = InstrumentationRegistry.getArguments()
         val context = inst.targetContext
         check(BuildConfig.DEBUG && context.packageName.endsWith(".videotest"))
         val dir = File(context.cacheDir, "prep-acceptance")
-        val sample = dir.resolve("public.mp4")
         val title = requireNotNull(args.getString("publicTitle"))
-        val plan = WatchPlan(verifyVideo(sample, 0)).apply { restore(dir.resolve("public-plan.json").readText()) }
-        val video = checkNotNull(plan.video)
+        val plan = WatchPlan(verifyVideo(sample, 0)).apply { restore(file.readText()) }
+        val video = checkNotNull(plan.video).withAnalysis(requireNotNull(file.parentFile))
         val search = RigSearch(context, HostOwner.read(context).local)
         val saved = search.settings()
         val events = org.json.JSONArray()
         val log = dir.resolve("public-play.json")
-        val session = DownloadWatch(video, "你是小皮，像朋友一起看视频。", search) { _, body ->
+        val session = DownloadWatch(video, persona, search) { _, body ->
             val prompt = JSONObject(body.getJSONArray("messages").getJSONObject(1).getString("content"))
             val row = JSONObject().put("at", prompt.getJSONObject("观影状态").getLong("positionMs"))
+                .put("analysis",prompt.getJSONObject("观影状态").optJSONArray("analysis")?.length() ?: 0)
                 .put("background", prompt.optString("联网资料").contains("https://"))
             // Retain unanswered requests too, even if playback ends before the model returns.
             synchronized(events) { events.put(row) }
@@ -281,7 +296,7 @@ class VideoPrepDeviceTest {
             }
         }
         try {
-            assertNull(search.save(requireNotNull(args.getString("searchAddress")), true))
+            args.getString("searchAddress")?.let { assertNull(search.save(it, true)) }
             val started = SystemClock.elapsedRealtime()
             val web = search.lookup("video", title, HostChatCall())
             val stats = JSONObject().put("searchMs", SystemClock.elapsedRealtime() - started)

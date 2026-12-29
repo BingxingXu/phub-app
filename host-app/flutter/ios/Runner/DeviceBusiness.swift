@@ -477,7 +477,21 @@ final class DeviceBusiness {
         if args["page"] as? String == "profile.videos" {
           guard let runtime, catalog.contains(where: DeviceMarket.isMedia), foreground else { return fail("unavailable") }
           let identity = scope
-          return videos.handle(args, builtin: store.roles.first(where: { $0.id == MacRole.xiaopi.id }) ?? .xiaopi, owner: runtime.gameOwner, presenter: presenter, endpoint: VideoPreparation.supported ? HostCustomModel.read(Self.account(auth)) : nil, pick: chooseDocument(imageOnly:false), current: { [weak self] in
+          return videos.handle(args, owner: runtime.gameOwner, presenter: presenter,
+            authorize: { [weak self] in
+              guard let self, self.scope == identity, self.foreground else { return nil }
+              guard VideoPreparation.supported else { return (self.store.roles, nil) }
+              if self.engine == "cloud" {
+                guard self.cloudReady else { return (self.store.roles, nil) }
+                let model = self.store.preferences.cloudModel
+                return (self.store.roles, .cloud(model) { [weak self] in
+                  guard let self, self.scope == identity, self.foreground, self.cloudReady,
+                        self.engine == "cloud", self.store.preferences.cloudModel == model else { return nil }
+                  return self.auth
+                })
+              }
+              return (self.store.roles, HostCustomModel.read(Self.account(self.auth)).map(VideoEndpoint.custom))
+            }, pick: chooseDocument(imageOnly:false), current: { [weak self] in
             self?.scope == identity && self?.foreground == true
           }, command: runtime.video) { result in
             switch result {
@@ -816,6 +830,9 @@ final class DeviceBusiness {
             }
           }
           var value = try store.localRoles(args, tables:ReviewedApp.tables.filter { catalog.contains($0.rawValue) })
+          if let action = args["action"] as? String, ["save", "remove"].contains(action) {
+            videos.roleChanged(args["id"] as? String)
+          }
           if let image = value["photo"] as? Data { value["photo"] = FlutterStandardTypedData(bytes: image) }
           reply(value)
           return

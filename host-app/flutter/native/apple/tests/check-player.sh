@@ -12,7 +12,7 @@ ffmpeg -nostdin -hide_banner -loglevel error -y -i "$out/fixture.mp4" -i "$out/f
   -c copy -movflags +faststart "$out/mixed.mp4"
 MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0} xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -DPHUB_APPLE_DIRECT_PREVIEW=1 \
   -DPHUB_MAC_PINNED_HTTP=1 native/apple/*.mm native/apple/tests/PlayerFixture.mm \
-  -framework Foundation -framework CoreGraphics -framework AVFoundation -framework Network -framework CFNetwork -framework Security -framework CoreMedia -lcurl -o "$out/PlayerFixture"
+  -framework Cocoa -framework AVKit -framework CoreGraphics -framework AVFoundation -framework QuartzCore -framework Network -framework CFNetwork -framework Security -framework CoreMedia -lcurl -o "$out/PlayerFixture"
 "$out/PlayerFixture" "$out/fixture.mp4" "$out/fixture.m4a" "$out/mixed.mp4"
 # Separate self-contained fragmented files, each with its own initialization
 # and segment index. This does not exercise a DASH manifest or playlist.

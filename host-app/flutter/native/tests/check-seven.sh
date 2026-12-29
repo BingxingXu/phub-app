@@ -48,7 +48,7 @@ plutil -replace CFBundleIdentifier -string com.mydeepdesign.phub.test.seven "$ba
 xcrun clang++ -std=c++17 -fobjc-arc -O1 -DPHUB_APPLE_DIRECT_PREVIEW=0 -DUSE_WEAK_SUFFIX_NAPI \
   -DPHUB_TABLES=1 -DPHUB_TEST_PLAY="$play" \
   -isystem .sdk/include -framework Cocoa -L.sdk/lib -lLynx -Wl,-rpath,@executable_path/../Frameworks \
-  -framework Network -framework CFNetwork -framework Security -framework AVFoundation -framework AVKit -framework CoreMedia \
+  -framework Network -framework CFNetwork -framework Security -framework AVFoundation -framework QuartzCore -framework AVKit -framework CoreMedia \
   native/apple/*.mm native/lynx/*.mm native/tests/Seven.mm -o "$base/MacOS/PHubLynx"
 codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
 codesign --verify --deep --strict "$app"

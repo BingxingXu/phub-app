@@ -193,6 +193,34 @@ void main() {
     },
   );
 
+  testWidgets('submitting detaches cleared password from accessibility', (t) async {
+    final pending = Completer<Map<String, dynamic>>();
+    handler = (args) async {
+      if (args['action'] == 'read') return {};
+      return pending.future;
+    };
+    await show(t, 'login');
+    final fields = find.byType(TextField);
+    await t.enterText(fields.first, 'test@example.org');
+    await t.enterText(fields.last, 'test secret');
+    await t.pumpAndSettle();
+    final passwordLabel = find.semantics.byLabel('密码');
+    expect(passwordLabel, findsOne);
+    await t.tap(find.text('登录'));
+    await t.pump();
+    expect(calls.last['action'], 'password');
+    expect(t.widget<TextField>(fields.last).controller!.text, isEmpty);
+    final hidden = passwordLabel.evaluate().isEmpty;
+    pending.completeError(PlatformException(code: 'auth_rejected'));
+    await t.pumpAndSettle();
+    expect(hidden, isTrue);
+    expect(passwordLabel, findsOne);
+    expect(
+      t.widget<TextField>(fields.first).controller!.text,
+      'test@example.org',
+    );
+  });
+
   testWidgets(
     'Login validates locally and clears the secret on failed password login',
     (t) async {

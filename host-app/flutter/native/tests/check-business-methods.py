@@ -46,7 +46,11 @@ def video_actions():
     android = source("../plugins/phub_media/android/src/main/kotlin/com/mydeepdesign/phub/FlutterSettingsVideo.kt")
     dispatch = android.split("when (action) {", 1)[1].split("else -> throw BusinessFailure", 1)[0]
     labels = re.findall(r'^        ("[^"]+"(?:,\s*"[^"]+")*) ->', dispatch, re.M)
-    return set(re.findall(r'"([^"]+)"', ",".join(labels)))
+    settings = source(ANDROID.replace("BusinessChannel.kt", "FlutterSettings.kt"))
+    player = re.search(r'page == "profile.videos" && action in setOf\(([^)]+)\)\)\s*\{\s*return playback\.handle\(', settings)
+    if not player:
+        raise ValueError("Review Android playback routing")
+    return set(re.findall(r'"([^"]+)"', ",".join(labels) + "," + player.group(1)))
 
 
 def audio_layout():
@@ -143,10 +147,23 @@ def model_read():
 
 
 def playback_contract():
-    for path in ("macos/Runner/VideoPreparation.swift", "windows/helpers/business/video_watch.h"):
-        for field in ("watch", "positionMs", "history", "evidence", "persona", "bullet", "title"):
+    # Windows splits the clock, account-scoped adapter and asynchronous Rig reply.
+    for path, fields in (
+        ("macos/Runner/VideoPreparation.swift", ("watch", "positionMs", "history", "evidence", "persona", "bullet", "title")),
+        ("windows/helpers/business/video_watch.h", ("persona", "title")),
+        ("../plugins/phub_media/windows/watch_clock.h", ("watch", "positionMs", "history", "evidence", "analysis")),
+        ("../plugins/phub_media/windows/watch_agent.h", ("bullet", "model")),
+    ):
+        for field in fields:
             if f'"{field}"' not in source(path):
                 raise ValueError(f"Missing Rig watch field {field} in {path}")
+    for path, forbidden in (
+        ("../debug-verifier-overlay/WatchPreparation.kt", ("VideoPrepAgent(", "VideoDownload(", "RigGameExchange(", "fun show(")),
+        ("../debug-verifier-overlay/HostVideoView.kt", ("fun prepRequest(", "fun sampleWatchFrame(")),
+        ("lib/main.dart", ("watchAsrMain", "phub/watch-asr")),
+    ):
+        if any(name in source(path) for name in forbidden):
+            raise ValueError(f"Online preparation must remain read-only in {path}")
     for path in ("macos/Runner/VideoPreparation.swift", "windows/helpers/business/video_preparation.h"):
         for field in ("offsetMs", "meta", "videoPreparation"):
             if f'"{field}"' not in source(path):
@@ -204,7 +221,10 @@ def rig_contract():
         "ios/Runner.xcodeproj/project.pbxproj": ("MacLiveCoach.swift in Sources",),
         "windows/helpers/lynx/coach_protocol.h": ("phub_rig_coach(", 'Decide(now,"poll"', 'Decide(now,"event"', 'Decide(now,"config"'),
         android + "HostLiveAgent.kt": ("RigTurn {", '"voice"', '"completed"'),
-        android + "WatchPreparation.kt": ("RigGameExchange(user, request)",),
+        android + "DownloadPrep.kt": ("VideoPrepAgent(", "agent.prepare("),
+        android + "WatchSession.kt": ("RigWatchTurn.run(", "preparation.evidence("),
+        "../plugins/phub_media/android/src/main/kotlin/com/mydeepdesign/phub/FlutterSettingsVideo.kt":
+            ("RigWatchTurn.run(", "video.evidence(", "prep.start(", "VideoLibrary.lookup("),
         android + "VideoPrepAgent.kt": ("RigTurn {", '"video"'),
         android + "RigWatchTurn.kt": ("RigTurn {", '"watch"'),
         "macos/Runner/MacBusiness.swift": ("rig.send(",),
@@ -217,7 +237,8 @@ def rig_contract():
                                         "job->title = table_.title", "make_unique<LiveCoach>(owner_,table_.title,data)"),
         "windows/helpers/business/turn.cpp": ("RunHosted(prompt", '"score"', '"stream"'),
         "macos/Runner/VideoPreparation.swift": ("phub_video_chunk(",),
-        "windows/helpers/business/video_watch.h": ("phub_video_chunk(",),
+        "windows/helpers/business/video_watch.h": ("turn->Run(input,phub_video_chunk)", "clock_.Tick("),
+        "../plugins/phub_media/windows/watch_agent.h": ("auto size=rig(", "turn.Model(", "turn.Current()"),
         "windows/helpers/business/video_preparation.h": ("phub_video_chunk(",),
     }
     for path in ("../native/rig-runtime/jni.cpp", "../native/rig-runtime/mac-chat.mm",
@@ -233,8 +254,8 @@ def rig_contract():
         for field in ("searchAvailable", "searchAddress", "searchEnabled"):
             if f'"{field}"' not in source(path):
                 raise ValueError(f"Missing search setting {field} in {path}")
-    for path in ("macos/Runner/VideoPreparation.swift", "windows/helpers/business/video_watch.h",
-                 "windows/helpers/business/video_preparation.h", android + "VideoPrepAgent.kt",
+    for path in ("macos/Runner/VideoPreparation.swift", "windows/helpers/business/video_preparation.h",
+                 android + "VideoPrepAgent.kt",
                  "../native/rig-runtime/src/coach.rs", android + "HostLiveCoach.kt",
                  "macos/Runner/MacLiveCoach.swift", "windows/helpers/lynx/coach_protocol.h"):
         if '"webContext"' not in source(path):
@@ -305,6 +326,35 @@ def weight_download():
     print("Model and projector pins match Android, chat and game adapters reference catalog")
 
 
+def video_contract():
+    failed = False
+    shared = video_actions()
+    commands = {"events", "command", "watch", "close"}
+    if not commands | {"prepare", "playPrepared", "cancelPrep", "deletePrep", "redo", "import",
+                       "uninstall", "open", "analyze", "cancel", "preview", "listTracks", "removeTrack"} <= shared:
+        raise ValueError("Review Android video action dispatch")
+    for platform, path in (("Apple", "macos/Runner/AppleVideos.swift"),
+                           ("Windows", "windows/helpers/business/videos.h")):
+        text = source(path)
+        missing = {name for name in shared if f'"{name}"' not in text}
+        if platform == "Windows":
+            # Business dispatch handles the native file picker and removal.
+            business = source(HANDLERS["Windows"])
+            wire = source("windows/helpers/business/video_wire.h")
+            missing -= commands
+            missing |= {name for name in commands
+                        if f'action=="{name}"' not in business or f'action=="{name}"' not in wire}
+            missing -= {name for name in ("import", "uninstall")
+                        if f'action=="{name}"' in business and "videos.Install(" in business
+                        and "videos.Uninstall(" in business}
+            # Transfer commands are delegated to the page-owned download queue.
+            transfer = source("windows/helpers/video_record.h")
+            missing -= {name for name in ("pause", "resume") if f'"{name}"' in transfer}
+        print(f"{platform} video actions {len(shared)-len(missing)}/{len(shared)}", *sorted(missing))
+        failed |= bool(missing)
+    return failed
+
+
 def main():
     benchmark_contract()
     weight_download()
@@ -325,24 +375,7 @@ def main():
         missing = expected - handlers(path)
         print(f"{platform} {len(expected) - len(missing)}/{len(expected)}", *sorted(missing))
         failed |= bool(missing)
-    shared = video_actions()
-    if not {"prepare", "playPrepared", "cancelPrep", "deletePrep", "redo", "import", "uninstall"} <= shared:
-        raise ValueError("Review Android video action dispatch")
-    for platform, path in (("Apple", "macos/Runner/AppleVideos.swift"),
-                           ("Windows", "windows/helpers/business/videos.h")):
-        text = source(path)
-        missing = {name for name in shared if f'"{name}"' not in text}
-        if platform == "Windows":
-            # Business dispatch handles the native file picker and removal.
-            business = source(HANDLERS["Windows"])
-            missing -= {name for name in ("import", "uninstall")
-                        if f'action=="{name}"' in business and "videos.Install(" in business
-                        and "videos.Uninstall(" in business}
-            # Transfer commands are delegated to the page-owned download queue.
-            transfer = source("windows/helpers/video_record.h")
-            missing -= {name for name in ("pause", "resume") if f'"{name}"' in transfer}
-        print(f"{platform} video actions {len(shared)-len(missing)}/{len(shared)}", *sorted(missing))
-        failed |= bool(missing)
+    failed |= video_contract()
     return int(failed)
 
 

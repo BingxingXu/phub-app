@@ -245,6 +245,23 @@ fn video_mcp_is_scoped_and_transcribes_before_inspection() {
 }
 
 #[test]
+fn watch_keeps_first_frame_without_exposing_future_end_times() {
+    for now in [0, 12000] {
+        let input = json!({"mode":"watch","kind":"auto","persona":"小皮","state":{"positionMs":now},
+            "history":"","evidence":{"dialogue":[[now,now,"空对白"],[now,15000,"未说完"]],
+            "narration":[[now,now,"刚出现"],[now,16000,"仍在画面中"]] }});
+        let (_, events) = turn(input, vec![json!({"local":"SILENT"})]);
+        let prompt = events[0]["body"]["messages"][1]["content"]
+            .as_str()
+            .unwrap();
+        assert!(prompt.contains("刚出现") && prompt.contains("仍在画面中"));
+        for hidden in ["空对白", "未说完", "15000", "16000"] {
+            assert!(!prompt.contains(hidden));
+        }
+    }
+}
+
+#[test]
 fn watch_uses_timed_evidence_and_only_returns_model_replies() {
     let mut input = json!({"mode":"watch","kind":"auto","persona":"小皮","state":{"positionMs":12000},
         "history":"之前的聊天","webContext":"外部背景","evidence":{"dialogue":[[0,500,"过期"],[3000,5000,"台词"],[11000,14000,"未说完"]],
@@ -263,12 +280,20 @@ fn watch_uses_timed_evidence_and_only_returns_model_replies() {
     for text in ["台词", "11000", "发现螃蟹", "之前的聊天", "外部背景"] {
         assert!(user.contains(text));
     }
+    assert!(!user.contains("14000"));
     assert!(!user.contains("未来") && !user.contains("过期") && !user.contains("未说完"));
     assert_eq!(r["text"], "");
     assert_eq!(
         turn(input.clone(), vec![json!({"local":"发现螃蟹"})]).0["text"],
         ""
     );
+    input["history"] = json!("这名字还和茶叶撞上。\n小心夹手！");
+    let repeat = turn(
+        input.clone(),
+        vec![json!({"local":"【弹幕】这名字还和茶叶撞上。"})],
+    );
+    assert_eq!(repeat.0["bullet"], false);
+    assert_eq!(repeat.0["text"], "");
     assert!(turn(input.clone(), vec![]).0.get("error").is_some());
     input["kind"] = json!("chat");
     input["input"] = json!("刚才是什么？");
@@ -276,6 +301,32 @@ fn watch_uses_timed_evidence_and_only_returns_model_replies() {
     assert!(e[0].to_string().contains("刚才是什么？"));
     assert_eq!(r["text"], "小心夹手！");
     assert_eq!(r["bullet"], true);
+}
+
+#[test]
+fn watch_filters_unavailable_or_oversized_track_context() {
+    let row = json!({"kind":"summary","track":"scene.summary","source":{"extension":"builtin.preparation","path":"private"},
+        "availableAtMs":12000,"startMs":1000,"endMs":12000,"text":"刚刚发生","cookie":"private"});
+    let mut future = row.clone();
+    future["endMs"] = json!(12001);
+    future["text"] = json!("未来剧透");
+    let mut late = row.clone();
+    late["availableAtMs"] = json!(13000);
+    late["text"] = json!("尚未分析完");
+    let mut rows = vec![row; 20];
+    rows.extend([future, late]);
+    let mut input = json!({"mode":"watch","kind":"auto","persona":"小映","state":{"positionMs":12000,"analysis":rows}});
+    let (_, events) = turn(input.clone(), vec![json!({"local":"SILENT"})]);
+    let body = events[0]["body"]["messages"][1]["content"]
+        .as_str()
+        .unwrap();
+    assert_eq!(body.matches("刚刚发生").count(), 12);
+    assert!(
+        !body.contains("未来剧透") && !body.contains("尚未分析完") && !body.contains("private")
+    );
+    input["state"]["positionMs"] = json!(11999);
+    let (_, events) = turn(input, vec![json!({"local":"SILENT"})]);
+    assert!(!events[0].to_string().contains("刚刚发生"));
 }
 
 #[test]

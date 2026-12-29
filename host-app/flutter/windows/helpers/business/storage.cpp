@@ -419,7 +419,8 @@ SavedDevices DeviceBookmarks(const std::string& owner, const std::string& addres
   return rows;
 }
 
-HookSources VideoHooks(const std::string& owner, const std::string& id, const std::string& source) {
+HookSources VideoHooks(const std::string& owner, const std::string& id, const std::string& source,
+                       const std::vector<std::string>& replace) {
   StoreLock guard;
   const Path path(ChatArchivePath(owner).wstring()+L".hooks");
   const auto purpose="video-hooks:"+owner;
@@ -428,7 +429,10 @@ HookSources VideoHooks(const std::string& owner, const std::string& id, const st
   if (!id.empty()) {
     Require(id.size()==64 && id.find_first_not_of("0123456789abcdef")==id.npos && source.size()<=262144,"invalid");
     if (source.empty()) Require(rows.erase(id)==1,"invalid");
-    else rows[id]=source;
+    else {
+      for (const auto& old:replace) rows.erase(old);
+      rows[id]=source;
+    }
     Require(rows.size()<=32,"invalid");
     WriteProtected(path,purpose,nlohmann::json(rows).dump());
   }

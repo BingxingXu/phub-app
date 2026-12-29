@@ -103,6 +103,16 @@ internal class HostNewApi(
         return (0 until tags.length()).any { tags.optString(it) == tag }
     }
 
+    // Credentials are resolved lazily after the user has confirmed this particular operation.
+    fun video(token: String, model: String?, call: HostChatCall, body: JSONObject): JSONObject =
+        infer(token, call) { access ->
+            val selected = model ?: synchronized(access) {
+                access.defaultModel ?: cloudModels(token, false, call).firstOrNull()?.first?.also { access.defaultModel = it }
+            } ?: throw HostChatException("unavailable", "没有可用的对话模型。")
+            val endpoint = requireNotNull(HostCustomModel.Endpoint.parse(access.base.toString(), selected, access.key))
+            VideoPrepAgent.request(endpoint, call, body)
+        }
+
     fun chat(token: String, messages: List<HostChatMessagePayload>, scenario: String?,
              call: HostChatCall?, systemPrompt: String, model: String? = null,
              experiences: List<String> = emptyList(), agentContext: JSONObject? = null,

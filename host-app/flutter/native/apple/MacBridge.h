@@ -72,38 +72,7 @@ static napi_value directCall(napi_env env, napi_callback_info info) {
   return nullptr;
 }
 
-@interface PHMacVideo : AVPlayerView
-@property(nonatomic,copy) void (^firstFrame)(void);
-@property(nonatomic,weak) PHDirectPlayer *controller;
-- (void)displayQualities:(NSArray *)options current:(NSString *)current;
-@end
-@implementation PHMacVideo
-- (instancetype)init {
-  if (!(self = [super initWithFrame:NSZeroRect])) return nil;
-  [self addObserver:self forKeyPath:@"readyForDisplay" options:0 context:nullptr];
-  return self;
-}
-- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-  if (object == self && [key isEqual:@"readyForDisplay"]) {
-    if (self.readyForDisplay && _firstFrame) _firstFrame();
-  } else [super observeValueForKeyPath:key ofObject:object change:change context:context];
-}
-- (void)displayQualities:(NSArray *)options current:(NSString *)current {
-  if (options.count < 2) { self.actionPopUpButtonMenu = nil; return; }
-  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"清晰度"];
-  NSMenuItem *title = [menu addItemWithTitle:@"清晰度" action:NULL keyEquivalent:@""];
-  title.enabled = NO;
-  for (NSDictionary *item in options) {
-    NSMenuItem *choice = [menu addItemWithTitle:item[@"label"] action:@selector(chooseQuality:) keyEquivalent:@""];
-    choice.representedObject = item[@"id"];
-    choice.target = self;
-    choice.state = [current isEqual:item[@"id"]] ? NSControlStateValueOn : NSControlStateValueOff;
-  }
-  self.actionPopUpButtonMenu = menu;
-}
-- (void)chooseQuality:(NSMenuItem *)item { [_controller selectQuality:item.representedObject reply:nil]; }
-- (void)dealloc { [self removeObserver:self forKeyPath:@"readyForDisplay"]; }
-@end
+#import "PHMacVideo.h"
 
 class PHVideoElement final : public LynxNativeView {
   NSView *container;
@@ -114,6 +83,7 @@ class PHVideoElement final : public LynxNativeView {
   NSString *tracks;
   NSString *playbackID;
   NSString *qualityMenu;
+  bool keySet = false, kidSet = false, licensed = false, analysis = false;
  public:
   explicit PHVideoElement(void *p) : container((__bridge NSView *)p) {}
   bool OnCreate() override {
@@ -125,6 +95,14 @@ class PHVideoElement final : public LynxNativeView {
     controller = [[PHDirectPlayer alloc] initWithContext:direct];
     view.player = controller.player;
     view.controller = controller;
+    controller.onDanmaku = ^(AVPlayerItem *item,NSArray *rows) {
+      [view.danmaku displayItem:item rows:rows];
+    };
+    controller.onEnded = ^(NSDictionary *payload) {
+      LynxValue detail(LynxValue::kCreateAsMapTag);
+      if (payload[@"playbackId"]) detail.SetProperty("playbackId",LynxValue([payload[@"playbackId"] UTF8String]));
+      TriggerEvent("ended",std::move(detail));
+    };
     controller.onQualityMenu = ^(NSArray *options,NSString *current) {
       [view displayQualities:options current:current];
     };
@@ -156,9 +134,11 @@ class PHVideoElement final : public LynxNativeView {
     view.firstFrame = nil;
     controller.onQualityMenu = nil;
     controller.onQualityEvent = nil;
+    controller.onEnded = nil;
     controller.onTimeUpdate = nil;
     controller.onFailure = nil;
     [controller close];
+    controller.onDanmaku = nil;
     [view removeFromSuperview];
     view.player = nil;
   }
@@ -170,22 +150,40 @@ class PHVideoElement final : public LynxNativeView {
     if (props.HasProperty("controls"))
       view.controlsStyle = props.GetProperty("controls").Bool() ? AVPlayerViewControlsStyleDefault : AVPlayerViewControlsStyleNone;
     bool reload = props.HasProperty("src") || props.HasProperty("media-sources") ||
-        props.HasProperty("media-tracks") || props.HasProperty("playback-id");
-    if (!reload && !props.HasProperty("quality-menu")) return;
+        props.HasProperty("media-tracks") || props.HasProperty("playback-id") ||
+        props.HasProperty("cenc-key") || props.HasProperty("cenc-kid");
+    if (!reload && !props.HasProperty("quality-menu") && !props.HasProperty("danmaku") &&
+        !props.HasProperty("audio-analysis")) return;
     auto attribute = [&](const char *key) -> NSString * {
       auto value = props.GetProperty(key);
       if (value.Value().type == lynx_value_null || value.Value().type == lynx_value_undefined) return nil;
       auto bytes = value.StdString();
       return [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding] ?: @"";
     };
-    if (props.HasProperty("src")) primary = attribute("src");
+    // A new protected item must supply both fields together. Never keep a
+    // previous item's key on the component or silently downgrade its source.
+    NSString *key = nil, *kid = nil;
+    if (props.HasProperty("cenc-key")) { key = attribute("cenc-key"); keySet = key != nil; }
+    if (props.HasProperty("cenc-kid")) { kid = attribute("cenc-kid"); kidSet = kid != nil; }
+    if (props.HasProperty("src")) {
+      NSString *next = attribute("src");
+      if (![primary isEqual:next]) licensed = false;
+      primary = next;
+    }
+    licensed = licensed || keySet || kidSet;
+    if (props.HasProperty("audio-analysis")) analysis = props.GetProperty("audio-analysis").Bool();
     if (props.HasProperty("media-sources")) sources = attribute("media-sources");
     if (props.HasProperty("media-tracks")) tracks = attribute("media-tracks");
     if (props.HasProperty("playback-id")) playbackID = attribute("playback-id");
     if (props.HasProperty("quality-menu")) qualityMenu = attribute("quality-menu");
     if (!primary.length) { [controller close]; return; }
-    if (reload) [controller load:primary sources:sources tracks:tracks playbackID:playbackID];
-    [controller updateQualityMenu:qualityMenu];
+    if (licensed && (analysis || qualityMenu || (reload && (!key || !kid)))) {
+      [controller rejectSource];
+      return;
+    }
+    if (reload) [controller load:primary sources:sources tracks:tracks playbackID:playbackID cencKey:key cencKid:kid];
+    if (reload || props.HasProperty("quality-menu")) [controller updateQualityMenu:qualityMenu];
+    if (props.HasProperty("danmaku")) [controller updateDanmaku:attribute("danmaku")];
   }
   void OnMethodInvoked(const char *name,const LynxValue &params,
                        std::function<void(int,LynxValue&&)> callback) override {
@@ -230,10 +228,12 @@ static PHDirect *makeContext(NSString *root, NSString *appID, NSString *scope, N
   __weak NSWindow *weak = window;
   PHDirect *context = [[PHDirect alloc] initWithOwner:scope ?: NSUUID.UUID.UUIDString appID:appID preview:YES
       manifest:manifest hosts:[NSSet setWithArray:hosts] consent:^(NSArray *origins,BOOL persist,void (^answer)(BOOL)) {
-    NSWindow *owner = weak;
+    NSWindow *source = weak;
+    NSWindow *owner = source && source == PHInlineVideoWindow && PHFullScreenVideoWindow.isKeyWindow
+        ? PHFullScreenVideoWindow : source;
     if (!owner.isKeyWindow || owner.attachedSheet) { answer(NO); return; }
     NSAlert *alert = [NSAlert new];
-    alert.messageText = [NSString stringWithFormat:@"%@ 请求访问以下来源",owner.title];
+    alert.messageText = [NSString stringWithFormat:@"%@ 请求访问以下来源",source.title];
     alert.informativeText = [NSString stringWithFormat:@"%@\n%@",[origins componentsJoinedByString:@"\n"],
         persist ? @"允许将登录状态保存到本机钥匙串" : @"仅本次使用"];
     [alert addButtonWithTitle:@"取消"];

@@ -6,6 +6,8 @@
 
 - Android 使用 [JNI](jni.cpp)。在已配置 NDK 27、Android Rust 目标和依赖缓存的 Linux 机器上设置 `ANDROID_NDK_HOME`，运行 `bash android.sh`。Android Gradle 的 `phubRigRoot` 指向输出的 `out/jniLibs` 绝对路径。
 - macOS 的 [MacRig.swift](../../flutter/macos/Runner/MacRig.swift) 对每次发送启动一个 [PHubRig 子进程](mac-chat.mm)，取消时终止进程并撤销网络请求。本地使用 llama.cpp。模型文件可通过原生下载器或系统文件选择器安装并核验大小和 SHA-256，也可在验收包中预装。
+- macOS 轻量包传入 `PHUB_CLIENT_PLIST` 或启用 `PHUB_VIDEO_PREP=YES` 后，打包脚本会在没有完整 `PHubRig` 时编译并签名 `PHubRigCloud`。它只处理云端或自定义 API 对话，拒绝本地文件、测速、游戏动作和计分请求。模型安装与本地推理仍需要完整的 `PHUB_RIG=1` 构建。
+- 轻量包优先复用 `PHUB_RIG_LIB` 或 `PHUB_VIDEO_RIG_LIB` 指定的 arm64 静态库。未指定时用本机 Cargo 按锁文件构建，Rust 版本须满足 Cargo.toml。在本目录运行 `RUSTUP_TOOLCHAIN=1.97.1 bash tests/macos/check.sh --cloud-only` 验证沙盒内的文字和图片流以及本地请求拦截，无需模型权重。
 - [独立验收入口](tests/probe/mac.mm)仅用于 `PHUB_RIG_PROBE=1` 构建的 PHubLynxRig。调试计分工具、验收通道与麦克风脚本不参与普通聊天。
 
 ## 云端聊天
@@ -30,12 +32,12 @@ Android、iOS、macOS 和 Windows 宿主共用 [search 模式](src/search.rs)。
 | --- | --- | --- | --- | --- |
 | 角色聊天 | BusinessChat 和小程序 HostChatService 经 RigChatProvider | MacRig 启动 PHubRig | PHRunLocal 调用模型适配器 | 本地 Generate，远程 RunHosted |
 | 游戏 | RigGameExchange、RigSeatChoices 和 rigStructuredTurn | PHGameAgent 启动 PHubRig | PHGameAgent 调用 PHRunGame | RunGame 经 GameInference 调用 RunHosted |
-| 视频备课 | VideoPrepAgent 使用 video，旧版单帧模型使用 RigGameExchange | VideoPreparation 使用 videoPreparation | 同 macOS | Preparation 使用 videoPreparation |
+| 视频备课 | VideoPrepAgent 使用 video | VideoPreparation 使用 videoPreparation | 同 macOS | Preparation 使用 videoPreparation |
 | 下载陪看 | RigWatchTurn | VideoPreparation.watch | 同 macOS | VideoWatch |
 | 实时语音建议 | LiveFeed 经 RigTurn 使用 coach | MacLiveCoach 调用 libPHubRig.dylib | MacLiveCoach 调用 PHubRig.framework | CoachProtocol 静态链接 Rig |
 | 语音代操作 | 单独授权的 LiveConnection 使用 voice，收到有效完成标识后再校验合法动作 | 未开放 | 未开放 | 未开放 |
 
-逐帧备课共用 [video::run](src/video.rs) 和[选帧及解说规则](src/video_preparation.txt)。Android 由 Gradle 嵌入规则，沿用现有动态库的 `video` 输入格式。其他三端用 Rust 的 `include_str!` 嵌入，更新规则时需重建 Rig 静态库。Android 从 Kotlin 传入提示词和 `timeline: true`，其他三端从 [video_page::prepare](src/video_page.rs) 调用同一 Agent。四端使用 [video::finish](src/video.rs) 校验解说。Android 的 `videoTimeline` 仅在模型返回后读取当前段的帧锚点与切镜时间，不作为模型工具。未传 `timeline` 的调用方仍收到原始 `text`，旧库由 Java 处理原文。`videoPreparation` 入口未编入 Android。两条路径都由 [video_meta](src/video_meta.rs) 限定传给模型的页面背景字段与时间范围。Android 的旧版单帧路径单独走 `RigGameExchange`。
+逐帧备课共用 [video::run](src/video.rs) 和[选帧及解说规则](src/video_preparation.txt)。Android 由 Gradle 嵌入规则，沿用现有动态库的 `video` 输入格式。其他三端用 Rust 的 `include_str!` 嵌入，更新规则时需重建 Rig 静态库。Android 从 Kotlin 传入提示词和 `timeline: true`，其他三端从 [video_page::prepare](src/video_page.rs) 调用同一 Agent。四端使用 [video::finish](src/video.rs) 校验解说。Android 的 `videoTimeline` 仅在模型返回后读取当前段的帧锚点与切镜时间，不作为模型工具。未传 `timeline` 的调用方仍收到原始 `text`，旧库由 Java 处理原文。`videoPreparation` 入口未编入 Android。两条路径都由 [video_meta](src/video_meta.rs) 限定传给模型的页面背景字段与时间范围。Android 在线播放器只读已保存的备课资料。新分析由下载详情页发起。
 
 Rig 的 local 模式代表宿主代为执行一次推理，也可用于已有授权的远端模型。服务端的角色决策与工具协议仍由服务端解释，Android 负责校验返回的动作、工具参数与授权。实时语音建议使用[共享策略](src/coach.rs)生成无操作工具的会话配置，根据完整的公开游戏状态判断是否提醒，并依据响应标识过滤迟到的音频和字幕。每次连接单独维护状态，打断立即清空播放。只有 Android 单独授权的语音代操作能消费有效完成标识。麦克风、WebSocket、密钥、模型文件及工具执行留在宿主。普通语音转写、语音合成、基准测试和直接的词典匹配没有模型 Agent 回合。
 

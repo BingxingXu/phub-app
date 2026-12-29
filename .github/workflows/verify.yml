@@ -47,6 +47,7 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror tests/installed_icons.cpp -o "$RUNNER_TEMP/installed_icons"
           "$RUNNER_TEMP/installed_icons"
           python3 -B tests/media_packages_test.py
+          python3 -B tests/media_build_test.py
           c++ -std=c++17 -Wall -Wextra -Werror tests/media_routes.cpp -o "$RUNNER_TEMP/media_routes"
           "$RUNNER_TEMP/media_routes"
           c++ -std=c++17 -Wall -Wextra -Werror tests/video_metadata.cpp -o "$RUNNER_TEMP/video_metadata"
@@ -80,7 +81,7 @@ jobs:
           test "$(flutter --version --machine | jq -r .frameworkVersion)" = "$(jq -r .flutter .fvmrc)"
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub lib test hook tool
-          flutter test --no-pub
+          flutter test --no-pub --dart-define=TINYASR_SYNTHETIC=true
       - name: Check counter routing with the Flutter C++ message types
         run: |
           if ! test -f /usr/include/nlohmann/json.hpp; then

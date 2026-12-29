@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace phub {
-namespace video { struct Record; }
+namespace video { struct Record; struct PlaybackRequest; struct PlaybackReply; }
 
 struct Entry {
   std::string id, title, description, runtime, reason;
@@ -39,6 +39,7 @@ class RuntimeManager {
   const Snapshot* Open(const std::string& entry, const std::string& selection = std::string(), bool mediaApproved = false);
   bool Control(const std::string& session, int64_t generation, bool close);
   std::vector<video::Record*> VideoStatus() const;
+  video::PlaybackReply VideoControl(const std::string& owner,video::PlaybackRequest request);
   bool Poll();
   bool Active() const;
   bool DemoAvailable() const;
@@ -52,6 +53,9 @@ class RuntimeManager {
   std::unique_ptr<Task> demo_;
   std::vector<std::unique_ptr<Task>> imports_;
   std::string owner_;
+  int64_t activeMedia_=0;
+  uint64_t mediaEpoch_=0;
+  void ActivateMedia(const Task& task);
   int64_t generation_ = 0;
   int64_t sequence_ = 0;  // Recents compares events across different tasks.
 };

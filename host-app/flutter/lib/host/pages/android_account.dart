@@ -458,23 +458,29 @@ class _AccountPageState extends State<_AccountPage> {
     ),
     if (mode != 'recover') const SizedBox(height: 12),
     if (mode != 'recover')
-      TextField(
-        controller: password,
-        enabled: !busy,
-        obscureText: !reveal,
-        autocorrect: false,
-        enableSuggestions: false,
-        keyboardType: TextInputType.visiblePassword,
-        decoration: InputDecoration(
-          labelText: context.tr('密码'),
-          prefixIcon: const Icon(CupertinoIcons.lock),
-          suffixIcon: IconButton(
-            tooltip: reveal ? context.tr('隐藏密码') : context.tr('显示密码'),
-            onPressed: busy ? null : () => setState(() => reveal = !reveal),
-            icon: Icon(reveal ? CupertinoIcons.eye_slash : CupertinoIcons.eye),
+      // Clearing and disabling the password in one frame can send startEditing
+      // to a disabled Cocoa accessibility node. Keep the layout, but expose the
+      // field again only when it can actually accept another password.
+      ExcludeSemantics(
+        excluding: busy,
+        child: TextField(
+          controller: password,
+          enabled: !busy,
+          obscureText: !reveal,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.visiblePassword,
+          decoration: InputDecoration(
+            labelText: context.tr('密码'),
+            prefixIcon: const Icon(CupertinoIcons.lock),
+            suffixIcon: IconButton(
+              tooltip: reveal ? context.tr('隐藏密码') : context.tr('显示密码'),
+              onPressed: busy ? null : () => setState(() => reveal = !reveal),
+              icon: Icon(reveal ? CupertinoIcons.eye_slash : CupertinoIcons.eye),
+            ),
           ),
+          onSubmitted: (_) => submit(),
         ),
-        onSubmitted: (_) => submit(),
       ),
     const SizedBox(height: 18),
     FilledButton(

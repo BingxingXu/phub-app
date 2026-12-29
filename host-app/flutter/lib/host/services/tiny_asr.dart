@@ -7,6 +7,7 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+
 import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -24,6 +25,8 @@ external void _threads(_Ptr m, int n);
 external _Ptr _open(_Ptr model, _Str language, int beam, _Str error, int size);
 @Native<Void Function(_Ptr, Pointer<Float>, Size)>(symbol: 'tinyasr_file_push')
 external void _push(_Ptr file, Pointer<Float> data, int n);
+@Native<Int32 Function(_Ptr, _Str, Size)>(symbol: 'tinyasr_file_push_pcm16')
+external int _pushPcm16(_Ptr file, _Str path, int bytes);
 @Native<_Str Function(_Ptr)>(symbol: 'tinyasr_file_next')
 external _Str _next(_Ptr file);
 @Native<Void Function(_Ptr)>(symbol: 'tinyasr_file_finish')
@@ -87,9 +90,9 @@ class TinyAsr {
         throw StateError('TinyASR asset: $name');
       }
       final output = File('${tmp.path}/$name');
-      await Stream<List<int>>.value(
-        bytes,
-      ).transform(gzip.decoder).pipe(output.openWrite());
+      await Stream<List<int>>.value(bytes)
+          .transform(gzip.decoder)
+          .pipe(output.openWrite());
       if (!await _valid(output, name)) throw StateError('TinyASR: $name');
       await output.rename('${dir.path}/$name');
     } finally {
@@ -161,6 +164,24 @@ class TinyAsr {
     throw const FormatException();
   }
 
+  /// The native TinyASR worker streams PCM from the decoder's private file.
+  static Future<List<List<Object>>> timedFile(
+    File input,
+    String language, {
+    Directory? models,
+  }) async {
+    final bytes = await input.length();
+    if (bytes == 0) return [];
+    if (bytes.isOdd || bytes > 90000 * 32) throw const FormatException();
+    if (models == null) await install(language);
+    final dir = models ?? await _folder();
+    return Isolate.run(() {
+      final lines = <List<Object>>[];
+      decode(dir, Float32List(0), language, lines, input.path, bytes);
+      return lines;
+    });
+  }
+
   static Future<List<List<Object>>> timed(
     Uint8List raw,
     String language, {
@@ -185,6 +206,8 @@ class TinyAsr {
     Float32List audio,
     String language, [
     List<List<Object>>? lines,
+    String? pcmPath,
+    int pcmBytes = 0,
   ]) => using((arena) {
     _Str str(String s) => s.toNativeUtf8(allocator: arena);
     final err = arena<Uint8>(512).cast<Utf8>();
@@ -209,7 +232,9 @@ class TinyAsr {
               if (word['join'] != true && text.isNotEmpty) text.write(' ');
               text.write(word['text']);
               if (lines != null) {
-                final limit = audio.length ~/ 16;
+                final limit = pcmPath == null
+                    ? audio.length ~/ 16
+                    : pcmBytes ~/ 32;
                 final value = word['text'] as String;
                 if (limit == 0 || value.trim().isEmpty) continue;
                 final start = ((word['start'] as num) * 1000).round().clamp(
@@ -238,6 +263,9 @@ class TinyAsr {
           }
         }
 
+        if (pcmPath != null && _pushPcm16(file, str(pcmPath), pcmBytes) != 1) {
+          throw const FormatException('Invalid video audio window');
+        }
         final block = arena<Float>(16000);
         for (int i = 0; i < audio.length; i += 16000) {
           final n = (audio.length - i).clamp(0, 16000);

@@ -22,13 +22,19 @@ internal fun File.publish(text: String) {
     }
 }
 
-internal data class VideoTrack(val name: String, val values: FloatArray, val labels: Map<Int,String> = emptyMap()) {
-    fun save(file: File) {
+internal data class VideoTrack(
+    val name: String, val values: FloatArray, val labels: Map<Int,String> = emptyMap(),
+    val id: String = name, val kind: String = "curve",
+    val source: JSONObject = VideoTimeline.source(VideoTimeline.AUDIO),
+) {
+    fun save(file: File) = file.publish(encode())
+    fun encode(): String {
         val data = JSONArray()
         values.forEach { data.put(it.toDouble()) }
         val notes = JSONObject()
         labels.forEach { (i, text) -> notes.put(i.toString(), text) }
-        file.publish(JSONObject().put("name", name).put("values", data).put("labels", notes).toString())
+        return JSONObject().put("name", name).put("values", data).put("labels", notes)
+            .put("id", id).put("kind", kind).put("source", source).toString()
     }
 
     companion object {
@@ -36,8 +42,13 @@ internal data class VideoTrack(val name: String, val values: FloatArray, val lab
             val json = JSONObject(file.readText())
             val values = json.getJSONArray("values")
             val labels = json.getJSONObject("labels")
+            val key = file.nameWithoutExtension
+            val producer = if (key in VideoTimeline.audio) VideoTimeline.AUDIO else key
+            require(values.length() in 1..10000)
             return VideoTrack(json.getString("name"), FloatArray(values.length()) { values.getDouble(it).toFloat() },
-                labels.keys().asSequence().associate { it.toInt() to labels.getString(it) })
+                labels.keys().asSequence().associate { it.toInt() to labels.getString(it) },
+                json.optString("id", key), json.optString("kind", "curve"),
+                json.optJSONObject("source") ?: VideoTimeline.source(producer))
         }
     }
 }
@@ -60,7 +71,7 @@ internal class AudioScoreCache(file: File) : java.io.Closeable {
     override fun close() = cache.close()
 }
 
-internal fun analyzeAudio(context: Context, file: File, output: File, duration: Long,
+internal fun analyzeAudio(context: Context, file: File, output: File, duration: Long, call: HostChatCall,
                           progress: (Int) -> Unit) {
     val timeline = HostAudioTimeline()
     timeline.onFrame = { frame -> progress((frame.end * 100 / duration).toInt().coerceIn(0,99)) }
@@ -70,13 +81,13 @@ internal fun analyzeAudio(context: Context, file: File, output: File, duration: 
         // Replay the decoder after interruption. Reuse model scores only for matching offsets.
         AudioScoreCache(checkpoint).use { cache ->
             file.extract { extractor ->
-                HostAudioAnalyzer.scan(context,extractor,timeline,cache::getOrCompute)
+                HostAudioAnalyzer.scan(context,extractor,timeline,cache::getOrCompute,call)
             }
         }
     } catch (e: IllegalStateException) {
         if (e.message != "no_audio") throw e
+        AudioOutputs.publish(output,call,progress) { it.resolve("silent").publish("1") }
         checkpoint.delete()
-        output.resolve("silent").publish("1")
         return
     }
     timeline.state = "ready"
@@ -98,19 +109,21 @@ internal fun analyzeAudio(context: Context, file: File, output: File, duration: 
             t += 500
         }
     }
-    val temp = output.resolve("events.tmp")
-    temp.bufferedWriter().use { writer ->
-        var cursor = 0L
-        do {
-            val page = timeline.page(cursor, duration+1)
-            writer.appendLine(page.getJSONArray("frames").toString())
-            cursor = page.optLong("nextCursor", -1)
-        } while (cursor in 0..duration)
+    AudioOutputs.publish(output,call,progress) { stage ->
+        stage.resolve("events.jsonl").bufferedWriter().use { writer ->
+            var cursor = 0L
+            do {
+                if (call.isCancelled || Thread.currentThread().isInterrupted) throw InterruptedException()
+                val page = timeline.page(cursor, duration+1)
+                writer.appendLine(page.getJSONArray("frames").toString())
+                cursor = page.optLong("nextCursor", -1)
+            } while (cursor in 0..duration)
+        }
+        VideoTrack("人声事件", voices, id = "voice").save(stage.resolve("voice.track"))
+        VideoTrack("呢喃", whisper, id = "whisper").save(stage.resolve("whisper.track"))
+        VideoTrack("声音活跃度", activity, id = "activity").save(stage.resolve("activity.track"))
+        AudioOutputs.bind(file,stage,duration)
     }
-    check(temp.renameTo(output.resolve("events.jsonl")))
-    VideoTrack("人声事件", voices).save(output.resolve("voice.track"))
-    VideoTrack("呢喃", whisper).save(output.resolve("whisper.track"))
-    VideoTrack("声音活跃度", activity).save(output.resolve("activity.track"))
     checkpoint.delete()
 }
 
@@ -128,35 +141,139 @@ internal class VideoHook(val code: String) {
     }
     val frames = "video.frames.read" in permissions
     val audio = "video.audio.read" in permissions
-    val grant get() = listOfNotNull(if (frames) "缩略图" else null, if (audio) "声音曲线" else null).joinToString("、")
-
+    private val api = meta.getInt("apiVersion")
+    private val spec = if (api == 2) meta.getJSONObject("output") else null
+    val kind = spec?.getString("kind") ?: "curve"
+    val trackId = spec?.getString("id") ?: if (id == "example.brightness") "brightness" else id
+    val trackName = spec?.getString("name") ?: name
+    val inputs = if (api == 2 && meta.has("inputs")) meta.getJSONArray("inputs").let { a ->
+        (0 until a.length()).map { a.getString(it) }.toSet()
+    } else emptySet()
+    val grant get() = (listOfNotNull(if (frames) "缩略图" else null, if (audio) "声音曲线" else null) + inputs).joinToString("、")
     init {
-        require(code.toByteArray().size <= 256*1024 && meta.getInt("apiVersion") == 1)
+        // org.json on Android silently coerces strings and rounds decimal numbers.
+        // Require the same field types as the shared QuickJS runtime.
+        require(meta.get("apiVersion") is Int)
+        if (api == 2) {
+            require(code.startsWith("// ") && meta.get("intervalMs") is Int)
+            require(listOf("id","name","version","hook").all { meta.get(it) is String })
+            require(listOf("id","name","kind").all { spec!!.get(it) is String })
+        }
+        require(!id.startsWith("builtin.") && !id.matches(Regex("[a-f0-9]{64}")))
+        require(meta.getJSONArray("permissions").length() == permissions.size)
+        require(!meta.has("inputs") || (api == 2 && meta.getJSONArray("inputs").length() == inputs.size))
+        require(code.toByteArray().size <= 256*1024 && api in 1..2)
+        require(trackId.matches(Regex("[a-zA-Z0-9_.-]{1,64}")) && kind in VideoTimeline.kinds)
+        require(trackName.length in 1..32 && trackName.none { it.isISOControl() })
+        require(inputs.all { it in VideoTimeline.speech } && ("video.tracks.read" in permissions) == inputs.isNotEmpty())
         require(id.matches(Regex("[a-zA-Z0-9_.-]{1,64}")) && version.matches(Regex("[a-zA-Z0-9_.-]{1,24}")))
         require(name.length in 1..32 && name.none { it.isISOControl() })
-        require(interval in 1000..600000 && permissions.all { it in setOf("video.frames.read","video.audio.read") })
+        require(interval in 1000..600000 && permissions.all { it in setOf("video.frames.read","video.audio.read","video.tracks.read") })
         require(when(hook) {
             "frames.analyze" -> frames
             "audio.ready" -> audio && !frames
+            "tracks.analyze" -> inputs.isNotEmpty() && !frames && !audio
             else -> false
         })
     }
 
     fun sampleCount(duration: Long): Int {
         require(duration in 1..86400000L)
-        return ((duration+interval-1)/interval).coerceIn(1,10000).toInt()
+        val count = (duration+interval-1)/interval
+        require(api == 1 || count <= 10000)
+        return count.coerceAtMost(10000).toInt()
     }
 
-    fun run(context: Context, file: File, output: File, duration: Long, progress: (Int) -> Unit) {
+    // Bind partial output to the content, sampler and every granted input. No paths or
+    // source text are stored in the checkpoint, and the key is never sent to JS.
+    internal fun checkpointKey(file: File, duration: Long): String? {
+        val dir = requireNotNull(file.parentFile)
+        val stamp = dir.resolve("media.sha256").takeIf { it.isFile }?.readText() ?: return null
+        if (!stamp.matches(Regex("[0-9a-f]{64}"))) return null
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+        key.update("sample-v2:$stamp:$digest:$duration:$interval".toByteArray())
+        val buffer = ByteArray(32768)
+        fun include(input: File) {
+            val present = input.isFile
+            key.update(":${input.name}:${if (present) input.length() else -1}:".toByteArray())
+            if (present) input.inputStream().use { stream ->
+                while (true) {
+                    val size = stream.read(buffer)
+                    if (size < 0) break
+                    key.update(buffer,0,size)
+                }
+            }
+        }
+        if (inputs.isNotEmpty()) include(dir.resolve("prep.json"))
+        if (audio) AudioOutputs.read(dir.resolve("analysis")) {
+            VideoTimeline.audio.sorted().forEach { include(dir.resolve("analysis/$it.track")) }
+        }
+        return key.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    internal fun resume(partial: File, key: String?, count: Int): VideoTrack? {
+        if (key == null || !partial.isFile) return null
+        return runCatching { VideoTrack.load(partial) }.getOrNull()?.takeIf { row ->
+            row.source.optString("checkpoint") == key && row.id == trackId && row.kind == kind &&
+                row.values.size <= count && row.values.size % 16 == 0 &&
+                row.values.all { it.isFinite() && it in 0f..1f } && row.labels.keys.all { it in row.values.indices }
+        }
+    }
+    internal fun progressTrack(key: String, values: FloatArray, labels: Map<Int,String>) =
+        VideoTrack(trackName,values,labels,trackId,kind,VideoTimeline.source(id,version,digest).put("checkpoint",key))
+
+    /** Only called for the bundled digest. Never serialize image pixels across the JS bridge. */
+    fun runBrightness(file: File, output: File, duration: Long, progress: (Int) -> Unit) {
+        val count = sampleCount(duration)
+        val partial = output.resolve("$digest.partial")
+        val key = checkpointKey(file,duration)
+        val checkpoint = resume(partial,key,count)
+        val values = FloatArray(count)
+        checkpoint?.values?.copyInto(values)
+        val labels = checkpoint?.labels?.toMutableMap() ?: mutableMapOf()
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(file.path)
+            for (i in (checkpoint?.values?.size ?: 0) until count) {
+                progress(100*i/count)
+                val frame = requireNotNull(reader.getScaledFrameAtTime(i*duration/count*1000,
+                    MediaMetadataRetriever.OPTION_CLOSEST,96,96))
+                try {
+                    val pixels = IntArray(frame.width*frame.height)
+                    frame.getPixels(pixels,0,frame.width,0,0,frame.width,frame.height)
+                    val light = pixels.sumOf { pixel ->
+                        2126L*((pixel ushr 16) and 255) + 7152L*((pixel ushr 8) and 255) + 722L*(pixel and 255)
+                    }
+                    values[i] = (light / (2550000.0 * pixels.size)).toFloat()
+                    if (values[i] < .2f) labels[i] = "暗场"
+                } finally { frame.recycle() }
+                if (key != null && i % 16 == 15) progressTrack(key,values.copyOf(i+1),labels).save(partial)
+            }
+            progress(100)
+            VideoTrack(name, values, labels, trackId, kind, VideoTimeline.source(VideoTimeline.LIGHT,version,digest))
+                .save(output.resolve("$digest.track"))
+            partial.delete()
+        } finally { reader.release() }
+    }
+
+    fun run(context: Context, file: File, output: File, duration: Long,
+            cachedAudio: List<Pair<String,FloatArray>>? = null, progress: (Int) -> Unit) {
         val count = sampleCount(duration)
         val result = output.resolve("$digest.track")
-        if (result.exists()) return
+        val binding = checkpointKey(file,duration)
+        val speech = if (inputs.isEmpty()) null else {
+            val prep = output.parentFile!!.resolve("prep.json")
+            if (!prep.isFile) throw VideoFailure("请先运行 AI 备课")
+            VideoTracks(duration, JSONObject(prep.readText()).getJSONObject("video"))
+        }
         val checkpoint = output.resolve("$digest.partial")
         val values = FloatArray(count)
         val labels = mutableMapOf<Int,String>()
-        val tracks = if (audio) listOf("activity","voice","whisper").mapNotNull { key ->
-            val track = output.resolve("$key.track")
-            if (track.exists()) key to VideoTrack.load(track).values else null
+        val tracks = if (audio) cachedAudio ?: AudioOutputs.read(output) {
+            VideoTimeline.audio.mapNotNull { key ->
+                val track = output.resolve("$key.track")
+                if (track.exists()) key to VideoTrack.load(track).values else null
+            }
         } else emptyList()
         val session = UUID.randomUUID().toString()
         val port = object : ServiceHostPort {
@@ -171,34 +288,76 @@ internal class VideoHook(val code: String) {
                 retriever = MediaMetadataRetriever()
                 retriever.setDataSource(file.path)
             }
-            val saved = if (checkpoint.exists()) VideoTrack.load(checkpoint) else null
+            val saved = resume(checkpoint,binding,count)
             saved?.values?.copyInto(values)
             if (saved != null) labels.putAll(saved.labels)
             for (i in (saved?.values?.size ?: 0) until count) {
                 progress(100*i/count)
                 val t = i*duration/count
                 val params = JSONObject().put("positionMs", t).put("durationMs", duration).put("hook", hook)
+                if (api == 2) {
+                    val end = (i + 1) * duration / count
+                    params.put("endMs", end)
+                    speech?.let { params.put("tracks", it.query(inputs, t, end)) }
+                }
                 if (retriever != null) params.put("frame", frame(retriever,t))
                 if (audio) params.put("audio",JSONObject().apply {
-                    tracks.forEach { (key, data) -> put(key, data[(t*data.size/duration).toInt()].toDouble()) }
+                    val cutoff = if (api == 2) (i + 1) * duration / count else duration
+                    tracks.forEach { (key, data) ->
+                        val limit = if (cutoff == duration) duration else (cutoff-2000L).coerceAtLeast(0)
+                        val finished = (((limit+1)*data.size-1)/duration).toInt()-1
+                        if (finished >= 0) put(key, data[minOf(finished,(t*data.size/duration).toInt())].toDouble())
+                    }
                 })
+                val input = boundedInput(params)
                 val request = ServiceWireRequest(UUID.randomUUID().toString(),session,"analyze",
-                    SystemClock.elapsedRealtime()+5000,params.toString())
+                    SystemClock.elapsedRealtime()+5000,input)
                 val reply = worker.dispatch(request) as? ServiceWireResponse.Ok ?: error("hook_failed")
                 check(reply.sessionId == session && reply.requestId == request.requestId)
                 val json = JSONObject(reply.resultJson)
-                val value = json.get("value") as Number
-                require(value.toDouble() in 0.0..1.0)
-                values[i] = value.toFloat()
-                val label = json.optString("label").take(80)
-                if (label.isNotBlank()) labels[i] = label
-                if (i % 16 == 15) VideoTrack(name,values.copyOf(i+1),labels).save(checkpoint)
+                if (kind == "curve") {
+                    val value = json.get("value") as Number
+                    require(value.toDouble() in 0.0..1.0)
+                    values[i] = value.toFloat()
+                    val label = (json.opt("label") as? String).orEmpty().filterNot { it.isISOControl() }.videoPrefix(80)
+                    if (label.isNotBlank()) labels[i] = label
+                } else if (json.has("text")) {
+                    val text = (json.get("text") as String).trim()
+                    require(text.length <= 320 && text.none { it.isISOControl() })
+                    if (text.isNotEmpty()) labels[i] = text
+                } else require(json.length() == 0)
+                if (binding != null && i % 16 == 15) progressTrack(binding,values.copyOf(i+1),labels).save(checkpoint)
             }
-            VideoTrack(name,values,labels).save(result)
+            progress(100)
+            VideoTrack(trackName,values,labels,trackId,kind,VideoTimeline.source(id,version,digest)).save(result)
             checkpoint.delete()
         } finally {
             worker.kill()
             retriever?.release()
+        }
+    }
+
+    // Drop only trailing optional rows. Avoid serializing the RGB hex string for
+    // each candidate row. The UTF-8 bound applies after JSON string escaping.
+    internal fun boundedInput(params: JSONObject): String {
+        val rows = params.remove("tracks") as? JSONArray
+        val base = params.toString()
+        var remaining = 65536 - base.toByteArray().size
+        require(remaining >= 0)
+        if (rows == null) return base
+        remaining -= 12 // ,"tracks":[]
+        require(remaining >= 0)
+        return buildString {
+            append(base,0,base.lastIndex)
+            append(",\"tracks\":[")
+            for (i in 0 until minOf(rows.length(),16)) {
+                val item = rows.getJSONObject(i).toString()
+                remaining -= item.toByteArray().size + if (i == 0) 0 else 1
+                if (remaining < 0) break
+                if (i > 0) append(',')
+                append(item)
+            }
+            append("]}")
         }
     }
 

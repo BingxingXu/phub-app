@@ -1,6 +1,6 @@
 #pragma once
-#include "../video_library.h"
-#include "../../../native/voice/speech.h"
+#include "video_decode.h"
+#include "video_plan.h"
 #include "../media/bridge.h"
 #include <mfapi.h>
 #include <mferror.h>
@@ -11,84 +11,63 @@
 #include <thread>
 #include <filesystem>
 #include <set>
-#ifdef PHUB_VIDEO_HOOKS
-#include "video_hooks.h"
-#endif
 #include <cmath>
 #include <nlohmann/json.hpp>
 
 namespace phub::video {
-using Microsoft::WRL::ComPtr;
-using Json = nlohmann::json;
-inline constexpr char brightnessId[]="9febbf088b634dbaed843609ad72f53b56cf2fe2316f7aa45c0fea6d5b4f86bd";
-inline void Check(HRESULT result) { media::Require(SUCCEEDED(result),"video_error"); }
+// Use the same identity as the native analysis journal, including split audio.
+inline std::string FileVersion(const std::wstring& path) {
+  web::Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
+      OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+  BY_HANDLE_FILE_INFORMATION info{};
+  auto size=Size(file.Get());
+  if (!size || !GetFileInformationByHandle(file.Get(),&info)) return {};
+  return std::to_string(info.dwVolumeSerialNumber)+"-"+std::to_string(info.nFileIndexHigh)+"-"+
+    std::to_string(info.nFileIndexLow)+"-"+std::to_string(size)+"-"+
+    std::to_string(info.ftLastWriteTime.dwHighDateTime)+"-"+std::to_string(info.ftLastWriteTime.dwLowDateTime);
+}
+inline std::string Fingerprint(const std::wstring& path) {
+  auto video=FileVersion(path);
+  media::Require(!video.empty());
+  if (!HasAudio(path)) return video;
+  auto audio=FileVersion(AudioPath(path));
+  media::Require(!audio.empty());
+  return video+":"+audio;
+}
+inline std::string PendingPlan(const std::wstring& path) {
+  return SavedPlan(std::filesystem::path(path).u8string(),
+      std::filesystem::path(HasAudio(path) ? AudioPath(path) : path).u8string());
+}
 
-struct Framework {
-  Framework() { Check(MFStartup(MF_VERSION)); }
-  ~Framework() { MFShutdown(); }
-};
-
-struct Hook {
-  std::string id,code;
-  Json meta;
-#ifdef PHUB_VIDEO_HOOKS
-  static Hook Read(const std::string& source) {
-    uint8_t out[2048];
-    auto n=phub_hook_describe(reinterpret_cast<const uint8_t*>(source.data()),source.size(),out,sizeof(out));
-    media::Require(n && n<=sizeof(out));
-    auto info=Json::parse(out,out+n);
-    auto digest=info.at("id").get<std::string>();
-    media::Require(digest!=brightnessId);
-    return {digest,source,std::move(info)};
-  }
-#endif
-};
-
-inline Json Trace(const std::wstring& file) {
-  web::Handle data(CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+inline Json Trace(const std::wstring& file,const std::string& fingerprint) {
+  web::Handle data(CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
                                FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
   auto size=Size(data.Get());
   if (!size || size>=16*1024*1024) return {};
   std::string bytes(static_cast<size_t>(size),'\0');
   DWORD count=0;
   if (!ReadFile(data.Get(),bytes.data(),static_cast<DWORD>(size),&count,nullptr) || count!=size) return {};
-  auto doc=Json::parse(bytes,nullptr,false);
-  if (!doc.is_object() || !doc["duration"].is_number_unsigned() || doc["duration"]<1 ||
-      doc["duration"]>86400000 || !doc["values"].is_array() ||
-      doc["values"].size()>8640) return {};
-  for (const auto& item:doc["values"])
-    if (!item.is_number() || item<0 || item>1) return {};
-  if (doc.contains("audioCurves")) {
-    auto& tracks=doc["audioCurves"];
-    if (!tracks.is_array() || tracks.size()!=3) return {};
-    for (const auto& curve:tracks) {
-      if (!curve.is_array() || curve.size()!=std::clamp<uint64_t>(doc["duration"].get<uint64_t>()/500,1,4096)) return {};
-      for (const auto& item:curve) if (!item.is_number() || item<0 || item>1) return {};
-    }
+  return ParseTrace(bytes,fingerprint);
+}
+
+inline void SaveTrace(const std::wstring& path,const Json& trace,const std::atomic<bool>* cancelled=nullptr,
+                      const std::string& audioRevision={}) {
+  using media::Require;
+  const auto bytes=trace.dump();
+  Require(bytes.size()<16*1024*1024);
+  auto track=path+L".brightness";
+  auto temporary=track+L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+  web::Handle out(CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+                              FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+  Require(out.Get()!=INVALID_HANDLE_VALUE);
+  DWORD n=0;
+  bool saved=WriteFile(out.Get(),bytes.data(),static_cast<DWORD>(bytes.size()),&n,nullptr) && n==bytes.size();
+  if (!out.Close() || !saved || (cancelled && *cancelled) ||
+      (!audioRevision.empty() && FileVersion(track)!=audioRevision) ||
+      !MoveFileExW(temporary.c_str(),track.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+    DeleteFileW(temporary.c_str());
+    throw media::Denied{"storage_error"};
   }
-  if (doc.contains("failedHooks")) {
-    if (!doc["failedHooks"].is_array() || doc["failedHooks"].size()>32) return {};
-    for (const auto& v:doc["failedHooks"]) {
-      if (!v.is_string()) return {};
-      const auto& id=v.get_ref<const std::string&>();
-      if (id.size()!=64 || id.find_first_not_of("0123456789abcdef")!=id.npos) return {};
-    }
-  }
-  if (doc.contains("extensions")) {
-    auto& list=doc["extensions"];
-    if (!list.is_array() || list.size()>32) return {};
-    for (auto& item:list) {
-      if (!item.is_object() || !item["id"].is_string() || !item["name"].is_string() ||
-          !item["values"].is_array() || item["values"].empty() || item["values"].size()>10000) return {};
-      auto id=item["id"].get<std::string>();
-      if (id.size()!=64 || id.find_first_not_of("0123456789abcdef")!=id.npos ||
-          item["name"].get_ref<const std::string&>().size()>128) return {};
-      for (const auto& v:item["values"]) if (!v.is_number() || v<0 || v>1) return {};
-    }
-  }
-  if (doc["values"].empty() && !doc.contains("audioCurves") &&
-      (!doc.contains("extensions") || doc["extensions"].empty())) return {};
-  return doc;
 }
 
 class Analysis {
@@ -127,6 +106,8 @@ class Analysis {
   std::string root_;
   std::vector<Hook> hooks_;
   const bool resume_;
+  const std::string audioRevision_;
+  Json notes_;
   Json SoundTracks(const std::wstring& path,uint64_t ms,void* journal) {
     using media::Require;
     ComPtr<IMFByteStream> input;
@@ -218,20 +199,26 @@ class Analysis {
     PropVariantClear(&length);
     Require(ms && ms<=86400000);
     const bool split=HasAudio(path);
+    const auto fingerprint=Fingerprint(path);
+    auto existing=Trace(path+L".brightness",fingerprint);
+    // Preparation may have run since dispatch. Recheck before opening the
+    // journal or touching outputs, even on a resume with the same script IDs.
+    if (!audioRevision_.empty())
+      VerifyAudio(existing,fingerprint,audioRevision_,FileVersion(path+L".brightness"),ms);
     auto videoFile=std::filesystem::path(path).u8string();
     auto soundFile=std::filesystem::path(split ? AudioPath(path) : path).u8string();
     std::set<std::string> ids;
-    if (frames) ids.insert(brightnessId);
     for (const auto& hook:hooks_) ids.insert(hook.id);
-    std::string plan=sound ? "1" : "0";
-    for (const auto& id:ids) plan+=id;
+    const auto plan=LocalPlan(frames,sound,std::move(ids));
+    // The journal verifies media identities, duration and plan again under
+    // its writer lock. Replaying a hook must never truncate a stale journal.
     std::unique_ptr<void,decltype(&phub_analysis_close)> journal(
         phub_analysis_open(videoFile.c_str(),soundFile.c_str(),plan.c_str(),static_cast<int64_t>(ms),resume_),
         phub_analysis_close);
     Require(bool(journal));
     const auto count=frames ? (ms+9999)/10000 : 0;
     std::vector<double> values;
-    auto image=[&](uint64_t pos,Json* thumb) {
+    auto image=[&](uint64_t pos,uint64_t end,Json* thumb) {
       Require(!cancelled_);
       PROPVARIANT target{};
       target.vt=VT_I8;
@@ -244,6 +231,7 @@ class Analysis {
         Check(reader->ReadSample(channel,0,nullptr,&flags,&stamp,&frame));
         Require(!(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)));
         if (frame && stamp>=target.hVal.QuadPart) {
+          Require(stamp<static_cast<LONGLONG>(end*10000));
           return Brightness(frame.Get(),w,h,pitch,thumb);
         }
         Require(!(flags&MF_SOURCE_READERF_ENDOFSTREAM));
@@ -258,16 +246,15 @@ class Analysis {
       auto hit=phub_analysis_read(journal.get(),0,pos,&value,label);
       Require(hit>=0);
       if (!hit) {
-        value=image(pos,nullptr);
+        value=image(pos,ms*(i+1)/count,nullptr);
         Require(phub_analysis_write(journal.get(),0,pos,value,"")!=0);
       }
       values.push_back(value);
       progress=static_cast<int>((sound ? 30 : 99)*(i+1)/count/(hooks_.empty()?1:2));
     }
-    Json trace{{"duration",ms},{"values",values}};
+    Json trace{{"duration",ms},{"fingerprint",fingerprint},{"values",values}};
     if (sound) {
-      auto prior=Trace(path+L".brightness");
-      int slot=prior.is_object() && prior["eventSlot"]==0 ? 1 : 0;
+      int slot=existing.contains("eventSlot") && existing.at("eventSlot")==0 ? 1 : 0;
       Require(phub_events_begin(journal.get(),slot)!=0);
       if (split) {
         auto audio=AudioPath(path);
@@ -276,7 +263,12 @@ class Analysis {
         Require(Size(pinAudio.Get())>0);
         trace["audioCurves"]=SoundTracks(audio,ms,journal.get());
       } else trace["audioCurves"]=SoundTracks(path,ms,journal.get());
-      if (trace["audioCurves"].is_null()) trace.erase("audioCurves");
+      if (trace["audioCurves"].is_null()) {
+        // There is no audio stream. A requested audio track still has a
+        // well-defined, all-silent result and no corresponding event log.
+        const auto bins=std::clamp<uint64_t>(ms/500,1,4096);
+        trace["audioCurves"]=std::vector<std::vector<double>>(3,std::vector<double>(bins,0));
+      }
       else {
         Require(phub_events_seal(journal.get())!=0);
         trace["eventSlot"]=slot;
@@ -293,67 +285,64 @@ class Analysis {
         Require(bool(worker));
         const auto interval=hook.meta.at("intervalMs").get<uint64_t>();
         const auto samples=std::min<uint64_t>(10000,(ms+interval-1)/interval);
-        Json result{{"id",hook.id},{"name",hook.meta.at("name")},{"values",Json::array()},{"labels",Json::object()}};
+        const auto output=hook.OutputSpec();
+        const bool curve=output.at("kind")=="curve";
+        const bool cache=curve && ReuseScores(hook);
+        if (hook.meta.value("apiVersion",1)==2) Require((ms+interval-1)/interval<=10000);
+        Json result{{"id",hook.id},{"producer",hook.ProducerId()},{"version",hook.meta.at("version")},
+                    {"output",output},{"name",hook.meta.at("name")}};
+        result[curve ? "values" : "rows"]=Json::array();
+        if (curve) result["labels"]=Json::object();
         for (uint64_t i=0;i<samples;++i) {
           Require(!cancelled_);
           const auto pos=i*ms/samples;
           progress=50+static_cast<int>((100*index+100*i/samples)*49/(100*hooks_.size()));
           double cached=0;
           char text[241]{};
-          auto hit=phub_analysis_read(journal.get(),index+1,static_cast<int64_t>(pos),&cached,text);
+          auto hit=!cache ? 0 : phub_analysis_read(journal.get(),index+1,static_cast<int64_t>(pos),&cached,text);
           Require(hit>=0);
           if (hit) {
             result["values"].push_back(cached);
             if (*text) result["labels"][std::to_string(i)]=std::string(text);
             continue;
           }
-          Json params{{"durationMs",ms},{"positionMs",pos}};
-          if (hook.meta.at("frames")==true) image(pos,&params["frame"]);
-          if (hook.meta.at("audio")==true) {
-            params["audio"]=Json::object();
-          }
-          if (hook.meta.at("audio")==true && trace.contains("audioCurves")) {
-            const auto& audio=trace.at("audioCurves");
-            size_t j=0;
-            for (auto name:{"activity","voice","whisper"}) {
-              const auto& curve=audio.at(j++);
-              params["audio"][name]=curve.at(static_cast<size_t>(pos*curve.size()/ms));
-            }
-          }
-          auto input=params.dump();
-          uint8_t out[2048];
+          const auto end=(i+1)*ms/samples;
+          Json params=WindowInput(hook.meta,notes_,pos,end,ms);
+          if (hook.meta.at("frames")==true) image(pos,end,&params["frame"]);
+          if (hook.meta.at("audio")==true)
+            params["audio"]=AudioInput(sound ? trace : existing,static_cast<int64_t>(end));
+          auto input=BoundedWindow(params);
+          Require(input.size()<=windowBudget);
+          uint8_t out[4096];
           auto n=phub_hook_analyze(worker.get(),reinterpret_cast<const uint8_t*>(input.data()),input.size(),out,sizeof(out));
           Require(n && n<=sizeof(out));
           auto answer=Json::parse(out,out+n);
+          if (!curve) {
+            const auto& annotation=answer.at("text").get_ref<const std::string&>();
+            Require(annotation.size()<=1280);
+            if (!annotation.empty()) result["rows"].push_back(Json::array({pos,end,annotation}));
+            continue;
+          }
           result["values"].push_back(answer.at("value"));
           if (answer.at("label")!="") result["labels"][std::to_string(i)]=answer.at("label");
-          Require(phub_analysis_write(journal.get(),index+1,static_cast<int64_t>(pos),
+          if (cache) Require(phub_analysis_write(journal.get(),index+1,static_cast<int64_t>(pos),
               answer.at("value").get<double>(),answer.at("label").get_ref<const std::string&>().c_str())!=0);
         }
         trace["extensions"].push_back(std::move(result));
       } catch (...) {
-        if (cancelled_) return;
+        Require(!cancelled_);
         trace["failedHooks"].push_back(hook.id);
       }
       ++index;
     }
 #endif
     Require(!values.empty() || trace.contains("audioCurves") || trace.contains("extensions"));
-    const auto bytes=trace.dump();
-    Require(bytes.size()<16*1024*1024);
-    auto track=path+L".brightness";
-    auto temporary=track+L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
-    web::Handle out(CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
-                                FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    Require(out.Get()!=INVALID_HANDLE_VALUE);
-    DWORD n=0;
-    bool saved=WriteFile(out.Get(),bytes.data(),static_cast<DWORD>(bytes.size()),&n,nullptr) && n==bytes.size();
-    if (!out.Close() || !saved || cancelled_ ||
-        !MoveFileExW(temporary.c_str(),track.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
-      DeleteFileW(temporary.c_str());
-      throw media::Denied{"storage_error"};
-    }
-    phub_events_commit(journal.get(),trace.contains("eventSlot"));
+    const bool publishAudio=sound && trace.contains("eventSlot");
+    Require(!cancelled_ && Fingerprint(path)==fingerprint);
+    MergeOutputs(trace,existing,frames,sound);
+    Require(!trace.contains("extensions") || trace.at("extensions").size()<=32);
+    SaveTrace(path,trace,&cancelled_,audioRevision_);
+    if (publishAudio) phub_events_commit(journal.get(),true);
     journal.reset();
     if (!trace.contains("failedHooks")) DeleteFileW((path+L".analysis-partial").c_str());
   }
@@ -362,11 +351,21 @@ class Analysis {
   std::atomic<int> progress{0};
   const bool frames,sound;
   const std::vector<Hook>& Hooks() const { return hooks_; }
-  Analysis(std::string id,std::wstring path,std::string root,bool picture,bool audio,std::vector<Hook> hooks,bool resume)
-      :root_(std::move(root)),hooks_(std::move(hooks)),resume_(resume),key(std::move(id)),frames(picture),sound(audio) {
-    worker_=std::thread([this,path] {
+  Analysis(std::string id,std::wstring path,std::string root,bool picture,bool audio,std::vector<Hook> hooks,bool resume,
+           std::string audioRevision,std::function<Json(const std::atomic<bool>&)> inputs)
+      :root_(std::move(root)),hooks_(std::move(hooks)),resume_(resume),audioRevision_(std::move(audioRevision)),
+       key(std::move(id)),frames(picture),sound(audio) {
+    media::Require(!sound || audioRevision_.empty(),"invalid_plan");
+    worker_=std::thread([this,path,inputs=std::move(inputs)] {
       HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-      try { Check(hr); Decode(path); progress=100; } catch (...) { progress=-1; }
+      try {
+        Check(hr);
+        notes_=inputs(cancelled_);
+        media::Require(!cancelled_);
+        Decode(path);
+        progress=100;
+      } catch (...) { progress=-1; }
+      notes_.clear();
       if (SUCCEEDED(hr)) CoUninitialize();
     });
   }

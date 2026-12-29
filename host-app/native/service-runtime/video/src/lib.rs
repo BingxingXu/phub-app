@@ -30,19 +30,27 @@ fn describe(source: &[u8]) -> Option<Value> {
     let name = meta["name"].as_str()?;
     let version = meta["version"].as_str()?;
     let interval = meta["intervalMs"].as_u64()?;
+    let api = meta["apiVersion"].as_u64()?;
+    let producer = meta["id"].as_str()?;
     valid(
-        meta["apiVersion"] == 1
-            && field(meta["id"].as_str()?, 64)
+        matches!(api, 1 | 2)
+            && field(producer, 64)
+            && !producer.starts_with("builtin.")
+            && !(producer.len() == 64
+                && producer
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
             && field(version, 24)
             && (1..=32).contains(&name.encode_utf16().count())
             && !name.chars().any(char::is_control)
             && (1000..=600000).contains(&interval),
     )?;
-    let (mut frames, mut audio) = (false, false);
+    let (mut frames, mut audio, mut tracks) = (false, false, false);
     for permission in meta["permissions"].as_array()? {
         match permission.as_str()? {
             "video.frames.read" if !frames => frames = true,
             "video.audio.read" if !audio => audio = true,
+            "video.tracks.read" if api == 2 && !tracks => tracks = true,
             _ => return None,
         }
     }
@@ -50,21 +58,95 @@ fn describe(source: &[u8]) -> Option<Value> {
     valid(match hook {
         "frames.analyze" => frames,
         "audio.ready" => audio && !frames,
+        "tracks.analyze" => tracks && !frames && !audio,
         _ => false,
     })?;
-    let grant = match (frames, audio) {
-        (true, true) => "缩略图、声音曲线",
-        (true, false) => "缩略图",
-        _ => "声音曲线",
+    let mut inputs = Vec::new();
+    if api == 2 && meta.get("inputs").is_some() {
+        for input in meta["inputs"].as_array()? {
+            let key = input.as_str()?;
+            valid(
+                matches!(key, "dialogue" | "scene.description" | "scene.summary")
+                    && !inputs.contains(&key),
+            )?;
+            inputs.push(key);
+        }
+    }
+    valid(tracks != inputs.is_empty())?;
+    let output = if api == 2 {
+        let spec = &meta["output"];
+        let title = spec["name"].as_str()?;
+        valid(
+            field(spec["id"].as_str()?, 64)
+                && matches!(
+                    spec["kind"].as_str()?,
+                    "curve" | "event" | "summary" | "segment"
+                )
+                && (1..=32).contains(&title.encode_utf16().count())
+                && !title.chars().any(char::is_control),
+        )?;
+        json!({"id":spec["id"],"kind":spec["kind"],"name":title})
+    } else {
+        json!({"id":if producer=="example.brightness" {"brightness"} else {producer},"kind":"curve","name":name})
     };
+    let mut permissions = Vec::new();
+    if frames {
+        permissions.push("缩略图");
+    }
+    if audio {
+        permissions.push("声音曲线");
+    }
+    permissions.extend_from_slice(&inputs);
+    let grant = permissions.join("、");
     let id = Sha256::digest(source)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     Some(
-        json!({"id":id,"name":name,"version":version,"intervalMs":interval,"hook":hook,
+        json!({"id":id,"digest":id,"producer":producer,"apiVersion":api,"inputs":inputs,"output":output,"name":name,"version":version,"intervalMs":interval,"hook":hook,
         "grant":grant,"frames":frames,"audio":audio,"bundled":false}),
     )
+}
+
+// Reconstruct every field instead of forwarding a native row, even for a trusted producer.
+fn window(manifest: &Value, row: &Value, args: &mut Value, ms: u64, duration: u64) -> Option<()> {
+    let end = row["endMs"].as_u64()?;
+    valid(ms < end && end <= duration && end - ms <= manifest["intervalMs"].as_u64()?)?;
+    args["endMs"] = json!(end);
+    let inputs = manifest["inputs"].as_array()?;
+    if inputs.is_empty() {
+        return Some(());
+    }
+    let rows = row["tracks"].as_array()?;
+    valid(rows.len() <= 16)?;
+    let mut safe = Vec::new();
+    for entry in rows {
+        let track = entry["track"].as_str()?;
+        let start = entry["startMs"].as_u64()?;
+        let finish = entry["endMs"].as_u64()?;
+        let at = entry["availableAtMs"].as_u64()?;
+        let text = entry["text"].as_str()?;
+        let kind = if track == "scene.summary" {
+            "summary"
+        } else {
+            "segment"
+        };
+        valid(
+            inputs.contains(&entry["track"])
+                && entry["source"]["extension"] == "builtin.preparation"
+                && entry["kind"] == kind
+                && start <= finish
+                && finish <= duration
+                && start <= at
+                && (ms..=end).contains(&at)
+                && (track == "scene.description" || finish <= at)
+                && text.chars().count() <= 320,
+        )?;
+        safe.push(json!({"track":track,"startMs":start,"endMs":finish.min(end),"availableAtMs":at,
+            "kind":kind,"text":text,"source":{"extension":"builtin.preparation","version":"1","digest":"builtin.preparation"}}));
+    }
+    args["tracks"] = Value::Array(safe);
+    Some(())
 }
 
 fn guest() -> Option<&'static (Engine, Module)> {
@@ -220,6 +302,9 @@ impl Worker {
         let duration = row["durationMs"].as_u64()?;
         valid(ms < duration && duration <= 86400000)?;
         let mut args = json!({"positionMs":ms,"durationMs":duration,"hook":self.manifest["hook"]});
+        if self.manifest["apiVersion"] == 2 {
+            window(&self.manifest, &row, &mut args, ms, duration)?;
+        }
         if self.manifest["frames"] == true {
             let frame = &row["frame"];
             let w = frame["width"].as_u64()?;
@@ -250,6 +335,18 @@ impl Worker {
         valid(data.len() <= 65536)?;
         let reply = self.exchange(&data)?;
         let obj: Value = serde_json::from_slice(&reply).ok()?;
+        if self.manifest["output"]["kind"] != "curve" {
+            let annotation = obj.as_object()?;
+            let text = match annotation.get("text") {
+                Some(value) => value.as_str()?.trim(),
+                None if annotation.is_empty() => "",
+                _ => return None,
+            };
+            valid(text.encode_utf16().count() <= 320 && !text.chars().any(char::is_control))?;
+            self.remaining -= 1;
+            self.failed = false;
+            return serde_json::to_vec(&json!({"text":text})).ok();
+        }
         let value = obj["value"].as_f64()?;
         valid((0.0..=1.0).contains(&value))?;
         let label: String = obj["label"]
@@ -401,6 +498,56 @@ mod tests {
         Worker::new(source, id["id"].as_str().unwrap()).unwrap()
     }
     #[test]
+    fn track_capabilities_and_annotation_are_bounded() {
+        let source = r#"// {"apiVersion":2,"id":"demo.subtitle","name":"Demo","version":"2","intervalMs":2000,"hook":"tracks.analyze","permissions":["video.tracks.read"],"inputs":["dialogue"],"output":{"id":"quote","name":"Quote","kind":"event"}}
+export function createService() {return {methods:{analyze(p) {
+    if(p.frame || p.audio || p.secret || p.tracks[0].source.path || p.tracks[0].cookie) throw Error();
+    return {text:p.tracks[0].text, extra:1};
+}}}}"#;
+        let row = json!({"durationMs":3000,"positionMs":0,"endMs":2000,"secret":1,"audio":{},"frame":{},
+            "tracks":[{"source":{"extension":"builtin.preparation","path":"hidden"},"cookie":true,
+            "kind":"segment","track":"dialogue","startMs":0,"endMs":1900,"availableAtMs":1900,"text":"Hello"}]});
+        let code = source.as_bytes();
+        assert_eq!(describe(code).unwrap()["producer"], "demo.subtitle");
+        let reply = open(code).run(&serde_json::to_vec(&row).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply).unwrap(),
+            json!({"text":"Hello"})
+        );
+        for (key, invalid) in [
+            ("availableAtMs", json!(2200)),
+            ("track", json!("scene.summary")),
+            ("endMs", json!(2100)),
+            ("source", json!({"extension":"other"})),
+            ("text", json!("x".repeat(321))),
+        ] {
+            let mut bad = row.clone();
+            bad["tracks"][0][key] = invalid;
+            assert!(open(code).run(&serde_json::to_vec(&bad).unwrap()).is_none());
+        }
+        for bad in [
+            source.replace("demo.subtitle", "builtin.audio"),
+            source.replace("video.tracks.read", "video.audio.read"),
+            source.replace("dialogue", "unknown"),
+        ] {
+            assert!(describe(bad.as_bytes()).is_none());
+        }
+    }
+    #[test]
+    fn imported_producer_cannot_alias_an_installed_script_digest() {
+        let code = std::str::from_utf8(EXAMPLE).unwrap();
+        let example = describe(EXAMPLE).unwrap();
+        let digest = example["digest"].as_str().unwrap();
+        assert!(describe(code.replace("example.brightness", digest).as_bytes()).is_none());
+        assert!(
+            describe(
+                code.replace("example.brightness", &"z".repeat(64))
+                    .as_bytes()
+            )
+            .is_some()
+        );
+    }
+    #[test]
     fn android_brightness_and_invalid_manifests() {
         let meta = describe(EXAMPLE).unwrap();
         assert!(Worker::new(EXAMPLE, "wrong").is_none());
@@ -419,6 +566,40 @@ mod tests {
             assert!(describe(bad.as_bytes()).is_none());
         }
     }
+    #[test]
+    fn voice_example_consumes_only_host_scores() {
+        let code = include_bytes!(
+            "../../../../flutter/android/app/src/main/assets/video-hooks/voice-level.js"
+        );
+        let meta = describe(code).unwrap();
+        assert_eq!(meta["producer"], "demo.voice-level");
+        assert_eq!(meta["audio"], true);
+        assert_eq!(meta["frames"], false);
+        let mut worker = open(code);
+        for (i, (scores, value, label)) in [
+            (json!({}), 0.0, "无采样"),
+            (json!({"voice":0.25,"activity":0.9,"whisper":0}), 0.25, ""),
+            (
+                json!({"voice":0.5,"activity":0.8,"whisper":0}),
+                0.5,
+                "有人声",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let input =
+                json!({"durationMs":18000,"positionMs":i*6000,"endMs":(i+1)*6000,"audio":scores});
+            let out = worker.run(&serde_json::to_vec(&input).unwrap()).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out).unwrap(),
+                json!({"value":value,"label":label})
+            );
+        }
+        let bad = br#"{"durationMs":6000,"positionMs":0,"endMs":6000,"audio":{"voice":0.6}}"#;
+        assert!(worker.run(bad).is_none());
+    }
+
     #[test]
     fn restrict_input_and_bound_execution() {
         let source = r#"// {"apiVersion":1,"id":"demo","version":"1","name":"voice","intervalMs":1000,"hook":"audio.ready","permissions":["video.audio.read"]}

@@ -858,6 +858,15 @@ internal class HostCapabilitySession(
 
     internal fun unregisterMedia(playback: HostMediaPlayback) { mediaPlaybacks.remove(playback) }
 
+    internal fun publishVideo(source: String, endpoint: android.os.Messenger?) {
+        SlotProcess.video(activity, userId, source, endpoint)
+    }
+
+    internal fun checkControlSource(source: HostMediaSource) {
+        checkMediaSource(source)
+        source.sessionId?.let { groups.check(it, checkStreamUrl(source.src)) }
+    }
+
     private var audioCapture: HostAudioCapture? = null
     internal fun capture(action:String, raw:String, callback:LynxCallback) {
         main.post {
@@ -960,7 +969,7 @@ internal class HostCapabilitySession(
     }
 
     private fun revokeMedia() {
-        runOnMain { watch?.suspendPage() }
+        runOnMain { watch?.revokeMedia() }
         haptics.stop()
         nativeImages?.revoke()
         mediaClient?.dispatcher?.cancelAll()

@@ -154,13 +154,15 @@ val miniGameAssets = tasks.register<Exec>("buildMiniGameSdk") {
 }
 
 val qualitySandbox = providers.gradleProperty("videoQualitySandbox").isPresent
+val mediaFfmpegRoot = providers.gradleProperty("phubMediaFfmpegRoot").orNull.orEmpty()
+val mediaFixtureDir = providers.gradleProperty("phubMediaFixtureDir").orNull
 val videoTestSources = tasks.register<Sync>("videoTestSources") {
     from("src/androidTest/java") {
         if (qualitySandbox) {
-            include("**/RuntimeFixture.kt", "**/HostVideoLayoutTest.kt", "**/SplitTracksDeviceTest.kt",
-                "**/NetworkMediaDeviceTest.kt", "**/PlaybackProxy.kt")
+            include("**/RuntimeFixture.kt", "**/HostVideoLayoutTest.kt", "**/SplitTracksDeviceTest.kt", "**/DownloadWatchDeviceTest.kt",
+                "**/NetworkMediaDeviceTest.kt", "**/PlaybackProxy.kt", "**/ClearKeyDeviceTest.kt", "**/VideoLibraryTest.kt")
         } else if (providers.gradleProperty("videoPrepSandbox").isPresent) {
-            include("**/VideoPrepDeviceTest.kt", "**/RuntimeFixture.kt")
+            include("**/VideoPrepDeviceTest.kt", "**/DownloadWatchDeviceTest.kt", "**/RuntimeFixture.kt")
         } else include("**/RuntimeFixture.kt", "**/MiniSlotsDeviceTest.kt", "**/VideoLibraryTest.kt", "**/HostVideoLayoutTest.kt", "**/GameViewportTest.kt", "**/WatchLaunchTest.kt", "**/ChatElementsTest.kt")
     }
     into(layout.buildDirectory.dir("generated/video-tests"))
@@ -216,6 +218,7 @@ android {
     }
 
     defaultConfig {
+        externalNativeBuild.cmake.arguments += "-DPHUB_MEDIA_FFMPEG_ROOT=$mediaFfmpegRoot"
         buildConfigField("boolean", "RUNTIME_OVERLAY", (!providers.gradleProperty("overlayProbe").isPresent ||
             providers.gradleProperty("overlayIntegrated").isPresent).toString())
         clientConfig.forEach { (key, value) ->
@@ -324,6 +327,7 @@ android {
             getByName("main").jniLibs.srcDir(root)
         }
         if (qualitySandbox) {
+            if (mediaFixtureDir != null) getByName("androidTest").assets.srcDir(mediaFixtureDir)
             getByName("androidTest").java.setSrcDirs(listOf(layout.buildDirectory.dir("generated/video-tests").get().asFile))
         } else if (providers.gradleProperty("videoSandbox").isPresent) {
             // Exercise the production network policy in the isolated device tests.
@@ -433,7 +437,8 @@ androidComponents.beforeVariants(androidComponents.selector().withFlavor("distri
 val hostSources = tasks.register<Sync>("hostSources") {
     from("../../../debug-verifier-overlay") {
         include("*.kt")
-        exclude("HostQuickJs.kt", "SparklingVariantHooksImpl.kt")
+        // The previous key-only draft used a persistent, cross-session plaintext cache.
+        exclude("HostQuickJs.kt", "SparklingVariantHooksImpl.kt", "HostCencMedia.kt")
         into("main")
     }
     from("../../../debug-verifier-overlay") {

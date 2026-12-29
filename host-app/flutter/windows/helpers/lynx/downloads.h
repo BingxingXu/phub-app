@@ -239,6 +239,9 @@ class Downloads {
   }
  public:
   ~Downloads() { Close(); }
+  template<class Dispatch> bool Receive(uint64_t serial,Dispatch dispatch) {
+    return !closing_ && transfer_.Receive(serial,dispatch);
+  }
   bool Page(const std::string& op,const std::string& raw) {
     using Json=nlohmann::json;
     if (closing_ || raw.size()>65536) return false;

@@ -13,14 +13,14 @@ fn recent(rows: &Value, now: u64, speech: bool) -> Vec<Value> {
             };
             // A transcript segment can contain words not yet spoken. A visual
             // cue describes the frame at its start, regardless of display duration.
-            if start <= now
-                && (!speech || end <= now)
-                && end > start
-                && end > now.saturating_sub(8000)
+            let visible_end = end.min(now);
+            if start <= visible_end
+                && (!speech || (start < end && end <= now))
+                && now - visible_end < 8000
             {
                 lines.push(json!([
                     start,
-                    end,
+                    visible_end,
                     text.chars().take(160).collect::<String>()
                 ]));
                 if lines.len() == 8 {
@@ -33,11 +33,64 @@ fn recent(rows: &Value, now: u64, speech: bool) -> Vec<Value> {
     lines
 }
 
+// Recheck host rows at the last boundary before a model request. In particular, a
+// plugin window may start before the seek point but depend on a later subtitle.
+fn analysis(rows: &Value, now: u64) -> Vec<Value> {
+    let Some(rows) = rows.as_array() else {
+        return Vec::new();
+    };
+    let mut filtered = rows
+        .iter()
+        .rev()
+        .filter_map(|row| {
+            let at = row["availableAtMs"].as_u64()?;
+            let start = row["startMs"].as_u64()?;
+            let track = row["track"].as_str()?;
+            let kind = row["kind"].as_str()?;
+            let producer = row["source"]["extension"].as_str()?;
+            if start > at || at > now || now - at >= 8000 || track.len() > 64 || producer.len() > 64
+            {
+                return None;
+            }
+            let mut safe = json!({"track":track,"kind":kind,"startMs":start,"availableAtMs":at,
+            "source":{"extension":producer}});
+            if matches!(kind, "segment" | "summary") {
+                let end = row["endMs"].as_u64()?;
+                if end < start || end > at {
+                    return None;
+                }
+                safe["endMs"] = json!(end);
+            }
+            let truncate = |s: &str| s.chars().take(160).collect::<String>();
+            match kind {
+                "curve" => {
+                    let value = row["value"].as_f64()?;
+                    if !(0.0..=1.0).contains(&value) {
+                        return None;
+                    }
+                    safe["value"] = json!(value);
+                    if let Some(label) = row["label"].as_str() {
+                        safe["label"] = json!(truncate(label));
+                    }
+                }
+                "segment" | "summary" | "event" => {
+                    safe["text"] = json!(truncate(row["text"].as_str()?))
+                }
+                _ => return None,
+            }
+            Some(safe)
+        })
+        .take(12)
+        .collect::<Vec<_>>();
+    filtered.reverse();
+    filtered
+}
+
 pub(super) async fn run(input: Value) -> Result<Value, &'static str> {
     let kind = input["kind"].as_str().ok_or("kind")?;
     let instruction = match kind {
         "auto" => {
-            "像朋友一起看，有值得回应的内容才说一句简短自然的话，否则只回复 SILENT。不要复述对白或画面解说。"
+            "像朋友一起看。只接刚刚出现的一个具体细节，值得说才用一句短话回应，尽量在二十字以内。片名只供定位。不要复述对白或解说，不重复近期说过的意思。只有片名、没有新细节或不值得打断时，只回复 SILENT。"
         }
         "chat" => "回答用户当前的问题。如要发弹幕，直接以【弹幕】开头并附上内容。",
         "event" => {
@@ -53,10 +106,14 @@ pub(super) async fn run(input: Value) -> Result<Value, &'static str> {
     let now = input["state"]["positionMs"].as_u64().unwrap_or(0);
     let dialogue = recent(&input["evidence"]["dialogue"], now, true);
     let narration = recent(&input["evidence"]["narration"], now, false);
+    let mut state = input["state"].clone();
+    if state.get("analysis").is_some() {
+        state["analysis"] = Value::Array(analysis(&state["analysis"], now));
+    }
     let user = if kind == "event" {
         input["input"].as_str().ok_or("event")?.to_owned()
     } else {
-        json!({"观影状态":input["state"],"对白[起止毫秒,内容]":dialogue,
+        json!({"观影状态":state,"对白[起止毫秒,内容]":dialogue,
             "画面解说[起止毫秒,内容]":narration,"近期对话":input["history"],
             "联网资料":input["webContext"],"页面工具":input["tools"],"本轮":input["input"]})
         .to_string()
@@ -75,10 +132,13 @@ pub(super) async fn run(input: Value) -> Result<Value, &'static str> {
     let raw = output.trim();
     let text = raw.strip_prefix("【弹幕】").unwrap_or(raw).trim();
     let echo = kind == "auto"
-        && dialogue
+        && (dialogue
             .iter()
             .chain(narration.iter())
-            .any(|row| row[2] == text);
+            .any(|row| row[2] == text)
+            || input["history"]
+                .as_str()
+                .is_some_and(|history| history.lines().any(|line| line.trim() == text)));
     if echo || text.is_empty() || text == "SILENT" {
         return Ok(json!({"text":"","bullet":false}));
     }

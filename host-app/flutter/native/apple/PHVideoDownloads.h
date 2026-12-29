@@ -28,6 +28,11 @@
 
 @interface PHPageDownloads : NSObject
 @property(nonatomic,weak) PHDirectPlayer *player;
+// This handle belongs to the mounted item. Downloading consumes only "candidate".
+@property(nonatomic,copy) NSString *playable;
+@property(nonatomic,weak) AVPlayerItem *loadedItem;
+@property(nonatomic) NSUInteger jumps;
+@property(nonatomic) float speed;
 @property(nonatomic,weak) PHVideoJob *collecting;
 @property(nonatomic,copy) NSString *episode;
 @property(nonatomic,strong) nw_path_monitor_t monitor;
@@ -97,6 +102,8 @@
   _sources = nil;
   _candidate = nil;
   _player = nil;
+  _playable = nil;
+  _loadedItem = nil;
 }
 @end
 
@@ -350,6 +357,53 @@ static NSDictionary *PHTrackPage(NSDictionary *result, PHPageDownloads *state) {
 }
 @end
 
+// No URL, headers or new grant crosses this interface. Revalidate both legs of a
+// composition even when AVFoundation can continue playing from its local buffer.
+static BOOL PHPlayable(PHPageDownloads *state, PHDirect *context) {
+  AVPlayerItem *item = state.loadedItem;
+  double duration = item ? CMTimeGetSeconds(item.duration) : 0;
+  return state.playable && item && state.player.player.currentItem == item &&
+    item.status == AVPlayerItemStatusReadyToPlay && isfinite(duration) && duration > 0 && duration <= 86400 &&
+    context.downloadOwner.length == 64 && [context validateSources:state.sources primary:state.sources.firstObject[@"src"]];
+}
+
+static NSDictionary *PHControlPlayer(PHPageDownloads *state, PHDirect *context, NSString *action, NSString *key) {
+  NSArray<NSString *> *parts = [action componentsSeparatedByString:@":"];
+  if (parts.count != 5 || action.length > 160 || ![state.playable isEqual:key] ||
+      ![context.downloadOwner isEqual:parts[1]] || !PHPlayable(state,context)) return nil;
+  AVPlayer *player = state.player.player;
+  long long duration = llround(CMTimeGetSeconds(player.currentItem.duration)*1000);
+  NSString *op = parts[2];
+  if (![op isEqual:@"state"]) {
+    if (![parts[4] isEqual:@(state.jumps).stringValue]) return @{@"stale":@YES};
+    NSScanner *scanner = [NSScanner scannerWithString:parts[3]];
+    scanner.charactersToBeSkipped = nil;
+    double value = 0;
+    if (![scanner scanDouble:&value] || !scanner.isAtEnd || !isfinite(value)) return nil;
+    if ([op isEqual:@"play"]) {
+      [state.player play];
+      if (state.speed != 1) player.rate = state.speed;
+    } else if ([op isEqual:@"pause"]) {
+      [state.player pause];
+    } else if ([op isEqual:@"seek"] && value >= 0 && value <= duration && trunc(value) == value) {
+      [state.player seek:CMTimeMake((int64_t)value,1000)];
+    } else if ([op isEqual:@"speed"] && value >= .25 && value <= 4) {
+      state.speed = (float)value;
+      if (player.rate > 0) player.rate = state.speed;
+    } else if ([op isEqual:@"volume"] && value >= 0 && value <= 1) {
+      // Respect the mini-app's separate mute policy.
+      player.volume = (float)value;
+    } else return nil;
+  }
+  double position = CMTimeGetSeconds(player.currentTime);
+  if (!isfinite(position)) return nil;
+  long long ms = MAX(0, MIN(duration, llround(position*1000)));
+  NSString *type = player.timeControlStatus == AVPlayerTimeControlStatusPlaying ? @"playing" :
+    player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate ? @"buffering" :
+    ms == duration ? @"ended" : @"paused";
+  return @{@"type":type, @"durationMs":@(duration), @"positionMs":@(ms), @"jumps":@(state.jumps)};
+}
+
 @implementation PHDirectPlayer (Downloads)
 + (void)onTool:(void (^)(NSString *))emit context:(PHDirect *)context {
   PHDownloads(context).emit = emit;
@@ -410,7 +464,9 @@ static NSDictionary *PHTrackPage(NSDictionary *result, PHPageDownloads *state) {
       state.trackPage = PHTrackPage(result,state);
       if (!state.trackPage) { [state cancelQuery]; return failure; }
     } else if (state.collecting) {
-      state.collecting.background = PHPrepBackground(result, state.episode);
+      NSData *metadata = PHPrepBackground(result, state.episode);
+      if (!metadata) { [state cancelQuery]; return failure; }
+      state.collecting.background = metadata;
       NSDictionary *counts = result[@"trackSegments"];
       if (state.collecting.background && state.prepTracks && [counts isKindOfClass:NSDictionary.class]) {
         NSMutableDictionary *segments = [NSMutableDictionary dictionary];
@@ -433,6 +489,7 @@ static NSDictionary *PHTrackPage(NSDictionary *result, PHPageDownloads *state) {
   NSAssert(NSThread.isMainThread, @"native page queue");
   if (!context.available) return nil;
   PHPageDownloads *state = PHDownloads(context);
+  if ([action hasPrefix:@"player:"]) return PHControlPlayer(state,context,action,key);
   if ([action isEqual:@"inventory"]) {
     NSMutableSet<NSString *> *handles = [NSMutableSet set];
     if (state.candidate) [handles addObject:state.candidate];
@@ -509,6 +566,10 @@ static NSDictionary *PHTrackPage(NSDictionary *result, PHPageDownloads *state) {
     job.unmetered = restricted;
     if (restricted) [state watchNetwork];
     job.key = state.candidate;
+    // A metadata reply can arrive after a short download completes. Keep the
+    // already displayed, approved title without persisting the page envelope.
+    if (PHDisplayText(state.title,160))
+      job.background = [NSJSONSerialization dataWithJSONObject:@{@"video":@{@"title":state.title}} options:0 error:nil];
     job.sources = state.sources;
     job.temporary = temp;
     job.destination = [root URLByAppendingPathComponent:job.key];
@@ -546,6 +607,7 @@ static NSDictionary *PHTrackPage(NSDictionary *result, PHPageDownloads *state) {
         @"active":@(item.running || item.queued),@"waitingNetwork":@(item.queued && item.unmetered && !state.unmetered),@"queued":@(item.queued),@"failed":@(item.failed)}];
   }
   NSMutableDictionary *result = [@{@"jobs":rows} mutableCopy];
+  if (PHPlayable(state,context)) result[@"authorizedSourceId"] = state.playable;
   if (state.jobs.count < 8 && state.candidate && state.player.player.currentItem.status == AVPlayerItemStatusReadyToPlay) {
     result[@"candidate"] = state.candidate;
     if (state.meta && state.emit) result[@"metaTool"] = @YES;

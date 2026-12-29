@@ -63,6 +63,10 @@ if [[ -n ${PHUB_CLIENT_PLIST:-} ]]; then
 fi
 if [[ ${PHUB_RIG:-0} == 1 ]]; then
   bash ../native/rig-runtime/macos.sh "$app"
+elif [[ -n ${PHUB_CLIENT_PLIST:-} || ${PHUB_VIDEO_PREP:-} == YES ]]; then
+  # The standalone helper must run on the same macOS versions as Runner.
+  MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-12.0} PHUB_RIG_CLOUD_ONLY=1 \
+    bash ../native/rig-runtime/macos.sh "$app"
 fi
 codesign --force --sign - --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"

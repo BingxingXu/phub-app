@@ -1,7 +1,10 @@
 // One short-lived turn per process. Network credentials stay in the parent.
 #import <Foundation/Foundation.h>
 #include "rig.h"
+#include <vector>
+#if !PHUB_CLOUD_ONLY
 #include "apple-model.h"
+#endif
 #include "../../flutter/native/distribution/generated/Engines.h"
 #include "apple-score.h"
 #include "apple-chat.h"
@@ -23,6 +26,16 @@ bool emit(NSDictionary *frame) {
     return std::cout.good();
 }
 
+#if PHUB_CLOUD_ONLY
+struct Turn {
+    explicit Turn(NSDictionary *config) : request(config) {}
+    NSDictionary *request;
+    bool ended = false;
+
+    bool prepare(NSString *prompt) {
+        return emit(@{@"op":@"model", @"prompt":prompt});
+    }
+#else
 using phub::actionGrammar;
 
 struct Turn : phub::AppleModel, phub::ScoreProtocol {
@@ -34,15 +47,17 @@ struct Turn : phub::AppleModel, phub::ScoreProtocol {
         return AppleModel::prepare(prompt, grammar, instruction);
     }
 
+#endif
     NSString *next() {
-        if (!ctx) {
-            NSDictionary *frame = readFrame();
-            if ([frame[@"end"] isEqual:@YES]) return @"";
-            return [frame[@"text"] isKindOfClass:NSString.class] ? frame[@"text"] : nil;
-        }
-        return AppleModel::next();
+#if !PHUB_CLOUD_ONLY
+        if (ctx) return AppleModel::next();
+#endif
+        NSDictionary *frame = readFrame();
+        if ([frame[@"end"] isEqual:@YES]) return @"";
+        return [frame[@"text"] isKindOfClass:NSString.class] ? frame[@"text"] : nil;
     }
 
+#if !PHUB_CLOUD_ONLY
     NSString *infer(NSString *instruction, NSString *prompt, const std::string &grammar) {
         if (!prepare(prompt, grammar, instruction)) return nil;
         NSMutableString *answer = [NSMutableString string];
@@ -54,15 +69,19 @@ struct Turn : phub::AppleModel, phub::ScoreProtocol {
         }
     }
 
+    bool prepare(NSString *prompt) { return prepare(prompt, actions); }
+#endif
     NSDictionary *exchange(NSDictionary *event) {
+#if !PHUB_CLOUD_ONLY
         if (scoring) return scoreExchange(event,
             [this](NSString *instruction, NSString *prompt, const std::string &grammar) {
                 return infer(instruction, prompt, grammar);
             }, [](NSDictionary *request) -> NSDictionary * { return emit(request) ? readFrame() : nil; });
+#endif
         NSString *op = event[@"op"];
         if ([op isEqual:@"model"]) {
             NSString *prompt = PHChatPrompt([event[@"body"][@"messages"] lastObject][@"content"], request[@"imageBase64"]);
-            return [prompt isKindOfClass:NSString.class] && prepare(prompt, actions) ? @{} : nil;
+            return [prompt isKindOfClass:NSString.class] && prepare(prompt) ? @{} : nil;
         }
         if ([op isEqual:@"delta"]) return emit(event) ? @{@"continue":@YES} : nil;
         if (![op isEqual:@"next"]) return nil;
@@ -96,6 +115,11 @@ ptrdiff_t exchange(void *ctx, const uint8_t *input, size_t length, uint8_t *outp
 int main() {
     @autoreleasepool {
         Turn turn{readFrame()};
+#if PHUB_CLOUD_ONLY
+        // Never forward local inference, benchmark or score requests to the network.
+        if (turn.request[@"file"] || turn.request[@"actions"] || turn.request[@"image"] ||
+            turn.request[@"projector"] || (turn.request[@"mode"] && ![turn.request[@"mode"] isEqual:@"stream"])) return 1;
+#else
         if ([turn.request[@"mode"] isEqual:@"benchmark"]) {
             NSString *path = turn.request[@"file"];
             if (turn.request.count != 2 || ![path isKindOfClass:NSString.class] || !path.isAbsolutePath) return 1;
@@ -105,9 +129,11 @@ int main() {
                 return emit(@{@"count":@(speed.count), @"firstMs":@(speed.firstMs), @"rate":@(speed.rate)}) ? 0 : 3;
             } catch (...) { return 2; }
         }
+#endif
         NSString *prompt = turn.request[@"prompt"];
         if (![prompt isKindOfClass:NSString.class] || !prompt.length) return 1;
         NSString *mode = turn.request[@"mode"] ?: @"stream";
+#if !PHUB_CLOUD_ONLY
         turn.scoring = [mode isEqual:@"score"];
         if (turn.request[@"image"] || turn.request[@"projector"]) {
 #if PHUB_VISION
@@ -124,9 +150,10 @@ int main() {
         } else if (![mode isEqual:@"stream"]) return 1;
         if (turn.request[@"actions"] && (!turn.request[@"file"] ||
             !actionGrammar(turn.request[@"actions"], turn.actions))) return 1;
+#endif
         NSMutableDictionary *payload = [@{@"mode":mode, @"prompt":prompt} mutableCopy];
         if (NSString *jpeg = turn.request[@"imageBase64"]) {
-            if (turn.scoring || turn.request[@"file"] || ![jpeg isKindOfClass:NSString.class]) return 1;
+            if (turn.request[@"file"] || ![jpeg isKindOfClass:NSString.class]) return 1;
             payload[@"imageBase64"] = jpeg;
         }
         NSData *input = [NSJSONSerialization dataWithJSONObject:payload options:NSJSONWritingWithoutEscapingSlashes error:nil];
@@ -135,8 +162,10 @@ int main() {
         if (n <= 0) return 2;
         NSString *answer = decode(out.data(), n)[@"text"];
         if (![answer isKindOfClass:NSString.class] || !answer.length) return 3;
+#if !PHUB_CLOUD_ONLY
         if (!turn.actions.empty() && ![turn.request[@"actions"] containsObject:answer]) return 3;
         if (turn.scoring && (!turn.answered || ![answer isEqual:[turn.receipt[@"score"] stringValue]])) return 3;
+#endif
         return emit(@{@"op":@"done", @"text":answer}) ? 0 : 4;
     }
 }

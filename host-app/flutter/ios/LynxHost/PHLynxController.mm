@@ -243,6 +243,7 @@ static NSDictionary *gameError(NSString *code) {
 
 #if PHUB_APPLE_DIRECT_PREVIEW
 #define PH_HAS_LYNX 1
+#import "../../native/apple/PHDanmakuView.h"
 #import <Lynx/LynxModule.h>
 #import <Lynx/LynxView.h>
 #import <Lynx/LynxViewClient.h>
@@ -289,11 +290,13 @@ static UIImage *PHCover(NSData *data, NSUInteger *width, NSUInteger *height) {
 @interface PHMediaPage : PHDirect
 @property(nonatomic, copy) NSString *imageScope;
 @property(nonatomic, strong) NSMutableDictionary<NSString *,UIImage *> *images;
+@property(nonatomic, weak) UIViewController *fullScreenPlayer;
 @end
 @implementation PHMediaPage
 - (void)invalidateImages:(NSNotification *)note {
   (void)note;
   [_images removeAllObjects];
+  _fullScreenPlayer = nil;
 }
 @end
 
@@ -550,21 +553,26 @@ LYNX_PROP_SETTER("src", setSource, NSString *) {
 }
 @end
 
-@interface PHVideo : LynxUI<UIView *>
+@interface PHVideo : LynxUI<UIView *> <AVPlayerViewControllerDelegate>
 @end
 @implementation PHVideo {
   PHDirectPlayer *_video;
   AVPlayerViewController *_controller;
-  NSString *_primary, *_sources, *_tracks, *_playbackID, *_menu;
-  BOOL _changed, _unmuted, _menuChanged;
+  NSString *_primary, *_sources, *_tracks, *_playbackID, *_menu, *_danmakuJSON;
+  NSString *_pendingKey, *_pendingKid;
+  BOOL _keySet, _kidSet, _licensed, _analysis, _analysisChanged;
+  BOOL _changed, _unmuted, _menuChanged, _danmakuChanged;
   UIButton *_qualityButton;
   NSArray *_options;
-  NSString *_current;
-  __weak UIAlertController *_qualitySheet;
+  PHDanmakuView *_danmaku;
+  NSUInteger _menuRevision;
+  __weak PHMediaPage *_mediaPage;
+  __weak UIViewController *_fullScreenPlayer;
 }
 - (UIView *)createView {
   UIView *host = [UIView new];
   _controller = [AVPlayerViewController new];
+  _controller.delegate = self;
   [_controller addObserver:self forKeyPath:@"readyForDisplay" options:0 context:nullptr];
   _controller.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   _controller.view.frame = host.bounds;
@@ -576,18 +584,58 @@ LYNX_PROP_SETTER("src", setSource, NSString *) {
   _qualityButton.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
   _qualityButton.layer.cornerRadius = 12;
   _qualityButton.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-  [_qualityButton addTarget:self action:@selector(showQualityMenu) forControlEvents:UIControlEventTouchUpInside];
-  [_controller.view addSubview:_qualityButton];
-  [NSLayoutConstraint activateConstraints:@[
-    [_qualityButton.centerXAnchor constraintEqualToAnchor:_controller.view.centerXAnchor],
-    [_qualityButton.topAnchor constraintEqualToAnchor:_controller.view.safeAreaLayoutGuide.topAnchor constant:6],
-    [_qualityButton.widthAnchor constraintLessThanOrEqualToConstant:144],
-    [_qualityButton.widthAnchor constraintGreaterThanOrEqualToConstant:76],
-    [_qualityButton.heightAnchor constraintEqualToConstant:44],
-  ]];
+  _qualityButton.showsMenuAsPrimaryAction = YES;
+  _danmaku = [[PHDanmakuView alloc] initWithFrame:_controller.view.bounds];
+  [self mountVideoControls:_controller.view];
   return host;
 }
+- (void)mountVideoControls:(UIView *)host {
+  if (!host) return;
+  [_danmaku removeFromSuperview];
+  [_qualityButton removeFromSuperview];
+  _danmaku.frame = host.bounds;
+  [host addSubview:_danmaku];
+  [host addSubview:_qualityButton];
+  [NSLayoutConstraint activateConstraints:@[
+    [_qualityButton.centerXAnchor constraintEqualToAnchor:host.safeAreaLayoutGuide.centerXAnchor],
+    [_qualityButton.topAnchor constraintEqualToAnchor:host.safeAreaLayoutGuide.topAnchor constant:6],
+    [_qualityButton.widthAnchor constraintLessThanOrEqualToConstant:170],
+    [_qualityButton.widthAnchor constraintGreaterThanOrEqualToConstant:110],
+    [_qualityButton.heightAnchor constraintEqualToConstant:44],
+  ]];
+}
+// Embedded AVKit can present a different fullscreen controller and window.
+// Place both overlays on the actual destination, including cancelled transitions.
+- (void)setFullScreenHost:(UIViewController *)host {
+  if (host || _mediaPage.fullScreenPlayer == _fullScreenPlayer) _mediaPage.fullScreenPlayer = host;
+  _fullScreenPlayer = host;
+}
+- (void)transitionControls:(id<UIViewControllerTransitionCoordinator>)coordinator entering:(BOOL)entering {
+  __weak PHVideo *weak = self;
+  [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+    PHVideo *strong = weak;
+    if (!strong) return;
+    UIViewController *fullScreen = nil;
+    if (entering != context.isCancelled) {
+      UITransitionContextViewControllerKey key = entering ? UITransitionContextToViewControllerKey : UITransitionContextFromViewControllerKey;
+      fullScreen = [context viewControllerForKey:key];
+    }
+    [strong setFullScreenHost:fullScreen];
+    [strong mountVideoControls:fullScreen.view ?: strong->_controller.view];
+  }];
+}
+- (void)playerViewController:(AVPlayerViewController *)playerViewController
+    willBeginFullScreenPresentationWithAnimationCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+  (void)playerViewController;
+  [self transitionControls:coordinator entering:YES];
+}
+- (void)playerViewController:(AVPlayerViewController *)playerViewController
+    willEndFullScreenPresentationWithAnimationCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+  (void)playerViewController;
+  [self transitionControls:coordinator entering:NO];
+}
 - (void)onNodeRemoved {
+  [self setFullScreenHost:nil];
   [_video close];
   [super onNodeRemoved];
 }
@@ -600,10 +648,32 @@ LYNX_PROP_SETTER("src", setSource, NSString *) {
     [_controller didMoveToParentViewController:(UIViewController *)owner];
   }
 }
-LYNX_PROP_SETTER("src", setSource, NSString *) { _primary = requestReset ? nil : [value copy]; _changed = YES; }
+LYNX_PROP_SETTER("src", setSource, NSString *) {
+  if (requestReset || ![_primary isEqual:value]) _licensed = NO;
+  _primary = requestReset ? nil : [value copy];
+  _changed = YES;
+}
+LYNX_PROP_SETTER("cenc-key", setContentKey, NSString *) {
+  _pendingKey = requestReset ? nil : [value copy];
+  _keySet = _pendingKey != nil;
+  _changed = YES;
+}
+LYNX_PROP_SETTER("cenc-kid", setContentKid, NSString *) {
+  _pendingKid = requestReset ? nil : [value copy];
+  _kidSet = _pendingKid != nil;
+  _changed = YES;
+}
+LYNX_PROP_SETTER("audio-analysis", setAudioAnalysis, BOOL) {
+  _analysis = !requestReset && value;
+  _analysisChanged = YES;
+}
 LYNX_PROP_SETTER("media-sources", setSources, NSString *) { _sources = requestReset ? nil : [value copy]; _changed = YES; }
 LYNX_PROP_SETTER("media-tracks", setTracks, NSString *) { _tracks = requestReset ? nil : [value copy]; _changed = YES; }
 LYNX_PROP_SETTER("playback-id", setPlaybackID, NSString *) { _playbackID = requestReset ? nil : [value copy]; _changed = YES; }
+LYNX_PROP_SETTER("danmaku", setDanmaku, NSString *) {
+  _danmakuJSON = requestReset ? nil : [value copy];
+  _danmakuChanged = YES;
+}
 LYNX_PROP_SETTER("quality-menu", setQualityMenu, NSString *) {
   _menu = requestReset ? nil : [value copy];
   _menuChanged = YES;
@@ -613,33 +683,26 @@ LYNX_PROP_SETTER("controls", setControls, BOOL) {
   _qualityButton.hidden = !_controller.showsPlaybackControls || _options.count < 2;
 }
 - (void)displayQualities:(NSArray *)options current:(NSString *)current {
-  if (_qualitySheet.presentingViewController) [_qualitySheet dismissViewControllerAnimated:NO completion:nil];
-  _current = current;
   _options = options;
   _qualityButton.hidden = !_controller.showsPlaybackControls || options.count < 2;
+  NSUInteger revision = ++_menuRevision;
+  NSMutableArray *choices = [NSMutableArray array];
+  __weak PHVideo *weak = self;
   for (NSDictionary *item in options) {
-    if (![item[@"id"] isEqual:current]) continue;
-    [_qualityButton setTitle:[item[@"label"] stringByAppendingString:@" ▾"] forState:UIControlStateNormal];
-    _qualityButton.accessibilityLabel = [@"清晰度 " stringByAppendingString:item[@"label"]];
-    break;
-  }
-}
-- (void)showQualityMenu {
-  if (_controller.presentedViewController || !_options.count) return;
-  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"清晰度" message:nil
-      preferredStyle:UIAlertControllerStyleActionSheet];
-  _qualitySheet = sheet;
-  __weak PHDirectPlayer *player = _video;
-  for (NSDictionary *item in _options) {
     NSString *key = item[@"id"];
-    NSString *title = [key isEqual:_current] ? [@"✓ " stringByAppendingString:item[@"label"]] : item[@"label"];
-    [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-        handler:^(__unused UIAlertAction *action) { [player selectQuality:key reply:nil]; }]];
+    UIAction *choice = [UIAction actionWithTitle:item[@"label"] image:nil identifier:nil
+        handler:^(__unused UIAction *action) {
+          PHVideo *strong = weak;
+          if (strong && strong->_menuRevision == revision) [strong->_video selectQuality:key reply:nil];
+        }];
+    if ([key isEqual:current]) {
+      choice.state = UIMenuElementStateOn;
+      [_qualityButton setTitle:[NSString stringWithFormat:@"清晰度 %@ ▾",item[@"label"]] forState:UIControlStateNormal];
+      _qualityButton.accessibilityLabel = [@"清晰度 " stringByAppendingString:item[@"label"]];
+    }
+    [choices addObject:choice];
   }
-  [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-  sheet.popoverPresentationController.sourceView = _qualityButton;
-  sheet.popoverPresentationController.sourceRect = _qualityButton.bounds;
-  [_controller presentViewController:sheet animated:YES completion:nil];
+  _qualityButton.menu = options.count >= 2 ? [UIMenu menuWithTitle:@"清晰度" children:choices] : nil;
 }
 LYNX_PROP_SETTER("muted", setMuted, BOOL) {
   _unmuted = !requestReset && !value;
@@ -653,16 +716,29 @@ LYNX_PROP_SETTER("muted", setMuted, BOOL) {
 }
 - (void)propsDidUpdate {
   [super propsDidUpdate];
-  if (!_changed && !_menuChanged) return;
-  BOOL reload = _changed;
-  _changed = _menuChanged = NO;
+  if (!_changed && !_menuChanged && !_danmakuChanged && !_analysisChanged) return;
+  BOOL reload = _changed, menu = _menuChanged, comments = _danmakuChanged;
+  _changed = _menuChanged = _danmakuChanged = _analysisChanged = NO;
+  NSString *key = _pendingKey, *kid = _pendingKid;
+  _pendingKey = _pendingKid = nil;
+  _licensed = _licensed || _keySet || _kidSet;
   PHDirect *context = self.context.lynxModuleExtraData;
   if (![context isKindOfClass:PHDirect.class] || !context.available) return;
   if (!_video) {
+    if ([context isKindOfClass:PHMediaPage.class]) _mediaPage = (PHMediaPage *)context;
     _video = [[PHDirectPlayer alloc] initWithContext:context];
     _controller.player = _video.player;
     _video.player.muted = !_unmuted;
     __weak PHVideo *weak = self;
+    _video.onDanmaku = ^(AVPlayerItem *item, NSArray *rows) {
+      PHVideo *strong = weak;
+      if (strong) [strong->_danmaku displayItem:item rows:rows];
+    };
+    _video.onEnded = ^(NSDictionary *detail) {
+      PHVideo *strong = weak;
+      if (strong) [strong.context.eventEmitter dispatchCustomEvent:[[LynxDetailEvent alloc]
+          initWithName:@"ended" targetSign:strong.sign detail:detail]];
+    };
     _video.onQualityMenu = ^(NSArray *options, NSString *current) {
       [weak displayQualities:options current:current];
     };
@@ -684,8 +760,14 @@ LYNX_PROP_SETTER("muted", setMuted, BOOL) {
     };
   }
   if (!_primary.length) { [_video close]; return; }
-  if (reload) [_video load:_primary sources:_sources tracks:_tracks playbackID:_playbackID];
-  [_video updateQualityMenu:_menu];
+  if (_licensed && (_analysis || _menu || (reload && (!key || !kid)))) {
+    [_video rejectSource];
+    return;
+  }
+  if (reload) [_video load:_primary sources:_sources tracks:_tracks playbackID:_playbackID cencKey:key cencKid:kid];
+  if (reload || menu) [_video updateQualityMenu:_menu];
+  if (comments) [_video updateDanmaku:_danmakuJSON];
+  _danmakuJSON = nil;
 }
 LYNX_UI_METHOD(quality) {
   if (!_video) { callback(kUIMethodSuccess,@{@"success":@NO,@"errorCode":@"unavailable"}); return; }
@@ -709,8 +791,11 @@ LYNX_UI_METHOD(seek) {
   callback(kUIMethodSuccess,@{@"success":@YES});
 }
 - (void)dealloc {
+  [self setFullScreenHost:nil];
   [_video close];
   [_controller removeObserver:self forKeyPath:@"readyForDisplay"];
+  [_qualityButton removeFromSuperview];
+  [_danmaku removeFromSuperview];
   [_controller willMoveToParentViewController:nil];
   [_controller.view removeFromSuperview];
   [_controller removeFromParentViewController];
@@ -797,8 +882,18 @@ LYNX_UI_METHOD(seek) {
 #endif
   _direct = [[directClass alloc] initWithOwner:account appID:appID preview:preview
       manifest:manifest hosts:hosts consent:^(NSArray *origins,BOOL persist,void (^answer)(BOOL)) {
-    PHLynxController *owner = weak;
-    if (!owner.viewIfLoaded.window || owner.presentedViewController) { answer(NO); return; }
+    PHLynxController *page = weak;
+    UIViewController *owner = page;
+#if PH_HAS_LYNX
+    // AVKit may cover the embedded view. Only the active player of this
+    // exact page may host its normal origin prompt in that case.
+    if (page && [page->_direct isKindOfClass:PHMediaPage.class]) {
+      UIViewController *player = ((PHMediaPage *)page->_direct).fullScreenPlayer;
+      if (player && player == page.presentedViewController && player.viewIfLoaded.window.isKeyWindow)
+        owner = player;
+    }
+#endif
+    if (!owner.viewIfLoaded.window || owner.presentedViewController || owner.isBeingDismissed) { answer(NO); return; }
     NSString *message = [NSString stringWithFormat:@"%@\n%@", [origins componentsJoinedByString:@"\n"],
       persist ? @"允许将登录状态保存到本机钥匙串" : @"仅本次使用"];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:

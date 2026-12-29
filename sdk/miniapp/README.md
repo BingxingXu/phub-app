@@ -140,7 +140,22 @@ const player = <HostVideo id="screen" type="mp4" src={sources[0].src}
 
 `HostVideo` 可通过可选回调 `onTimeUpdate(current, duration)` 接收原生播放器的进度和总时长，单位均为秒。只转发当前源的有效进度和正时长。拖动后以新进度为准，事件间隔由播放器决定。
 
+### 授权播放与通用请求头
+
+对于自有内容，宿主启用授权播放器后，`(await sdk.video.getSupport()).capabilities?.clearKey === 1` 表示支持单个 CENC MP4。由有权分发该媒体的内容方在本次会话提供 URL、KID 和 key。KID 和 key 分别为 32 个十六进制字符。不要把凭据放入 React 的 key、URL、诊断、缓存、持久化状态或 `playbackId`。
+
+```tsx
+<HostVideo id="screen" type="mp4" src={license.url}
+  clearKey={{kid: license.kid, key: license.key}} />
+```
+
+来源仍须符合声明的 HTTPS 域名范围并获用户授权。只支持单一裸 `src`，可带 `playbackId`。不与 `sources`、双流、清晰度菜单、音频分析或旧 `cencKey` 混用。旧能力 `mediaDecrypt` 和新版 `clearKey` 分开协商，传入单个 key 无法满足新版要求。浏览器、未启用的宿主和参数不全的请求均返回错误。不会改由普通播放器打开同一地址。撤权、停止或换源后需重新授权。首版需在内存准备完整媒体，输入及输出各限 64 MiB。详见[构建、支持范围与验收](../../host-app/plugins/phub_media/native/README.md)。
+
+`network.request` 的受控请求头最多 24 个，每值最多 4096 个可打印 ASCII 字符，名称和值合计最多 16384 字节。名称大小写不敏感，拒绝重复和名单外字段。常规请求可用 Accept、Accept-Language、User-Agent、X-Requested-With、Referer、Content-Type、Content-Encoding 和宿主审核的应用元数据字段。禁止手写 Cookie、Authorization、Host、Range 等字段。媒体取流继续使用独立的请求头和域名授权，不能借用 API 请求的头。
+
 ## 独立音视频轨道与清晰度
+
+原生播放器另支持 `danmaku` 有界时间窗和 `onEnded` 自然结束回调。见[弹幕格式与连续播放约定](../../docs/video-analysis.md#小程序的清晰度弹幕与连续播放)。弹幕数据变化不会重建视频源。
 
 宿主返回 `video.getSupport().capabilities?.splitTracks === 1` 时，可用 `splitTracks` 传一组独立的渐进视频、音频地址。每条地址必须能独立打开。该能力不解析 DASH 的 MPD、HLS 的 M3U8 或分片模板，也不包含自动码率切换。双轨和单文件主备源 `sources` 互斥。
 

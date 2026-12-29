@@ -29,7 +29,7 @@ struct Range {
 };
 using Fetch = std::function<Range(uint64_t, uint32_t)>;
 
-struct Tracks { Fetch video, audio; };
+struct Tracks { Fetch video, audio; Guard current; };
 
 class Bridge : public std::enable_shared_from_this<Bridge> {
  public:
@@ -38,8 +38,9 @@ class Bridge : public std::enable_shared_from_this<Bridge> {
   std::string Invoke(const std::string& method, const std::vector<std::string>& args) noexcept;
   // Called from the native video element, never via the Flutter channel.
   std::string ReadImage(const std::string& src);
+  Tracks OpenSingle(const std::string& src);
   Tracks OpenTracks(const std::string& src, const std::string& sources, const std::string& tracks);
-  Fetch OpenMp4(const std::string& src, const std::string& media_sources);
+  Fetch OpenMp4(const std::string& src, const std::string& media_sources, Guard* current=nullptr);
   void Close();
   void Revoke();
   ~Bridge();

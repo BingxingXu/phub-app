@@ -19,6 +19,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import okio.buffer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -304,6 +306,275 @@ class SplitTracksDeviceTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun resumeOnlyUnfinishedLocalTracksAfterInterruption() {
+        val context = inst.targetContext
+        val owner = "analysis-"+UUID.randomUUID()
+        val dir = File(context.cacheDir,owner).apply { check(mkdirs()) }
+        val primary = dir.resolve("video.mp4")
+        val code = """// {"apiVersion":2,"id":"demo.scene","version":"1","name":"Scene","hook":"tracks.analyze","permissions":["video.tracks.read"],"inputs":["scene.description"],"intervalMs":10000,"output":{"id":"marker","name":"Marker","kind":"event"}}
+export function createService(){return {methods:{analyze(input){
+  if (input.frame || input.audio || input.tracks.some(t => t.endMs > input.endMs || t.track !== 'scene.description')) throw Error()
+  return input.tracks.length ? {text:input.tracks[0].text} : {}
+}}}}"""
+        val plugin = VideoLibrary.install(context,owner,code)
+        try {
+            val input = dir.resolve("short.mp4").apply { writeBytes(tracks().getValue(video)) }
+            // Reuse a sync frame every second. Exercise actual extraction and 20 analysis windows.
+            input.extract { reader ->
+                reader.selectTrack(0)
+                val bytes = ByteBuffer.allocateDirect(256*1024)
+                val size = reader.readSampleData(bytes,0)
+                check(size > 0 && reader.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                val mux = MediaMuxer(primary.path,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                try {
+                    val index = mux.addTrack(reader.getTrackFormat(0))
+                    mux.start()
+                    repeat(200) { i ->
+                        val info = MediaCodec.BufferInfo().apply {
+                            set(0,size,i*1_000_000L,MediaCodec.BUFFER_FLAG_KEY_FRAME)
+                        }
+                        bytes.rewind()
+                        mux.writeSampleData(index,bytes,info)
+                    }
+                    mux.stop()
+                } finally { mux.release() }
+            }
+            val duration = verifyVideo(primary,0)
+            dir.resolve("media.sha256").writeText(HostMediaFiles.checksum(primary))
+            val prep = dir.resolve("prep.json")
+            prep.writeText("""{"duration":$duration,"video":{"duration":$duration,"chunks":[{"offset":0,"dialogue":[[1,2,"secret"]],"narration":[[1,12000,"visible"]]}]}}""")
+            val previous = HostMediaFiles.checksum(prep)
+            val light = requireNotNull(VideoLibrary.brightness(context))
+            val initial = VideoPlan(false,setOf(light.digest,plugin.digest))
+            check(light.sampleCount(duration) == 20)
+            val attempt = runCatching {
+                VideoLibrary.analyze(context,dir,owner,initial,duration,true) { name,percent ->
+                    if (name == plugin.name && percent == 80) throw InterruptedException()
+                }
+            }
+            assertTrue("interrupted at checkpoint: $attempt",attempt.exceptionOrNull() is InterruptedException)
+            val pending = requireNotNull(AnalysisResume.read(dir))
+            assertEquals(VideoPlan(false,setOf(plugin.digest)),pending.plan)
+            val args = mapOf("selected" to listOf(plugin.id),"selectedDigests" to mapOf(plugin.id to plugin.digest),
+                "restart" to false)
+            check(VideoLibrary.uninstall(context,owner,plugin))
+            val changed = VideoLibrary.install(context,owner,code+"\n")
+            try {
+                assertThrows(IllegalArgumentException::class.java) {
+                    VideoTimeline.request(args,VideoLibrary.catalog(context,owner,true))
+                }
+                val other = VideoPlan(false,setOf(changed.digest))
+                assertThrows(IllegalArgumentException::class.java) {
+                    VideoLibrary.analyze(context,dir,owner,other,duration,false) { _,_ -> error("invalid resume started") }
+                }
+                assertEquals(pending,AnalysisResume.read(dir))
+            } finally {
+                VideoLibrary.uninstall(context,owner,changed)
+                VideoLibrary.install(context,owner,code)
+            }
+            val continuation = VideoTimeline.request(args,VideoLibrary.catalog(context,owner,true))
+            val result = dir.resolve("analysis/${light.digest}.track")
+            val published = result.lastModified()
+            val percents = mutableListOf<Int>()
+            val status = VideoLibrary.analyze(context,dir,owner,continuation.plan,duration,continuation.restart) { name,percent ->
+                assertEquals(plugin.name,name)
+                percents.add(percent)
+            }
+            assertEquals("已完成",status)
+            assertEquals(80,percents.first())
+            assertNull(AnalysisResume.read(dir))
+            assertEquals(published,result.lastModified())
+            assertEquals(previous,HostMediaFiles.checksum(prep))
+            assertEquals(mapOf(0 to "visible"),VideoTrack.load(dir.resolve("analysis/${plugin.digest}.track")).labels)
+            note("resume: $duration ms, 20 windows, $percents, script replacement rejected, no prep or brightness replay")
+        } finally {
+            VideoLibrary.uninstall(context,owner,plugin)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun renderedBulletsFollowPlaybackAndFreezeOnPause() = play(tracks()) { run, _ ->
+        val cues = List(36) { i -> BulletCue(i * 90L,"第 ${i+1} 条移动弹幕") }
+        val view = main {
+            run.view.setSources(video,null,pair(),"episode-1")
+            run.view.setDanmaku(cues)
+            run.view.play()
+            HostVideoView::class.java.getDeclaredField("bullets").apply { isAccessible = true }
+                .get(run.view) as WatchOverlay
+        }
+        await("comments on rendered media") { view.isShown && run.player.isPlaying && view.clock.cursor > 120 }
+        val samples = mutableListOf<Pair<Long,Double>>()
+        val listener = android.view.ViewTreeObserver.OnDrawListener {
+            samples.add(SystemClock.elapsedRealtimeNanos() to view.clock.cursor)
+        }
+        main { view.viewTreeObserver.addOnDrawListener(listener) }
+        SystemClock.sleep(680)
+        main { run.view.setDanmaku(cues.drop(1)) }
+        SystemClock.sleep(720)
+        main {
+            view.viewTreeObserver.removeOnDrawListener(listener)
+            run.view.pause()
+        }
+        await("paused") { !run.player.isPlaying && kotlin.math.abs(view.clock.cursor-run.player.currentPosition) < 12 }
+        val paused = main { view.clock.cursor }
+        SystemClock.sleep(240)
+        main {
+            check(view.clock.cursor == paused)
+            run.view.seek(600)
+        }
+        await("seek while paused") { view.clock.cursor in 550.0..650.0 }
+        val intervals = samples.zipWithNext { a,b -> (b.first-a.first)/1000000.0 }.sorted()
+        val moving = samples.zipWithNext().count { (a,b) -> b.second > a.second }
+        check(intervals.size >= 20 && moving >= intervals.size * .75)
+        note("bullets updates=$moving frames=${samples.size} p50Ms=${intervals[intervals.size/2]} p95Ms=${intervals[intervals.size*95/100]} pauseSeek=ok")
+    }
+
+    @Test fun densePreviewSurvivesChannelAndEndTies() {
+        val dir = File(inst.targetContext.cacheDir,"page-"+UUID.randomUUID()).apply { check(mkdir()) }
+        try {
+            val duration = 60000
+            val chunk = JSONObject().put("offset",0).put("dialogue",JSONArray())
+                .put("narration",JSONArray().put(JSONArray().put(0).put(500).put("画面")))
+            val raw = JSONObject().put("duration",duration).put("chunks",JSONArray().put(chunk))
+            dir.resolve("prep.json").writeText(JSONObject().put("duration",duration).put("video",raw).toString())
+            VideoTrack("voice",FloatArray(120) { it/120f }).save(dir.resolve("analysis/voice.track"))
+            val reader = VideoTimeline.Reader()
+            val codec = io.flutter.plugin.common.StandardMessageCodec.INSTANCE
+            var maxBytes = 0
+            fun roundTrip(data: Map<*,*>): Map<*,*> {
+                val buffer = requireNotNull(codec.encodeMessage(data))
+                maxBytes = maxOf(maxBytes,buffer.position())
+                buffer.flip()
+                return codec.decodeMessage(buffer) as Map<*,*>
+            }
+            fun read(from: Int, limit: Int): List<Int> {
+                var offset = 0
+                val starts = mutableListOf<Int>()
+                do {
+                    val args = roundTrip(mapOf("producer" to VideoTimeline.AUDIO, "trackId" to "voice",
+                        "digest" to VideoTimeline.AUDIO,"startMs" to from,"endMs" to duration+1,
+                        "offset" to offset,"limit" to limit))
+                    val page = roundTrip(reader.inspect(dir,0L,emptyMap(),args))
+                    val rows = page["entries"] as List<*>
+                    check(rows.size in 1..limit)
+                    for (row in rows) starts.add(((row as Map<*,*>)["startMs"] as Number).toInt())
+                    val next = page["nextOffset"] ?: break
+                    check(rows.size == limit && next == starts.size && starts.size < 120)
+                    offset = next as Int
+                } while (true)
+                return starts
+            }
+            check(read(0,64) == List(120) { it*500 })
+            check(read(duration,2) == List(5) { 57500+it*500 })
+            check(maxBytes in 1..65536)
+            note("densePreview rows=120 pages=64+56 ties=2+2+1 maxEncoded=$maxBytes")
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun timelinePreviewCosts() {
+        val dir = File(inst.targetContext.cacheDir,"preview-"+UUID.randomUUID()).apply { check(mkdir()) }
+        try {
+            val duration = 86400000L
+            val lines = JSONArray()
+            repeat(10000) { i -> lines.put(JSONArray().put(i*8640).put(i*8640+4000).put("词条 $i")) }
+            val chunk = JSONObject().put("offset",0).put("dialogue",lines).put("narration",lines)
+            val raw = JSONObject().put("duration",duration).put("chunks",JSONArray().put(chunk))
+            val prep = dir.resolve("prep.json")
+            prep.writeText(JSONObject().put("duration",duration).put("video",raw).toString())
+            for (id in VideoTimeline.audio)
+                VideoTrack(id,FloatArray(10000) { (it%250)/250f },id=id).save(dir.resolve("analysis/$id.track"))
+            val reader = VideoTimeline.Reader()
+            val codec = io.flutter.plugin.common.StandardMessageCodec.INSTANCE
+            var maxBytes = 0
+            fun query(i: Int, cached: Boolean): Map<String,Any> {
+                val start = i*173L%1439*60000L
+                val speech = i%2 == 0
+                val args = mapOf("producer" to if (speech) VideoTimeline.AI else VideoTimeline.AUDIO,
+                    "trackId" to if (speech) "dialogue" else "voice",
+                    "startMs" to start, "endMs" to start+60000L, "limit" to 64)
+                if (cached) return reader.inspect(dir,0L,emptyMap(),args)
+                return VideoTimeline.inspect(dir,VideoTimeline.readVideo(prep),emptyMap(),args)
+            }
+            val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val start = System.nanoTime()
+            val tracks = reader.inspect(dir,0L,emptyMap(),null)["tracks"] as List<*>
+            val cold = (System.nanoTime()-start)/1000
+            check(tracks.size == 6)
+            val before = LongArray(8) { i ->
+                val t = System.nanoTime()
+                val ref = query(i,false)
+                val elapsed = (System.nanoTime()-t)/1000
+                check(ref == query(i,true))
+                elapsed
+            }.sorted()
+            val after = LongArray(240) { i ->
+                val t = System.nanoTime()
+                val results = query(i,true)
+                val count = (results["entries"] as List<*>).size
+                check(count in 1..8)
+                val size = requireNotNull(codec.encodeMessage(results)).position()
+                check(size in 1..65536)
+                maxBytes = maxOf(size,maxBytes)
+                (System.nanoTime()-t)/1000
+            }.sorted()
+            note("preview bytes=$bytes coldUs=$cold parse8P50Us=${before[4]} cached240P50Us=${after[120]} cachedP95Us=${after[227]} maxEncoded=$maxBytes")
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun authorizedSessionControlsExistingDualStream() = play(tracks()) { run, opened ->
+        main {
+            run.view.setSources(video, null, pair())
+            run.view.play()
+        }
+        await("published after render") {
+            run.player.isPlaying && run.player.currentPosition > 100 &&
+                OnlineSources.latest(HOST_GUEST) != null
+        }
+        val route = main {
+            val latest = requireNotNull(OnlineSources.latest(HOST_GUEST))
+            check(OnlineSources.latest("different") == null)
+            check(runCatching { OnlineSources.lookup("different", latest.id) }.isFailure)
+            OnlineSources.lookup(HOST_GUEST, latest.id)
+        }
+        fun rpc(action: String, vararg entries: Pair<String,Any?>) =
+            runBlocking(Dispatchers.Main) { route.send(action, mapOf(*entries)) }
+        fun Map<String,Any?>.state() = getValue("player") as Map<*,*>
+        fun Map<String,Any?>.handle() = getValue("session") as Map<*,*>
+        val start = rpc("open")
+        check(start.state()["playing"] == true && !start.toString().contains("example.org"))
+        val paused = rpc("command", "session" to start.handle(), "op" to "pause")
+        check(paused.state()["playing"] == false)
+        check(runCatching { rpc("command", "session" to start.handle(), "op" to "play") }.isFailure)
+        check(runCatching { rpc("watch", "session" to paused.handle(), "roleId" to "other") }.isFailure)
+        val moved = rpc("command", "session" to paused.handle(), "op" to "seek", "positionMs" to 1500)
+        check((moved.state()["positionMs"] as Long) in 1450..1600)
+        val speed = rpc("command", "session" to moved.handle(), "op" to "speed", "value" to 1.25)
+        rpc("command", "session" to speed.handle(), "op" to "volume", "value" to 0.0)
+        val events = rpc("events", "session" to start.handle(), "after" to 0)
+        val history = (events["events"] as List<*>).map { (it as Map<*,*>)["type"] }
+        check("paused" in history && "seeked" in history)
+        val playing = rpc("command", "session" to events.handle(), "op" to "play")
+        await("resumed same player") { run.player.isPlaying && run.player.currentPosition > 1670 }
+        val closed = rpc("close", "session" to playing.handle())
+        check(closed.state()["type"] == "closed")
+        main {
+            check(run.player.isPlaying && run.player.playbackParameters.speed == 1.25f)
+            check(run.player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO))
+            check(run.player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO))
+            run.view.pause()
+        }
+        val pausedAgain = rpc("open")
+        check(pausedAgain.state()["playing"] == false && pausedAgain.handle()["id"] != start.handle()["id"])
+        main {
+            run.view.setSources(muxed, JSONArray().put(JSONObject().put("src", muxed)
+                .put("headers", JSONObject().put("User-Agent", "fixture-video"))).toString())
+            check(!route.valid)
+        }
+        check(runCatching { rpc("command", "session" to pausedAgain.handle(), "op" to "play") }.isFailure)
+        check(opened.containsAll(listOf(video,audio)))
+        note("authorized source, dual decoders, paused attach, stale generation, seek, speed, close, source replacement passed")
+    }
+
     @Test fun renderSeekAndRevoke() = play(tracks()) { run, opened ->
         val pts = AtomicLong(-1)
         var rendered = false
@@ -363,6 +634,9 @@ class SplitTracksDeviceTest {
                 run.view.play()
             }
             await("initial play") { run.player.isPlaying && run.player.currentPosition >= 600 }
+            val scope = main { WatchMediaScope("episode",requireNotNull(run.view.watchSourceKey()),"role") }
+            val endpoint = requireNotNull(HostCustomModel.Endpoint.parse("https://model.example.invalid","fixture","unused"))
+            val grant = WatchCloudGrant(scope,null,endpoint)
             val pausedAt = main {
                 run.view.pause()
                 val position = run.player.currentPosition
@@ -372,6 +646,7 @@ class SplitTracksDeviceTest {
             await("replacement prepared") { run.player.playbackState == Player.STATE_READY }
             assertTrue(replacement in opened)
             main {
+                check(grant.matches(scope.copy(source=requireNotNull(run.view.watchSourceKey())),null,endpoint))
                 check(!run.player.playWhenReady && kotlin.math.abs(run.player.currentPosition - pausedAt) < 150)
                 check(run.player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO))
                 run.view.play()
@@ -380,8 +655,13 @@ class SplitTracksDeviceTest {
             note("paused replacement retained positionMs=$pausedAt")
             main { run.view.setSources(video, null, pair(), playbackId = "different-title") }
             await("different title prepared") { run.player.playbackState == Player.STATE_READY }
-            main { check(!run.player.playWhenReady && run.player.currentPosition < 150) }
-            note("new title reset playback")
+            main {
+                check(!run.player.playWhenReady && run.player.currentPosition < 150)
+                check(!grant.matches(scope.copy(source=requireNotNull(run.view.watchSourceKey())),null,endpoint))
+                run.view.stop()
+                check(run.view.watchSourceKey() == null)
+            }
+            note("watch grant: same episode quality accepted, new playback ID rejected, stopped source unavailable")
         }
     }
 

@@ -1,6 +1,8 @@
 import '../strings.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 import '../services/business.dart';
@@ -211,9 +213,9 @@ class _ChatPageState extends State<ChatPage> {
                                   : '发送至云端模型',
                             ),
                             style: TextStyle(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
                             ),
                           ),
                         ),
@@ -282,9 +284,9 @@ class _ChatPageState extends State<ChatPage> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurface,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface,
                                     fontSize: 18,
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -312,9 +314,9 @@ class _ChatPageState extends State<ChatPage> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                                 fontSize: 12,
                                 fontWeight: FontWeight.normal,
                               ),
@@ -627,6 +629,19 @@ class _Bubble extends StatelessWidget {
   final bool user;
   final String text;
 
+  Widget _messageSemantics(SelectableText child) {
+    if (defaultTargetPlatform != TargetPlatform.macOS) return child;
+    // Flutter's macOS AX bridge can call startEditing on a read-only
+    // field when a streaming reply replaces its placeholder.
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: text,
+      onCopy: () => Clipboard.setData(ClipboardData(text: text)),
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Align(
     alignment: user ? Alignment.centerRight : Alignment.centerLeft,
@@ -671,12 +686,12 @@ class _Bubble extends StatelessWidget {
                     if (user && line?.recording != null)
                       TextButton.icon(
                         style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.onPrimary,
-                          disabledForegroundColor: Theme.of(
-                            context,
-                          ).colorScheme.onPrimary,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onPrimary,
+                          disabledForegroundColor: Theme.of(context)
+                              .colorScheme
+                              .onPrimary,
                           minimumSize: const Size(88, 36),
                           padding: EdgeInsets.zero,
                         ),
@@ -697,40 +712,43 @@ class _Bubble extends StatelessWidget {
                               child: Text(
                                 context.tr('正在思考…'),
                                 style: TextStyle(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
                               ),
                             )
-                          : SelectableText(
-                              text,
-                              contextMenuBuilder: (_, editable) =>
-                                  AdaptiveTextSelectionToolbar.buttonItems(
-                                    anchors: editable.contextMenuAnchors,
-                                    buttonItems: [
-                                      ...editable.contextMenuButtonItems.where(
-                                        (item) =>
-                                            item.type !=
-                                            ContextMenuButtonType.share,
-                                      ),
-                                      ContextMenuButtonItem(
-                                        label: context.tr('复制整条'),
-                                        onPressed: () {
-                                          editable.hideToolbar();
-                                          Clipboard.setData(
-                                            ClipboardData(text: text),
-                                          );
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                              style: TextStyle(
-                                fontSize: 16,
-                                height: 1.45,
-                                color: user
-                                    ? Theme.of(context).colorScheme.onPrimary
-                                    : Theme.of(context).colorScheme.onSurface,
+                          : _messageSemantics(
+                              SelectableText(
+                                text,
+                                contextMenuBuilder: (_, editable) =>
+                                    AdaptiveTextSelectionToolbar.buttonItems(
+                                      anchors: editable.contextMenuAnchors,
+                                      buttonItems: [
+                                        ...editable.contextMenuButtonItems
+                                            .where(
+                                              (item) =>
+                                                  item.type !=
+                                                  ContextMenuButtonType.share,
+                                            ),
+                                        ContextMenuButtonItem(
+                                          label: context.tr('复制整条'),
+                                          onPressed: () {
+                                            editable.hideToolbar();
+                                            Clipboard.setData(
+                                              ClipboardData(text: text),
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  height: 1.45,
+                                  color: user
+                                      ? Theme.of(context).colorScheme.onPrimary
+                                      : Theme.of(context).colorScheme.onSurface,
+                                ),
                               ),
                             ),
                   ],

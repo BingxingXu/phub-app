@@ -30,7 +30,7 @@ internal class FlutterSettings(
     private var online: Boolean? = null
     private var playing = false
     private var voiceError: String? = null
-    private var closePlayback: (() -> Unit)? = null
+    private val playback = AndroidMediaSessions(activity,::checkOwner)
     @Volatile private var speechDownload: HostChatCall? = null
     @Volatile private var speechFailed = false
     private var modelJob: Job? = null
@@ -70,7 +70,7 @@ internal class FlutterSettings(
         }
     }
 
-    override fun onStop(owner: LifecycleOwner) { stopPreview(); prep.cancel() }
+    override fun onStop(owner: LifecycleOwner) { stopPreview(); prep.cancel(); playback.detach() }
 
     private fun stopPreview() {
         speaker?.stop()
@@ -86,7 +86,7 @@ internal class FlutterSettings(
         picker.unregister()
         speaker?.shutdown()
         probe?.shutdown()
-        closePlayback?.invoke()
+        playback.release()
         speechDownload?.cancel()
         speedCall?.cancel()
         modelJob?.cancel()
@@ -96,6 +96,14 @@ internal class FlutterSettings(
         checkOwner()
         val page = args.string("page")
         val action = args.string("action")
+        if (page == "profile.videos" && action in setOf("events","command","watch","close")) {
+            return playback.handle(action,args)
+        }
+        if ((page == "profile.api" && action in setOf("save","clear")) ||
+            (page == "profile.model" && action in setOf("select","cloud"))) {
+            prep.cancel()
+            playback.revoke()
+        }
         if (page == "profile.videos" && action == "speechInstall") {
             if (!VideoPrepAgent.available) throw BusinessFailure("unavailable")
             if (speechDownload != null) throw BusinessFailure("busy")
@@ -174,16 +182,40 @@ internal class FlutterSettings(
                     "profile.model" -> model(action, args, uri)
                     "profile.voice" -> voice(action, args, uri)
                     "profile.videos" -> videoSettings(activity, owner.local,
-                        if (action == "speechInstall" || action == "speechCancel") "read" else action, args, uri, prep) { id, title, track ->
-                        checkOwner()
-                        if (activity.lifecycle.currentState != Lifecycle.State.RESUMED) throw BusinessFailure("foreground_required")
-                        closePlayback?.invoke()
-                        closePlayback = playSettingsVideo(activity, id, title, track)
-                    } + ("speechModel" to mapOf("downloading" to (speechDownload != null), "failed" to speechFailed))
+                        if (action == "speechInstall" || action == "speechCancel") "read" else action,
+                        args, uri, prep, playback, ::videoTarget).let { data ->
+                            if ("progress" in data) data
+                            else data + ("speechModel" to mapOf("downloading" to (speechDownload != null), "failed" to speechFailed))
+                        }
                     else -> throw BusinessFailure("invalid")
                 }
             }.also { checkOwner() }
         } finally { busy = false }
+    }
+
+    private fun videoTarget(): VideoTarget? {
+        if (!VideoPrepAgent.available) return null
+        val user = owner.signedIn
+        val modelKey = "model-${owner.local}"
+        val engine = prefs.getString(engineKey, null)
+        if (engine == "cloud" && user != null && auth != null) {
+            val model = prefs.getString(modelKey, null)
+            return VideoTarget("${model ?: "自动选择"} · PHub 云端") { call, body ->
+                checkOwner()
+                check(!call.isCancelled && prefs.getString(engineKey,null) == engine && prefs.getString(modelKey,null) == model)
+                auth.forUser(user) { token ->
+                    checkOwner()
+                    HostNewApi.shared.video(token,model,call,body)
+                }
+            }
+        }
+        val saved = HostCustomModel(activity,owner.local).saved ?: return null
+        return VideoTarget("${saved.model} · ${saved.url.host}") { call, body ->
+            checkOwner()
+            val current = requireNotNull(HostCustomModel(activity,owner.local).saved)
+            check(!call.isCancelled && current.url == saved.url && current.model == saved.model && current.key == saved.key)
+            VideoPrepAgent.request(current,call,body)
+        }
     }
 
     private fun api(action: String, args: Map<*, *>): Map<String, Any?> {

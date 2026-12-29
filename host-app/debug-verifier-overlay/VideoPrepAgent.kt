@@ -98,13 +98,20 @@ internal class VideoPrepAgent(
             .readTimeout(100,TimeUnit.SECONDS).callTimeout(200,TimeUnit.SECONDS).build()
         private val cloud=client.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
 
+        private val vision = cloud.newBuilder().readTimeout(180,TimeUnit.SECONDS).build()
+
         fun request(endpoint: HostCustomModel.Endpoint, call: HostChatCall, body: JSONObject): JSONObject {
+            check(!call.isCancelled)
             val request=Request.Builder().url(endpoint.url).header("Authorization","Bearer ${endpoint.key}")
                 .post(body.put("model",endpoint.model).toString().toRequestBody("application/json".toMediaType())).build()
-            val pending=cloud.hostCall(request)
+            // A multi-image tool result can take longer than a text completion.
+            // Never retry a billed request on timeout. Cancellation stays attached.
+            val client = if (body.has("tools") && body.optString("tool_choice") == "none") vision else cloud
+            val pending=client.hostCall(request)
             call.attach(pending)
             try {
                 pending.execute().use {
+                    if (it.code == 401) throw HostNewApi.ModelUnauthorized()
                     check(it.isSuccessful)
                     return JSONObject(it.body!!.string())
                 }
@@ -124,10 +131,11 @@ internal class VideoPrepAgent(
         )
         private fun speechDir(context:Context)=File(context.noBackupFilesDir,"video-sensevoice-20240717")
         fun cached(context:Context)=assets.all { speechDir(context).resolve(it.second).isFile }
+        fun audioCached(context:Context)=tagging.all { File(context.noBackupFilesDir,"video-zipformer-20240415").resolve(it.second).isFile }
         fun models(context:Context,call:HostChatCall,progress:(String)->Unit={}) =
             install(speechDir(context),assets,call,progress)
-        fun tagger(context:Context)=install(File(context.noBackupFilesDir,"video-zipformer-20240415"),
-            tagging,HostChatCall()) {}
+        fun tagger(context:Context,call:HostChatCall)= install(File(context.noBackupFilesDir,"video-zipformer-20240415"),
+            tagging,call) {}
 
         private fun MessageDigest.hex()=digest().joinToString("") { "%02x".format(it) }
         private fun install(dir:File,files:List<Triple<String,String,String>>,call:HostChatCall,

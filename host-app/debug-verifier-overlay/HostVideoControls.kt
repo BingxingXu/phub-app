@@ -143,9 +143,9 @@ internal class HostVideoControls(context: Context, private val video: View, priv
     private val row = object : LinearLayout(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val width = MeasureSpec.getSize(widthMeasureSpec)
-            val compact = qualityButton.visibility == VISIBLE && width < dp(294)
+            val compact = qualityButton.visibility == VISIBLE && width < dp(314)
             rate.visibility = if (showRate && !compact) VISIBLE else GONE
-            mute.visibility = if (compact && width < dp(226)) GONE else VISIBLE
+            mute.visibility = if (compact && width < dp(244)) GONE else VISIBLE
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     }.apply { gravity = Gravity.CENTER_VERTICAL }
@@ -229,7 +229,7 @@ internal class HostVideoControls(context: Context, private val video: View, priv
         row.addView(time, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin=dp(2) })
         time.maxLines = 1
         time.ellipsize = android.text.TextUtils.TruncateAt.END
-        row.addView(qualityButton, LinearLayout.LayoutParams(dp(58), dp(48)))
+        row.addView(qualityButton, LinearLayout.LayoutParams(dp(72), dp(48)))
         row.addView(rate, LinearLayout.LayoutParams(dp(52), dp(48)))
         row.addView(mute, LinearLayout.LayoutParams(dp(48), dp(48)))
         row.addView(fullscreen, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -322,6 +322,20 @@ internal class HostVideoControls(context: Context, private val video: View, priv
     }
     fun showDownloadButton(show: Boolean) { download.visibility = if (show) VISIBLE else GONE }
     fun hideDownload() = showDownloadButton(false)
+    private val watchButton by lazy {
+        label(14f).apply {
+            gravity = Gravity.CENTER
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            this@HostVideoControls.overlay.addView(this, LayoutParams(dp(88),dp(48),Gravity.TOP or Gravity.RIGHT).apply { rightMargin=dp(96) })
+        }
+    }
+    fun watchSelector(role: String?, open: () -> Unit) {
+        watchButton.text = role ?: "AI 陪看"
+        watchButton.contentDescription = if (role == null) "选择陪看角色" else "切换陪看角色，当前为$role"
+        watchButton.setOnClickListener { open() }
+        (title.layoutParams as LayoutParams).also { it.rightMargin=dp(188); title.layoutParams=it }
+    }
     fun setShowFullscreen(value: Boolean) { showFullscreen=value; fullscreen.visibility=if(value) VISIBLE else GONE }
     fun setShowRate(value: Boolean) { showRate=value; rate.visibility=if(value) VISIBLE else GONE }
     fun setProgressGesture(value: Boolean) { progressGesture=value }
@@ -339,8 +353,9 @@ internal class HostVideoControls(context: Context, private val video: View, priv
             center.visibility=GONE; loading.visibility=GONE; failure.visibility=GONE
             return
         }
-        play.setImageDrawable(HostVideoGlyph(if(value.playIntent) "pause" else "play"))
-        play.contentDescription=if(value.playIntent) tr(R.string.host_pause) else if(value.ended) tr(R.string.host_videocontrols_replay) else tr(R.string.host_play)
+        val showPause = value.playIntent && !value.ended
+        play.setImageDrawable(HostVideoGlyph(if(showPause) "pause" else "play"))
+        play.contentDescription=if(value.ended) tr(R.string.host_videocontrols_replay) else if(showPause) tr(R.string.host_pause) else tr(R.string.host_play)
         centerPlay.contentDescription=if(value.ended) tr(R.string.host_videocontrols_replay_video) else tr(R.string.host_videocontrols_play_video)
         mute.setImageDrawable(HostVideoGlyph(if(value.muted) "muted" else "volume"))
         mute.contentDescription=if(value.muted) tr(R.string.host_videocontrols_unmute) else tr(R.string.host_videocontrols_mute)
@@ -352,7 +367,7 @@ internal class HostVideoControls(context: Context, private val video: View, priv
         }
         progress.isEnabled=value.duration>0 && value.error==null
         progress.secondaryProgress=if(value.duration>0) (value.buffered*10000/value.duration).toInt().coerceIn(0,10000) else 0
-        center.visibility=if(enabled && !value.playIntent && value.error==null) VISIBLE else GONE
+        center.visibility=if(enabled && !showPause && value.error==null) VISIBLE else GONE
         loading.visibility=if(value.buffering && value.error==null) VISIBLE else GONE
         failure.visibility=if(enabled && value.error!=null) VISIBLE else GONE
         errorText.text=value.error.orEmpty()
@@ -396,7 +411,8 @@ internal class HostVideoControls(context: Context, private val video: View, priv
         val title = tr(R.string.host_video_quality)
         val label = menu.options[menu.current]
         qualityButton.visibility = if (menu.options.size > 1) VISIBLE else GONE
-        qualityButton.text = label
+        qualityButton.text = label?.let { "$it ▾" }
+        if (android.os.Build.VERSION.SDK_INT >= 26) qualityButton.tooltipText = title
         qualityButton.contentDescription = "$title $label"
         qualityButton.setOnClickListener {
             val owner = activity ?: return@setOnClickListener

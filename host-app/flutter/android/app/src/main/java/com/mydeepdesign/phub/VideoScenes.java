@@ -85,21 +85,24 @@ final class VideoScenes {
         if(focus>=0)add(chosen,focus,true);
         if(detail>=0)add(chosen,detail,true);
         // On very dense edits preserve a few explicit agent choices first.
-        if(cuts.size()>14){
+        // Keep the visual round within the same twelve-frame budget as
+        // video_inspect. Reserve slots for cuts across the whole window.
+        final int limit=12;
+        if(cuts.size()>limit-4){
             for(int t:times){
                 if(chosen.size()>=6)break;
                 add(chosen,t,false);
             }
         }
         List<Integer> starts=new ArrayList<>(cuts);
-        int slots=Math.min(starts.size(),18-chosen.size());
+        int slots=Math.min(starts.size(),limit-chosen.size());
         for(int i=0;i<slots;i++){
             int start=starts.get(slots==1?0:i*(starts.size()-1)/(slots-1));
             Integer end=cuts.higher(start);
             add(chosen,start+Math.min(200,((end==null?duration:end)-start)/2),false);
         }
         for(int t:times){
-            if(chosen.size()>=18)break;
+            if(chosen.size()>=limit)break;
             add(chosen,t,false);
         }
         return chosen;

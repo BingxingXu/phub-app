@@ -16,7 +16,6 @@ import android.view.View
 import android.view.LayoutInflater
 import android.widget.ImageView
 import android.widget.FrameLayout
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.lynx.react.bridge.Callback
 import org.json.JSONObject
@@ -79,9 +78,18 @@ internal class HostVideoView(
     fun setAnalysis(enabled: Boolean) = runOnMainThread {
         analysisRequested = enabled
         analysis.enable(enabled && !enhanced)
+        if (protectedSource && enabled) failPlayback(-1, "unavailable: 授权视频不支持分析")
     }
-    fun waveMode(mode:String) = controls.setWaveMode(mode)
-    fun waveButton(show:Boolean) = controls.setWaveButton(show)
+    private var requestedWaveMode = "off"
+    private var requestedWaveButton = true
+    fun waveMode(mode:String) {
+        requestedWaveMode = mode
+        controls.setWaveMode(if (protectedSource) "off" else mode)
+    }
+    fun waveButton(show:Boolean) {
+        requestedWaveButton = show
+        controls.setWaveButton(show && !protectedSource)
+    }
     fun audioCommand(request:JSONObject):JSONObject {
         check(!isReleased) { "closed" }
         check(!enhanced) { "unavailable" }
@@ -106,9 +114,10 @@ internal class HostVideoView(
     private val controlsTick = object : Runnable {
         override fun run() {
             if (isReleased) return
+            if (hasFiredFirstFrame) remote.ready()
             refreshPlaybackSnapshot()
             updateControls()
-            session.watch?.let { watch ->
+            session.watch?.takeUnless { protectedSource }?.let { watch ->
                 if (watch.registered && watch.player == null && player.isPlaying) watch.attach(this@HostVideoView)
                 watch.tick(this@HostVideoView)
             }
@@ -127,6 +136,16 @@ internal class HostVideoView(
     // start the legacy data source or authorize a download by retrying play().
     private var enhanced = false
     private var sources: HostMediaSources? = null
+    // Remain protected even when validation fails or the session has closed.
+    // No retry may reinterpret this URL as a public source.
+    private var protectedSource = false
+    private var protectedSession: HostClearKeySession? = null
+    private fun closeProtectedSession() {
+        val old = protectedSession
+        protectedSession = null
+        old?.close()
+    }
+    private fun missingSource() = enhanced && sources == null && protectedSession == null
     private var activePlaybackId: String? = null
     // Keep only a scoped digest and transport state, never a credential or a media source.
     private data class Mp4Resume(val key: String, val position: Long, val playing: Boolean)
@@ -153,13 +172,49 @@ internal class HostVideoView(
         }
     }
     var onQualityEvent: ((String, String, String?, String?) -> Unit)? = null
-    fun updateQualityMenu(raw: String?) = runOnMainThread { quality.updateMenu(raw) }
+    fun updateQualityMenu(raw: String?) = runOnMainThread {
+        if (!protectedSource) quality.updateMenu(raw)
+        else if (raw != null) failPlayback(-1, "unavailable: 授权视频不支持切换清晰度")
+    }
     fun qualityCommand(request: JSONObject, reply: QualityReply) {
         if (isReleased) return reply(null, "closed")
+        if (protectedSource) return reply(null, "unavailable")
         quality.command(request, reply)
     }
 
     private val playerListener: Player.Listener by lazy { createPlayerListener() }
+
+    // A borrowed session drives this exact player. It may not create a source,
+    // relax a network grant, or start another decoder.
+    private val remote = OnlineVideo(session::publishVideo, ::controlAllowed,
+        { player.currentPosition }, { player.duration }, { player.isPlaying }) { cmd ->
+        when (cmd.op) {
+            "play" -> play()
+            "pause" -> { onHostInterrupted("native pause"); pause() }
+            "seek" -> {
+                require(player.isCurrentMediaItemSeekable && cmd.position <= player.duration)
+                seek(cmd.position)
+            }
+            "speed" -> { speed = cmd.value; applySpeed() }
+            "volume" -> setVolume(cmd.value)
+        }
+    }
+
+    private fun controlAllowed(): Boolean {
+        if (isReleased || isExplicitlyStopped || !hasFiredFirstFrame || playbackError != null ||
+            !playerView.isShown || player.mediaItemCount == 0) return false
+        return runCatching {
+            session.requireMediaPlayback()
+            if (protectedSource) {
+                checkNotNull(protectedSession)
+                session.checkControlSource(HostMediaSource(requireNotNull(currentSrc), emptyMap(), null))
+            } else if (enhanced) {
+                val plan = requireNotNull(sources)
+                session.checkControlSource(plan.current)
+                plan.audio?.let(session::checkControlSource)
+            } else session.validateMediaUrl(requireNotNull(currentSrc))
+        }.isSuccess
+    }
 
     private fun isOnMainThread(): Boolean = Looper.myLooper() == mainHandler.looper
 
@@ -202,9 +257,16 @@ internal class HostVideoView(
 
     private fun finishStartup() { startupPending=false; mainHandler.removeCallbacks(startupDeadline) }
     private fun failPlayback(code: Int, message: String) {
+        remote.retire()
         finishStartup(); isBuffering=false
         val reason = message.substringBefore(':')
-        if (quality.playbackFailed(reason)) return
+        if (protectedSource) {
+            closeProtectedSession()
+            hasFiredFirstFrame = false
+            player.pause()
+            player.stop()
+            player.clearMediaItems()
+        } else if (quality.playbackFailed(reason)) return
         if (fallbackQuality != null) {
             // Neither the requested source nor its fallback could be authorized or prepared.
             fallbackQuality = null
@@ -254,7 +316,7 @@ internal class HostVideoView(
         }
 
     private fun requireSelectedTracks(): Boolean {
-        if (enhanced && sources == null) return false
+        if (missingSource()) return false
         if (!splitActive) return true
         val tracks = player.currentTracks
         if (tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) return true
@@ -272,6 +334,7 @@ internal class HostVideoView(
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!isReleased && !playWhenReady) {
+                remote.emit("paused", true)
                 session.watch?.takeIf { it.player === this@HostVideoView }?.interruptPlayback()
             }
         }
@@ -284,10 +347,12 @@ internal class HostVideoView(
             when (playbackState) {
                 Player.STATE_READY -> {
                     if (!requireSelectedTracks()) return
+                    remote.emit("ready")
                     isBuffering = false
                     if (hasFiredFirstFrame) finishStartup()
                 }
                 Player.STATE_ENDED -> {
+                    remote.emit("ended", true)
                     session.watch?.takeIf { it.player === this@HostVideoView }?.interruptPlayback()
                     if (loop) {
                         notifyCallback { onLooped() }
@@ -301,6 +366,7 @@ internal class HostVideoView(
                     }
                 }
                 Player.STATE_BUFFERING -> {
+                    remote.emit("buffering")
                     isBuffering = true
                     val bufferedMs = if (player.bufferedPosition == C.TIME_UNSET) {
                         player.currentPosition
@@ -317,10 +383,12 @@ internal class HostVideoView(
             if (isReleased) {
                 return
             }
+            bullets?.resync()
             refreshPlaybackSnapshot()
             updateControls()
             if (isPlaying) {
                 if (!requireSelectedTracks()) return
+                remote.emit("playing")
                 if (suppressNextPlayingForLoop) {
                     suppressNextPlayingForLoop = false
                     return
@@ -337,7 +405,7 @@ internal class HostVideoView(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (isReleased || (enhanced && sources == null)) {
+            if (isReleased || missingSource()) {
                 return
             }
             val policyCode = generateSequence<Throwable>(error) { it.cause }
@@ -345,7 +413,7 @@ internal class HostVideoView(
                 .firstOrNull { it in setOf("closed", "background", "consent_required", "not_declared",
                     "invalid_url", "host_not_allowed", "workbench-blocked", "blocked_address", "session_revoked") }
             if (policyCode == null && recoverable(error.errorCode) && switchBackup()) return
-            if (policyCode == null && quality.recoverAdaptive()) return
+            if (!protectedSource && policyCode == null && quality.recoverAdaptive()) return
             // Neither signed source URLs nor the network stack's exception text
             // belong in enhanced playback events.
             val errorMsg = when {
@@ -366,9 +434,10 @@ internal class HostVideoView(
                 return
             }
             analysis.epoch++
+            remote.emit("seeked", true)
+            clearComments()
             if(session.watch?.player===this@HostVideoView) {
-                clearComments()
-                session.watch?.invalidate()
+                session.watch?.positionChanged()
             }
         }
 
@@ -387,6 +456,7 @@ internal class HostVideoView(
                 val durationMs = cachedDurationMs
                 notifyCallback { onFirstFrame(durationMs) }
             }
+            remote.ready()
         }
     }
 
@@ -421,54 +491,52 @@ internal class HostVideoView(
     // Lynx constructs the Android view from its superclass constructor. Attach only after
     // HostVideoUI's handler and command queue have finished initializing.
     private var bullets:WatchOverlay?=null
+    private fun overlay() = bullets ?: WatchOverlay(context,{
+        if (!isReleased && player.isPlaying) player.playbackParameters.speed else 0f
+    }) { getCurrentPosition() }.also {
+        playerView.overlayFrameLayout?.addView(it,FrameLayout.LayoutParams(-1,-1))
+        bullets = it
+    }
+    fun setDanmaku(cues: List<BulletCue>) = runOnMainThread {
+        if (cues.isNotEmpty() || bullets != null) overlay().replace(cues)
+    }
     private var watchBar:android.widget.LinearLayout?=null
     val watchFullscreen get()=controls.isFullscreen
     fun comment(text:String,role:Boolean=false) { bullets?.send(text,role) }
     fun commentsVisible(show:Boolean) { bullets?.apply { clear(); visibility=if(show) View.VISIBLE else View.GONE } }
     fun clearComments() { bullets?.clear() }
     private fun preparationKey() = activePlaybackId?.let { session.videoKey("episode:$it") }
-    internal fun preparationKeys() = (sources?.downloadable?.src ?: currentSrc)?.let {
+    internal fun watchSourceKey(): String? {
+        if (isReleased || isExplicitlyStopped || playbackError != null || protectedSource) return null
+        val src = currentSrc?.takeIf { it.isNotBlank() } ?: return null
+        return preparationKey() ?: session.videoKey(src)
+    }
+    internal fun preparationKeys() = if (protectedSource) null else (sources?.downloadable?.src ?: currentSrc)?.let {
         session.videoKey(it) to preparationKey()
-    }
-    internal suspend fun prepInfo(full: Boolean = true) = session.watch?.takeIf { it.player === this }?.videoInfo(full)
-    internal fun prepRequest():JSONObject {
-        val source = if (enhanced) checkNotNull(sources?.downloadable) else null
-        val src = source?.src ?: checkNotNull(currentSrc)
-        check(session.authorizeDownload(src,false))
-        return session.videoRequest(src,"视频备课").apply {
-            if (source != null) {
-                session.checkMediaSource(source)
-                put("mp4Headers", JSONObject(source.headers))
-            }
-        }
-    }
-    internal suspend fun sampleWatchFrame(at:Long):Bitmap? {
-        if (enhanced) return null
-        val src=currentSrc ?: return null
-        val layer=playerView.overlayFrameLayout ?: return null
-        session.validateMediaUrl(src)
-        return sampleWatchFrame(layer,session,watchMediaItem(src),at)
     }
     fun watchFrame() = runCatching {
         val view=playerView.videoSurfaceView as? android.view.TextureView
         if(enhanced || !hasFiredFirstFrame || view==null || !view.isAvailable) null
         else view.getBitmap(320,(320f*view.height/view.width.coerceAtLeast(1)).toInt().coerceIn(100,480))
     }.getOrNull()
-    fun watchContext()=JSONObject().put("positionMs",player.currentPosition).put("playing",player.isPlaying)
+    fun watchContext()=if (protectedSource) JSONObject() else JSONObject().put("positionMs",player.currentPosition).put("playing",player.isPlaying)
         .put("subtitle",player.currentCues.cues.mapNotNull { it.text }.joinToString(" ").take(300))
         .put("audio",analysis.watchFeatures(player.currentPosition))
     private fun updateWatchBar(full:Boolean) {
         if(full && session.watch?.player===this) controls.mountFullscreenAvatar(session.avatar)
-        watchBar?.visibility=if(full) View.VISIBLE else View.GONE
+        watchBar?.visibility=if(full && !protectedSource) View.VISIBLE else View.GONE
     }
     fun watchActive(enabled:Boolean) {
+        if (protectedSource) {
+            session.watch?.detach(this)
+            watchBar?.visibility = View.GONE
+            return
+        }
         if(!enabled) bullets?.clearRole()
         analysis.enable(!enhanced && (analysisRequested ||
             enabled && currentSrc?.substringBefore('?')?.endsWith(".mp4",true)==true))
-        if(bullets!=null) return
-        bullets=WatchOverlay(context) { getCurrentPosition() }.also {
-            playerView.overlayFrameLayout?.addView(it,FrameLayout.LayoutParams(-1,-1))
-        }
+        overlay()
+        if(watchBar!=null) return
         watchBar=android.widget.LinearLayout(context).apply {
             fun button(label:String, action:()->Unit) {
                 addView(android.widget.TextView(context).apply {
@@ -481,7 +549,7 @@ internal class HostVideoView(
         }.also { controls.addWatchControls(it) }
         updateWatchBar(controls.isFullscreen)
     }
-    fun attachToSession() { session.registerMedia(this); session.watch?.attach(this) }
+    fun attachToSession() { session.registerMedia(this); if (!protectedSource) session.watch?.attach(this) }
 
     fun getPlayerView(): View = controls
 
@@ -564,7 +632,17 @@ internal class HostVideoView(
     }
 
     private fun prepareSource(positionMs: Long = 0) {
-        if (!enhanced) {
+        remote.retire()
+        if (protectedSource) {
+            val src = requireNotNull(currentSrc)
+            val authorized = checkNotNull(protectedSession)
+            val factory = DataSource.Factory { authorized.dataSource() }
+            val item = MediaItem.Builder().setUri(src).setMimeType(MimeTypes.VIDEO_MP4).build()
+            val source = ProgressiveMediaSource.Factory(factory, ExtractorsFactory {
+                arrayOf(Mp4Extractor(), FragmentedMp4Extractor())
+            }).createMediaSource(item)
+            player.setMediaSource(source, positionMs)
+        } else if (!enhanced) {
             player.setMediaItem(watchMediaItem(requireNotNull(currentSrc)), positionMs)
         } else {
             val plan = requireNotNull(sources)
@@ -627,6 +705,7 @@ internal class HostVideoView(
     }
 
     private fun replaceQuality(request: JSONObject) {
+        check(!protectedSource)
         require(hasFiredFirstFrame && !isExplicitlyStopped && playbackError == null)
         val src = request.get("src") as String
         val raw = if (request.has("mediaSources")) request.get("mediaSources") as String else null
@@ -644,6 +723,7 @@ internal class HostVideoView(
     }
 
     private fun activateQuality(source: ResumeSource, validated: () -> Unit) {
+        check(!protectedSource)
         session.requireMediaPlayback()
         if (source.plan == null) session.validateMediaUrl(source.src)
         else source.plan.checkAll(session::checkMediaSource)
@@ -659,6 +739,7 @@ internal class HostVideoView(
     }
 
     private fun bindQuality(source: ResumeSource, analyze: Boolean) {
+        remote.retire()
         hasFiredFirstFrame = false
         enhanced = source.plan != null
         currentSrc = source.src
@@ -670,19 +751,30 @@ internal class HostVideoView(
         if (!analyze) analysis.enable(false)
         analysis.source(source.src.takeUnless { enhanced })
         if (analyze) analysis.enable(analysisRequested && !enhanced)
-        session.watch?.takeIf { it.player === this }?.sourceChanged()
+        session.watch?.takeIf { it.player === this }?.sourceChanged(sameMedia = activePlaybackId != null)
     }
 
     override fun setSrc(src: String?) = setSources(src, null)
 
-    fun setSources(src: String?, raw: String?, tracks: String? = null, playbackId: String? = null, qualityMenu: String? = null) {
+    fun setSources(src: String?, raw: String?, tracks: String? = null, playbackId: String? = null,
+                   qualityMenu: String? = null, keyHex: String? = null, kidHex: String? = null,
+                   analyze: Boolean = analysisRequested) {
         runOnMainThread {
+            remote.retire()
+            closeProtectedSession()
+            val wasProtected = protectedSource
+            protectedSource = keyHex != null || kidHex != null ||
+                (wasProtected && src != null && src == currentSrc)
+            analysisRequested = analyze
             interruptedPosition = null
-            quality.reset(qualityMenu)
+            quality.reset(qualityMenu.takeUnless { protectedSource })
             fallbackQuality = null
             // A stable ID explicitly identifies alternate encodings of one title.
             // URLs change between qualities and cannot establish this identity.
-            val sameTitle = activePlaybackId != null && activePlaybackId == playbackId && !isExplicitlyStopped
+            val sameTitle = !wasProtected && !protectedSource && activePlaybackId != null &&
+                activePlaybackId == playbackId && !isExplicitlyStopped
+            val identityChanged = activePlaybackId != null && !sameTitle
+            if (!sameTitle) bullets?.apply { clear(); replace(emptyList()) }
             val switching = sameTitle && sources != null && (raw != null || tracks != null) &&
                 playbackError == null && player.playbackState != Player.STATE_ENDED
             // A failed split never opens the plain URL itself. The app must
@@ -700,16 +792,27 @@ internal class HostVideoView(
                 else -> null
             }
             activePlaybackId = null
-            enhanced = raw != null || tracks != null
+            enhanced = protectedSource || raw != null || tracks != null
             sources = null
             controls.showDownloadButton(!enhanced)
+            if (protectedSource || wasProtected) {
+                waveMode(requestedWaveMode)
+                waveButton(requestedWaveButton)
+            }
             controls.tracks(emptyList())
             trackKey = src?.takeUnless { enhanced }?.let { session.videoKey(it) }
             refreshTracks()
+            if (!analysisRequested || enhanced) analysis.enable(false)
             analysis.source(src?.takeUnless { enhanced })
-            if((currentSrc!=src || enhanced) && session.watch?.player===this) session.watch?.sourceChanged()
+            if (protectedSource) {
+                session.watch?.detach(this)
+                watchBar?.visibility = View.GONE
+            } else if ((currentSrc!=src || enhanced || identityChanged) && session.watch?.player===this) {
+                session.watch?.sourceChanged(sameMedia = sameTitle)
+            }
             currentSrc = src
-            if(session.watch?.player===this) watchActive(session.watch?.enabled==true)
+            if (session.watch?.player===this) watchActive(session.watch?.enabled==true)
+            else if (analysisRequested && !enhanced) analysis.enable(true)
             finishStartup()
             playbackError=null
             isBuffering=false
@@ -732,7 +835,22 @@ internal class HostVideoView(
             }
             try {
                 session.requireMediaPlayback()
-                if (enhanced) {
+                if (protectedSource) {
+                    check(HostClearKeySession.supported)
+                    require(raw == null && tracks == null && qualityMenu == null && !analysisRequested)
+                    val hex = Regex("[0-9a-fA-F]{32}")
+                    require(keyHex != null && hex.matches(keyHex) && kidHex != null && hex.matches(kidHex))
+                    val url = session.validateMediaUrl(src)
+                    require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null)
+                    val entry = HostMediaSource(src, emptyMap(), null)
+                    session.checkMediaSource(entry)
+                    activePlaybackId = HostMediaSources.playbackIdentity(playbackId)
+                    val owner = session
+                    protectedSession = HostClearKeySession(src, kidHex, keyHex, owner.mediaSourceClient(entry)) {
+                        owner.requireMediaPlayback()
+                        owner.checkMediaSource(entry)
+                    }
+                } else if (enhanced) {
                     val plan = HostMediaSources.forPlayer(raw, tracks, src)
                     plan.checkAll(session::checkMediaSource)
                     sources = plan
@@ -796,6 +914,7 @@ internal class HostVideoView(
     }
 
     private fun applySpeed() {
+        bullets?.resync()
         player.setPlaybackSpeed(speed)
         updateControls()
     }
@@ -828,7 +947,10 @@ internal class HostVideoView(
         runOnMainThread {
             try {
                 session.requireMediaPlayback()
-                if (enhanced) {
+                if (protectedSource) {
+                    checkNotNull(protectedSession)
+                    session.checkMediaSource(HostMediaSource(requireNotNull(currentSrc), emptyMap(), null))
+                } else if (enhanced) {
                     val plan = requireNotNull(sources)
                     session.checkMediaSource(plan.current)
                     plan.audio?.let(session::checkMediaSource)
@@ -872,9 +994,12 @@ internal class HostVideoView(
 
     override fun stop() {
         runOnMainThread {
+            remote.retire()
+            closeProtectedSession()
             interruptQuality(false)
             interruptedPosition = null
             isExplicitlyStopped = true
+            session.watch?.takeIf { it.player === this }?.sourceChanged()
             previousMp4 = null
             finishStartup()
             suppressNextPaused = suppressNextPaused || player.isPlaying
@@ -925,6 +1050,8 @@ internal class HostVideoView(
 
     override fun onHostBackground() {
         runOnMainThread {
+            remote.retire()
+            closeProtectedSession()
             interruptQuality(true)
             analysis.reset()
             previousMp4 = null
@@ -936,12 +1063,15 @@ internal class HostVideoView(
             pause()
             mainHandler.removeCallbacks(controlsTick)
             player.stop()
+            if (protectedSource) player.clearMediaItems()
             refreshPlaybackSnapshot()
         }
     }
 
     override fun onNetworkRevoked() {
         runOnMainThread {
+            remote.retire()
+            closeProtectedSession()
             quality.cancel()
             fallbackQuality = null
             analysis.reset()
@@ -967,9 +1097,12 @@ internal class HostVideoView(
             return
         }
         isReleased = true
+        bullets?.apply { clear(); replace(emptyList()) }
         session.unregisterMedia(this)
         callback = null
         runOnMainThread(allowAfterRelease = true) {
+            remote.retire()
+            closeProtectedSession()
             quality.cancel()
             fallbackQuality = null
             sources = null

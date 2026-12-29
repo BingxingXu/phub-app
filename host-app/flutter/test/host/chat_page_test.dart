@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:phub_desktop/host/services/speech_api.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -154,6 +155,32 @@ void main() {
     );
     if (settle) await tester.pumpAndSettle();
   }
+
+  testWidgets('macOS exposes chat bubbles as text and keeps them selectable', (
+    t,
+  ) async {
+    engine = 'cloud';
+    await business.refresh();
+    expect(t.binding.semanticsEnabled, isTrue);
+    await mount(t, const Size(820, 600));
+    await t.enterText(find.byKey(input), 'Reply only OK');
+    await t.pump();
+    await t.testTextInput.receiveAction(TextInputAction.send);
+    await t.pump();
+    reply.complete({'text': 'OK'});
+    await t.pumpAndSettle();
+    expect(find.byType(SelectableText), findsNWidgets(2));
+    for (final text in ['Reply only OK', 'OK']) {
+      final node = t.getSemantics(find.bySemanticsLabel(text));
+      expect(node.label, text);
+      expect(node.flagsCollection.isTextField, isFalse);
+    }
+    final editor = find.descendant(
+      of: find.byKey(input),
+      matching: find.byType(EditableText),
+    );
+    expect(t.getSemantics(editor).flagsCollection.isTextField, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('Speaker reflects saved state without rebuilding the shell', (
     t,

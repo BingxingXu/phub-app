@@ -1,5 +1,72 @@
 import { HostCapabilityError, isGroupedSessionId, type HostFeatures, type HostVideoSource, type HostVideoTracks } from './host';
 
+export type HostDanmaku = Readonly<{atMs: number; text: string}>;
+
+export type VideoAuthorization = {
+  /** Explicit permission to play one native MP4. Requires the legacy mediaDecrypt capability. */
+  cencKey?: string;
+  /** Explicit permission to play one native MP4. Requires clearKey version 1. */
+  clearKey?: Readonly<{kid: string; key: string}>;
+};
+
+type AuthorizedSource = VideoAuthorization & {
+  type: 'hls' | 'mp4';
+  sources?: readonly HostVideoSource[];
+  splitTracks?: HostVideoTracks;
+  qualities?: readonly HostVideoQuality[];
+  defaultQuality?: string;
+  resolveQuality?: ResolveQuality;
+  audioAnalysis?: boolean;
+};
+
+function isHex128(value: unknown): boolean {
+  return typeof value === 'string' && value.length === 32 && /^[0-9a-fA-F]+$/.test(value);
+}
+
+/** Only a mode leaves this check. Never serialize credentials into source metadata. */
+export function authorizeVideo(input: AuthorizedSource, native: boolean, capabilities?: HostFeatures): 'clearKey' | 'mediaDecrypt' | undefined {
+  const {clearKey, cencKey} = input;
+  if (clearKey === undefined && cencKey === undefined) return undefined;
+  if (input.type !== 'mp4' || input.sources !== undefined || input.splitTracks !== undefined ||
+      input.qualities !== undefined || input.defaultQuality !== undefined ||
+      input.resolveQuality !== undefined || input.audioAnalysis ||
+      (clearKey !== undefined && (cencKey !== undefined || !clearKey || typeof clearKey !== 'object' ||
+        Array.isArray(clearKey) || !isHex128(clearKey.kid) || !isHex128(clearKey.key))) ||
+      (cencKey !== undefined && !isHex128(cencKey))) {
+    throw new HostCapabilityError('invalid_value', '无效的授权视频参数');
+  }
+  const mode = clearKey !== undefined ? 'clearKey' : 'mediaDecrypt';
+  if (!native || capabilities?.[mode] !== 1) {
+    throw new HostCapabilityError('unavailable', '当前播放器不支持此授权视频');
+  }
+  return mode;
+}
+
+/** This is a replaceable window, independent of the video source and its authorization. */
+export function encodeDanmaku(rows?: readonly HostDanmaku[]): string | undefined {
+  if (rows === undefined) return undefined;
+  if (!Array.isArray(rows) || rows.length > 64) return '[]';
+  const window: HostDanmaku[] = [];
+  let previous = 0;
+  for (const row of rows) {
+    if (!row || !Number.isInteger(row.atMs) || row.atMs < previous || row.atMs > 86400000 ||
+        typeof row.text !== 'string' || !row.text.trim() || row.text.length > 100 ||
+        /[\x00-\x1f\x7f-\x9f]/.test(row.text)) return '[]';
+    window.push({atMs: row.atMs, text: row.text});
+    previous = row.atMs;
+  }
+  // PrimJS does not necessarily supply TextEncoder. Each UTF-16 unit takes at most
+  // three UTF-8 bytes including BMP characters. Count JSON escapes after encoding.
+  const json = JSON.stringify(window);
+  let bytes = 0;
+  for (let i = 0; i < json.length; ++i) {
+    const c = json.charCodeAt(i);
+    bytes += c < 128 ? 1 : c < 2048 ? 2 : 3;
+    if (bytes > 32768) return '[]';
+  }
+  return json;
+}
+
 export type HostWebVideoOptions = {
   src: string;
   type: 'hls' | 'mp4';

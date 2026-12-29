@@ -6,6 +6,8 @@ environment:
   sdk: ^3.14.0
   flutter: ">=3.50.4"
 dependencies:
+  phub_media:
+    path: ../plugins/phub_media
   flutter:
     sdk: flutter
   flutter_localizations:

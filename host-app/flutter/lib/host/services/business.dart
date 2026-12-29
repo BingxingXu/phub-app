@@ -106,7 +106,7 @@ String businessError(Object e) =>
       'record_short' => '说话时间太短，请重试。',
       'model_missing' => '请先在「我的」中安装模型或切换到可用模型。',
       'unavailable' => '此设备暂不支持这项功能。',
-      'foreground_required' => '请将 PHub 切回前台，再打开服务管理。',
+      'foreground_required' => '请将 PHub 切回前台后重试。',
       'score_local_only' => '请切换到小皮并使用本地模型查询服务状态。',
       'score_grant_required' => '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。',
       'account_changed' => '账号已变更，请重新打开。',
@@ -698,12 +698,8 @@ class Business extends ChangeNotifier {
       }
       return Map<String, dynamic>.from(result);
     }
-    if (method == 'hostSettings' &&
-        args['page'] == 'profile.videos' &&
-        !supports('androidPlugins')) {
-      return (_videoQueue ??= VideoQueue(
-        (request) => _call<Map>('hostSettings', request),
-      )).call(args);
+    if (method == 'hostSettings' && args['page'] == 'profile.videos') {
+      return videos.call(args);
     }
     final result = Map<String, dynamic>.from(await _call<Map>(method, args));
     if (method == 'hostAccount' &&
@@ -1116,6 +1112,14 @@ class Business extends ChangeNotifier {
   }
 
   VideoQueue? _videoQueue;
+  VideoQueue get videos {
+    if (!supports('flutterPages') && !_preference('profile.videos')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    return _videoQueue ??= VideoQueue(
+      (request) => _call<Map>('hostSettings', request),
+    );
+  }
 
   void _reset() {
     _ble?.dispose();

@@ -24,21 +24,78 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
 
-internal data class VideoPlan(val sound: Boolean = true, val plugins: Set<String> = emptySet()) {
+internal data class VideoPlan(
+    val sound: Boolean = true, val plugins: Set<String> = emptySet(), val reuseAudio: Boolean = false
+) {
+    init { require(!reuseAudio || (!sound && plugins.isNotEmpty())) }
     fun write(task: JSONObject) {
         task.put("sound",sound).put("plugins",JSONArray(plugins.toList()))
+        if (reuseAudio) task.put("reuseAudio",true) else task.remove("reuseAudio")
     }
 
     fun resolve(hooks: List<VideoHook>): VideoPlan {
         val selected = hooks.filter { it.digest in plugins }
         require(selected.size == plugins.size) { "分析扩展不可用" }
-        return copy(sound = sound || selected.any { it.audio })
+        val needsAudio = selected.any { it.audio }
+        require(!reuseAudio || needsAudio)
+        return copy(sound = sound || (needsAudio && !reuseAudio))
     }
 
     companion object {
         fun read(task: JSONObject): VideoPlan {
             val ids = task.optJSONArray("plugins") ?: JSONArray()
-            return VideoPlan(task.optBoolean("sound",true), (0 until ids.length()).map { ids.getString(it) }.toSet())
+            val reuse = if (task.has("reuseAudio")) requireNotNull(task.get("reuseAudio") as? Boolean) else false
+            return VideoPlan(task.optBoolean("sound",true), (0 until ids.length()).map { ids.getString(it) }.toSet(),reuse)
+        }
+    }
+}
+
+/** Only unfinished local work is resumable. No AI permission, model settings, or
+ * media coordinates survive the foreground job. A different script is a new job. */
+internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val audioReady: Boolean = false) {
+    init {
+        require(stamp.matches(hex) && (plan.sound || plan.plugins.isNotEmpty()))
+        require(plan.plugins.size <= 33 && plan.plugins.all { it.matches(hex) })
+        require(!audioReady || plan.sound && plan.plugins.isNotEmpty())
+    }
+    fun matches(selected: VideoPlan) = selected == plan
+    fun snapshot() = buildMap<String,Any> {
+        put("sound",plan.sound)
+        put("plugins",plan.plugins.sorted())
+        if (plan.reuseAudio) put("reuseAudio",true)
+    }
+    fun encode() = JSONObject().put("stamp",stamp).put("audioReady",audioReady).also(plan::write).toString()
+
+    fun completed(id: String, hooks: List<VideoHook>): AnalysisResume? {
+        val remaining = plan.plugins - id
+        val scored = audioReady || id == VideoTimeline.AUDIO
+        val depends = hooks.any { it.audio && it.digest in remaining }
+        val sound = if (scored) depends else plan.sound
+        if (remaining.isEmpty() && !sound) return null
+        return AnalysisResume(stamp,VideoPlan(sound,remaining,plan.reuseAudio && depends),sound && scored)
+    }
+
+    companion object {
+        private val hex = Regex("[0-9a-f]{64}")
+        private fun journal(dir: File) = dir.resolve("analysis/pending-v2.json")
+        fun fingerprint(dir: File) = dir.resolve("media.sha256")
+            .takeIf { it.isFile && it.length() == 64L }?.readText()?.takeIf { it.matches(hex) }
+        fun parse(raw: String, stamp: String): AnalysisResume? = runCatching {
+            val json = JSONObject(raw)
+            require(json.get("stamp") == stamp && json.get("sound") is Boolean)
+            val plan = VideoPlan.read(json)
+            require(json.getJSONArray("plugins").length() == plan.plugins.size)
+            AnalysisResume(stamp,plan,json.get("audioReady") as Boolean)
+        }.getOrNull()
+        fun read(dir: File): AnalysisResume? = runCatching {
+            val file = journal(dir)
+            if (!file.isFile || file.length() !in 1L..4096L) return null
+            parse(file.readText(),fingerprint(dir) ?: return null)
+        }.getOrNull()
+        fun store(dir: File, pending: AnalysisResume?) {
+            val file = journal(dir)
+            if (pending == null) check(!file.exists() || file.delete())
+            else file.publish(pending.encode())
         }
     }
 }
@@ -51,9 +108,13 @@ internal object VideoLibrary {
     private fun prefs(c: Context) = c.getSharedPreferences("video-library-v1",0)
     fun dir(c: Context, id: String) = File(c.noBackupFilesDir,"video-library/$id")
     private fun plugins(c: Context, owner: String) = File(c.noBackupFilesDir,"video-plugins/"+HostMediaFiles.digest(owner))
-    fun install(c: Context, owner: String, code: String): VideoHook {
+    @Synchronized fun install(c: Context, owner: String, code: String): VideoHook {
         val hook = VideoHook(code)
+        val previous = installed(c,owner)
+        require(previous.size < 32 || previous.any { it.digest == hook.digest })
+        require(previous.none { it.id == hook.id && it.digest != hook.digest }) { "请先卸载旧版扩展" }
         plugins(c,owner).resolve(hook.digest+".js").publish(code)
+        descriptors = null
         return hook
     }
     fun installed(c: Context, owner: String): List<VideoHook> {
@@ -64,7 +125,7 @@ internal object VideoLibrary {
     }
     private var bundledBrightness: VideoHook? = null
     @Synchronized fun brightness(c: Context): VideoHook? {
-        if (Build.VERSION.SDK_INT < 29) return null
+        if (Build.VERSION.SDK_INT < 27) return null
         return bundledBrightness ?: VideoHook(c.assets.open("video-hooks/brightness.js").bufferedReader().use { it.readText() })
             .also { bundledBrightness = it }
     }
@@ -72,8 +133,22 @@ internal object VideoLibrary {
     fun available(c: Context, owner: String) =
         (listOfNotNull(brightness(c)) + installed(c,owner)).distinctBy { it.digest }
 
-    fun uninstall(c: Context, owner: String, hook: VideoHook): Boolean {
+    // Polling only needs descriptors. The execution path re-reads and verifies every script.
+    private data class Catalog(val owner: String, val enabled: Boolean, val files: List<Triple<String,Long,Long>>,
+                               val rows: List<Map<String,Any>>)
+    private var descriptors: Catalog? = null
+    @Synchronized fun catalog(c: Context, owner: String, enabled: Boolean): List<Map<String,Any>> {
+        val files = plugins(c,owner).listFiles().orEmpty().filter { it.extension == "js" }
+            .sortedBy { it.name }.map { Triple(it.name,it.length(),it.lastModified()) }
+        descriptors?.takeIf { it.owner == owner && it.enabled == enabled && it.files == files }?.let { return it.rows }
+        val rows = VideoTimeline.catalog(available(c,owner),brightness(c)?.digest,enabled)
+        descriptors = Catalog(owner,enabled,files,rows)
+        return rows
+    }
+
+    @Synchronized fun uninstall(c: Context, owner: String, hook: VideoHook): Boolean {
         val file=plugins(c,owner).resolve(hook.digest+".js")
+        descriptors = null
         return !file.exists() || file.delete()
     }
     fun readTracks(c: Context, id: String, receive: (List<VideoTrack>) -> Unit) {
@@ -82,8 +157,7 @@ internal object VideoLibrary {
             main.post { receive(tracks) }
         }
     }
-    fun tracks(dir: File) = dir.resolve("analysis").listFiles().orEmpty()
-        .filter { it.extension == "track" }.sortedBy { it.name }.mapNotNull { runCatching { VideoTrack.load(it) }.getOrNull() }
+    fun tracks(dir: File) = VideoTimeline.load(dir).filter { it.kind == "curve" }
 
     fun offer(c: Activity, session: HostCapabilitySession, src: String, title: String,
               source: HostMediaSource? = null, episodeKey: String? = null): HostSheet? {
@@ -99,14 +173,16 @@ internal object VideoLibrary {
             Toast.makeText(c,"当前视频无法下载",Toast.LENGTH_SHORT).show()
             return null
         }
-        val hooks = available(c,request.getString("owner"))
-        val existing = dir(c,request.getString("id")).resolve("video.mp4").isFile
+        if (dir(c,request.getString("id")).resolve("video.mp4").isFile) {
+            Toast.makeText(c,"视频已下载，请到「我的 → 下载与分析」管理",Toast.LENGTH_LONG).show()
+            return null
+        }
         val sheet = HostSheet(c,HostTheme(c),tr(R.string.video_downloads),
-            if (existing) "视频已下载。更改分析项会替换原有分析结果。" else "下载后保留视频，所选分析在本机运行。")
-        val quality = if (existing || android.net.Uri.parse(src).path?.endsWith(".mp4",true) == true) null
+            "下载后可在「我的 → 下载与分析」选择分析扩展。")
+        val quality = if (android.net.Uri.parse(src).path?.endsWith(".mp4",true) == true) null
             else sheet.choice("清晰度",listOf("优先 720p","优先 480p","最高画质"))
         var rememberOrigin = false
-        if (!existing) session.downloadOrigin(src)?.let { origin ->
+        session.downloadOrigin(src)?.let { origin ->
             sheet.toggle("记住服务授权并允许后台下载",
                 "$origin\n仅限当前账号和小程序，可在权限中清除。" +
                     if (origin.startsWith("http:")) " HTTP 未加密，请仅在可信网络中使用。" else "", false) {
@@ -114,38 +190,18 @@ internal object VideoLibrary {
             }
         }
         var unmetered = true
-        var charging = false
-        var sound = true
-        if (!existing) sheet.toggle("仅在不限流量网络下载","使用 Wi-Fi 等非计费网络",unmetered) { unmetered = it }
-        sheet.toggle("仅在充电时分析","下载不受影响",charging) { charging = it }
-        val selected = mutableSetOf<String>()
+        sheet.toggle("仅在不限流量网络下载","使用 Wi-Fi 等非计费网络",unmetered) { unmetered = it }
         val watch = session.watch?.takeIf { it.registered }
         if (watch != null) sheet.note("下载时一并保存简介、热门评论和可用的整集弹幕、字幕，供备课使用。")
-        sheet.section("本次分析")
-        sheet.toggle("声音分析","首次使用从 Hugging Face 下载约 27 MB，之后在本机分析",true) { sound = it }
-        hooks.forEach { hook ->
-            sheet.toggle(hook.name, "读取${hook.grant} · 不联网" +
-                if (hook.audio) " · 需要开启声音分析" else "",false) {
-                if (it) selected.add(hook.digest) else selected.remove(hook.digest)
-            }
-        }
         sheet.action(tr(R.string.host_cancel)) { sheet.dismiss() }
         sheet.action("加入队列",primary = true) {
-            if (existing && !sound && selected.isEmpty()) {
-                Toast.makeText(c,"请选择分析项",Toast.LENGTH_SHORT).show()
-                return@action
-            }
-            if (!sound && hooks.any { it.audio && it.digest in selected }) {
-                Toast.makeText(c,"所选扩展需要开启声音分析",Toast.LENGTH_SHORT).show()
-                return@action
-            }
-            if (!existing && !session.authorizeDownload(src,rememberOrigin)) {
+            if (!session.authorizeDownload(src,rememberOrigin)) {
                 Toast.makeText(c,"后台下载需要记住服务授权，请勾选或重新授权",Toast.LENGTH_LONG).show()
                 return@action
             }
             sheet.dismiss()
-            VideoPlan(sound,selected).write(request)
-            request.put("wifi",unmetered).put("charge",charging)
+            VideoPlan(false).write(request)
+            request.put("wifi",unmetered).put("charge",false)
                 .put("height",listOf(720,480,Int.MAX_VALUE)[quality?.invoke() ?: 0])
 
             fun submit() {
@@ -170,6 +226,15 @@ internal object VideoLibrary {
     fun list(c: Context, owner: String) = prefs(c).all.values.filterIsInstance<String>()
         .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }.filter { it.optString("owner") == owner }
         .sortedByDescending { it.optLong("created") }
+    // The preferences key is the download ID. A detail read should not decode
+    // every other transfer, its signed URL, headers and preparation metadata.
+    private val downloadId = Regex("[a-f0-9]{64}")
+    fun lookup(c: Context, owner: String, id: String): JSONObject? {
+        if (!downloadId.matches(id)) return null
+        return runCatching { read(c,id) }.getOrNull()?.takeIf {
+            it.opt("id") == id && it.opt("owner") == owner
+        }
+    }
     private fun read(c: Context, id: String) = prefs(c).getString(id,null)?.let(::JSONObject)
     private fun save(c: Context, task: JSONObject) {
         prefs(c).edit().putString(task.getString("id"),task.toString()).apply()
@@ -243,6 +308,24 @@ internal object VideoLibrary {
                 if (!folder.resolve("analysis").deleteRecursively()) return false
                 save(c,task.put("state","已移除分析").put("percent",-1))
             }
+            "removeTrack" -> {
+                val key = plan?.plugins?.singleOrNull() ?: return false
+                val output = folder.resolve("analysis")
+                val names = when {
+                    key == VideoTimeline.AUDIO -> listOf("silent","events.jsonl","audio-v1.partial","events.tmp",AudioOutputs.BINDING) +
+                        VideoTimeline.audio.map { "$it.track" }
+                    key.matches(Regex("[a-f0-9]{64}")) -> listOf("$key.track","$key.partial")
+                    else -> return false
+                }
+                if (!AudioOutputs.read(output) {
+                    names.all { output.resolve(it).let { f -> !f.exists() || f.delete() } }
+                }) return false
+                AnalysisResume.read(folder)?.let {
+                    if (key in it.plan.plugins || key == VideoTimeline.AUDIO && (it.plan.sound || it.plan.reuseAudio))
+                        AnalysisResume.store(folder,null)
+                }
+                save(c,task.put("state","已移除所选轨道").put("percent",-1))
+            }
             "redo" -> {
                 if (!folder.resolve("video.mp4").isFile || plan == null) return false
                 val resolved = runCatching { plan.resolve(available(c,task.getString("owner"))) }.getOrNull()
@@ -257,6 +340,69 @@ internal object VideoLibrary {
         return true
     }
 
+    /** Native and imported analyzers publish only their own outputs. Keep other tracks and the
+     * last successful result while recomputing. Only partial checkpoints are reset on explicit redo. */
+    fun analyze(c: Context, folder: File, owner: String, requested: VideoPlan, duration: Long,
+                restart: Boolean, call: HostChatCall = HostChatCall(), legacyJob: Boolean = false,
+                update: (String, Int) -> Unit): String {
+        if (duration !in 1..86400000L) throw VideoFailure("分析上限为 24 小时")
+        val hooks = available(c,owner)
+        val plan = requested.resolve(hooks)
+        val file = folder.resolve("video.mp4")
+        val output = folder.resolve("analysis")
+        val selected = hooks.filter { it.digest in plan.plugins }
+        if (selected.any { it.inputs.isNotEmpty() } && !folder.resolve("prep.json").isFile)
+            throw VideoFailure("请先运行 AI 备课")
+        // Freeze one verified local input for the job before replacing any checkpoints.
+        val cachedAudio = if (plan.reuseAudio) AudioOutputs.inputs(folder,duration) else null
+        val previous = if (restart) null else AnalysisResume.read(folder)?.takeIf { it.matches(plan) }
+        // The media or script may have changed since the settings command was validated.
+        require(restart || previous != null || legacyJob) { "分析进度已失效，请重新选择" }
+        if (previous == null) {
+            // Legacy jobs may not have a journal. Never attach unbound partial
+            // scores to a different download or reuse a superseded selection.
+            fun reset(name: String) = output.resolve(name).let { check(!it.exists() || it.delete()) }
+            if (plan.sound) reset("audio-v1.partial")
+            selected.forEach { reset(it.digest+".partial") }
+        }
+        var pending = previous ?: AnalysisResume.fingerprint(folder)?.let { AnalysisResume(it,plan) }
+        AnalysisResume.store(folder,pending)
+        fun completed(id: String) {
+            pending = pending?.completed(id,selected)
+            AnalysisResume.store(folder,pending)
+            revision.incrementAndGet()
+        }
+        val scored = previous?.audioReady == true && AudioOutputs.read(output) {
+            output.resolve("silent").isFile || VideoTimeline.audio.all { output.resolve("$it.track").isFile }
+        }
+        if (plan.sound && !scored) {
+            update("声音分析",0)
+            analyzeAudio(c,file,output,duration,call) { update("声音分析",it) }
+            completed(VideoTimeline.AUDIO)
+        }
+        val failed = mutableListOf<String>()
+        for (hook in selected) {
+            try {
+                val bundled = hook.digest == brightness(c)?.digest
+                if (bundled) hook.runBrightness(file,output,duration) { update(hook.name,it) }
+                else hook.run(c,file,output,duration,cachedAudio) {
+                    update(hook.name,it)
+                    if (!plugins(c,owner).resolve(hook.digest+".js").isFile) throw InterruptedException()
+                }
+                completed(hook.digest)
+            } catch (e: InterruptedException) { throw e }
+            catch (error: Exception) {
+                if (call.isCancelled || Thread.currentThread().isInterrupted) throw InterruptedException()
+                failed.add(hook.name)
+            }
+        }
+        return when {
+            failed.isNotEmpty() -> "部分失败 · "+failed.joinToString()
+            plan.sound && output.resolve("silent").exists() -> "已完成 · 无音轨"
+            else -> "已完成"
+        }
+    }
+
     fun run(c: Context, id: String, local: Boolean): Boolean {
         val task = synchronized(this) {
             val current = read(c,id) ?: return false
@@ -266,7 +412,6 @@ internal object VideoLibrary {
         }
         val folder = dir(c,id)
         val file = folder.resolve("video.mp4")
-        val output = folder.resolve("analysis")
         var last = 0L
         fun update(state: String, percent: Int, bytes: Long = file.length()) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -283,40 +428,14 @@ internal object VideoLibrary {
         try {
             if (!local) {
                 VideoDownload(c,task,folder,::update).run()
-                next = true
-            } else {
-                val duration = verifyVideo(file,0)
-                if (duration > 86400000L) throw VideoFailure("分析上限为 24 小时")
-                check(duration > 0)
                 val plan = VideoPlan.read(task)
-                if (task.optBoolean("replaceAnalysis")) {
-                    check(output.deleteRecursively())
-                    task.remove("replaceAnalysis")
-                    revision.incrementAndGet()
-                    update("准备分析",0)
+                next = plan.sound || plan.plugins.isNotEmpty()
+            } else {
+                val restart = task.optBoolean("replaceAnalysis")
+                task.remove("replaceAnalysis")
+                outcome = analyze(c,folder,task.getString("owner"),VideoPlan.read(task),verifyVideo(file,0),restart,legacyJob = true) {
+                    state, percent -> update(state,percent)
                 }
-                if (plan.sound && !output.resolve("activity.track").exists() && !output.resolve("silent").exists()) {
-                    update("声音分析",0)
-                    analyzeAudio(c,file,output,duration) { update("声音分析",it) }
-                    revision.incrementAndGet()
-                }
-                if (plan.sound && output.resolve("silent").exists()) outcome = "已完成 · 无音轨"
-                val owner = task.getString("owner")
-                val hooks = available(c,owner).associateBy { it.digest }
-                val failed = mutableListOf<String>()
-                for (digest in plan.plugins) {
-                    val hook = hooks[digest]
-                    if (hook == null) { failed.add("插件已移除"); continue }
-                    try {
-                        val bundled = hook.digest == brightness(c)?.digest
-                        hook.run(c,file,output,duration) {
-                            update(hook.name,it)
-                            check(bundled || plugins(c,owner).resolve(hook.digest+".js").isFile)
-                        }
-                    } catch (e: InterruptedException) { throw e }
-                    catch (_: Exception) { failed.add(hook.name) }
-                }
-                if (failed.isNotEmpty()) outcome = "部分失败 · "+failed.joinToString()
             }
         } catch (e: InterruptedException) {
             return true
@@ -346,7 +465,7 @@ internal object VideoLibrary {
             Notification.Builder(c,"video")
         } else Notification.Builder(c)
         notifications.notify(id,builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("视频分析").setContentText(state).setAutoCancel(true).build())
+            .setContentTitle("下载与分析").setContentText(state).setAutoCancel(true).build())
     }
 }
 

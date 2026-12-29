@@ -52,6 +52,10 @@ internal class WatchChatDrawer(
     fun clear() {
         dismiss()
         draft = ""
+        forgetMessages()
+    }
+
+    fun forgetMessages() {
         partial = ""
         generating = false
         lines.clear()

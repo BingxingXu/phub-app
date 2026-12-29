@@ -1,14 +1,60 @@
 import { afterEach, expect, test } from 'bun:test';
 import { getHostCapabilitySDK } from '../../../sdk/miniapp/src/host';
-import { encodeHostMediaSources, encodeNativeMedia } from '../../../sdk/miniapp/src/host-video-web';
+import { encodeHostMediaSources, encodeNativeMedia, encodeDanmaku, authorizeVideo } from '../../../sdk/miniapp/src/host-video-web';
 import example from './network-media.json';
 
 const scope = globalThis as unknown as { NativeModules?: { MiniAppHost: Record<string, unknown> } };
 afterEach(() => { delete scope.NativeModules; });
 const sdk = getHostCapabilitySDK();
+test('native comments carry only ordered bounded cues and never reset the source', () => {
+  const row = {atMs: 122, text: '小映🙂', url:'not exposed'};
+  expect(encodeDanmaku([row])).toBe('[{"atMs":122,"text":"小映🙂"}]');
+  expect(encodeDanmaku(undefined)).toBeUndefined();
+  expect(encodeDanmaku([])).toBe('[]');
+  for (const invalid of [[row, {...row, atMs:1}], [{...row, atMs:0.1}], [{...row,atMs:-1}],
+    [{...row, text:'a\nb'}], [{...row,text:'🙂'.repeat(51)}], Array(65).fill(row)]) {
+    expect(encodeDanmaku(invalid)).toBe('[]');
+  }
+  expect(new TextEncoder().encode(encodeDanmaku(Array(64).fill({atMs:86400000,text:'字'.repeat(100)}))).length).toBeLessThan(32768);
+});
 type Callback = (raw: string) => void;
 const reply = (payload: unknown) => (cb: Callback) => cb(JSON.stringify(payload));
 const host = (methods: Record<string, unknown>) => { scope.NativeModules = { MiniAppHost: methods }; };
+
+test('protected video support requires numeric version 1 on a native host', async () => {
+  for (const version of [1, 2, true, '1', null, 0]) {
+    const capabilities = {mediaDecrypt:version, clearKey:version};
+    host({getVideoSupport:reply({ok:true, controlsVersion:1, capabilities})});
+    expect((await sdk.video.getSupport()).capabilities).toEqual(version === 1 ? capabilities : {});
+  }
+  host({webPreview:true, getVideoSupport:reply({ok:true, controlsVersion:1, capabilities:{mediaDecrypt:1, clearKey:1}})});
+  expect((await sdk.video.getSupport()).capabilities).toBeUndefined();
+});
+
+test('protected video requires a single authorized native MP4 and never falls back', () => {
+  const clearKey = {kid:'A'.repeat(32), key:'b'.repeat(32)};
+  const props = {type:'mp4' as const, clearKey};
+  const support = {clearKey:1, mediaDecrypt:1} as const;
+  expect(authorizeVideo(props, true, {clearKey:1})).toBe('clearKey');
+  expect(authorizeVideo({type:'mp4', cencKey:clearKey.key}, true, {mediaDecrypt:1})).toBe('mediaDecrypt');
+  expect(authorizeVideo({type:'hls'}, false)).toBeUndefined();
+  for (const invalid of [
+    {...props, cencKey:clearKey.key}, {...props, type:'hls'}, {...props, sources:[]},
+    {...props, splitTracks:{}}, {...props, qualities:[]}, {...props, defaultQuality:'HD'},
+    {...props, resolveQuality:()=>{}}, {...props, audioAnalysis:true},
+    {...props, clearKey:null}, {...props, clearKey:{key:clearKey.key}},
+    ...['', ' '.repeat(32), '0'.repeat(31), 'A'.repeat(33), 'g'.repeat(32), clearKey.key+'\n', 1, null].flatMap(value => [
+      {type:'mp4', cencKey:value}, {...props, clearKey:{...clearKey, key:value}},
+      {...props, clearKey:{...clearKey, kid:value}},
+    ]),
+  ]) {
+    expect(() => authorizeVideo(invalid as typeof props, true, support)).toThrow(/无效的授权视频参数/);
+  }
+  expect(() => authorizeVideo(props, false, support)).toThrow(/不支持/);
+  expect(() => authorizeVideo(props, true)).toThrow(/不支持/);
+  expect(() => authorizeVideo(props, true, {mediaDecrypt:1})).toThrow(/不支持/);
+  expect(() => authorizeVideo({type:'mp4', cencKey:clearKey.key}, true, {clearKey:1})).toThrow(/不支持/);
+});
 
 test('capability versions are explicit, old single-origin sessions and video remain unchanged', async () => {
   host({

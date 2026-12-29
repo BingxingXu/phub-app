@@ -2,6 +2,13 @@ import Cocoa
 
 // The fixture links the same Swift transport as Runner, without Flutter or
 // account storage. It requires an embedded, hash-verified local model.
+if CommandLine.arguments.contains("--cloud-only") {
+    let rig = MacRig()
+    precondition(rig.remoteAvailable && !rig.available && !rig.localReady)
+    try testRemoteFrames(cloudOnly: true)
+    print("PASS cloud-only Rig text, image and local request rejection")
+    exit(0)
+}
 try testFrames()
 let rig = MacRig()
 guard rig.available && rig.localReady else { exit(1) }

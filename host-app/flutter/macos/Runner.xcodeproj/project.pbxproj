@@ -42,6 +42,9 @@
 		5A0F01DB2044BFA00003C045 /* HostScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F01DA2044BFA00003C045 /* HostScanner.swift */; };
 		5A0F01EB2044BFA00003C045 /* MacReplays.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F01EA2044BFA00003C045 /* MacReplays.swift */; };
 		5A0F02DB2044BFA00003C045 /* AppleVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F02DA2044BFA00003C045 /* AppleVideos.swift */; };
+		F11001B02044BFA00003C02A /* AppleMediaPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11001A02044BFA00003C02A /* AppleMediaPlayer.swift */; };
+		F11001B02044BFA00003C01A /* MediaSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11001A02044BFA00003C01A /* MediaSession.swift */; };
+		F11001B02044BFA00003C00A /* MediaTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11001A02044BFA00003C00A /* MediaTimeline.swift */; };
 		5A0F081B2044BFA00003C045 /* MacLiveCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F081A2044BFA00003C045 /* MacLiveCoach.swift */; };
 		5A0F082B2044BFA00003C045 /* MacCoachChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F082A2044BFA00003C045 /* MacCoachChannel.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -122,6 +125,9 @@
 		5A0F01DA2044BFA00003C045 /* HostScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostScanner.swift; sourceTree = "<group>"; };
 		5A0F01EA2044BFA00003C045 /* MacReplays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacReplays.swift; sourceTree = "<group>"; };
 		5A0F02DA2044BFA00003C045 /* AppleVideos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleVideos.swift; sourceTree = "<group>"; };
+		F11001A02044BFA00003C02A /* AppleMediaPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppleMediaPlayer.swift; path = ../../plugins/phub_media/apple/AppleMediaPlayer.swift; sourceTree = SOURCE_ROOT; };
+		F11001A02044BFA00003C01A /* MediaSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaSession.swift; path = ../../plugins/phub_media/apple/MediaSession.swift; sourceTree = SOURCE_ROOT; };
+		F11001A02044BFA00003C00A /* MediaTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaTimeline.swift; path = ../../plugins/phub_media/apple/MediaTimeline.swift; sourceTree = SOURCE_ROOT; };
 		5A0F081A2044BFA00003C045 /* MacLiveCoach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLiveCoach.swift; sourceTree = "<group>"; };
 		5A0F082A2044BFA00003C045 /* MacCoachChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCoachChannel.swift; sourceTree = "<group>"; };
 		64D5AD43B4C421415BD4F648 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = ../android/app/src/main/assets/licenses; sourceTree = SOURCE_ROOT; };
@@ -237,6 +243,9 @@
 				FC02001A2044BFA00003C045 /* ReviewedApp.swift */,
 				5A0F01EA2044BFA00003C045 /* MacReplays.swift */,
 				5A0F02DA2044BFA00003C045 /* AppleVideos.swift */,
+				F11001A02044BFA00003C02A /* AppleMediaPlayer.swift */,
+				F11001A02044BFA00003C01A /* MediaSession.swift */,
+				F11001A02044BFA00003C00A /* MediaTimeline.swift */,
 				9C0F02DA2044BFA00003C0BD /* VideoPreparation.swift */,
 				5A0F082A2044BFA00003C045 /* MacCoachChannel.swift */,
 				5A0F081A2044BFA00003C045 /* MacLiveCoach.swift */,
@@ -409,7 +418,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "echo \"$PRODUCT_NAME.app\" > \"$PROJECT_DIR\"/Flutter/ephemeral/.app_filename && \"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh embed\n";
+			shellScript = "set -e\necho \"$PRODUCT_NAME.app\" > \"$PROJECT_DIR\"/Flutter/ephemeral/.app_filename && \"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh embed\nif [ \"$PHUB_SHERPA\" = YES ]; then\n  cp \"$PHUB_SHERPA_ROOT/Sherpa-ONNX-LICENSE.txt\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/\"\nfi\n";
 		};
 		33CC111E2044C6BF0003C045 /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -473,6 +482,9 @@
 				FC02001B2044BFA00003C045 /* ReviewedApp.swift in Sources */,
 				5A0F01EB2044BFA00003C045 /* MacReplays.swift in Sources */,
 				5A0F02DB2044BFA00003C045 /* AppleVideos.swift in Sources */,
+				F11001B02044BFA00003C02A /* AppleMediaPlayer.swift in Sources */,
+				F11001B02044BFA00003C01A /* MediaSession.swift in Sources */,
+				F11001B02044BFA00003C00A /* MediaTimeline.swift in Sources */,
 				9C0F02DB2044BFA00003C0BD /* VideoPreparation.swift in Sources */,
 				5A0F082B2044BFA00003C045 /* MacCoachChannel.swift in Sources */,
 				5A0F081B2044BFA00003C045 /* MacLiveCoach.swift in Sources */,

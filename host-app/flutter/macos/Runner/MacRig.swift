@@ -9,6 +9,8 @@ import Cocoa
 /// credentials nor model locations ever cross the Flutter method channel.
 final class MacRig {
     private let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHubRig")
+    private let cloudHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHubRigCloud")
+    var remoteAvailable: Bool { available || FileManager.default.isExecutableFile(atPath: cloudHelper.path) }
     private var active: RigTurn?
     private(set) var installing = false
     var available: Bool { FileManager.default.isExecutableFile(atPath: helper.path) }
@@ -51,7 +53,7 @@ final class MacRig {
               delta: @escaping (String) -> Void,
               completion: @escaping (Result<String,BusinessError>) -> Void) {
         guard active == nil, !installing else { return completion(.failure(BusinessError("busy"))) }
-        guard available else { return completion(.failure(BusinessError("unavailable"))) }
+        guard (token != nil || custom != nil) ? remoteAvailable : available else { return completion(.failure(BusinessError("unavailable"))) }
         guard !prompt.isEmpty, prompt.unicodeScalars.count <= 2000, persona.unicodeScalars.count <= 16200,
               scene.unicodeScalars.count <= 2000 else {
             return completion(.failure(BusinessError("invalid")))
@@ -113,7 +115,7 @@ final class MacRig {
             self?.active = nil
             completion(result)
         }
-        turn.run(helper: helper, request: request, cloud: cloud)
+        turn.run(helper: available ? helper : cloudHelper, request: request, cloud: cloud)
     }
 }
 

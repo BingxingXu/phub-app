@@ -11,6 +11,25 @@ import Foundation
     assert(MediaMetadata.text("Access_TOKEN=secret") == nil)
     assert(MediaMetadata.text("Opening scene") == "Opening scene")
     print("PASS cached video metadata filtering")
+    let raw = UUID().uuidString, candidate = UUID().uuidString
+    let focus = MediaRoute.Focus()
+    let pageWithPlayer = MediaRoute(current: { true }, video: { op, key, reply in
+      if op == "inventory" { reply(["handles":[candidate]]) }
+      else if op.hasPrefix("player:") { reply(["same":key == raw]) }
+      else { reply(["candidate":candidate,"authorizedSourceId":raw]) }
+    }, permissions: { _, reply in reply([]) })
+    var alias = ""
+    MediaRoute.video([pageWithPlayer], "read", "", focus:focus) {
+      alias = $0?["authorizedSourceId"] as! String
+      assert(alias != raw)
+    }
+    MediaRoute.video([pageWithPlayer], "download", candidate, focus:focus) {
+      assert($0?["authorizedSourceId"] == nil)
+    }
+    MediaRoute.video([pageWithPlayer], "player:state", alias, focus:focus) {
+      assert($0?["same"] as? Bool == true)
+    }
+    print("PASS downloading preserves the original control alias")
     let first = UUID().uuidString, second = UUID().uuidString
     var calls = [String]()
     var stale = false

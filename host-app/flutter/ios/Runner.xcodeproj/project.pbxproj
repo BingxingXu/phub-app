@@ -52,6 +52,9 @@
 		D686CAAADA1E7CAB4BB06BE9 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = 64D5AD43B4C421415BD4F648 /* licenses */; };
 		DF1163B0DA701942F10932B2 /* MacReplays.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF1163B0DA701942F10932A2 /* MacReplays.swift */; };
 		DF1163C1DA701942F10932B2 /* AppleVideos.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF1163C1DA701942F10932A2 /* AppleVideos.swift */; };
+		F11001B02044BFA00003C02A /* AppleMediaPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11001A02044BFA00003C02A /* AppleMediaPlayer.swift */; };
+		F11001B02044BFA00003C01A /* MediaSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11001A02044BFA00003C01A /* MediaSession.swift */; };
+		F11001B02044BFA00003C00A /* MediaTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11001A02044BFA00003C00A /* MediaTimeline.swift */; };
 		DF99EA8B011B69CB05525204 /* tinymix in Resources */ = {isa = PBXBuildFile; fileRef = 2A8B428E795C8EC0E197FB2B /* tinymix */; };
 		E122BA00A4234072A0A10103 /* desktop-pet.png in Resources */ = {isa = PBXBuildFile; fileRef = E122BA00A4234072A0A10104 /* desktop-pet.png */; };
 		E2000088DA701942F10922B0 /* PHLynxStorage.mm in Sources */ = {isa = PBXBuildFile; fileRef = E2000088DA701942F10922A0 /* PHLynxStorage.mm */; };
@@ -139,6 +142,9 @@
 		D41603B1DA701942F10923A0 /* PHCoachPipe.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = PHCoachPipe.mm; path = ../../native/lynx/PHCoachPipe.mm; sourceTree = "<group>"; };
 		DF1163B0DA701942F10932A2 /* MacReplays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacReplays.swift; path = ../../macos/Runner/MacReplays.swift; sourceTree = "<group>"; };
 		DF1163C1DA701942F10932A2 /* AppleVideos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppleVideos.swift; path = ../../macos/Runner/AppleVideos.swift; sourceTree = "<group>"; };
+		F11001A02044BFA00003C02A /* AppleMediaPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppleMediaPlayer.swift; path = ../../plugins/phub_media/apple/AppleMediaPlayer.swift; sourceTree = SOURCE_ROOT; };
+		F11001A02044BFA00003C01A /* MediaSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaSession.swift; path = ../../plugins/phub_media/apple/MediaSession.swift; sourceTree = SOURCE_ROOT; };
+		F11001A02044BFA00003C00A /* MediaTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaTimeline.swift; path = ../../plugins/phub_media/apple/MediaTimeline.swift; sourceTree = SOURCE_ROOT; };
 		DF9FC3D176999FC0F7A353A3 /* text8.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = text8.cpp; path = ../android/app/src/main/cpp/ltvox/engine/text8.cpp; sourceTree = SOURCE_ROOT; };
 		E122BA00A4234072A0A10104 /* desktop-pet.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "desktop-pet.png"; path = "../native/avatar/desktop-pet.png"; sourceTree = SOURCE_ROOT; };
 		E2000088DA701942F10922A0 /* PHLynxStorage.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = PHLynxStorage.mm; path = ../../native/apple/PHLynxStorage.mm; sourceTree = "<group>"; };
@@ -238,6 +244,9 @@
 				D0911B84DA701942F10932A2 /* MacRig.swift */,
 				DF1163B0DA701942F10932A2 /* MacReplays.swift */,
 				DF1163C1DA701942F10932A2 /* AppleVideos.swift */,
+				F11001A02044BFA00003C02A /* AppleMediaPlayer.swift */,
+				F11001A02044BFA00003C01A /* MediaSession.swift */,
+				F11001A02044BFA00003C00A /* MediaTimeline.swift */,
 				9C3163D2DA701942F10932A2 /* VideoPreparation.swift */,
 				A38E57D2EF20C18F2B7315A2 /* MacAccount.swift */,
 				A38E57D2EF20C18F2B7314A2 /* MacDevices.swift */,
@@ -481,6 +490,9 @@
 				D0911B84DA701942F10932B2 /* MacRig.swift in Sources */,
 				DF1163B0DA701942F10932B2 /* MacReplays.swift in Sources */,
 				DF1163C1DA701942F10932B2 /* AppleVideos.swift in Sources */,
+				F11001B02044BFA00003C02A /* AppleMediaPlayer.swift in Sources */,
+				F11001B02044BFA00003C01A /* MediaSession.swift in Sources */,
+				F11001B02044BFA00003C00A /* MediaTimeline.swift in Sources */,
 				9C3163D2DA701942F10932B2 /* VideoPreparation.swift in Sources */,
 				A38E57D2EF20C18F2B7315B2 /* MacAccount.swift in Sources */,
 				A38E57D2EF20C18F2B7314B2 /* MacDevices.swift in Sources */,

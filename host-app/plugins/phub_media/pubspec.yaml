@@ -1,0 +1,9 @@
+name: phub_media
+description: Account-scoped PHub playback and analysis controller for native hosts.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

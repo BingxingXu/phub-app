@@ -40,6 +40,7 @@ internal object SlotProcess {
     const val HIDDEN = 11
     const val FAILED = 12
     const val RETRY = 13
+    const val VIDEO = 14
     private class Reporter(val task: Int, val endpoint: Messenger) {
         var observer: DefaultLifecycleObserver? = null
         fun send(what: Int, appId: String? = null) {
@@ -52,6 +53,20 @@ internal object SlotProcess {
         }
     }
     private var reporter: Reporter? = null
+
+    fun video(activity: Activity, owner: String, source: String, endpoint: Messenger?) {
+        if (index == null) {
+            OnlineSources.update(activity.taskId, owner, source, endpoint)
+            return
+        }
+        val channel = reporter?.takeIf { it.task == activity.taskId } ?: return
+        try {
+            channel.endpoint.send(Message.obtain(null, VIDEO).apply {
+                data = Bundle().apply { putString("source", source) }
+                replyTo = endpoint
+            })
+        } catch (_: RemoteException) { /* The parent task is gone. */ }
+    }
 
     fun connect(activity: Activity, endpoint: IBinder) {
         if (index != null) reporter = Reporter(activity.taskId, Messenger(endpoint))
@@ -262,6 +277,7 @@ class MiniTaskActivity : ComponentActivity() {
     private var sessionId: String? = null
     private val registry get() = HostRuntimeRegistry.shared
     private fun state(value: String, code: String? = null) {
+        if (value != "ready") OnlineSources.clear(this)
         sessionId?.let { registry.state(it, value, code) }
         if (value == "failed" || value == "closed") sessionId = null
     }
@@ -319,6 +335,7 @@ class MiniTaskActivity : ComponentActivity() {
     }
 
     private fun detach() {
+        OnlineSources.clear(this)
         generation++
         renderer?.let { runCatching { it.unlinkToDeath(death,0) } }
         renderer = null
@@ -420,6 +437,11 @@ class MiniTaskActivity : ComponentActivity() {
             if (request.what != HostMiniappActivity.VERIFY) {
                 if (renderer == null) return@Handler true
                 when (request.what) {
+                    SlotProcess.VIDEO -> {
+                        val source = request.data.getString("source") ?: return@Handler true
+                        if (source.length == 36 && sessionId != null)
+                            OnlineSources.update(this, owner(), source, request.replyTo)
+                    }
                     SlotProcess.READY -> if (request.data.getString("app") == appId) state("ready")
                     SlotProcess.HIDDEN -> if (request.data.getString("app") == appId) state("background")
                     SlotProcess.FAILED -> state("failed", "renderer_failed")

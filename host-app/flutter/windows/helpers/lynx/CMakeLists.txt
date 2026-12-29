@@ -144,6 +144,6 @@ if(PHUB_DEMO_LIB AND NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set_target_properties(PHubServiceDemo PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD_RELEASE TRUE
     EXCLUDE_FROM_DEFAULT_BUILD_PROFILE TRUE)
   target_compile_definitions(PHubServiceDemo PRIVATE PHUB_SERVICE_DEMO=1)
-  target_link_libraries(PHubServiceDemo PRIVATE "${PHUB_DEMO_LIB}" bcrypt ntdll userenv ws2_32)
+  target_link_libraries(PHubServiceDemo PRIVATE "${PHUB_DEMO_LIB}" bcrypt ntdll userenv ws2_32 dbghelp)
   install(TARGETS PHubServiceDemo RUNTIME DESTINATION "${lynx_dest}" CONFIGURATIONS Debug COMPONENT Runtime)
 endif()

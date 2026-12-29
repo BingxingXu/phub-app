@@ -4,6 +4,9 @@
 #include <charconv>
 #include <ctime>
 #include <nlohmann/json.hpp>
+#if NLOHMANN_JSON_VERSION_MAJOR < 3 || (NLOHMANN_JSON_VERSION_MAJOR == 3 && NLOHMANN_JSON_VERSION_MINOR < 11)
+#error Windows media requires nlohmann/json 3.11 or later
+#endif
 
 namespace phub::media {
 namespace {
@@ -30,17 +33,55 @@ void Keys(const Json& obj, const std::set<std::string>& allowed) {
   Require(obj.is_object());
   for (auto it = obj.begin(); it != obj.end(); ++it) Require(allowed.count(it.key()) == 1);
 }
-Headers ReadHeaders(const Json& headers, const Origins& network, bool media) {
+Json RequestOptions(const std::string& raw) {
+  // Reject repeated keys before the JSON object silently keeps the last one.
+  // Headers are the only object-valued request option.
+  std::set<std::string> options,headers;
+  return Json::parse(raw,[&](int depth,Json::parse_event_t event,const Json& key) {
+    if (event==Json::parse_event_t::key) {
+      const auto& name=key.get_ref<const std::string&>();
+      if (depth==1) Require(options.insert(name).second);
+      if (depth==2) Require(headers.size()<24 && headers.insert(name).second);
+    }
+    return true;
+  });
+}
+void CheckReferer(const std::string& value,const Origins& network) {
+  Require(value.find('?')==value.npos && network.count(Parse(value).Origin()),"host_not_allowed");
+}
+Headers RequestHeaders(const Json& headers, const Origins& network) {
+  static const std::set<std::string> allowed{
+    "accept","accept-language","user-agent","x-requested-with","referer","content-type",
+    "x-khronos","x-helios","x-medusa","x-ss-stub","x-ss-req-ticket","x-gorgon",
+    "x-argus","x-ladon","x-xs-from-web","x-ss-dp","x-tt-request-tag","x-tt-store-region",
+    "x-tt-store-region-src","x-vc-bdturing-sdk-version","lc","sdk-version","x-reading-request",
+    "content-encoding"
+  };
+  Require(headers.is_object() && headers.size()<=24);
+  Headers out;
+  size_t bytes=0;
+  for (auto it=headers.begin();it!=headers.end();++it) {
+    auto name=it.key();
+    for (auto& c:name) if (c>='A' && c<='Z') c+='a'-'A';
+    Require(allowed.count(name) && !out.count(name));
+    const auto& value=it.value().get_ref<const std::string&>();
+    Require(value.size()<=4096 && std::all_of(value.begin(),value.end(),
+        [](unsigned char c){return c>=32 && c<=126;}));
+    bytes+=name.size()+value.size();
+    Require(bytes<=16384);
+    if (name=="referer") CheckReferer(value,network);
+    out.emplace(std::move(name),value);
+  }
+  return out;
+}
+Headers MediaHeaders(const Json& headers, const Origins& network) {
   Headers out;
   Require(headers.is_object());
   for (auto it=headers.begin(); it != headers.end(); ++it) {
     auto value = it.value().get<std::string>();
     Require(HeaderValue(value));
-    if (it.key() == "Referer") {
-      Require(value.find('?') == value.npos && network.count(Parse(value).Origin()), "host_not_allowed");
-    } else if (it.key() != "User-Agent") {
-      Require(!media && (it.key()=="Accept" || it.key()=="Content-Type"));
-    }
+    if (it.key()=="Referer") CheckReferer(value,network);
+    else Require(it.key()=="User-Agent");
     out[it.key()] = value;
   }
   return out;
@@ -355,7 +396,11 @@ Response Bridge::RequestGroup(Request req, const std::string& handle, bool statu
     auto reply=Send(req,check);
     if (reply.status>=300 && reply.status<400) {
       Require(req.method=="GET","host_not_allowed");
-      req.url=Redirect(req.url,reply.location);
+      auto next=Redirect(req.url,reply.location);
+      // Caller headers belong to the original origin. Rebuild only the
+      // target's own session cookies after the next permission check.
+      if (next.Origin()!=req.url.Origin()) req.headers.clear();
+      req.url=std::move(next);
       continue;
     }
     Require(reply.cookies.empty() || status, "invalid_response");
@@ -411,6 +456,9 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
           result["controlsVersion"]=1;
           result["qualityVersion"]=1;
           result["capabilities"]={{"mediaHeaders",1},{"backupSources",1},{"splitTracks",1}};
+#if defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
+          result["capabilities"]["clearKey"]=1;
+#endif
         }
       } else if (method=="getVideoSupport") throw Denied{"unavailable"};
       return result.dump();
@@ -426,10 +474,10 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
       if (it!=cancelled_.end()) *it->second=true;
     }
     else if (method=="requestWithOptions") {
-      auto options = Json::parse(args.at(1));
+      auto options = RequestOptions(args.at(1));
       Keys(options,{"sessionId","method","headers","responseType","body","timeout","requestId","responseFields","resourceField","resourceRef"});
       Request req{Parse(args[0]), options.value("method","GET"), options.value("body",""),
-                  ReadHeaders(options.value("headers",Json::object()),grant_.network,false)};
+                  RequestHeaders(options.value("headers",Json::object()),grant_.network)};
       Require((req.method=="GET" && req.body.empty()) || req.method=="POST");
       const auto type=options.value("responseType","text");
       const bool binary=type=="base64";
@@ -514,9 +562,16 @@ std::string Bridge::ReadImage(const std::string& src) {
   Require(response.status==200 && !response.body.empty() && response.body.size()<=request.max_bytes,"invalid_response");
   return std::move(response.body);
 }
+Tracks Bridge::OpenSingle(const std::string& src) {
+  return OpenTracks(src,Json::array({{{"src",src}}}).dump(),{});
+}
 Tracks Bridge::OpenTracks(const std::string& src, const std::string& sources, const std::string& tracks) {
   Require(sources.empty()!=tracks.empty());
-  if (tracks.empty()) return {OpenMp4(src,sources),{}};
+  Tracks result;
+  if (tracks.empty()) {
+    result.video=OpenMp4(src,sources,&result.current);
+    return result;
+  }
   Require(tracks.size()<=65536);
   const auto pair=Json::parse(tracks,nullptr,false);
   Require(pair.is_object() && pair.size()==2 && pair.contains("videoSrc") && pair.contains("audioSrc"));
@@ -527,30 +582,46 @@ Tracks Bridge::OpenTracks(const std::string& src, const std::string& sources, co
   Require(MediaKey(Parse(src))!=MediaKey(Parse(audio.at("src").get<std::string>())));
   // Validate both legs before either cursor is exposed. Audio must never
   // enter the fallback list used by the picture decoder.
-  return {OpenMp4(src,Json::array({video}).dump()),
-          OpenMp4(audio.at("src").get<std::string>(),Json::array({audio}).dump())};
+  Guard picture,sound;
+  result.video=OpenMp4(src,Json::array({video}).dump(),&picture);
+  result.audio=OpenMp4(audio.at("src").get<std::string>(),Json::array({audio}).dump(),&sound);
+  result.current=[picture=std::move(picture),sound=std::move(sound)] { picture(); sound(); };
+  return result;
 }
 
-Fetch Bridge::OpenMp4(const std::string& src, const std::string& media_sources) {
+Fetch Bridge::OpenMp4(const std::string& src, const std::string& media_sources, Guard* current) {
   Active();
   Require(media_sources.size() <= 65536);
   auto list = Json::parse(media_sources);
   Require(list.is_array() && !list.empty() && list.size()<=4 && list.at(0).at("src")==src);
   std::vector<Source> sources;
+  std::vector<std::weak_ptr<Session>> sessions;
   std::set<std::string> seen;
   for (const auto& item : list) {
     Keys(item,{"src","headers","sessionId"});
-    Source source{Parse(item.at("src")), ReadHeaders(item.value("headers",Json::object()),grant_.network,true),
+    Source source{Parse(item.at("src")), MediaHeaders(item.value("headers",Json::object()),grant_.network),
                   item.value("sessionId","")};
     Require(seen.insert(MediaKey(source.url)).second);
     Require(!item.contains("sessionId") || !source.handle.empty());
     Require(MediaHost(grant_,source.url),"host_not_allowed");
     if (!source.handle.empty()) {
       Require(grant_.cookie_media.count(source.url.Origin()),"host_not_allowed");
-      Find(source.handle)->Check(source.url);
+      auto session=Find(source.handle);
+      session->Check(source.url);
+      if (current) sessions.emplace_back(session);
     }
     sources.push_back(std::move(source));
   }
+  // Retain no URL or cookie in the control path. Clearing either network
+  // session invalidates control even while buffered frames can still render.
+  if (current) *current=[self=shared_from_this(),sessions=std::move(sessions)] {
+    self->Active();
+    for (const auto& ref:sessions) {
+      auto session=ref.lock();
+      Require(session && session->live,"closed");
+      if (session->persistent) session->Lock([]{});
+    }
+  };
   // One read cursor per player. No browser, global proxy or disk cache.
   return [self=shared_from_this(), sources=std::move(sources), index=size_t{0}, total=uint64_t{0}]
          (uint64_t offset,uint32_t count) mutable -> Range {

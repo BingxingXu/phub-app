@@ -1,5 +1,46 @@
 #import "PHDirect.h"
 #import "PHVideoDownloads.h"
+#if PH_MEDIA_HAS_CLEAR_KEY
+#include <atomic>
+#include <memory>
+// AVFoundation also declares AVMediaType (an NSString, not FFmpeg's enum).
+#define AVMediaType PHFFmpegMediaType
+#include "../../../plugins/phub_media/native/clear_key.hpp"
+#undef AVMediaType
+
+// One media lease per load. The serial queue owns every adapter operation.
+// Only the cancellation flag crosses threads. No key is put in a source
+// dictionary, URL, playback handle, event, file, or download candidate.
+struct PHMovieLease {
+  std::atomic_bool active{true};
+  dispatch_queue_t queue = dispatch_queue_create("phub.media.authorized",DISPATCH_QUEUE_SERIAL);
+  phub_media::ClearKeyMovie movie;
+  std::string kid, key;
+  void forget() {
+    for (auto *value : {&key,&kid}) {
+      volatile char *bytes = value->data();
+      for (size_t i = 0; i < value->size(); ++i) bytes[i] = 0;
+      value->clear();
+    }
+  }
+  ~PHMovieLease() { forget(); }
+};
+using PHMovie = std::shared_ptr<PHMovieLease>;
+#endif
+
+static long long PHRangeLength(NSData *data, NSHTTPURLResponse *response, long long start,
+                               long long end, long long expected) {
+  NSString *header = [response valueForHTTPHeaderField:@"Content-Range"];
+  long long first = -1, last = -1, total = 0;
+  char trailing = 0;
+  NSString *mime = response.MIMEType.lowercaseString;
+  if (response.statusCode != 206 || !header || !data.length ||
+      [mime containsString:@"mpegurl"] || [mime isEqual:@"application/dash+xml"] ||
+      sscanf(header.UTF8String, "bytes %lld-%lld/%lld%c", &first,&last,&total,&trailing) != 3 ||
+      (expected && total != expected) || first != start || last < first || last > end ||
+      last >= total || last-first+1 != (long long)data.length) return 0;
+  return total;
+}
 
 // Each asset has an independent grant, headers, byte length and set of reads.
 // AVFoundation sees only opaque resource IDs and cannot open linked media.
@@ -7,6 +48,9 @@
 @property(nonatomic,readonly) AVURLAsset *asset;
 @property(nonatomic,copy) dispatch_block_t onFailure;
 - (instancetype)initWithContext:(PHDirect *)context source:(NSDictionary *)source audio:(BOOL)audio;
+#if PH_MEDIA_HAS_CLEAR_KEY
+- (void)prepareMovie:(PHMovie)lease ready:(void (^)(BOOL))ready;
+#endif
 - (void)close;
 @end
 
@@ -16,6 +60,10 @@
   NSMapTable<AVAssetResourceLoadingRequest *, dispatch_block_t> *_requests;
   long long _contentLength;
   BOOL _audio, _closed;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  PHMovie _movie;
+  dispatch_block_t _abortMovie;
+#endif
 }
 - (instancetype)initWithContext:(PHDirect *)context source:(NSDictionary *)source audio:(BOOL)audio {
   if (!(self = [super init])) return nil;
@@ -32,6 +80,10 @@
 }
 - (void)close {
   _closed = YES;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie) { _movie->active = false; _movie.reset(); }
+  if (_abortMovie) { _abortMovie(); _abortMovie = nil; }
+#endif
   _onFailure = nil;
   [_asset.resourceLoader setDelegate:nil queue:nil];
   NSArray *aborts = _requests.objectEnumerator.allObjects;
@@ -51,49 +103,104 @@
   [_requests removeObjectForKey:request];
   if (cancel) cancel();
 }
+#if PH_MEDIA_HAS_CLEAR_KEY
+- (void)prepareMovie:(PHMovie)lease ready:(void (^)(BOOL))ready {
+  _movie = lease;
+  [self collect:0 expected:0 ready:ready];
+}
+- (void)collect:(long long)start expected:(long long)expected ready:(void (^)(BOOL))ready {
+  if (_closed || !_movie || !_movie->active) return;
+  long long end = start + 512*1024 - 1;
+  if (expected) end = MIN(end,expected-1);
+  __weak PHTrackLoader *weak = self;
+  dispatch_block_t abort = [_context readSource:_source from:start to:end reply:^(NSData *data, NSHTTPURLResponse *response) {
+    PHTrackLoader *loader = weak;
+    if (!loader || loader->_closed || !loader->_movie) return;
+    loader->_abortMovie = nil;
+    long long total = PHRangeLength(data,response,start,end,expected);
+    if (!total || (uint64_t)total > phub_media::ClearKeyMovie::kLimit) { ready(NO); return; }
+    PHMovie lease = loader->_movie;
+    long long next = start + data.length;
+    dispatch_async(lease->queue, ^{
+      if (!lease->active) return;
+      bool ok = lease->movie.Append((const uint8_t *)data.bytes,data.length);
+      size_t size = 0;
+      if (ok && next == total) {
+        ok = lease->movie.Prepare(lease->kid,lease->key,[lease] { return lease->active.load(); });
+        lease->forget();
+        if (ok) size = lease->movie.Size();
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        PHTrackLoader *current = weak;
+        if (!current || current->_closed || !lease->active) return;
+        if (!ok) { ready(NO); return; }
+        if (next < total) { [current collect:next expected:total ready:ready]; return; }
+        current->_contentLength = size;
+        ready(size > 0 && [current->_context validateSources:@[current->_source] primary:current->_source[@"src"]]);
+      });
+    });
+  }];
+  if (!_closed) _abortMovie = abort;
+}
+#endif
+- (void)respond:(AVAssetResourceLoadingRequest *)request bytes:(NSData *)data total:(long long)total {
+  AVAssetResourceLoadingDataRequest *range = request.dataRequest;
+  if (![_requests objectForKey:request]) return;
+  if (!total || !data) {
+    [_requests removeObjectForKey:request];
+    [request finishLoadingWithError:[NSError errorWithDomain:NSURLErrorDomain
+        code:NSURLErrorBadServerResponse userInfo:nil]];
+    if (_onFailure) _onFailure();
+    return;
+  }
+  _contentLength = total;
+  request.contentInformationRequest.contentType = _audio ? @"public.mpeg-4-audio" : @"public.mpeg-4";
+  request.contentInformationRequest.contentLength = total;
+  request.contentInformationRequest.byteRangeAccessSupported = YES;
+  if (range) [range respondWithData:data];
+  if (range && range.currentOffset < total && (range.requestsAllDataToEndOfResource ||
+      range.currentOffset - range.requestedOffset < range.requestedLength)) {
+    [self read:request];
+  } else {
+    [_requests removeObjectForKey:request];
+    [request finishLoading];
+  }
+}
 - (void)read:(AVAssetResourceLoadingRequest *)request {
   AVAssetResourceLoadingDataRequest *range = request.dataRequest;
   long long start = MAX(range.currentOffset, range.requestedOffset);
   long long remaining = range ? (range.requestsAllDataToEndOfResource ? 512*1024 :
       range.requestedLength - (start - range.requestedOffset)) : 2;
   if (remaining <= 0 || start < 0 || start > LLONG_MAX - 512*1024) {
-    [_requests removeObjectForKey:request];
-    [request finishLoadingWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:nil]];
-    if (_onFailure) _onFailure();
+    [self respond:request bytes:nil total:0];
     return;
   }
   long long end = start + MIN(remaining,512*1024) - 1;
   __weak PHTrackLoader *weak = self;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie) {
+    PHMovie lease = _movie;
+    long long total = _contentLength;
+    if (start >= total || ![_context validateSources:@[_source] primary:_source[@"src"]]) {
+      [self respond:request bytes:nil total:0];
+      return;
+    }
+    NSUInteger count = MIN(end+1,total)-start;
+    dispatch_async(lease->queue, ^{
+      if (!lease->active) return;
+      NSMutableData *data = [NSMutableData dataWithLength:count];
+      BOOL ok = lease->movie.Read(start,(uint8_t *)data.mutableBytes,count) == count;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (lease->active) [weak respond:request bytes:ok ? data : nil total:total];
+      });
+    });
+    return;
+  }
+#endif
   dispatch_block_t abort = [_context readSource:_source from:start to:end reply:^(NSData *data, NSHTTPURLResponse *response) {
     PHTrackLoader *strong = weak;
     if (!strong || ![strong->_requests objectForKey:request]) return;
-    NSString *header = [response valueForHTTPHeaderField:@"Content-Range"];
-    long long first = -1, last = -1, total = 0;
-    char trailing = 0;
-    NSString *mime = response.MIMEType.lowercaseString;
-    if (response.statusCode != 206 || !header || !data.length ||
-        [mime containsString:@"mpegurl"] || [mime isEqual:@"application/dash+xml"] ||
-        sscanf(header.UTF8String, "bytes %lld-%lld/%lld%c", &first,&last,&total,&trailing) != 3 ||
-        (strong->_contentLength && total != strong->_contentLength) ||
-        first != start || last < first || last > end || last-first+1 != (long long)data.length || last >= total) {
-      [strong->_requests removeObjectForKey:request];
-      [request finishLoadingWithError:[NSError errorWithDomain:NSURLErrorDomain
-          code:NSURLErrorBadServerResponse userInfo:nil]];
-      if (strong.onFailure) strong.onFailure();
-      return;
-    }
-    strong->_contentLength = total;
-    request.contentInformationRequest.contentType = strong->_audio ? @"public.mpeg-4-audio" : @"public.mpeg-4";
-    request.contentInformationRequest.contentLength = total;
-    request.contentInformationRequest.byteRangeAccessSupported = YES;
-    if (range) [range respondWithData:data];
-    if (range && last+1 < total && (range.requestsAllDataToEndOfResource ||
-        range.currentOffset - range.requestedOffset < range.requestedLength)) {
-      [strong read:request];
-    } else {
-      [strong->_requests removeObjectForKey:request];
-      [request finishLoading];
-    }
+    [strong respond:request bytes:data total:PHRangeLength(data,response,start,end,strong->_contentLength)];
   }];
   if (abort && [_requests objectForKey:request]) [_requests setObject:abort forKey:request];
 }
@@ -142,6 +249,33 @@ static NSArray *PHVideoOptions(NSDictionary *menu) {
   return [seen containsObject:menu[@"current"]] ? result : nil;
 }
 
+static NSArray *PHDanmakuRows(NSString *raw) {
+  if (![raw isKindOfClass:NSString.class] || raw.length > 32768 ||
+      [raw lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 32768) return @[];
+  NSArray *rows = PHVideoJSON(raw,32768);
+  if (![rows isKindOfClass:NSArray.class] || rows.count > 64) return @[];
+  NSInteger previous = -1;
+  NSMutableOrderedSet *unique = [NSMutableOrderedSet orderedSet];
+  for (NSDictionary *row in rows) {
+    if (![row isKindOfClass:NSDictionary.class] || row.count != 2) return @[];
+    NSNumber *at = row[@"atMs"];
+    NSString *text = row[@"text"];
+    if (![at isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)at) == CFBooleanGetTypeID() ||
+        CFNumberIsFloatType((__bridge CFNumberRef)at) || at.doubleValue < 0 || at.doubleValue > 86400000 ||
+        at.integerValue < previous || ![text isKindOfClass:NSString.class] || text.length > 100 ||
+        ![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return @[];
+    // Match encodeDanmaku's C0 / C1 check. Foundation's controlCharacterSet
+    // also contains zero-width joiners used in valid emoji sequences.
+    for (NSUInteger i=0; i<text.length; ++i) {
+      unichar c = [text characterAtIndex:i];
+      if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return @[];
+    }
+    [unique addObject:row];
+    previous = at.integerValue;
+  }
+  return unique.array;
+}
+
 static void PHQualityReply(PHResponse reply, NSString *code) {
   if (reply) reply(code ? @{@"success":@NO,@"errorCode":code} : @{@"success":@YES,@"data":@"{}"});
 }
@@ -152,10 +286,11 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   NSUInteger _index;
   AVPlayerItem *_item;
   NSArray<PHTrackLoader *> *_loaders;
-  id _revoke, _stall, _ended, _timeline;
+  id _revoke, _stall, _ended, _timeline, _jump;
   NSUInteger _generation;
   CMTime _resumeAt;
-  BOOL _paused, _split, _didLoad;
+  BOOL _paused, _split, _didLoad, _didEnd;
+  NSArray *_danmaku;
   NSString *_playbackID;
   NSArray *_options, *_previousSources;
   NSString *_quality, *_target, *_token;
@@ -164,6 +299,9 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   BOOL _previousSplit;
   float _resumeRate;
   AVPlayerItemVideoOutput *_probe;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  PHMovie _movie;
+#endif
 }
 - (instancetype)initWithContext:(PHDirect *)context {
   if (!(self = [super init])) return nil;
@@ -176,9 +314,25 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
       queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * __unused n) { [weak close]; }];
   return self;
 }
+- (void)updateDanmaku:(NSString *)raw {
+  NSArray *rows = _sources ? PHDanmakuRows(raw) : @[];
+  if ([_danmaku isEqual:rows]) return;
+  _danmaku = rows;
+  if (_onDanmaku) _onDanmaku(_item,rows);
+}
 - (void)reset {
+  if (_item && _onDanmaku) _onDanmaku(nil,@[]);
   PHPageDownloads *state = PHDownloads(_context);
-  if (state.player == self) { [state cancelQuery]; state.downloadKey = nil; state.player = nil; state.candidate = nil; state.sources = nil; }
+  if (state.player == self) {
+    [state cancelQuery];
+    state.downloadKey = nil;
+    state.player = nil;
+    state.candidate = nil;
+    state.sources = nil;
+    state.playable = nil;
+    state.loadedItem = nil;
+  }
+  if (_jump) { [NSNotificationCenter.defaultCenter removeObserver:_jump]; _jump = nil; }
   if (_timeline) { [_player removeTimeObserver:_timeline]; _timeline = nil; }
   if (_ended) { [NSNotificationCenter.defaultCenter removeObserver:_ended]; _ended = nil; }
   if (_stall) { [NSNotificationCenter.defaultCenter removeObserver:_stall]; _stall = nil; }
@@ -200,6 +354,9 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
 - (void)play { _paused = NO; _resumeRate = 1; [_player play]; }
 - (void)pause { _paused = YES; [_player pause]; }
 - (void)stop {
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie) { [self close]; return; }
+#endif
   if (_previousSources && ![self restoreQuality]) { [self close]; return; }
   [self finishQuality:@"cancelled"];
   _playbackID = nil;
@@ -208,6 +365,10 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
 }
 - (void)close {
   ++_generation;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie) { _movie->active = false; _movie.reset(); }
+#endif
+  _danmaku = nil;
   [self pause];
   [self reset];
   _sources = nil;
@@ -222,6 +383,10 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
 - (void)load:(NSString *)primary sources:(NSString *)json {
   [self load:primary sources:json tracks:nil];
 }
+- (void)rejectSource {
+  [self close];
+  if (_onFailure) _onFailure();
+}
 - (void)fail {
   if (_previousSources && [self restoreQuality]) {
     [self finishQuality:@"video_error"];
@@ -235,13 +400,36 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   [self load:primary sources:json tracks:tracks playbackID:nil];
 }
 - (void)load:(NSString *)primary sources:(NSString *)json tracks:(NSString *)tracks playbackID:(NSString *)playbackID {
+  [self load:primary sources:json tracks:tracks playbackID:playbackID cencKey:nil cencKid:nil];
+}
+- (void)load:(NSString *)primary sources:(NSString *)json tracks:(NSString *)tracks playbackID:(NSString *)playbackID
+     cencKey:(NSString *)key cencKid:(NSString *)kid {
   // Playback IDs carry no permissions. Only this mounted, live player can
   // transfer its timeline, never a different account, new element or session.
-  BOOL resume = playbackID.length > 0 && [playbackID isEqual:_playbackID];
+  BOOL resume = !key && !kid && playbackID.length > 0 && [playbackID isEqual:_playbackID];
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie) resume = NO;
+#endif
   BOOL ready = _item.status == AVPlayerItemStatusReadyToPlay;
   BOOL paused = ready ? _player.timeControlStatus == AVPlayerTimeControlStatusPaused : _paused;
   CMTime position = ready ? _player.currentTime : _resumeAt;
   [self close];
+  if (key || kid) {
+#if PH_MEDIA_HAS_CLEAR_KEY
+    if (json || tracks || ![key isKindOfClass:NSString.class] || ![kid isKindOfClass:NSString.class] ||
+        key.length != 32 || kid.length != 32 || ![key canBeConvertedToEncoding:NSASCIIStringEncoding] ||
+        ![kid canBeConvertedToEncoding:NSASCIIStringEncoding]) { [self fail]; return; }
+    _movie = PHMovie(new PHMovieLease(), [](PHMovieLease *lease) {
+      // Final buffer cleanup may be large, including when stop is synchronous.
+      dispatch_async(lease->queue, ^{ delete lease; });
+    });
+    _movie->key.assign(key.UTF8String,32);
+    _movie->kid.assign(kid.UTF8String,32);
+    if (!phub_media::ClearKeyMovie::Valid(_movie->kid,_movie->key)) { [self fail]; return; }
+#else
+    [self fail]; return;
+#endif
+  }
   if (playbackID && (playbackID.length > 128 ||
       ![playbackID stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length ||
       [playbackID rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound)) {
@@ -276,6 +464,20 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   PHTrackLoader *video = [[PHTrackLoader alloc] initWithContext:_context source:_sources[_index] audio:NO];
   if (!_split) {
     _loaders = @[video];
+#if PH_MEDIA_HAS_CLEAR_KEY
+    if (_movie) {
+      __weak PHDirectPlayer *weak = self;
+      __weak PHTrackLoader *weakLoader = video;
+      [video prepareMovie:_movie ready:^(BOOL ok) {
+        PHDirectPlayer *strong = weak;
+        PHTrackLoader *current = weakLoader;
+        if (!strong || !current || strong->_loaders.firstObject != current) return;
+        if (!ok) { [strong fail]; return; }
+        [strong install:current.asset];
+      }];
+      return;
+    }
+#endif
     [self install:video.asset];
     return;
   }
@@ -346,26 +548,34 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   }
   [_item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:nullptr];
   __weak PHDirectPlayer *weak = self;
+  _didEnd = NO;
+  NSString *episode = _playbackID;
   _ended = [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
       object:_item queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
     PHDirectPlayer *strong = weak;
-    if (strong && notification.object == strong->_item) strong->_playbackID = nil;
+    if (!strong || notification.object != strong->_item || strong->_didEnd || strong->_probe) return;
+    strong->_didEnd = YES;
+    strong->_playbackID = nil;
+    if (strong.onEnded) strong.onEnded(episode ? @{@"playbackId":episode} : @{});
   }];
   _stall = [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemFailedToPlayToEndTimeNotification
       object:_item queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
     [weak failItem:notification.object];
   }];
   [_player replaceCurrentItemWithPlayerItem:_item];
+  if (_onDanmaku) _onDanmaku(_item,_danmaku ?: @[]);
   __weak AVPlayerItem *expected = _item;
   _timeline = [_player addPeriodicTimeObserverForInterval:CMTimeMake(33,100)
       queue:dispatch_get_main_queue() usingBlock:^(CMTime time) {
     PHDirectPlayer *strong = weak;
     AVPlayerItem *item = expected;
-    if (!strong || !item || strong->_item != item || !strong.onTimeUpdate ||
+    if (!strong || !item || strong->_item != item ||
         item.status != AVPlayerItemStatusReadyToPlay) return;
     double current = CMTimeGetSeconds(time), duration = CMTimeGetSeconds(item.duration);
-    if (isfinite(current) && current >= 0 && isfinite(duration) && duration > 0)
-      strong.onTimeUpdate(current,duration);
+    if (isfinite(current) && current >= 0 && isfinite(duration) && duration > 0) {
+      if (strong.player.rate > 0 && current + .05 < duration) strong->_didEnd = NO;
+      if (strong.onTimeUpdate) strong.onTimeUpdate(current,duration);
+    }
   }];
 }
 - (void)failItem:(AVPlayerItem *)item {
@@ -391,8 +601,21 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   });
 }
 - (void)publishCandidate {
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie) return;
+#endif
   PHPageDownloads *state = PHDownloads(_context);
   state.player = self;
+  state.playable = NSUUID.UUID.UUIDString;
+  state.loadedItem = _item;
+  state.speed = _player.rate > 0 ? _player.rate : 1;
+  state.jumps = 0;
+  __weak PHPageDownloads *page = state;
+  _jump = [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemTimeJumpedNotification
+      object:_item queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+    PHPageDownloads *live = page;
+    if (live.loadedItem == note.object) live.jumps += 1;
+  }];
   state.candidate = NSUUID.UUID.UUIDString;
   state.sources = _split ? _sources : @[_sources[_index]];
 }
@@ -416,6 +639,9 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
 }
 
 - (void)updateQualityMenu:(NSString *)raw {
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie && raw) { [self fail]; return; }
+#endif
   NSDictionary *menu = PHVideoJSON(raw,16384);
   NSArray *options = _sources ? PHVideoOptions(menu) : nil;
   if (_target && !_previousSources) [self finishQuality:@"cancelled"];

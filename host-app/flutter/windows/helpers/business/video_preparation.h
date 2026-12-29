@@ -3,9 +3,6 @@
 #include "../track_pages.h"
 #include "account.h"
 #include "storage.h"
-#include <wincodec.h>
-#include <wincrypt.h>
-#include <mferror.h>
 #include <mutex>
 #include <map>
 #include <filesystem>
@@ -14,141 +11,17 @@
 namespace phub::video {
 using media::Require;
 
-// Retain a read-only handle for the entire operation, including model calls.
-class PrepTrack {
-  web::Handle pin_;
-  ComPtr<IMFSourceReader> reader_;
-  DWORD channel_;
-  UINT32 w_=0,h_=0;
-  LONG pitch_=0;
- public:
-  int duration=0;
-  PrepTrack(const std::wstring& path,bool picture,bool optional=false)
-      :pin_(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
-                        FILE_FLAG_OPEN_REPARSE_POINT,nullptr)),
-       channel_(picture ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM) {
-    Require(Size(pin_.Get())>0);
-    ComPtr<IMFByteStream> stream;
-    Check(MFCreateFile(MF_ACCESSMODE_READ,MF_OPENMODE_FAIL_IF_NOT_EXIST,MF_FILEFLAGS_NONE,path.c_str(),&stream));
-    ComPtr<IMFAttributes> options;
-    Check(MFCreateAttributes(&options,1));
-    if (picture) Check(options->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,TRUE));
-    Check(MFCreateSourceReaderFromByteStream(stream.Get(),options.Get(),&reader_));
-    Check(reader_->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS,FALSE));
-    auto status=reader_->SetStreamSelection(channel_,TRUE);
-    if (optional && status==MF_E_INVALIDSTREAMNUMBER) { reader_.Reset(); return; }
-    Check(status);
-    ComPtr<IMFMediaType> type;
-    Check(MFCreateMediaType(&type));
-    Check(type->SetGUID(MF_MT_MAJOR_TYPE,picture ? MFMediaType_Video : MFMediaType_Audio));
-    Check(type->SetGUID(MF_MT_SUBTYPE,picture ? MFVideoFormat_RGB32 : MFAudioFormat_PCM));
-    if (!picture) {
-      Check(type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,16));
-      Check(type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,1));
-      Check(type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,16000));
-      Check(type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,2));
-      Check(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,32000));
-    }
-    Check(reader_->SetCurrentMediaType(channel_,nullptr,type.Get()));
-    if (!picture) return;
-    ComPtr<IMFMediaType> actual;
-    Check(reader_->GetCurrentMediaType(channel_,&actual));
-    Check(MFGetAttributeSize(actual.Get(),MF_MT_FRAME_SIZE,&w_,&h_));
-    Require(w_ && h_ && w_<=8192 && h_<=8192);
-    pitch_=static_cast<LONG>(MFGetAttributeUINT32(actual.Get(),MF_MT_DEFAULT_STRIDE,w_*4));
-    Require(pitch_>=-65536 && pitch_<=65536 && std::abs(pitch_)>=static_cast<LONG>(w_*4));
-    PROPVARIANT length{};
-    Check(reader_->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE,MF_PD_DURATION,&length));
-    auto ms=length.vt==VT_UI8 ? length.uhVal.QuadPart/10000 : 0;
-    PropVariantClear(&length);
-    Require(ms>=10000 && ms<=86400000);
-    duration=static_cast<int>(ms);
-  }
-
-  template<class Visit>
-  void Read(int start,int end,const std::atomic<bool>& cancelled,Visit visit) {
-    if (!reader_) return;
-    PROPVARIANT target{};
-    target.vt=VT_I8;
-    target.hVal.QuadPart=int64_t(start)*10000;
-    Check(reader_->SetCurrentPosition(GUID_NULL,target));
-    for (int i=0;i<24000;++i) {
-      Require(!cancelled);
-      DWORD flags=0;
-      LONGLONG time=0;
-      ComPtr<IMFSample> sample;
-      Check(reader_->ReadSample(channel_,0,nullptr,&flags,&time,&sample));
-      Require(!(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)));
-      if (sample) {
-        Require(time>=-864000000000LL);
-        if (time>=int64_t(end)*10000) return;
-        ComPtr<IMFMediaBuffer> buffer;
-        Check(sample->ConvertToContiguousBuffer(&buffer));
-        BYTE* data=nullptr;
-        DWORD bytes=0;
-        Check(buffer->Lock(&data,nullptr,&bytes));
-        struct Unlock { IMFMediaBuffer* p; ~Unlock(){ p->Unlock(); } } unlock{buffer.Get()};
-        Require(data && (!w_ || uint64_t(std::abs(pitch_))*h_<=bytes));
-        if (visit(time,data,bytes)) return;
-      }
-      if (flags&MF_SOURCE_READERF_ENDOFSTREAM) return;
-    }
-    Require(false);
-  }
-
-  const BYTE* Pixel(const BYTE* data,UINT32 x,UINT32 y,UINT32 cols,UINT32 rows) const {
-    auto line=(2*y+1)*h_/(2*rows);
-    return data+(pitch_<0 ? h_-1-line : line)*std::abs(pitch_)+(2*x+1)*w_/(2*cols)*4;
-  }
-  std::string Image(const BYTE* data,UINT32 width) const {
-    auto height=std::clamp<UINT32>(width*h_/w_,1,1664);
-    std::vector<BYTE> pixels(width*height*3);
-    for (UINT32 y=0;y<height;++y)
-      for (UINT32 x=0;x<width;++x)
-        memcpy(&pixels[3*(y*width+x)],Pixel(data,x,y,width,height),3);
-    ComPtr<IWICImagingFactory> factory;
-    Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
-    ComPtr<IStream> memory;
-    Check(CreateStreamOnHGlobal(nullptr,TRUE,&memory));
-    ComPtr<IWICBitmapEncoder> jpeg;
-    Check(factory->CreateEncoder(GUID_ContainerFormatJpeg,nullptr,&jpeg));
-    Check(jpeg->Initialize(memory.Get(),WICBitmapEncoderNoCache));
-    ComPtr<IWICBitmapFrameEncode> frame;
-    Check(jpeg->CreateNewFrame(&frame,nullptr));
-    Check(frame->Initialize(nullptr));
-    Check(frame->SetSize(width,height));
-    auto format=GUID_WICPixelFormat24bppBGR;
-    Check(frame->SetPixelFormat(&format));
-    Require(format==GUID_WICPixelFormat24bppBGR);
-    Check(frame->WritePixels(height,width*3,static_cast<UINT>(pixels.size()),pixels.data()));
-    Check(frame->Commit());
-    Check(jpeg->Commit());
-    STATSTG stat{};
-    Check(memory->Stat(&stat,STATFLAG_NONAME));
-    Require(stat.cbSize.QuadPart && stat.cbSize.QuadPart<=2*1024*1024);
-    std::vector<BYTE> bytes(stat.cbSize.LowPart);
-    Check(memory->Seek(LARGE_INTEGER{},STREAM_SEEK_SET,nullptr));
-    ULONG n=0;
-    Check(memory->Read(bytes.data(),stat.cbSize.LowPart,&n));
-    Require(n==bytes.size());
-    DWORD size=0;
-    constexpr DWORD flags=CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF;
-    Require(CryptBinaryToStringA(bytes.data(),n,flags,nullptr,&size) && size);
-    std::string encoded(size,'\0');
-    Require(CryptBinaryToStringA(bytes.data(),n,flags,encoded.data(),&size));
-    encoded.resize(size);
-    return "data:image/jpeg;base64,"+encoded;
-  }
-};
-
 inline void ValidateNotes(const Json& notes) {
-  for (auto name:{"narration","dialogue"}) {
+  const auto duration=notes.value("duration",int64_t{86400000});
+  Require(duration>0 && duration<=86400000);
+  for (auto name:{"narration","dialogue","summaries"}) {
+    if (std::string(name)=="summaries" && !notes.contains(name)) continue;
     const auto& rows=notes.at(name);
     Require(rows.is_array() && rows.size()<=500000);
     int last=0;
     for (const auto& row:rows) {
       Require(row.is_array() && row.size()==3 && row[0].is_number_integer() && row[1].is_number_integer() &&
-          row[0]>=last && row[1]>row[0] && row[1]<=86400000 && row[2].is_string() && !row[2].empty());
+          row[0]>=last && row[1]>row[0] && row[1]<=duration && row[2].is_string() && row[2]!="");
       last=row[1].get<int>();
     }
   }
@@ -157,6 +30,7 @@ inline void ValidateNotes(const Json& notes) {
 
 class Preparation {
   std::string owner_,revision_;
+  const bool invalidatePlan_;
   std::mutex mutex_;
   std::atomic<bool> cancelled_{false};
 
@@ -173,16 +47,9 @@ class Preparation {
   }
   local::CustomModel Endpoint() {
     auto config=local::CustomModel::Load(owner_);
-    Require(!cancelled_ && !revision_.empty() && config.revision==revision_);
+    Require(!cancelled_ && !revision_.empty() && config.revision==revision_ &&
+            (!local::LoginConfigured() || local::RestoreAccount().owner==owner_));
     return config;
-  }
-  static int Dialogue(void* ctx,int start,int end,const char* text) {
-    auto& job=*static_cast<Preparation*>(ctx);
-    try {
-      if (job.cancelled_) return 0;
-      if (text) job.dialogue_.push_back(Json::array({start,end,text}));
-      return 1;
-    } catch (...) { return 0; }
   }
   Json Shots() {
     Json cuts=Json::array({0});
@@ -307,12 +174,12 @@ class Preparation {
     picture_=&picture;
     bool split=HasAudio(path);
     PrepTrack audio(split ? AudioPath(path) : path,false,!split);
-    const auto dir=std::filesystem::u8path(root);
-    Require(dir.filename().wstring().find(L"phub-asr-")==0 && std::filesystem::is_directory(dir));
+    const auto dir=Mailbox(root);
     const auto background=Background(path);
     local::RigSearch search;
     int count=(picture.duration+89999)/90000;
-    Json notes{{"narration",Json::array()},{"dialogue",Json::array()}};
+    Json notes{{"narration",Json::array()},{"dialogue",Json::array()},{"duration",picture.duration},
+               {"fingerprint",Fingerprint(path)}};
     std::string previous;
     int64_t tokens=0;
     bool metered=true;
@@ -322,38 +189,37 @@ class Preparation {
       end_=static_cast<int>(int64_t(picture.duration)*(i+1)/count);
       auto part=std::to_string(i+1)+"/"+std::to_string(count);
       Stage("识别对白 "+part);
-      std::vector<int16_t> pcm((end_-start_)*16);
-      audio.Read(start_,end_,cancelled_,[&](LONGLONG t,BYTE* data,DWORD bytes) {
-        Require(bytes%2==0 && bytes<=4*1024*1024);
-        auto offset=t/625-int64_t(start_)*16;
-        auto first=std::max<int64_t>(0,offset);
-        auto limit=std::min<int64_t>(static_cast<int64_t>(pcm.size()),offset+bytes/2);
-        if (first<limit) memcpy(pcm.data()+first,data+2*(first-offset),2*(limit-first));
-        return false;
-      });
+      auto pcm=audio.Pcm(start_,end_,cancelled_);
+      Require(!cancelled_);
       dialogue_=Json::array();
-      const auto tmp=dir/L"input.tmp", result=dir/L"result.json";
+      const auto tmp=dir/L"input.tmp", transcript=dir/L"result.json";
       {
         std::ofstream out(tmp,std::ios::binary);
         out.write(reinterpret_cast<const char*>(pcm.data()),static_cast<std::streamsize>(pcm.size()*2));
         out.close();
         Require(bool(out));
       }
-      std::filesystem::rename(tmp,dir/L"input.pcm");
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Require(!cancelled_,"cancelled");
+        std::filesystem::rename(tmp,dir/L"input.pcm");
+      }
       const auto deadline=GetTickCount64()+240000;
-      while (!std::filesystem::exists(result)) {
+      while (!std::filesystem::exists(transcript)) {
         Require(!cancelled_ && GetTickCount64()<deadline && std::filesystem::is_directory(dir));
         Sleep(100);
       }
       {
-        std::ifstream in(result,std::ios::binary);
+        Require(std::filesystem::file_size(transcript)<=1024*1024);
+        std::ifstream in(transcript,std::ios::binary);
         in>>dialogue_;
         Require(dialogue_.is_array());
       }
-      Require(std::filesystem::remove(result));
+      Require(std::filesystem::remove(transcript));
       Stage("分析画面并生成解说 "+part);
       images_.clear();
       std::string web;
+      Endpoint();
       if (background.contains("video") && background.at("video").contains("title") &&
           background.at("video").at("title").is_string())
         web=search.Lookup(owner_,"video",background.at("video").at("title").get<std::string>(),cancelled_);
@@ -367,6 +233,7 @@ class Preparation {
       auto page=Json::parse(result.begin(),result.begin()+n);
       ValidateNotes(page);
       previous=page.at("summary").get<std::string>();
+      if (!previous.empty()) notes["summaries"].push_back(Json::array({start_,end_,previous}));
       for (auto name:{"narration","dialogue"}) {
         for (const auto& row:page.at(name)) {
           Require(row[1]<=end_-start_);
@@ -390,15 +257,28 @@ class Preparation {
     auto data=notes.dump();
     std::lock_guard<std::mutex> lock(mutex_);
     Endpoint();
+    // An interrupted extension that used the previous notes needs fresh
+    // consent to run against their replacement. Keep independent sampling.
+    if (invalidatePlan_)
+      Require(DeleteFileW((path+L".analysis-partial").c_str()) || GetLastError()==ERROR_FILE_NOT_FOUND);
     local::VideoNotes(owner_,key,&data);
     stage_.clear();
     active=false;
   }
  public:
+  static std::filesystem::path Mailbox(const std::string& root) {
+    Require(!root.empty() && root.find('\0')==root.npos);
+    const auto dir=std::filesystem::u8path(root);
+    Require(dir.is_absolute() && dir.filename().wstring().find(L"phub-asr-")==0 &&
+            std::filesystem::is_directory(dir) &&
+            std::filesystem::equivalent(dir.parent_path(),std::filesystem::temp_directory_path()) &&
+            !(GetFileAttributesW(dir.c_str())&FILE_ATTRIBUTE_REPARSE_POINT) && std::filesystem::is_empty(dir));
+    return dir;
+  }
   const std::string key;
   std::atomic<bool> active{true};
-  Preparation(std::string owner,std::string revision,std::string id)
-      :owner_(std::move(owner)),revision_(std::move(revision)),key(std::move(id)) {}
+  Preparation(std::string owner,std::string revision,std::string id,bool invalidatePlan)
+      :owner_(std::move(owner)),revision_(std::move(revision)),invalidatePlan_(invalidatePlan),key(std::move(id)) {}
   static void Start(const std::shared_ptr<Preparation>& job,const std::wstring& path,const std::string& root) {
     std::thread([job,path,root] {
       try { job->Run(path,root); }

@@ -2,9 +2,53 @@
 #include "../video_transfer.h"
 #include <iostream>
 
+namespace {
+using namespace phub::video;
+LRESULT CALLBACK MailboxWindow(HWND hwnd,UINT message,WPARAM w,LPARAM l) {
+  if (message==kVideoControl) {
+    auto* child=reinterpret_cast<Transfer*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    return child->Receive(w,[](const PlaybackRequest& request) {
+      PlaybackReply reply{};
+      if (request.op==PlaybackOp::seek && request.value==4000 && request.epoch==23)
+        reply.status=PlaybackStatus::success;
+      return reply;
+    }) ? 1 : 0;
+  }
+  return DefWindowProcW(hwnd,message,w,l);
+}
+void CheckControl() {
+  using phub::media::Require;
+  Transfer parent,child;
+  HANDLE other=nullptr;
+  auto process=GetCurrentProcess();
+  auto raw=parent.Create();
+  Require(raw && DuplicateHandle(process,raw,process,&other,0,FALSE,DUPLICATE_SAME_ACCESS));
+  Require(SetEnvironmentVariableW(L"PHUB_VIDEO",std::to_wstring(reinterpret_cast<uintptr_t>(other)).c_str()) &&
+          child.Attach());
+  WNDCLASSW wc{};
+  wc.lpfnWndProc=MailboxWindow;
+  wc.hInstance=GetModuleHandleW(nullptr);
+  wc.lpszClassName=L"PHub.Media.TransferTest";
+  Require(RegisterClassW(&wc)!=0);
+  auto hwnd=CreateWindowW(wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
+  Require(hwnd!=nullptr);
+  SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&child));
+  Require(!SendMessageW(hwnd,kVideoControl,1,0));
+  PlaybackRequest request{};
+  request.epoch=23;
+  request.op=PlaybackOp::seek;
+  request.value=4000;
+  Require(parent.Exchange(hwnd,request).status==PlaybackStatus::success);
+  Require(!SendMessageW(hwnd,kVideoControl,1,0));
+  DestroyWindow(hwnd);
+  Require(parent.Exchange(hwnd,request).status==PlaybackStatus::stale);
+}
+}  // namespace
+
 int main() {
   using namespace phub::media;
   try {
+    CheckControl();
     {
       using namespace phub::video;
       Record state{};

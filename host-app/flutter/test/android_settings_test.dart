@@ -130,6 +130,22 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('background video reads can be retried without starting work', (
+    t,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      calls.add(args);
+      if (calls.length == 1) throw PlatformException(code: 'foreground_required');
+      return replies[args['page']];
+    });
+    await open(t, 'videos');
+    expect(find.text('请将 PHub 切回前台后重试。'), findsOneWidget);
+    await tap(t, '重试');
+    expect(find.text('测试视频'), findsOneWidget);
+    expect(calls.map((call) => call['action']), ['read', 'read']);
+  });
+
   testWidgets('Guest confirms a pinned model download and can cancel it', (
     t,
   ) async {

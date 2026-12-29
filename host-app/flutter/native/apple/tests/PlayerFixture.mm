@@ -1,4 +1,5 @@
 #import "../PHDirect.h"
+#import "../PHMacVideo.h"
 #import "../PHPinnedTransfer.h"
 #include <cassert>
 
@@ -127,6 +128,22 @@ int main(int argc, char **argv) {
     NSData *json = [NSJSONSerialization dataWithJSONObject:sources options:0 error:nil];
     PHDirectPlayer *controller = [[PHDirectPlayer alloc] initWithContext:host];
     AVPlayer *player = controller.player;
+    PHMacVideo *surface = [PHMacVideo new];
+    NSView *inlineRoot = [[NSView alloc] initWithFrame:NSMakeRect(0,0,640,360)];
+    [inlineRoot addSubview:surface];
+    surface.frame = inlineRoot.bounds;
+    surface.player = player;
+    surface.controller = controller;
+    surface.controlsStyle = AVPlayerViewControlsStyleDefault;
+    controller.onQualityMenu = ^(NSArray *options,NSString *current){ [surface displayQualities:options current:current]; };
+    [surface layoutSubtreeIfNeeded];
+    PHDanmakuView *overlay = surface.danmaku;
+    assert(overlay.superview && overlay.bounds.size.width > 0 && overlay.bounds.size.height > 0);
+    __block NSArray *labels;
+    controller.onDanmaku = ^(AVPlayerItem *item,NSArray *rows) {
+      [overlay displayItem:item rows:rows];
+      labels = rows;
+    };
     __block double position = -1;
     controller.onTimeUpdate = ^(double current, double duration) {
       assert(isfinite(current) && current >= 0 && isfinite(duration) && duration > 0);
@@ -155,6 +172,84 @@ int main(int argc, char **argv) {
     };
     NSString *old = command(@"read",@"")[@"candidate"];
     assert(old && !command(@"download",NSUUID.UUID.UUIDString));
+    // Bind the existing, paused AVPlayer. The online handle never authorizes a download.
+    NSString *online = command(@"read",@"")[@"authorizedSourceId"];
+    assert(online && ![online isEqual:old] && !command(@"download",online));
+    auto control = ^NSDictionary *(NSString *handle, NSString *op, NSString *value, NSNumber *jumps) {
+      NSString *action = [NSString stringWithFormat:@"player:%@:%@:%@:%@",host.libraryOwner,op,value,jumps];
+      return command(action,handle);
+    };
+    NSDictionary *attached = control(online,@"state",@"0",@0);
+    assert([attached[@"type"] isEqual:@"paused"] && [attached[@"positionMs"] integerValue] == 1000);
+    NSNumber *beforeSeek = attached[@"jumps"];
+    assert(!control(old,@"play",@"0",beforeSeek) && !control(primary,@"play",@"0",beforeSeek));
+    assert(!command(@"player:wrong:play:0:0",online) && !control(online,@"watch",@"0",beforeSeek));
+    assert(!control(online,@"volume",@"2",beforeSeek) && !control(online,@"seek",@"-1",beforeSeek));
+    assert(control(online,@"volume",@"0.45",beforeSeek) && fabs(player.volume-.45)<.01 && player.muted);
+    assert(control(online,@"speed",@"1.5",beforeSeek) && !player.rate);
+    assert(control(online,@"play",@"0",beforeSeek));
+    waitFor(^BOOL { return player.rate == 1.5 && CMTimeGetSeconds(player.currentTime)>1.1; });
+    assert(control(online,@"pause",@"0",beforeSeek) && player.rate == 0);
+    assert(control(online,@"seek",@"1500",beforeSeek));
+    waitFor(^BOOL { return ![control(online,@"state",@"0",@0)[@"jumps"] isEqual:beforeSeek] &&
+      fabs(CMTimeGetSeconds(player.currentTime)-1.5)<.01; });
+    assert([control(online,@"play",@"0",beforeSeek)[@"stale"] boolValue] && player.rate == 0);
+    puts("PASS authorized item binding, state, mute, speed, play, pause, seek, stale writes and URL rejection");
+    NSString *(^encode)(id) = ^NSString *(id obj) {
+      return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:obj options:0 error:nil]
+                                   encoding:NSUTF8StringEncoding];
+    };
+    NSString *scroll = @"[{\"atMs\":100,\"text\":\"first\"},{\"atMs\":100,\"text\":\"first\"}]";
+    [controller updateDanmaku:scroll];
+    assert(labels.count == 1);
+    AVSynchronizedLayer *clock = (AVSynchronizedLayer *)overlay.layer.sublayers.firstObject;
+    CATextLayer *first = (CATextLayer *)clock.sublayers.firstObject;
+    assert(clock.playerItem == player.currentItem && first && clock.sublayers.count == 1);
+    CABasicAnimation *animation = (CABasicAnimation *)[first animationForKey:@"scroll"];
+    assert(animation && !animation.removedOnCompletion && animation.beginTime == .1 && animation.duration > 1);
+    [controller updateDanmaku:@"[{\"atMs\":100,\"text\":\"first\"},{\"atMs\":400,\"text\":\"second\"}]"];
+    assert(clock.sublayers.firstObject == first && clock.sublayers.count == 2 &&
+           clock.sublayers.firstObject.position.y != clock.sublayers.lastObject.position.y);
+    auto x = ^double {
+      double now = CMTimeGetSeconds(player.currentTime);
+      double progress = (now - animation.beginTime)/animation.duration;
+      return [animation.fromValue doubleValue]*(1-progress) + [animation.toValue doubleValue]*progress;
+    };
+    double pausedX = x();
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.065]];
+    assert(fabs(x()-pausedX)<.01);
+    [controller play];
+    int moved = 0;
+    double prev = x();
+    for (int frame=0;frame<20;frame++) {
+      [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0/60]];
+      double now = x();
+      if (prev-now>.1) ++moved;
+      prev = now;
+    }
+    [controller pause];
+    assert(moved>=15 && prev < pausedX);
+    [controller seek:CMTimeMakeWithSeconds(.6,600)];
+    waitFor(^BOOL { return fabs(CMTimeGetSeconds(player.currentTime)-.6)<.05; });
+    assert(x() > pausedX && clock.sublayers.firstObject == first);
+    printf("PASS synchronized overlay, %d/20 moving media-time samples, pause, rewind, incremental reuse and lane separation\n",moved);
+    [controller updateDanmaku:encode(@[@{@"atMs":@0,@"text":@"👩‍💻"}])];
+    assert(labels.count == 1);
+    NSString *line = [@"弹" stringByPaddingToLength:100 withString:@"弹" startingAtIndex:0];
+    NSMutableArray *limit = [NSMutableArray array];
+    for (NSInteger i=0;i<64;i++) [limit addObject:@{@"atMs":@(i),@"text":line}];
+    [controller updateDanmaku:encode(limit)];
+    assert(labels.count == 64 && clock.sublayers.count <= 8);
+    NSString *overBytes = [encode(limit) stringByPaddingToLength:32768 withString:@" " startingAtIndex:0];
+    [limit addObject:@{@"atMs":@86400000,@"text":line}];
+    for (NSString *invalid in @[overBytes, encode(limit), encode(@[@{@"atMs":@0,@"text":[line stringByAppendingString:@"a"]}]),
+        encode(@[@{@"atMs":@0,@"text":@"  "}]), @"", @"{}", @"[]", @"[{\"atMs\":true,\"text\":\"bad\"}]",
+        @"[{\"atMs\":10,\"text\":\"bad\"},{\"atMs\":1,\"text\":\"late\"}]",
+        @"[{\"atMs\":2,\"text\":\"bad\\nline\"}]", @"[{\"atMs\":86400001,\"text\":\"bad\"}]"]) {
+      [controller updateDanmaku:invalid];
+      assert(!labels.count && !overlay.layer.sublayers.count);
+      [controller updateDanmaku:scroll];
+    }
     __block NSDictionary *packet = nil;
     [PHDirectPlayer onTool:^(NSString *json) {
       packet = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -189,6 +284,7 @@ int main(int argc, char **argv) {
     assert(![PHDirectPlayer downloads:other action:@"download" key:old]);
     assert([command(@"download",old)[@"jobs"][0][@"active"] boolValue]);
     assert(!command(@"download",old));
+    assert(control(online,@"state",@"0",@0));
     NSDictionary *meta = @{@"status":@{@"video":@"ready"},@"video":@{@"episode":@"episode-42"},
         @"trackSegments":@{@"subtitles":@1,@"danmaku":@2}};
     assert([pageCall(@"resolve",@{@"id":packet[@"id"],@"result":meta})[@"ok"] boolValue]);
@@ -245,18 +341,18 @@ int main(int argc, char **argv) {
     NSDictionary *sound = @{@"src":@"https://audio.example.com/music.m4a",
         @"headers":@{@"Referer":@"https://app.example.com/",@"User-Agent":@"AudioOnly"}};
     NSDictionary *picture = sources.lastObject;
-    NSString *(^encode)(id) = ^NSString *(id obj) {
-      return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:obj options:0 error:nil]
-                                   encoding:NSUTF8StringEncoding];
-    };
     NSString *tracks = encode(@{@"videoSrc":picture,@"audioSrc":sound});
     NSString *video = picture[@"src"];
     [controller load:video sources:nil tracks:tracks playbackID:@"clip-1"];
     [controller play];
     waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && CMTimeGetSeconds(player.currentTime) > .05; });
     assert(host.audioReads && player.currentItem.asset.tracks.count == 2);
+    assert(!labels.count && !overlay.layer.sublayers.count);
     NSString *key = command(@"read",@"")[@"candidate"];
     assert(key && ![key isEqual:old] && !command(@"download",old));
+    assert(!control(online,@"state",@"0",@0));
+    NSString *splitHandle = command(@"read",@"")[@"authorizedSourceId"];
+    assert(splitHandle && control(splitHandle,@"state",@"0",@0));
     assert([command(@"download",key)[@"jobs"][0][@"active"] boolValue]);
     assert(![command(@"pause",key)[@"jobs"][0][@"active"] boolValue]);
     assert([command(@"resume",key)[@"jobs"][0][@"active"] boolValue]);
@@ -300,6 +396,36 @@ int main(int argc, char **argv) {
     select(@"low");
     assert([result[@"errorCode"] isEqual:@"invalid_value"] && !token);
     [controller updateQualityMenu:encode(@{@"current":@"low",@"options":@[low,high]})];
+    assert(!surface.qualityButton.hidden && [surface.qualityButton.title containsString:@"360P"]);
+    assert(surface.qualityButton.menu.numberOfItems == 2 && NSContainsRect(surface.bounds,surface.qualityButton.frame));
+    // AVKit's native volume slider occupies the top-right 210 pt at 1x.
+    auto checkToolbar = ^(NSView *host) {
+      NSRect button = surface.qualityButton.frame;
+      CGFloat top = host.isFlipped ? NSMinY(button) : NSHeight(host.bounds)-NSMaxY(button);
+      assert(NSContainsRect(host.bounds,button));
+      assert(top >= 48 || (NSMinX(button) >= 52 && NSMaxX(button) <= NSWidth(host.bounds)-210));
+    };
+    checkToolbar(surface);
+    assert(surface.qualityButton.layer.backgroundColor != nil);
+    surface.frame = NSMakeRect(0,0,320,180);
+    [surface layoutSubtreeIfNeeded];
+    checkToolbar(surface);
+    surface.frame = inlineRoot.bounds;
+    [surface layoutSubtreeIfNeeded];
+    checkToolbar(surface);
+    assert([surface hitTest:NSMakePoint(NSMidX(surface.qualityButton.frame),NSMidY(surface.qualityButton.frame))] == surface.qualityButton);
+    NSView *fullRoot = [[NSView alloc] initWithFrame:NSMakeRect(0,0,1440,900)];
+    [surface mountControl:fullRoot];
+    assert(surface.qualityButton.superview == fullRoot && NSContainsRect(fullRoot.bounds,surface.qualityButton.frame));
+    checkToolbar(fullRoot);
+    [surface chooseQuality:[surface.qualityButton.menu itemAtIndex:1]];
+    assert(token);
+    [controller updateDanmaku:@"[{\"atMs\":100,\"text\":\"pending\"}]"];
+    [controller quality:encode(@{@"action":@"reject",@"token":token,@"code":@"network_error"}) reply:accepted];
+    assert([error isEqual:@"network_error"]);
+    [surface mountControl:surface];
+    assert(surface.qualityButton.superview == surface);
+    puts("PASS inline and fullscreen host placement, hit target and native quality action");
     [controller quality:encode(@{@"action":@"list"}) reply:done];
     assert([result[@"data"] containsString:@"720P"] && ![result[@"data"] containsString:@"https"]);
     select(@"high");
@@ -329,10 +455,12 @@ int main(int argc, char **argv) {
     waitFor(^BOOL { return result && player.currentItem.status == AVPlayerItemStatusReadyToPlay &&
         fabs(CMTimeGetSeconds(player.currentTime)-frozen)<.1; });
     assert([result[@"errorCode"] isEqual:@"video_error"] && !selected && !player.rate);
+    assert(!control(splitHandle,@"state",@"0",@0));
     select(@"high");
     [controller quality:encode(@{@"action":@"resolve",@"token":token,@"src":mixed,@"mediaSources":mixedSources}) reply:accepted];
     waitFor(^BOOL { return result != nil; });
     assert([result[@"success"] boolValue] && [selected isEqual:@"high"] && player.muted);
+    assert([surface.qualityButton.title containsString:@"720P"]);
     waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay && player.rate == 0 &&
         fabs(CMTimeGetSeconds(player.currentTime)-frozen)<.1; });
     assert([player.currentItem.asset isKindOfClass:AVURLAsset.class] && player.currentItem.asset.tracks.count == 2);
@@ -451,6 +579,32 @@ int main(int argc, char **argv) {
     host.delayed(nil,nil);
     host.delayed = nil;
     assert((![host validateSources:@[picture,sound] primary:video]));
+    host.delayAudio = NO;
+    __block int ends = 0;
+    __weak PHDirectPlayer *weakController = controller;
+    controller.onEnded = ^(NSDictionary *detail) {
+      assert([detail[@"playbackId"] isEqual:@"episode-one"]);
+      ends++;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weakController load:mixed sources:mixedSources tracks:nil playbackID:@"episode-two"];
+        [weakController play];
+      });
+    };
+    [controller load:video sources:nil tracks:tracks playbackID:@"episode-one"];
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay; });
+    AVPlayerItem *retired = player.currentItem;
+    [controller seek:CMTimeMakeWithSeconds(2.65,600)];
+    [controller play];
+    waitFor(^BOOL { return ends == 1; });
+    [NSNotificationCenter.defaultCenter postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:retired];
+    assert(ends == 1);
+    waitFor(^BOOL { return player.currentItem != retired && player.currentItem.status == AVPlayerItemStatusReadyToPlay
+      && player.rate > 0 && CMTimeGetSeconds(player.currentTime) > .05; });
+    [NSNotificationCenter.defaultCenter postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:retired];
+    waitFor(^BOOL { return player.currentItem.status == AVPlayerItemStatusReadyToPlay; });
+    assert(ends == 1 && player.currentItem != retired);
+    [controller close];
+    puts("PASS natural ended with playbackId, next item playing, duplicate and retired-source events ignored");
     [host close]; [other close];
     puts("PASS split to mixed paused, mixed to split playing, different playback ID reset");
     puts("PASS denied track/headers/session, failed video, cancellation on replace/revoke, stale range and stale consent");

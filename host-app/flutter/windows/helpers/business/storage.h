@@ -67,7 +67,8 @@ std::string ReadMedia(const std::string& key);
 void WriteMedia(const std::string& key, const std::string& bytes);
 std::vector<uint8_t> PickLexicon(HWND window,bool hook=false);
 using HookSources = std::map<std::string,std::string>;
-HookSources VideoHooks(const std::string& owner, const std::string& id=std::string(), const std::string& source=std::string());
+HookSources VideoHooks(const std::string& owner, const std::string& id=std::string(), const std::string& source=std::string(),
+                       const std::vector<std::string>& replace={});
 Lexicon LexiconSettings(const std::string& owner, const std::string& action, bool enabled,
                         const std::vector<uint8_t>& csv);
 struct Visit {

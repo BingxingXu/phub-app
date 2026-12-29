@@ -1,6 +1,11 @@
+#include "../../../plugins/phub_media/apple/Sherpa.xcconfig"
 // The checked-in target consumes the device archive built by the PHub host.
 SUPPORTED_PLATFORMS = iphoneos
-HEADER_SEARCH_PATHS = $(inherited) "$(SRCROOT)/../native/shared" "$(SRCROOT)/../native/phaser" "$(SRCROOT)/../../native/phaser-runtime/include" "$(SRCROOT)/../build/native"
+// Explicit opt-in, device-only static FFmpeg 8 build supplied by the host.
+PHUB_MOVIE_HEADERS_1 = "$(PHUB_MEDIA_FFMPEG_ROOT)/include"
+PHUB_MOVIE_FLAGS_1 = PHUB_MEDIA_CLEARKEY=1
+PHUB_MOVIE_LIBS_1 = "$(PHUB_MEDIA_FFMPEG_ROOT)/lib/libavformat.a" "$(PHUB_MEDIA_FFMPEG_ROOT)/lib/libavcodec.a" "$(PHUB_MEDIA_FFMPEG_ROOT)/lib/libavutil.a"
+HEADER_SEARCH_PATHS = $(inherited) "$(SRCROOT)/../native/shared" "$(SRCROOT)/../native/phaser" "$(SRCROOT)/../../native/phaser-runtime/include" "$(SRCROOT)/../build/native" $(PHUB_SHERPA_HEADERS_$(PHUB_SHERPA)) $(PHUB_MOVIE_HEADERS_$(PHUB_MEDIA_CLEARKEY))
 LIBRARY_SEARCH_PATHS = $(inherited) "$(SRCROOT)/../../native/phaser-runtime/out/ios-arm64"
 PHUB_PHASER_LINK = -lphub_phaser
 #include? "../.generated/HostEngines.xcconfig"
@@ -9,4 +14,9 @@ PHUB_BASE_LDFLAGS = $(PHUB_PHASER_LINK) -framework PHubRig -framework WebKit -lc
 #include? "../.generated/Lynx.xcconfig"
 FRAMEWORK_SEARCH_PATHS = $(inherited) "$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)" $(PHUB_LYNX_FRAMEWORKS)
 #include "../../native/ServiceRuntime.xcconfig"
-OTHER_LDFLAGS = $(inherited) $(PHUB_BASE_LDFLAGS) $(PHUB_LYNX_LDFLAGS) $(PHUB_SERVICE_LINK_$(PHUB_SERVICE_RUNTIME)) $(PHUB_LOCAL_DEMO)
+OTHER_LDFLAGS = $(inherited) $(PHUB_BASE_LDFLAGS) $(PHUB_LYNX_LDFLAGS) $(PHUB_SERVICE_LINK_$(PHUB_SERVICE_RUNTIME)) $(PHUB_LOCAL_DEMO) $(PHUB_SHERPA_LIBS_$(PHUB_SHERPA)) $(PHUB_MOVIE_LIBS_$(PHUB_MEDIA_CLEARKEY))
+
+// PHubRig.framework already exports phub_rig_run. Use that copy in the video adapter.
+PHUB_VIDEO_PREP = YES
+PHUB_PREP_FLAGS_YES = PHUB_VIDEO_PREP=1
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) $(PHUB_PREP_FLAGS_$(PHUB_VIDEO_PREP)) $(PHUB_SHERPA_FLAGS_$(PHUB_SHERPA)) $(PHUB_MOVIE_FLAGS_$(PHUB_MEDIA_CLEARKEY))

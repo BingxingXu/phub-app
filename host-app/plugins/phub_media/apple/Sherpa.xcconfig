@@ -1,0 +1,7 @@
+// Optional, pinned offline library. Run prepare-sherpa.sh first and set
+// PHUB_SHERPA=YES and PHUB_SHERPA_ROOT to its absolute output directory.
+PHUB_SHERPA_FLAGS_YES = PHUB_SHERPA=1
+PHUB_SHERPA_HEADERS_YES = "$(PHUB_SHERPA_ROOT)/include"
+PHUB_SHERPA_LIBS_YES[sdk=macosx*] = -L"$(PHUB_SHERPA_ROOT)/lib" -lsherpa-onnx-c-api -lsherpa-onnx-core -lsherpa-onnx-fstfar -lsherpa-onnx-kaldifst-core -lsherpa-onnx-fst -lkaldi-decoder-core -lkaldi-hmm-gmm-core -lkaldi-native-fbank-core -lkaldi-native-io-core -lkissfft-float -lssentencepiece_core -lutf8proc -lonnxruntime -framework Accelerate -framework CoreML
+PHUB_SHERPA_LIBS_YES[sdk=iphoneos*] = -F"$(PHUB_SHERPA_ROOT)/ios-arm64" -framework SherpaOnnxC
+HEADER_SEARCH_PATHS = $(inherited) $(PHUB_SHERPA_HEADERS_$(PHUB_SHERPA))

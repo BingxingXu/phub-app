@@ -11,7 +11,8 @@ import org.json.JSONTokener
 /** Version 1 is additive. Old hosts and unknown versions do not satisfy required features. */
 internal object HostDirectPolicy {
     val capabilities = mapOf("networkGroups" to 1, "securePersistence" to 1,
-        "mediaHeaders" to 1, "backupSources" to 1, "splitTracks" to 1)
+        "mediaHeaders" to 1, "backupSources" to 1, "splitTracks" to 1) +
+        (if (HostClearKeySession.supported) mapOf("clearKey" to 1) else emptyMap())
     val missingReasons = emptyMap<String, String>()
 
     fun read(root: File, paths: Collection<String>): JSONObject? {

@@ -5,6 +5,90 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VideoTracksTest {
+    @Test fun progressIsBoundToTheExactOwnerJobVideoAndStage() {
+        val task = DownloadPrep.Task("v","owner",false)
+        val arg = mapOf("id" to "v","jobId" to task.job,"preparing" to true)
+        task.stage = "声音分析 · 31%"
+        val reply = task.progress("owner",arg)
+        assertEquals(mapOf("id" to "v","jobId" to task.job,"stage" to task.stage),reply)
+        assertNull(task.progress("other",arg))
+        for (bad in listOf("id" to "another","jobId" to "old","preparing" to 1,
+            "preparing" to false,"preparing" to "true","preparing" to null))
+            assertNull(task.progress("owner",arg+bad))
+        assertNull(task.progress("owner",arg-"jobId"))
+        assertNull(task.progress("owner",arg + ("extra" to 1)))
+        task.call.cancel()
+        assertNull(task.progress("owner",arg))
+    }
+
+    @Test fun previewPaginatesDenseTiesAndSkipsEmptyEvents() {
+        val dir = java.nio.file.Files.createTempDirectory("timeline-page").toFile()
+        try {
+            val folder = dir.resolve("analysis").apply { mkdir() }
+            val video = VideoTracks(130000,JSONObject(raw))
+            folder.resolve("voice.track").writeText(VideoTrack("voice",FloatArray(260) { it/260f }).encode())
+            val marks = mapOf(1 to "one",5 to "two",6 to "  ",89 to "three")
+            folder.resolve("extension.track").writeText(VideoTrack("mark",FloatArray(120),marks,
+                kind="event",source=VideoTimeline.source("extension")).encode())
+            val args = mapOf("producer" to VideoTimeline.AUDIO,"trackId" to "voice","digest" to VideoTimeline.AUDIO,
+                "startMs" to 0,"endMs" to 60000,"limit" to 64)
+            fun page(vararg changes: Pair<String,Any>) =
+                VideoTimeline.inspect(dir,video,mapOf("extension" to "demo"),args + changes)
+            fun entries(p: Map<String,Any>) = (p.getValue("entries") as List<*>).map { it as Map<*,*> }
+            val first = page()
+            assertEquals(64,first["nextOffset"])
+            val next = page("offset" to first.getValue("nextOffset"))
+            assertFalse(next.containsKey("nextOffset"))
+            assertEquals(List(115) { it*500L },(entries(first)+entries(next)).map { it["startMs"] })
+            fun tied(offset: Int) = page("startMs" to 130000,"endMs" to 130001,"limit" to 2,"offset" to offset)
+            assertEquals(listOf(2,4,null),listOf(0,2,4).map { tied(it)["nextOffset"] })
+            assertEquals(List(5) { 127500L+it*500L },listOf(0,2,4).flatMap { entries(tied(it)) }.map { it["startMs"] })
+            assertTrue(entries(tied(Int.MAX_VALUE)).isEmpty())
+            assertFalse(tied(5).containsKey("nextOffset"))
+            for (bad in listOf(-1,2147483648L,0.2,1.0,true,"3"))
+                assertThrows(IllegalArgumentException::class.java) { page("offset" to bad) }
+            for (bad in listOf("",1,"changed"))
+                assertThrows(IllegalArgumentException::class.java) { page("digest" to bad) }
+            fun sparse(offset: Int) = page("producer" to "demo","trackId" to "mark","digest" to "extension",
+                "endMs" to 130001,"limit" to 2,"offset" to offset)
+            assertEquals(2,sparse(0)["nextOffset"])
+            assertEquals(listOf("three"),entries(sparse(2)).map { it["text"] })
+            assertFalse(sparse(2).containsKey("nextOffset"))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun previewRequiresIntegerBoundsBeforeNarrowing() {
+        val data = VideoTracks(130000, JSONObject(raw))
+        val dir = java.nio.file.Files.createTempDirectory("timeline-read").toFile()
+        try {
+            val args = mapOf("producer" to VideoTimeline.AI, "trackId" to "dialogue",
+                "startMs" to 0, "endMs" to 130001L, "limit" to 64L)
+            fun preview(input: Map<String,Any>) = VideoTimeline.inspect(dir, data, emptyMap(), input)
+            assertEquals(1,(preview(args)["entries"] as List<*>).size)
+            for (invalid in listOf("startMs" to 0.5, "endMs" to 900.25, "limit" to 1.25,
+                    "startMs" to Double.NaN, "limit" to 4294967297L)) {
+                assertThrows(IllegalArgumentException::class.java) { preview(args + invalid) }
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun hookWindowCannotDescribeFutureSceneDurationAndCutsOnlyWholeCharacters() {
+        val item = VideoTracks(130000,JSONObject(raw.replace("\"a\"", "\"" + "中".repeat(319) + "🎬\"")))
+        val tracks = setOf("scene.description")
+        val hook = item.query(tracks, 0, 2000).getJSONObject(0)
+        val scene = item.evidence(2000).getJSONArray("narration").getJSONArray(0)
+        assertEquals(2000L,scene.getLong(1))
+        assertEquals(0,item.evidence(799).getJSONArray("dialogue").length())
+        assertEquals(2000L,hook.getLong("endMs"))
+        assertEquals("中".repeat(319),hook.getString("text"))
+        assertEquals(2100L,item.query(tracks,0,2000,preview=true).getJSONObject(0).getLong("endMs"))
+    }
+    @Test fun noNewTurnWhenOnlyTheLastSecondsRemain() {
+        val video = VideoTracks(130000, JSONObject(raw))
+        assertTrue(video.canStartTurn(126999))
+        assertFalse(video.canStartTurn(127000))
+        assertFalse(video.canStartTurn(130000))
+    }
     private val raw="""{"duration":130000,"chunks":[{"offset":0,"dialogue":[[300,800,"hello"]],"narration":[[1700,2100,"a"]]},
         {"offset":65000,"dialogue":[],"narration":[[2300,4100,"b"]]}]}"""
     @Test fun badFrameDoesNotDiscardOtherValidCues() {
@@ -95,11 +179,70 @@ class VideoTracksTest {
         assertEquals("hello",source.evidence(900).getJSONArray("dialogue").getJSONArray(0).getString(2))
         assertEquals(0,source.evidence(900).getJSONArray("narration").length())
         assertEquals(0,source.evidence(67000).getJSONArray("narration").length())
-        assertEquals("[67300,69100,\"b\"]",source.evidence(67300).getJSONArray("narration").getJSONArray(0).toString())
+        assertEquals("[67300,67300,\"b\"]",source.evidence(67300).getJSONArray("narration").getJSONArray(0).toString())
         assertNull(WatchPlan(120000).apply { restore(plan.save()) }.track())
         saved.applyVideo(null)
         assertNull(saved.track())
     }
+    @Test fun timestampsGateEveryKindAndExplicitGrants() {
+        val data = JSONObject(raw)
+        data.getJSONArray("chunks").getJSONObject(0).put("summary","first part")
+        val video = VideoTracks(130000,data)
+        assertEquals(0, video.evidence(799).getJSONArray("dialogue").length())
+        assertEquals(0, video.evidence(64999).getJSONArray("analysis").length())
+        assertEquals("first part", video.evidence(65000).getJSONArray("analysis").getJSONObject(0).getString("text"))
+        assertEquals(0, video.query(setOf("dialogue"),800,5000).length())
+        assertEquals(1, video.query(setOf("dialogue"),0,800).length())
+        val curve = VideoTrack("activity", floatArrayOf(.5f, .9f),source=VideoTimeline.source("demo"))
+        val audio = curve.copy(source=VideoTimeline.source(VideoTimeline.AUDIO))
+        assertNull(VideoTimeline.recent(audio,10000,6999))
+        assertEquals(7000,VideoTimeline.recent(audio,10000,7000)!!.getInt("availableAtMs"))
+        assertNull(VideoTimeline.recent(curve,10000,4999))
+        assertEquals(.5, VideoTimeline.recent(curve,10000,5000)!!.getDouble("value"),.00001)
+        val event = curve.copy(kind="event",labels=mapOf(1 to "last"))
+        assertNull(VideoTimeline.recent(event,10000,9999))
+        assertEquals("last",VideoTimeline.recent(event,10000,10000)!!.getString("text"))
+    }
+
+    @Test fun visualRoundBoundsDenseCutsAndCoversTheEnding() {
+        val scenes = VideoScenes()
+        for (i in 0..89) {
+            scenes.cuts.add(i*1000)
+            scenes.samples[i*1000] = byteArrayOf(i.toByte())
+        }
+        val selected = scenes.select((1..12).map { it*2000 },3000,4500,90000)
+        assertTrue(selected.size <= 12)
+        assertEquals(true,selected[3000])
+        assertEquals(89000,selected.lastKey())
+    }
+
+    @Test fun trackQueriesBoundCombinedRowsAndRespectPreviewEdges() {
+        val data = JSONObject(raw)
+        val rows = org.json.JSONArray()
+        for (i in 0..99) rows.put(org.json.JSONArray().put(10*i).put(10*i+5).put("line $i"))
+        data.getJSONArray("chunks").getJSONObject(0).put("dialogue",rows)
+        val video = VideoTracks(130000,data)
+        val dir = java.nio.file.Files.createTempDirectory("timeline-cues").toFile()
+        try {
+            fun page(offset: Int) = VideoTimeline.inspect(dir,video,emptyMap(),mapOf("producer" to VideoTimeline.AI,
+                "trackId" to "dialogue","startMs" to 5,"endMs" to 1000,"limit" to 64,"offset" to offset))
+            assertEquals(64,page(0)["nextOffset"])
+            val next = page(64)
+            val second = next.getValue("entries") as List<*>
+            assertEquals(36,second.size)
+            assertEquals("line 64",(second.first() as Map<*,*>)["text"])
+            assertFalse(next.containsKey("nextOffset"))
+        } finally { dir.deleteRecursively() }
+        assertEquals(16,video.query(VideoTimeline.speech,0,130000).length())
+        val first = video.query(setOf("dialogue"),5,15,64,true)
+        assertEquals(1,first.length())
+        assertEquals("line 0",first.getJSONObject(0).getString("text"))
+        assertEquals(64,video.query(setOf("dialogue"),0,130001,64,true).length())
+        assertEquals("line 1",video.query(setOf("dialogue"),5,15).getJSONObject(0).getString("text"))
+        assertThrows(IllegalArgumentException::class.java) { video.query(setOf("dialogue"),0,100,65,true) }
+        assertThrows(IllegalArgumentException::class.java) { video.query(setOf("private"),0,100) }
+    }
+
     @Test fun rejectInvalid() {
         for(invalid in listOf("-1500","130000","-3000")) {
             assertTrue(runCatching { VideoTracks(130000,JSONObject(raw.replace("65000",invalid))) }.isFailure)

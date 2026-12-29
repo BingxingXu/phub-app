@@ -213,20 +213,52 @@ class SpeechApi {
         !audioExtensions.contains(ext)) {
       throw PlatformException(code: 'speech_file');
     }
+    return _transcribePart(
+      config,
+      http.MultipartFile(
+        'file',
+        file.openRead(0, size),
+        size,
+        filename: 'audio.$ext',
+      ),
+      allowSilence,
+    );
+  }
+
+  /// One bounded video excerpt, streamed straight from the private PCM mailbox.
+  Future<String> transcribeWav(
+    SpeechConfig config,
+    Uint8List header,
+    Stream<List<int>> pcm,
+    int bytes,
+  ) {
+    if (header.length != 44 || bytes <= 0 || bytes.isOdd || bytes > 320000) {
+      throw PlatformException(code: 'speech_file');
+    }
+    Stream<List<int>> stream() async* {
+      yield header;
+      yield* pcm;
+    }
+
+    return _transcribePart(
+      config,
+      http.MultipartFile('file', stream(), 44 + bytes, filename: 'audio.wav'),
+      true,
+    );
+  }
+
+  Future<String> _transcribePart(
+    SpeechConfig config,
+    http.MultipartFile audio,
+    bool allowSilence,
+  ) async {
     final request =
         http.MultipartRequest(
             'POST',
             Uri.parse('${config.base}/audio/transcriptions'),
           )
           ..fields['model'] = config.model
-          ..files.add(
-            http.MultipartFile(
-              'file',
-              file.openRead(0, size),
-              size,
-              filename: 'audio.$ext',
-            ),
-          );
+          ..files.add(audio);
     final body = jsonDecode(utf8.decode(await _send(config, request, 2 << 20)));
     if (body is! Map ||
         body['text'] is! String ||
@@ -270,10 +302,8 @@ class SpeechPlayback {
     try {
       final done = player.onPlayerComplete.first;
       await player.play(BytesSource(wav, mimeType: 'audio/wav'));
-      await Future.any([
-        done,
-        cancel.future,
-      ]).timeout(const Duration(seconds: 65));
+      await Future.any([done, cancel.future])
+          .timeout(const Duration(seconds: 65));
     } finally {
       if (_player == player) stop();
     }
@@ -310,10 +340,8 @@ class SpeechPlayback {
         });
         try {
           await player.play(DeviceFileSource(file.path));
-          await Future.any([
-            done.future,
-            cancel.future,
-          ]).timeout(const Duration(minutes: 12));
+          await Future.any([done.future, cancel.future])
+              .timeout(const Duration(minutes: 12));
         } finally {
           await sub.cancel();
           if (_player == player) {

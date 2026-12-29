@@ -24,3 +24,14 @@ if [[ -f .generated/Lynx.xcconfig ]]; then
     fi
   done
 fi
+
+if [[ ${PHUB_SHERPA:-NO} == YES ]]; then
+  src="${PHUB_SHERPA_ROOT:?set PHUB_SHERPA_ROOT}/ios-arm64/SherpaOnnxC.framework"
+  target="$bundle/Frameworks/SherpaOnnxC.framework"
+  mkdir -p "$target"
+  rsync -a --exclude Headers --exclude Modules --exclude _CodeSignature "$src/" "$target/"
+  cp "$PHUB_SHERPA_ROOT/Sherpa-ONNX-LICENSE.txt" "$bundle/"
+  if [[ -n ${EXPANDED_CODE_SIGN_IDENTITY:-} && ${CODE_SIGNING_ALLOWED:-YES} == YES ]]; then
+    codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$target"
+  fi
+fi

@@ -13,8 +13,8 @@ internal object HostAudioAnalyzer {
     private const val STEP = RATE / 2
     private val labels = intArrayOf(25,38,24,15,0,41,43)
 
-    fun createTagger(context:Context):AudioTagging {
-        val dir = VideoPrepAgent.tagger(context)
+    fun createTagger(context:Context, call: HostChatCall = HostChatCall()):AudioTagging {
+        val dir = VideoPrepAgent.tagger(context, call)
         val config = AudioTaggingConfig().apply {
             model.zipformer.model = dir.resolve("model.int8.onnx").absolutePath
             model.numThreads = 1
@@ -38,7 +38,7 @@ internal object HostAudioAnalyzer {
     }
 
     fun scan(context: Context, extractor: MediaExtractor, timeline: HostAudioTimeline,
-             offlineScores: ((Long, () -> FloatArray) -> FloatArray)? = null) {
+             offlineScores: ((Long, () -> FloatArray) -> FloatArray)? = null, call: HostChatCall = HostChatCall()) {
         val track = (0 until extractor.trackCount).firstOrNull {
             extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
         } ?: error("no_audio")
@@ -47,7 +47,7 @@ internal object HostAudioAnalyzer {
         val start = extractor.sampleTime.coerceAtLeast(0) / 1000
         timeline.offset=start
         if (format.containsKey(MediaFormat.KEY_DURATION)) timeline.duration = start + format.getLong(MediaFormat.KEY_DURATION)/1000
-        val tagger = createTagger(context)
+        val tagger = createTagger(context,call)
         try {
             val buffer = FloatArray(WINDOW)
             val tail = FloatArray(STEP)

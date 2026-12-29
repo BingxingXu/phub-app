@@ -73,14 +73,12 @@ final class RuntimeManager {
     var firstScreen = false
     var bridged = false
     var focusPending = false
+    var mediaVisible = true
     var resumeSelection: String?
-    var videoRequest: String?
-    var videoReply: (([String:Any]?) -> Void)?
-    func finishVideo(_ value: [String:Any]?) {
-      let callback = videoReply
-      videoRequest = nil
-      videoReply = nil
-      callback?(value)
+    // Progress polling and the library can both have a native request in flight.
+    var videoReplies = [String: ([String:Any]?) -> Void]()
+    func finishVideo(_ nonce: String, _ value: [String:Any]?) {
+      videoReplies.removeValue(forKey: nonce)?(value)
     }
     var permissionRequest: String?
     var origins = [String]()
@@ -294,7 +292,10 @@ final class RuntimeManager {
     stop(try current(id, sessionId, generation))
   }
 
-  private var preferredMedia: String?
+  private let playerFocus = MediaRoute.Focus()
+  private var preferredMedia: String? {
+    didSet { if preferredMedia != oldValue { playerFocus.invalidate() } }
+  }
   private var mediaRoutes: [MediaRoute] {
     latest.values.filter { $0.entry.role == .media && $0.state == .ready && $0.process.isRunning }
       .sorted { a, b in
@@ -316,7 +317,9 @@ final class RuntimeManager {
   }
 
   func video(_ action: String, key: String, reply: @escaping ([String:Any]?) -> Void) {
-    MediaRoute.video(mediaRoutes, action, key, reply: reply)
+    let focused = latest.values.contains { $0.key == preferredMedia && $0.entry.role == .media && $0.mediaVisible &&
+      $0.state == .ready && $0.process.isRunning }
+    MediaRoute.video(mediaRoutes, action, key, focus: focused ? playerFocus : nil, reply: reply)
   }
 
   func permissions(revoke: String?, reply: @escaping (Any?) -> Void) {
@@ -324,13 +327,12 @@ final class RuntimeManager {
   }
 
   private func sendVideo(_ s: Session, _ action: String, _ key: String, _ reply: @escaping ([String:Any]?) -> Void) {
-    guard s.videoRequest == nil else { return reply(nil) }
+    guard s.videoReplies.count < 8 else { return reply(nil) }
     let nonce = UUID().uuidString
-    s.videoRequest = nonce
-    s.videoReply = reply
+    s.videoReplies[nonce] = reply
     write("videos " + nonce + " " + action + " " + (key.isEmpty ? "-" : key), to:s)
     DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak s] in
-      if s?.videoRequest == nonce { s?.finishVideo(nil) }
+      s?.finishVideo(nonce, nil)
     }
   }
 
@@ -394,6 +396,7 @@ final class RuntimeManager {
   func revokeAll() {
     dispatchPrecondition(condition: .onQueue(.main))
     let sessions = Array(latest.values)
+    preferredMedia = nil
     latest.removeAll()
     requests.removeAll()
     requestOrder.removeAll()
@@ -457,7 +460,7 @@ final class RuntimeManager {
   }
 
   private func detach(_ s: Session) {
-    s.finishVideo(nil)
+    for nonce in Array(s.videoReplies.keys) { s.finishVideo(nonce, nil) }
     s.finishPermissions(nil)
     guard s.entry.role == .table, !s.detached, s.pid > 0 else { return }
     s.detached = true
@@ -559,13 +562,21 @@ final class RuntimeManager {
       if s.state == .ready { onProgress?(owner, s.id, s.key, frame) }
       return
     }
+    if event == "media-focus" || event == "media-hidden" {
+      guard s.entry.role == .media, s.state.live, s.process.isRunning else { return }
+      s.mediaVisible = event == "media-focus"
+      if s.mediaVisible { preferredMedia = s.key }
+      else if preferredMedia == s.key { playerFocus.invalidate() }
+      return
+    }
     if event.hasPrefix("videos ") {
-      guard s.entry.role == .media, s.state == .ready, let nonce = s.videoRequest,
+      let nonce = String(event.dropFirst(7).prefix(36))
+      guard s.entry.role == .media, s.state == .ready, s.videoReplies[nonce] != nil,
             event.hasPrefix("videos " + nonce + " ") else { return }
       let encoded = String(event.dropFirst(8 + nonce.count))
       guard encoded.count <= 32768, let bytes = Data(base64Encoded:encoded),
-            let row = try? JSONSerialization.jsonObject(with:bytes) as? [String:Any] else { return s.finishVideo(nil) }
-      return s.finishVideo(row)
+            let row = try? JSONSerialization.jsonObject(with:bytes) as? [String:Any] else { return s.finishVideo(nonce, nil) }
+      return s.finishVideo(nonce, row)
     }
     if event.hasPrefix("permissions ") { return permissionsFrame(event, s) }
     if event.hasPrefix("coach ") {

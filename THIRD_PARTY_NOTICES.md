@@ -1,5 +1,7 @@
 # 第三方内容
 
+HostVideo 的可选授权播放后端使用 [FFmpeg](https://ffmpeg.org/) 的 libavformat、libavcodec 和 libavutil。自有样片测试基线为 [FFmpeg 8.1.1 源码](https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz)，SHA-256 为 `b6863adde98898f42602017462871b5f6333e65aec803fdd7a6308639c52edf3`。本地最小构建的配置报告为 LGPL 2.1 或更高版本，未开启 GPL 或 nonfree。见[构建脚本与说明](host-app/plugins/phub_media/native/README.md)。对外分发前需按实际构建核对许可通知、对应源码和重新链接材料。
+
 LtVox 引擎、模型及词典见 host-app/flutter/android/app/src/main/cpp/ltvox/README.md 和 assets/licenses/ltvox。Gradle Wrapper 和构建时获取的 QuickJS、Lynx、Sherpa 等遵循各自上游许可。第三方标识、头像、游戏插图、音频、模型和示例包内依赖须逐项复核，不在原创代码许可范围内。
 
 本仓库根目录许可仅适用于有权授权的原创代码。第三方软件、素材和商标保留各自条款。候选阶段不得据此认定全部内容已获公开再分发授权。

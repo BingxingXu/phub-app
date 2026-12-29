@@ -28,7 +28,8 @@ export type HostCapabilityConsent = {
   declared: HostCapabilityGrant;
 };
 /** Only version 1 is understood. Absence means unsupported, never implicit consent. */
-export type HostFeature = 'networkGroups' | 'securePersistence' | 'mediaHeaders' | 'backupSources' | 'splitTracks';
+const hostFeatures = ['networkGroups','securePersistence','mediaHeaders','backupSources','splitTracks','mediaDecrypt','clearKey'] as const;
+export type HostFeature = (typeof hostFeatures)[number];
 export type HostFeatures = Partial<Record<HostFeature, 1>>;
 export type HostNetworkSupport = { capabilities: HostFeatures };
 export type HostNetworkSessionOptions = { group: string; persist?: boolean };
@@ -668,8 +669,8 @@ export function registerPageTools(tools:PageTool[], options:{watch?:boolean}={})
 function readFeatures(value: unknown): HostFeatures {
   const features: HostFeatures = {};
   if (value && typeof value === 'object' && !Array.isArray(value)) {
-    for (const key of ['networkGroups','securePersistence','mediaHeaders','backupSources','splitTracks'] as const) {
-      if ((value as Record<string,unknown>)[key] === 1) features[key] = 1;
+    for (const key of hostFeatures) {
+      if (Object.prototype.hasOwnProperty.call(value, key) && (value as Record<string,unknown>)[key] === 1) features[key] = 1;
     }
   }
   return features;

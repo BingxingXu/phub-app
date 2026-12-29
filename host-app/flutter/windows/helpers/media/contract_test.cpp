@@ -1,11 +1,13 @@
 #include "quality.h"
 #include "bridge.h"
+#include "clear_key_source.h"
 #include "package_grant.h"
 #include "projection.h"
 #include "../track_pages.h"
 #include "../packages.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 
@@ -28,8 +30,119 @@ void WriteSecret(const std::string& key,const std::string& data) { vault[key]=da
 void EraseSecret(const std::string& key) { vault.erase(key); }
 std::string NewHandle() { static int serial=0; return "ng:"+std::to_string(++serial)+std::string(36,'a'); }
 }  // namespace phub::media
+namespace {
+void CheckProtected(const std::shared_ptr<Bridge>& page,const std::string& src,const char* fixture) {
+  ClearKeyBinding binding;
+  auto caps=Json::parse(page->Invoke("getVideoSupport",{})).at("capabilities");
+  Expect(!binding.Update(src,true,{}) && !binding.Protected() && !binding.Get());
+  // Public fixture values from phub_media/native/tests/fixture.sh.
+  auto keys=std::make_shared<PlaybackKeys>();
+  keys->kid="00112233445566778899aabbccddeeff";
+  keys->key="0123456789abcdef0123456789abcdef";
+  Reject([&]{binding.Update(src,false,keys);});
+  Expect(binding.Protected());
+  Reject([&]{binding.Get();});
+  auto bad=std::make_shared<PlaybackKeys>();
+  bad->kid=keys->kid;
+  Reject([&]{binding.Update(src,true,bad);});
+  bad->key=std::string(32,'z');
+  Reject([&]{binding.Update(src,true,bad);});
+#if defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
+  Expect(caps.at("clearKey")==1 && binding.Update(src,true,keys));
+  Expect(!binding.Update(src,true,keys) && !binding.Update(src,true,{}));
+  binding.Stop();
+  Expect(binding.Protected());
+  Reject([&]{binding.Get();});
+  Expect(binding.Update(src,true,keys));
+  auto split=page->OpenSingle(src);
+  split.audio=split.video;
+  Reject([&]{ClearKeySource::Start(split,keys);});
+  Reject([&]{page->OpenSingle("https://outside.example.org/v.mp4");});
+  auto await=[](const std::function<bool()>& ready) {
+    for (int i=0;i<3000;++i) {
+      if (ready()) return;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    throw std::runtime_error("worker timed out");
+  };
+  auto large=page->OpenSingle(src);
+  large.video=[](uint64_t,uint32_t){return Range{"x",phub_media::ClearKeyMovie::kLimit+1};};
+  auto denied=ClearKeySource::Start(large,keys);
+  Reject([&]{await(denied);});
+  // Hold an in-flight request while retiring the native player.
+  std::promise<void> entered,release,finished;
+  auto gate=release.get_future().share();
+  auto late=page->OpenSingle(src);
+  late.video=[&](uint64_t,uint32_t) {
+    entered.set_value();
+    gate.wait();
+    finished.set_value();
+    return Range{"x",1};
+  };
+  auto transient=std::make_shared<PlaybackKeys>();
+  transient->kid=keys->kid;
+  transient->key=keys->key;
+  std::weak_ptr<const PlaybackKeys> held=transient;
+  auto retire=ClearKeySource::Start(late,std::move(transient));
+  entered.get_future().wait();
+  retire={};
+  Expect(held.expired());
+  release.set_value();
+  finished.get_future().wait();
+  Reject([&]{late.video(0,12);});
+  if (fixture) {
+    auto run=[&](const char* name,KeysForPlayback license,bool playable) {
+      std::ifstream file(std::string(fixture)+"/"+name,std::ios::binary);
+      std::string data((std::istreambuf_iterator<char>(file)),{});
+      Expect(data.size()>1024);
+      size_t pos=0;
+      const auto ui=std::this_thread::get_id();
+      server=[&](const Request& req,const Guard&) {
+        Expect(std::this_thread::get_id()!=ui && req.url.Origin()+req.url.target==src);
+        Expect(req.headers.size()==1 && req.headers.at("Range")==
+            "bytes="+std::to_string(pos)+"-"+std::to_string(pos+1024*1024-1));
+        const auto start=pos;
+        auto body=data.substr(pos,1024);
+        pos+=body.size();
+        return Response{206,body,"","bytes "+std::to_string(start)+"-"+std::to_string(pos-1)+
+                                     "/"+std::to_string(data.size()),{}};
+      };
+      auto tracks=page->OpenSingle(src);
+      std::atomic<bool> live{true};
+      tracks.current=[&,check=tracks.current] { Require(live); check(); };
+      auto ready=ClearKeySource::Start(tracks,license);
+      if (playable) {
+        await(ready);
+        auto header=tracks.video(0,12);
+        Expect(header.bytes.substr(4,4)=="ftyp" && header.total>1024);
+        Expect(tracks.video(header.total-4,100).bytes.size()==4);
+        live=false;
+        Reject([&]{ready();});
+        live=true;
+      } else Reject([&]{await(ready);});
+      Expect(pos==data.size());
+      Reject([&]{tracks.video(0,12);});
+      server={};
+    };
+    run("licensed.mp4",binding.Get(),true);
+    bad->key=keys->key;
+    bad->kid[0]='f';
+    run("licensed.mp4",bad,false);
+    run("plain.mp4",binding.Get(),false);
+    std::cout<<"Authorized CENC MP4: worker, Range, seek, revocation, wrong KID and plaintext rejection passed\n";
+  }
+#else
+  (void)fixture;
+  Expect(!caps.contains("clearKey"));
+  Reject([&]{binding.Update(src,true,keys);});
+  Expect(binding.Protected() && !binding.Update(src,true,{}));
+  Reject([&]{binding.Get();});
+#endif
+  Expect(binding.Update(src+"?other",true,{}) && !binding.Protected() && !binding.Get());
+}
+}
 int main(int argc,char** argv) {
-  Expect(argc==2);
+  Expect(argc==2 || argc==3);
   {
     phub::video::TrackPages pages;
     const auto data=Json::parse(R"({"status":{"video":"ready"},"video":{"episode":"opaque","title":"ok","secret":"ignore"},"trackSegments":{"subtitles":1,"danmaku":2}})");
@@ -89,6 +202,7 @@ int main(int argc,char** argv) {
   Reject([&]{disabled->OpenMp4(src,sources.dump());});
   grant.validated=true;
   auto page=std::make_shared<Bridge>(grant);
+  CheckProtected(page,src,argc==3 ? argv[2] : nullptr);
   {
     Expect(!Json::parse(disabled->Invoke("getVideoSupport",{})).contains("qualityVersion"));
     Expect(Json::parse(page->Invoke("getVideoSupport",{}))["qualityVersion"]==1);
@@ -141,7 +255,11 @@ int main(int argc,char** argv) {
     Expect(Json::parse(page->Invoke("getVideoSupport",{}))["capabilities"]["splitTracks"]==1);
     const auto resolved=QualitySource::Resolve({{"src",video},{"mediaTracks",tracks.dump()}});
     auto pair=page->OpenTracks(resolved.src,resolved.sources,resolved.tracks);
-    Expect(bool(pair.video) && bool(pair.audio));
+    Expect(bool(pair.video) && bool(pair.audio) && bool(pair.current));
+    pair.current();
+    active=false;
+    Reject(pair.current);
+    active=true;
     Reject([&]{page->OpenTracks(video,sources.dump(),tracks.dump());});
     Reject([&]{page->OpenTracks(audio,"",tracks.dump());});
     server=[](const Request& request,const Guard& check) {
@@ -168,13 +286,12 @@ int main(int argc,char** argv) {
   auto call=[](auto bridge,std::string method,std::vector<std::string> args) {
     return Json::parse(bridge->Invoke(method,args));
   };
-  {
+  auto checkPolicy=[&](const std::string& policy,bool reviewed) {
     auto live=[&]{ return active; };
-    std::ifstream input(std::string(argv[1]).substr(0,std::string(argv[1]).find_last_of("/"))+"/../../../../miniapps/bililite/resources/windows.json");
-    const auto policy=Json::parse(input).dump();
     Reject([&]{ PackageGrant(policy,"local","",live); });
     auto bili=PackageGrant(policy,"local",std::string(32,'a'),live);
-    Expect(phub::packages::Media(bili.app)!=nullptr);
+    if (reviewed) Expect(bili.app=="bililite" && phub::packages::Media(bili.app)!=nullptr);
+    else Expect(bili.app=="test.synthetic");
     Restrict(bili,R"({"networkHosts":["api.bilibili.com","passport.bilibili.com","www.bilibili.com","i0.hdslb.com","subtitle.hdslb.com"],
         "networkGroups":[{"id":"account","origins":["https://api.bilibili.com","https://passport.bilibili.com"]}],
         "mediaDomains":["*.bilivideo.com"]})");
@@ -265,7 +382,33 @@ int main(int argc,char** argv) {
     Reject([&]{ preview->ReadImage("https://i0.hdslb.com/bfs/test.webp"); });
     Expect(reads==4);
     server={};
-  }
+  };
+  // Exercise the same in-memory requests even in standalone CI, where
+  // no reviewed packages are installed. This fixture grants no runtime access.
+  checkPolicy(R"({
+    "app":"test.synthetic",
+    "sites":{"api.bilibili.com":"bilibili.com","passport.bilibili.com":"bilibili.com","bilivideo.com":"bilivideo.com"},
+    "groups":{"account":["https://api.bilibili.com","https://passport.bilibili.com"]},
+    "referers":["https://www.bilibili.com"],"mediaSuffixes":["bilivideo.com"],
+    "images":{"https://i0.hdslb.com":"/bfs/","https://i1.hdslb.com":"/bfs/"},
+    "resources":["https://aisubtitle.hdslb.com","https://subtitle.hdslb.com","https://i0.hdslb.com","https://i1.hdslb.com"],
+    "resourceArray":"body","status":[],
+    "anonymous":{"https://api.bilibili.com":["/x/web-interface/popular","/x/v2/dm/web/seg.so","/x/web-interface/nav"]},
+    "binary":["https://api.bilibili.com/x/v2/dm/web/seg.so"],
+    "responses":{"https://api.bilibili.com/x/player/wbi/v2":"directory","https://api.bilibili.com/x/web-interface/nav":"account"},
+    "projections":{
+      "account":{"keys":["code","data","mid"]},
+      "directory":{"fields":["code","data.subtitle.subtitles.lan","data.subtitle.subtitles.subtitle_url"],
+                   "resourceField":"data.subtitle.subtitles.subtitle_url"}
+    }
+  })",false);
+  std::cout<<"Synthetic policy contract passed\n";
+#ifdef PHUB_TEST_REVIEWED_MEDIA
+  checkPolicy(
+#include "contract_policy.inc"
+    ,true);
+  std::cout<<"Reviewed bililite policy contract passed\n";
+#endif
   auto start=[&](auto bridge) {
     return call(bridge,"createNetworkSession",{login,open}).at("sessionId").template get<std::string>();
   };
@@ -301,6 +444,90 @@ int main(int argc,char** argv) {
   auto exchange=call(page,"requestWithOptions",{login,options.dump()});
   Expect(exchange["body"]==fixture["status"]["response"]["body"]);
   Expect(exchange.dump().find("hidden")==std::string::npos);
+  {
+    // The general request allowlist does not extend the media source policy.
+    Json all=Json::object();
+    for (const auto* name:{"Accept","Accept-Language","User-Agent","X-Requested-With","Content-Type",
+        "X-Khronos","X-Helios","X-Medusa","X-SS-Stub","X-SS-Req-Ticket","X-Gorgon",
+        "X-Argus","X-Ladon","X-XS-From-Web","X-SS-DP","X-TT-Request-Tag","X-TT-Store-Region",
+        "X-TT-Store-Region-Src","X-VC-BDTuring-SDK-Version","LC","SDK-Version","X-Reading-Request",
+        "Content-Encoding"}) all[name]="sample";
+    all["ReFeReR"]=login+"/page";
+    Expect(all.size()==24);
+    int sent=0;
+    auto request=[&](Json headers) {
+      auto input=options;
+      input["headers"]=std::move(headers);
+      return call(page,"requestWithOptions",{login,input.dump()}).at("ok").get<bool>();
+    };
+    server=[&](const Request& req,const Guard&) {
+      ++sent;
+      if (sent==1) {
+        Expect(req.headers.size()==25 && req.headers.at("referer")==login+"/page" &&
+               req.headers.at("x-requested-with")=="sample");
+        return Response{302,"","/next","",{}};
+      }
+      if (sent==2) {
+        Expect(req.headers.size()==25 && req.headers.at("sdk-version")=="sample");
+        return Response{302,"",api+"/next","",{}};
+      }
+      Expect(sent==3 && req.headers.size()==1 && req.headers.at("Cookie")=="session=test");
+      return Response{200,R"({"code":0})","","",{}};
+    };
+    Expect(request(all) && sent==3);
+    server=[&](const Request&,const Guard&) {
+      ++sent;
+      return Response{200,R"({"code":0})","","",{}};
+    };
+    Json limit=Json::object();
+    size_t remaining=16384;
+    for (const auto* name:{"accept","accept-language","user-agent","content-type"}) {
+      size_t count=std::min<size_t>(4096,remaining-std::string(name).size());
+      limit[name]=std::string(count,'x');
+      remaining-=std::string(name).size()+count;
+    }
+    Expect(remaining==0 && request(limit));
+    limit["content-type"]=limit["content-type"].get<std::string>()+"x";
+    Expect(!request(limit));
+    all["accept"]="duplicate";
+    Expect(!request(all) && !request({{"SDK-version","a"},{"sdk-version","b"}}));
+    auto duplicate=options.dump();
+    duplicate.pop_back();
+    duplicate+=R"(,"headers":{"Accept":"a","Accept":"b"}})";
+    Expect(!call(page,"requestWithOptions",{login,duplicate}).at("ok").get<bool>());
+    for (const auto* name:{"Cookie","authorization","Host","Range","Origin","Proxy-Authorization",
+                          "Content-Length","Transfer-Encoding","Accept ","x-other"})
+      Expect(!request({{name,"invalid"}}));
+    for (const Json& value:Json::array({1,nullptr,false,"a\rb","a\nb","a\tb","\x7f","\xc3\xa9",
+                                       std::string(4097,'x')})) Expect(!request({{"Accept",value}}));
+    for (const auto* url:{"https://other.example.org/","http://login.example.com/",
+                          "https://login.example.com/?private","https://login.example.com/#fragment"})
+      Expect(!request({{"REFERER",url}}));
+    for (const auto* name:{"Accept","X-Requested-With","LC","referer","user-agent"}) {
+      auto extra=sources;
+      extra.at(0)["headers"][name]="sample";
+      Reject([&]{page->OpenMp4(src,extra.dump());});
+    }
+    auto oversized=sources;
+    oversized.at(0)["headers"]["User-Agent"]=std::string(1025,'x');
+    Reject([&]{page->OpenMp4(src,oversized.dump());});
+    Expect(sent==4);
+  }
+  // A revoked audio-only session must also revoke control of the pair.
+  {
+    auto tied=grant;
+    tied.media.insert(api);
+    tied.cookie_media.insert(api);
+    tied.remembered.clear();
+    auto child=std::make_shared<Bridge>(tied);
+    auto token=call(child,"createNetworkSession",{login,R"({"group":"account"})"}).at("sessionId").get<std::string>();
+    auto split=fixture.at("splitTracks");
+    split["audioSrc"]={{"src",api+"/sound.m4a"},{"sessionId",token}};
+    auto control=child->OpenTracks(split["videoSrc"]["src"],"",split.dump()).current;
+    control();
+    Expect(call(child,"clearNetworkSession",{token})["ok"]);
+    Reject(control);
+  }
   auto old=options;
   old["headers"]={{"Cookie","malicious"}};
   Expect(!call(page,"requestWithOptions",{api,old.dump()})["ok"].get<bool>());

@@ -6,6 +6,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WatchToolsTest {
+    @Test fun onlineConsentIsBoundToEpisodeSourceRoleLoginAndExactModel() {
+        fun endpoint(path: String = "one", model: String = "a", key: String = "fixture") =
+            requireNotNull(HostCustomModel.Endpoint.parse("https://model.example.invalid/$path",model,key))
+        val scope = WatchMediaScope("episode-1","player-key","role")
+        val login = HostSession("","",0,"user","",null)
+        val consent = WatchCloudGrant(scope,login.loginId,endpoint())
+        assertTrue(consent.matches(scope,login.copy(accessToken="rotated").loginId,endpoint()))
+        for (other in listOf(null,scope.copy(episode="episode-2"),scope.copy(source="new"),
+            scope.copy(role="other"))) assertFalse(consent.matches(other,login.loginId,endpoint()))
+        assertFalse(consent.matches(scope,null,endpoint()))
+        assertFalse(consent.matches(scope,"new-login",endpoint()))
+        for (other in listOf(null,endpoint(path="two"),endpoint(model="b"),endpoint(key="rotated"))) {
+            assertFalse(consent.matches(scope,login.loginId,other))
+        }
+    }
+
+    @Test fun staleAutomaticTurnsAbortTransportInBothClockDirections() {
+        val late = HostChatCall()
+        assertFalse(late.expireVideoTurn(800L,12800L))
+        assertFalse(late.isCancelled)
+        assertTrue(late.expireVideoTurn(800L,12801L))
+        assertTrue(late.isCancelled)
+        val rewind = HostChatCall()
+        assertTrue(rewind.expireVideoTurn(800L,799L))
+        assertTrue(rewind.isCancelled)
+        val http = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder()
+            .url("https://never-called.example.invalid/").build())
+        rewind.attach(http)
+        assertTrue(http.isCanceled())
+    }
+
     @Test fun preparationKeepsTheSharedFrameContractAndBoundsContext() {
         val prompt = VideoPrepAgent.preparationPrompt("语".repeat(451), "段".repeat(201))
         for (rule in listOf("video_inspect", "focus", "帧编号", "summary", "cues", "前段摘要仅供衔接")) {

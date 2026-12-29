@@ -1223,6 +1223,10 @@ struct WindowsBusiness::Impl {
         auto args = call.arguments() ? std::get_if<Map>(call.arguments()) : nullptr;
         if (!args) throw Failure{"invalid"};
         Handle(call.method_name(), *args, result);
+#ifdef PHUB_VIDEO_LIBRARY
+      } catch (media::Denied denied) {
+        result->Error(denied.code);
+#endif
       } catch (Failure error) {
         if (call.method_name() == "replayVoice" && std::string(error.code) == "failed")
           result->Error("unavailable");
@@ -2230,6 +2234,9 @@ struct WindowsBusiness::Impl {
       if (!staged.empty()) local::WriteModelZip(account.owner,staged,{});
       throw;
     }
+#ifdef PHUB_VIDEO_LIBRARY
+    if (!create) videos.RevokeRole(Text(args,"id"));
+#endif
     if (!prior.empty()) local::WriteModelZip(account.owner,prior,{});
     DiscardModel();
     rolePhotoId.clear();
@@ -2533,7 +2540,19 @@ struct WindowsBusiness::Impl {
       const auto& action = Text(args, "action");
 #ifdef PHUB_VIDEO_LIBRARY
       if (Text(args, "page") == "profile.videos") {
-        if (action != "read" && !Foreground()) throw Failure{"foreground_required"};
+        auto exchange=[this](video::PlaybackRequest request){return runtimes.VideoControl(account.owner,request);};
+        const bool attach=action=="open" && args.count(Value("authorizedSourceId"));
+        if (attach || action=="command" || action=="events" || action=="watch" || action=="close") {
+          if (action!="events" && action!="close" && !Foreground() && (attach || !videos.Foreground()))
+            throw Failure{"foreground_required"};
+          return reply->Success(videos.PlayerAction(account.owner,action,args,exchange));
+        }
+        if (action!="read" && action!="cancel" && !Foreground()) throw Failure{"foreground_required"};
+        // Account and scope are already checked. A matched poll needs no
+        // runtime IPC, voice directory, extension registry or library scan.
+        if (action=="read") {
+          if (auto progress=videos.Progress(account.owner,args)) return reply->Success(*progress);
+        }
         bool frames=false,sound=false;
         std::set<std::string> external;
         if (action == "redo") {
@@ -2563,13 +2582,12 @@ struct WindowsBusiness::Impl {
         auto id = model || changed || action == "read" ? std::string{} : Text(args, "id");
         const bool restricted=action=="download" && args.count(Value("wifi")) && Argument<bool>(args,"wifi");
         const auto operation=(model || changed) ? "read" : restricted ? "downloadUnmetered" : action;
-        return reply->Success(videos.Handle(window, account.owner, runtimes.VideoStatus(), operation,
+        auto response=videos.Handle(window, account.owner, runtimes.VideoStatus(), operation,
                                             id, local::VoiceDirectory(), frames, sound, external,
                                             action=="redo" && args.count(Value("continueAnalysis")) &&
-                                                Argument<bool>(args,"continueAnalysis"),
-                                            action == "prepare" || action == "playPrepared"
-                                                ? Text(args, "destination") : std::string{},
-                                            action=="prepare" ? Text(args,"asrDir") : std::string{}));
+                                                Argument<bool>(args,"continueAnalysis"),args);
+        if (action=="read") video::wire::Online::Inspect(exchange({}),std::get<Map>(response));
+        return reply->Success(response);
       }
 #endif
       if (Text(args, "page") == "profile.voice") {
@@ -2748,7 +2766,7 @@ struct WindowsBusiness::Impl {
         auto name = local::LoadGuest(account.owner).engine;
         if (action == "save" || action == "clear") {
 #ifdef PHUB_VIDEO_LIBRARY
-          videos.CancelPreparation();
+          videos.RevokeModel();
 #endif
           if (action == "save") {
             config.Save(account.owner, Text(args, "address"), Text(args, "model"), Text(args, "secret"));

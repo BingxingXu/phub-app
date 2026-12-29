@@ -20,7 +20,7 @@ libs=("$sdk/lib/lynx.dll.lib" -luser32 -lshell32 -lole32 -ldwmapi -lbcrypt)
 if [[ "${PHUB_WINDOWS_MEDIA:-0}" == 1 ]]; then
   flags+=(-DPHUB_WINDOWS_MEDIA -isystem "${JSON_INCLUDE:?Set JSON_INCLUDE as in helpers/media/check.sh}")
   libs+=(.cache/media/{registration,player,bridge,http,policy}.obj
-    -lwinhttp -lcrypt32 -lbcrypt -lws2_32 -ladvapi32 -luuid -lmf -levr -lcomctl32 -lmfplat -lmfplay -lmfuuid)
+    -lwinhttp -lcrypt32 -lbcrypt -lws2_32 -ladvapi32 -luuid -lgdi32 -lmf -levr -lcomctl32 -lmfplat -lmfplay -lmfuuid)
 fi
 if [[ "${PHUB_WINDOWS_SESSION:-0}" == 1 ]]; then
   # The standalone probe has no game/session bridge. Compile the integrated

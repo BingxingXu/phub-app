@@ -387,6 +387,9 @@ jobs:
           foreach ($file in 'phub_desktop.exe','PHubLocal.exe','lynx.dll','lynx_core.js','lynx-data/icudtl.dat','flutter_windows.dll','data/app.so','data/icudtl.dat','data/flutter_assets/AssetManifest.bin') {
             if (!(Test-Path $file -PathType Leaf) -or !(Get-Item $file).Length) { throw "Missing $file" }
           }
+      - name: Verify offline media in an isolated Release build
+        working-directory: host-app/flutter
+        run: python -B windows/helpers/media/verify_windows.py --library-only
       - uses: actions/upload-artifact@v4
         with:
           name: PHub-windows-x64-${{ github.sha }}

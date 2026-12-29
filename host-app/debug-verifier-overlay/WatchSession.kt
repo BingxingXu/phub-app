@@ -12,6 +12,27 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 internal data class WatchParticipant(val id:String, val name:String)
+
+// Source is a host-scoped digest of the stable playback ID (or the URL when
+// no ID exists). The page's episode label alone cannot grant cloud access.
+internal data class WatchMediaScope(val episode: String, val source: String, val role: String)
+internal class WatchCloudGrant(
+    private val scope: WatchMediaScope, private val loginId: String?,
+    private val endpoint: HostCustomModel.Endpoint
+) {
+    fun matches(media: WatchMediaScope?, login: String?, model: HostCustomModel.Endpoint?): Boolean =
+        media == scope && login == loginId && model != null && endpoint.url == model.url &&
+            endpoint.model == model.model && endpoint.key == model.key
+}
+
+/** Media time, shared by the online and downloaded players. Also cancel an
+ * HTTP call that is still waiting for a response or hasn't attached yet. */
+internal fun HostChatCall.expireVideoTurn(at: Long, now: Long): Boolean {
+    if (!isCancelled && at >= 0 && now >= at && now - at <= 12_000L) return false
+    cancel()
+    return true
+}
+
 /** Native, episode-scoped cues use media time. Never catch up across a seek. */
 internal data class WatchCue(val atMs:Long, val text:String)
 
@@ -49,9 +70,11 @@ internal class WatchSession(
     private val members=mutableMapOf("user" to WatchParticipant("user","我"))
     private val voice=HostVoicePlayer(owner)
     private val history=ArrayDeque<String>()
+    private var automaticAt: Long? = null
     private var current:HostChatCall?=null
         set(value) {
             field=value
+            automaticAt=null
             chat.generating=value!=null
             chat.partial=""
         }
@@ -85,14 +108,19 @@ internal class WatchSession(
         ask(prompt.user, auto = true, contextRequest = turn)
     }
 
-    private var cloud: HostCustomModel.Endpoint? = null
+    private var cloud: WatchCloudGrant? = null
+    private fun mediaScope(): WatchMediaScope? {
+        if (!registered || !enabled || episode.isBlank()) return null
+        val source = player?.watchSourceKey() ?: return null
+        return WatchMediaScope(episode,source,selected.id)
+    }
     private var next=0L
     private val search = RigSearch(owner, account)
     private var title=""
     private var prepared:WatchCueTrack?=null
     private var episode=""
     private val preparation=WatchPreparation(owner,account,app,{ foreground() && registered && !loading && permitted() },
-        { watchRole },::persona,{ prepared=it },{ event("preparation",JSONObject().put("label",it)) })
+        { watchRole },{ prepared=it },{ event("preparation",JSONObject().put("label",it)) })
     suspend fun videoInfo(full: Boolean = true): JSONObject? {
         if (!registered || !foreground() || !permitted() || episode.isBlank()) return null
         val before = episode
@@ -107,7 +135,17 @@ internal class WatchSession(
         kotlinx.coroutines.withTimeoutOrNull(90000L) { tools.prepareTracks(data,before,result,::current) }
         return result.takeIf { current() }
     }
-    fun sourceChanged() { preparation.media(episode) }
+    fun sourceChanged(sameMedia: Boolean = false) {
+        if (!sameMedia) cloud = null
+        preparation.media(episode)
+        positionChanged()
+    }
+    fun revokeMedia() {
+        cloud = null
+        suspendPage()
+        history.clear()
+        chat.forgetMessages()
+    }
     fun suspendPage() { pendingMenu=false;settings?.dismiss();chat.dismiss();preparation.stop(); invalidate() }
     internal fun attachTrack(view:HostVideoView,track:WatchCueTrack) {
         check(!closed && view===player)
@@ -222,16 +260,17 @@ internal class WatchSession(
             chat = { sheet.dismiss(); openChat() },
             extra = {
                 card {
-                    if (player != null && episode.isNotEmpty()) row("本集备课") {
-                        dismiss()
-                        player?.let(preparation::show)
-                    }
                     val endpoint = if (VideoPrepAgent.available) HostCustomModel(owner, account).saved else null
-                    if (endpoint != null) {
-                        toggle("本次使用云端陪看", "将角色设定、观影状态、近期对白、解说、对话和页面工具信息发送至 ${endpoint.url.host} 的 ${endpoint.model}，可能产生费用。", cloud != null) {
+                    val scope = mediaScope()
+                    if (endpoint != null && scope != null) {
+                        val login = HostSessionStore(owner).load()
+                        val valid = (login?.userId ?: HOST_GUEST) == account && permitted()
+                        if (!valid || cloud?.matches(scope,login?.loginId,endpoint) != true) cloud = null
+                        toggle("本集使用云端陪看", "将角色设定、观影状态、近期对白、解说、分析轨道、对话和页面工具信息发送至 ${endpoint.url.host} 的 ${endpoint.model}，可能产生费用。切集或换角色后需重新开启。", cloud != null, valid) {
                             invalidate()
                             history.clear()
-                            cloud = if (it) endpoint else null
+                            cloud = if (it && valid && permitted() && foreground() && scope == mediaScope())
+                                WatchCloudGrant(scope,login?.loginId,endpoint) else null
                         }
                     }
                 }
@@ -255,9 +294,16 @@ ${profile.override ?: profile.persona}
         view.watchActive(enabled)
     }
     fun detach(view:HostVideoView) {
-        if(player===view) { player=null; sourceChanged(); invalidate() }
+        if(player===view) { player=null; sourceChanged() }
     }
-    fun invalidate() {
+    // Pause and starting a fresh turn keep recent dialogue. A discontinuity
+    // cannot reuse even a completed answer from a later position.
+    fun positionChanged() {
+        history.clear()
+        chat.forgetMessages()
+        invalidate()
+    }
+    private fun invalidate() {
         prepared?.reset()
         interruptPlayback()
         dialog?.dismiss()
@@ -306,15 +352,14 @@ ${profile.override ?: profile.persona}
             "chat" -> check(openChat())
             "prepare" -> {
                 require(registered && foreground() && episode.isNotEmpty())
-                preparation.show(requireNotNull(player))
+                Toast.makeText(owner,"下载后请到「我的 → 下载与分析」选择 AI 备课",Toast.LENGTH_LONG).show()
             }
             "media" -> {
                 settings?.dismiss()
                 if (registered) owner.agentContext?.clearDynamic()
+                val previous = episode
                 episode=p.optString("episode").take(1024)
-                preparation.media(episode)
-                history.clear()
-                invalidate()
+                sourceChanged(sameMedia = episode.isNotBlank() && previous == episode)
                 title=VideoBackground.displayText(p.opt("title"),160).orEmpty()
                 player?.clearComments()
             }
@@ -359,8 +404,13 @@ ${profile.override ?: profile.persona}
     }
     fun tick(view:HostVideoView) {
         if(player!==view || !foreground()) return
+        automaticAt?.let { at ->
+            if (current?.expireVideoTurn(at,view.getCurrentPosition()) == true) current = null
+        }
         preparation.bind(view)
         if(!enabled || !view.isPlaying() || !permitted()) return
+        val remaining = view.getDuration() - view.getCurrentPosition()
+        if (view.getDuration() > 0 && remaining <= 3000) return
         val track = prepared
         val due = track?.advance(view.getCurrentPosition()) != null
         if (track != null && !due) return
@@ -400,14 +450,18 @@ ${profile.override ?: profile.persona}
         val view=player
         val context=view?.watchContext()?.put("title",title) ?: JSONObject().put("title",title)
         val turn=if(!auto && round==0) pageTurn(watchRole.name) { enabled } else null
+        val evidence = view?.let { preparation.evidence(it.getCurrentPosition()) }
+        evidence?.optJSONArray("analysis")?.let { context.put("analysis",it) }
         val request = JSONObject()
             .put("kind", if (contextRequest != null) "event" else if (auto) "auto" else "chat")
             .put("persona", persona()).put("input", input).put("state", context)
             .put("history", history.joinToString("\n").takeLast(900))
             .put("tools", turn?.definitions).put("toolInstruction", turn?.instruction)
-            .put("evidence", view?.let { preparation.evidence(it.getCurrentPosition()) })
-        val endpoint = cloud?.takeIf { contextRequest == null && view != null && episode.isNotEmpty() }
-        val frame = if (endpoint == null) view?.watchFrame() else null
+            .put("evidence", evidence)
+        if (auto && contextRequest == null && view != null) automaticAt = context.getLong("positionMs")
+        val scope = mediaScope()
+        val grant = cloud?.takeIf { contextRequest == null && scope != null }
+        val frame = if (grant == null) view?.watchFrame() else null
         worker.execute {
             val answer=runCatching {
                 val delta: ((String) -> Unit)? = if(auto) null else { chunk ->
@@ -422,8 +476,17 @@ ${profile.override ?: profile.persona}
                 }
                 if (web.isNotEmpty()) request.put("webContext", web)
                 RigWatchTurn.run(request, call) { body ->
-                    if (endpoint != null) VideoPrepAgent.request(endpoint, call, body)
-                    else RigWatchTurn.local(owner, body, call, auto, frame, delta)
+                    if (grant == null) RigWatchTurn.local(owner, body, call, auto, frame, delta)
+                    else {
+                        val login = HostSessionStore(owner).load()
+                        val endpoint = HostCustomModel(owner,account).saved
+                        if (!permitted() || (login?.userId ?: HOST_GUEST) != account ||
+                            !grant.matches(scope,login?.loginId,endpoint)) {
+                            main.post { if (cloud === grant) revokeMedia() }
+                            error("watch authorization changed")
+                        }
+                        VideoPrepAgent.request(requireNotNull(endpoint), call, body)
+                    }
                 }
             }
             frame?.recycle()
@@ -437,13 +500,13 @@ ${profile.override ?: profile.persona}
                 if (reply == null) {
                     if (!auto) Toast.makeText(owner, when {
                         !VideoPrepAgent.available -> "当前版本未启用 Rig 陪看"
-                        endpoint != null -> "云端陪看失败，请检查模型配置"
+                        grant != null -> "云端陪看失败，请检查模型配置"
                         else -> "本地推理不可用，请检查本地模型"
                     }, Toast.LENGTH_LONG).show()
                     return@post
                 }
                 if (auto && contextRequest == null && view != null &&
-                    (!view.isPlaying() || view.getCurrentPosition() - context.optLong("positionMs") !in 0L..12000L)) return@post
+                    (!view.isPlaying() || call.expireVideoTurn(context.getLong("positionMs"),view.getCurrentPosition()))) return@post
                 val text = reply.text
                 if (text.isBlank() || !permitted()) return@post
                 val handled=turn?.consume(text) { data ->

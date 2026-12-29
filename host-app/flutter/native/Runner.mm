@@ -305,7 +305,14 @@ static napi_value createHost(napi_env env, napi_value exports, const char *, voi
         NSArray<NSString *> *fields = [[NSString stringWithUTF8String:line+7] componentsSeparatedByString:@" "];
         if (fields.count != 3 || ![[NSUUID alloc] initWithUUIDString:fields.firstObject]) continue;
         dispatch_async(dispatch_get_main_queue(), ^{
-          NSDictionary *row = [PHDirectPlayer downloads:direct action:fields[1] key:fields.lastObject];
+          BOOL visible = self->_window.visible && !self->_window.miniaturized;
+          NSDictionary *row = !visible && [fields[1] hasPrefix:@"player:"] ? nil :
+              [PHDirectPlayer downloads:direct action:fields[1] key:fields.lastObject];
+          if (!visible && row[@"authorizedSourceId"]) {
+            NSMutableDictionary *downloadOnly = [row mutableCopy];
+            [downloadOnly removeObjectForKey:@"authorizedSourceId"];
+            row = downloadOnly;
+          }
           NSData *data = row ? [NSJSONSerialization dataWithJSONObject:row options:0 error:nil] : nil;
           report([NSString stringWithFormat:@"videos %@ %@",fields.firstObject,
               [data base64EncodedStringWithOptions:0] ?: @"error"].UTF8String);
@@ -358,7 +365,14 @@ static napi_value createHost(napi_env env, napi_value exports, const char *, voi
 
 - (void)applicationDidBecomeActive:(NSNotification *)note { [macPage foreground:YES]; }
 - (void)applicationWillResignActive:(NSNotification *)note { [macPage foreground:NO]; }
-- (void)windowDidMiniaturize:(NSNotification *)note { [macPage foreground:NO]; }
+- (void)windowDidBecomeKey:(NSNotification *)note {
+  // User-initiated window switches do not pass through the Flutter task list.
+  if (direct.available) report("media-focus");
+}
+- (void)windowDidMiniaturize:(NSNotification *)note {
+  if (direct.available) report("media-hidden");
+  [macPage foreground:NO];
+}
 - (void)windowDidDeminiaturize:(NSNotification *)note { [macPage foreground:YES]; }
 - (void)windowWillClose:(NSNotification *)note { [macPage close]; }
 - (void)windowDidResize:(NSNotification *)notification {

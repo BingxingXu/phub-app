@@ -14,6 +14,131 @@ import org.json.JSONArray
 class VideoLibraryTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    @Test fun pollLiveAnalysisWithoutRebuildingTheLibrary() {
+        org.junit.Assume.assumeTrue(BuildConfig.DEBUG && context.packageName.endsWith(".quality.minigametest"))
+        check(HostSessionStore(context).load() == null)
+        val owner = "poll-"+java.util.UUID.randomUUID()
+        val ids = List(120) { HostMediaFiles.digest("$owner-$it") }
+        val id = ids.last()
+        val prefs = context.getSharedPreferences("video-library-v1",0)
+        val dir = VideoLibrary.dir(context,id).apply { check(mkdirs()) }
+        val edit = prefs.edit()
+        val intent = android.content.Intent(context,HostFlutterActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        var host: HostFlutterActivity? = null
+        try {
+            VideoDownload(context,request("fmp4.m3u8"),dir,{_,_,_->}) { req ->
+                response(req,media(req)).build()
+            }.run()
+            for ((i,key) in ids.withIndex()) edit.putString(key,JSONObject()
+                .put("owner",owner).put("id",key).put("created",i).put("title","视频 $i")
+                .put("state",if (key == id) "已下载" else "已暂停").put("url","hidden-$i").toString())
+            check(edit.commit())
+            val activity = instrumentation.startActivitySync(intent) as HostFlutterActivity
+            host = activity
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) {
+                var current = true
+                val bridge = FlutterSettings(activity,HostOwner(owner,null),null) { current }
+                suspend fun invoke(action: String, vararg params: Pair<String,Any>) =
+                    bridge.call(mapOf("page" to "profile.videos","action" to action,*params))
+                val codec = io.flutter.plugin.common.StandardMessageCodec.INSTANCE
+                fun bytes(row: Map<*,*>) = requireNotNull(codec.encodeMessage(row)).position()
+                try {
+                    val full = invoke("read")
+                    check(full["supportsAnalysisProgress"] == true)
+                    check((full["videos"] as List<*>).size == ids.size)
+                    val old = LongArray(5)
+                    for (i in old.indices) {
+                        val t = System.nanoTime()
+                        check(bytes(invoke("read")) >= 10000)
+                        old[i] = (System.nanoTime()-t)/1000
+                    }
+                    val start = invoke("analyze","id" to id,"selected" to listOf(VideoTimeline.AUDIO),
+                        "selectedDigests" to emptyMap<String,String>(),"restart" to true)
+                    val job = start["jobId"] as String
+                    val query = mapOf("id" to id,"jobId" to job,"preparing" to true)
+                    var maxBytes = 0
+                    val compact = LongArray(60)
+                    for (i in compact.indices) {
+                        val t = System.nanoTime()
+                        val row = invoke("read","progressOnly" to query)
+                        maxBytes = maxOf(maxBytes,bytes(row))
+                        compact[i] = (System.nanoTime()-t)/1000
+                        check(row.keys == setOf("progress"))
+                        val delta = row["progress"] as Map<*,*>
+                        check(delta.keys == setOf("id","jobId","stage") && delta["id"] == id &&
+                            delta["jobId"] == job && (delta["stage"] as String).isNotEmpty())
+                    }
+                    check(maxBytes < 1024)
+                    current = false
+                    val stale = runCatching { invoke("read","progressOnly" to query) }
+                    check(stale.exceptionOrNull() is BusinessFailure)
+                    current = true
+                    for (change in listOf("jobId" to "old","id" to ids.first(),"preparing" to false)) {
+                        check(invoke("read","progressOnly" to (query+change))["videos"] is List<*>)
+                    }
+                    val deadline = android.os.SystemClock.elapsedRealtime()+30000
+                    var final: Map<String,Any?>
+                    do {
+                        kotlinx.coroutines.delay(100)
+                        final = invoke("read","progressOnly" to query)
+                        check(android.os.SystemClock.elapsedRealtime() < deadline)
+                    } while (final["progress"] != null)
+                    val done = (final["videos"] as List<*>).map { it as Map<*,*> }.single { it["id"] == id }
+                    check(done["active"] == false && done["audioReusable"] == true && done["tracks"] == 3)
+                    val fullBytes = bytes(start)
+                    check(fullBytes > 20*maxBytes)
+                    instrumentation.sendStatus(0,android.os.Bundle().apply {
+                        putString("stream","VideoLibrary poll rows=120 fullBytes=$fullBytes progressMaxBytes=$maxBytes full5P50Us=${old.sorted()[2]} progress60P50Us=${compact.sorted()[30]} progressP95Us=${compact.sorted()[56]} stale=blocked terminalTracks=3\n")
+                    })
+                } finally { bridge.dispose() }
+            }
+        } finally {
+            host?.let { instrumentation.runOnMainSync { it.finish() } }
+            val clear = prefs.edit()
+            ids.forEach { clear.remove(it) }
+            check(clear.commit())
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun detailLookupChecksOwnershipWithoutParsingTheLibrary() {
+        val prefs = context.getSharedPreferences("video-library-v1",0)
+        val owner = "lookup-" + java.util.UUID.randomUUID()
+        val ids = List(120) { HostMediaFiles.digest("$owner-$it") }
+        val key = ids.last()
+        val edit = prefs.edit()
+        val payload = "v".repeat(1600)
+        for ((i,id) in ids.withIndex()) edit.putString(id, JSONObject().put("id",id)
+            .put("created",i).put("owner",owner).put("title","item-$i").put("url",payload).toString())
+        try {
+            check(edit.commit())
+            fun load() = VideoLibrary.lookup(context,owner,key)?.getString("title")
+            assertEquals("item-119",load())
+            assertNull(VideoLibrary.lookup(context,owner+"-other",key))
+            assertNull(VideoLibrary.lookup(context,owner,"counter"))
+            assertNull(VideoLibrary.lookup(context,owner,"../$key"))
+            fun elapsed(operation: () -> String?): Long {
+                val start = System.nanoTime()
+                check(operation() == "item-119")
+                return (System.nanoTime()-start)/1000
+            }
+            val before = List(20) { elapsed { VideoLibrary.list(context,owner)
+                .single { it.getString("id") == key }.getString("title") } }.sorted()
+            val after = List(240) { elapsed { load() } }.sorted()
+            instrumentation.sendStatus(0, android.os.Bundle().apply {
+                putString("stream","VideoLibrary lookup 120 rows scan20P50Us=${before[10]} direct240P50Us=${after[120]} direct240P95Us=${after[227]}\n")
+            })
+            check(prefs.edit().putString(key,prefs.getString(ids.first(),null)).commit())
+            assertNull(VideoLibrary.lookup(context,owner,key))
+            check(prefs.edit().putString(key,"{").commit())
+            assertNull(VideoLibrary.lookup(context,owner,key))
+        } finally {
+            val cleanup = prefs.edit()
+            ids.forEach { cleanup.remove(it) }
+            check(cleanup.commit())
+        }
+    }
     private fun request(path: String) = JSONObject().put("url","https://8.8.8.8/$path")
         .put("hosts",JSONArray(listOf("8.8.8.8"))).put("anyHost",false).put("consent","test.network")
     private fun response(req: Request, data: ByteArray) = Response.Builder().request(req)
@@ -296,7 +421,7 @@ class VideoLibraryTest {
             val duration = verifyVideo(file,4000000)
             assertTrue(duration in 3800L..4300L)
             val output = dir.resolve("analysis")
-            analyzeAudio(context,file,output,duration) {}
+            analyzeAudio(context,file,output,duration,HostChatCall()) {}
             val hook = VideoHook(context.assets.open("video-hooks/brightness.js").bufferedReader().use { it.readText() })
             hook.run(context,file,output,duration) {}
             val tracks = VideoLibrary.tracks(dir)
@@ -305,6 +430,69 @@ class VideoLibraryTest {
             assertTrue(output.resolve("events.jsonl").readText().contains("whispering"))
         } finally { dir.deleteRecursively() }
     }
+    @Test fun audioDependencyRerunUsesOnlyVerifiedCurves() {
+        val owner = "reuse-"+java.util.UUID.randomUUID()
+        val dir = File(context.cacheDir,owner).apply { check(mkdir()) }
+        val code = context.assets.open("video-hooks/voice-level.js").bufferedReader().use { it.readText() }
+        val hook = VideoLibrary.install(context,owner,code)
+        try {
+            val file = VideoDownload(context,request("fmp4.m3u8"),dir,{_,_,_->}) { req ->
+                response(req,media(req)).build()
+            }.run()
+            val duration = verifyVideo(file,4000000)
+            val output = dir.resolve("analysis")
+            val start = System.nanoTime()
+            analyzeAudio(context,file,output,duration,HostChatCall()) {}
+            val scoreMs = (System.nanoTime()-start)/1000000
+            check(AudioOutputs.reusable(dir))
+            val times = List(120) {
+                val t = System.nanoTime()
+                check(AudioOutputs.reusable(dir))
+                (System.nanoTime()-t)/1000
+            }.sorted()
+            val originals = VideoTimeline.audio.map { output.resolve("$it.track") } +
+                listOf(output.resolve("events.jsonl"),output.resolve(AudioOutputs.BINDING))
+            fun snapshot() = originals.map { it.lastModified() to HostMediaFiles.checksum(it) }
+            val before = snapshot()
+            val args = mapOf("selected" to listOf(hook.id),"selectedDigests" to mapOf(hook.id to hook.digest),
+                "reuseAudio" to true)
+            val plan = VideoTimeline.request(args,VideoLibrary.catalog(context,owner,true)).plan
+            val outcome = runCatching {
+                VideoLibrary.analyze(context,dir,owner,plan,duration,true) { name,_ ->
+                    assertEquals(hook.name,name)
+                    throw InterruptedException()
+                }
+            }
+            assertTrue(outcome.exceptionOrNull() is InterruptedException)
+            val journal = requireNotNull(AnalysisResume.read(dir))
+            assertEquals(true,journal.snapshot()["reuseAudio"])
+            assertEquals(false,journal.snapshot()["sound"])
+            fun rerun(restart: Boolean) = VideoLibrary.analyze(context,dir,owner,plan,duration,restart) { name,_ ->
+                assertEquals(hook.name,name)
+            }
+            val resume = System.nanoTime()
+            assertEquals("已完成",rerun(false))
+            val reusedMs = (System.nanoTime()-resume)/1000000
+            assertNull(AnalysisResume.read(dir))
+            assertEquals("已完成",rerun(true))
+            assertEquals(before,snapshot())
+            val original = VideoTrack.load(output.resolve("voice.track"))
+            val result = VideoTrack.load(output.resolve("${hook.digest}.track"))
+            assertEquals(original.values.first(),result.values.single(),0.00001f)
+            assertNotEquals("无采样",result.labels[0])
+            check(output.resolve("activity.track").delete())
+            assertFalse(AudioOutputs.reusable(dir))
+            assertTrue(runCatching { rerun(true) }.isFailure)
+            assertFalse(output.resolve("activity.track").exists())
+            instrumentation.sendStatus(0,android.os.Bundle().apply {
+                putString("stream","VideoLibrary audioReuse clipMs=$duration scoreMs=$scoreMs hookResumeMs=$reusedMs metadata120P95Us=${times[113]} repeat=ok missing=blocked curves+events=unchanged\n")
+            })
+        } finally {
+            VideoLibrary.uninstall(context,owner,hook)
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun tsAudioAndFrames() = checkStream("mpegts")
     @Test fun fragmentedAudioAndFrames() = checkStream("fmp4")
     @Test fun rejectAdditionalPermissions() {

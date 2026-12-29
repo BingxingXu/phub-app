@@ -145,6 +145,7 @@ bool Verify(Handle& file, const std::wstring& path, const char* digest) {
 struct Window {
   DWORD pid;
   HWND hwnd;
+  bool mediaRoot;
 };
 BOOL CALLBACK FindWindowForPid(HWND hwnd, LPARAM data) {
   auto* window = reinterpret_cast<Window*>(data);
@@ -152,6 +153,12 @@ BOOL CALLBACK FindWindowForPid(HWND hwnd, LPARAM data) {
   GetWindowThreadProcessId(hwnd, &pid);
   if (pid == window->pid && IsWindowVisible(hwnd) && !GetWindow(hwnd, GW_OWNER) &&
       !(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) {
+    if (window->mediaRoot) {
+      // Fullscreen moves the EVR child to a top-level STATIC. Commands must
+      // still enter the original Lynx window procedure.
+      wchar_t name[64]{};
+      if (!GetClassNameW(hwnd,name,64) || wcscmp(name,L"PHub.Lynx.View")) return TRUE;
+    }
     window->hwnd = hwnd;
     return FALSE;
   }
@@ -242,9 +249,9 @@ struct RuntimeManager::Task {
   DWORD pid = 0;
   ULONGLONG deadline = 0;
 
-  HWND WindowHandle() const {
+  HWND WindowHandle(bool mediaRoot=false) const {
     if (!process.value || WaitForSingleObject(process.value, 0) != WAIT_TIMEOUT) return nullptr;
-    Window match{pid, nullptr};
+    Window match{pid, nullptr,mediaRoot};
     EnumWindows(FindWindowForPid, reinterpret_cast<LPARAM>(&match));
     return match.hwnd;
   }
@@ -537,6 +544,26 @@ std::vector<video::Record*> RuntimeManager::VideoStatus() const {
   return records;
 }
 
+void RuntimeManager::ActivateMedia(const Task& task) {
+  if (task.channel!=Channel::media || activeMedia_==task.snapshot.generation) return;
+  activeMedia_=task.snapshot.generation;
+  ++mediaEpoch_;
+}
+
+video::PlaybackReply RuntimeManager::VideoControl(const std::string& owner,video::PlaybackRequest request) {
+  if (owner_!=owner) return {};
+  Task* active=nullptr;
+  for (const auto& task:tasks_) {
+    if (task->channel!=Channel::media || task->snapshot.state=="closing" ||
+        !task->process.value || WaitForSingleObject(task->process.value,0)!=WAIT_TIMEOUT) continue;
+    if (!active || active->activation<task->activation) active=task.get();
+  }
+  if (!active || active->snapshot.state=="opening") return {};
+  ActivateMedia(*active);
+  request.epoch=mediaEpoch_;
+  return active->transfer.Exchange(active->WindowHandle(true),request);
+}
+
 std::vector<Snapshot> RuntimeManager::Sessions() const {
   std::vector<Snapshot> result;
   for (const auto& task : tasks_) result.push_back(task->snapshot);
@@ -557,6 +584,7 @@ const Snapshot* RuntimeManager::Open(const std::string& id, const std::string& s
       if (!selection.empty() || (*old)->snapshot.state == "closing") return nullptr;
       if ((*old)->Control(false)) {
         (*old)->activation = (*old)->snapshot.seq = ++sequence_;
+        ActivateMedia(**old);
         if (onVisit && (*old)->snapshot.state == "ready") (*old)->visitHandle = onVisit(owner_, id, (*old)->progress);
       }
       return &(*old)->snapshot;
@@ -572,6 +600,7 @@ const Snapshot* RuntimeManager::Open(const std::string& id, const std::string& s
     state.state = "opening";
     task->activation = state.seq = ++sequence_;
     if (!task->Start(app, root, owner_, selection, nullptr, update)) return nullptr;
+    ActivateMedia(*task);
     if (old == tasks_.end()) tasks_.push_back(std::move(task));
     else *old = std::move(task);
     return &state;
@@ -584,7 +613,7 @@ bool RuntimeManager::Control(const std::string& session, int64_t generation, boo
     if (task->snapshot.session == session && task->snapshot.generation == generation) {
       if (!task->Control(close)) return false;
       task->snapshot.seq = ++sequence_;
-      if (!close) task->activation = task->snapshot.seq;
+      if (!close) { task->activation = task->snapshot.seq; ActivateMedia(*task); }
       if (!close && onVisit && task->snapshot.state == "ready") task->visitHandle = onVisit(owner_, task->snapshot.entry, task->progress);
       return true;
     }
@@ -613,6 +642,10 @@ bool RuntimeManager::Poll() {
         onProgress(owner_, task->visitHandle, task->progress);
     }
     if (moved) {
+      if (task->channel==Channel::media && task->snapshot.state=="ready") {
+        task->activation=sequence_+1;
+        ActivateMedia(*task);
+      }
       if (onVisit && task->snapshot.state == "ready") task->visitHandle = onVisit(owner_, task->snapshot.entry, task->progress);
       task->snapshot.seq = ++sequence_;
       changed = true;

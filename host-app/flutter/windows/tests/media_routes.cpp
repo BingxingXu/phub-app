@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "../helpers/video_record.h"
 #include "../helpers/track_pages.h"
 #include <cassert>

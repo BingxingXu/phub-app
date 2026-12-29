@@ -73,7 +73,7 @@ final class MacBusiness {
     guard let id = auth.session?.id else { return "guest" }
     return MacConversations.hash((auth.release?.absoluteString ?? "") + "|" + id)
   }
-  private var cloud: Bool { auth.configured && auth.session != nil && rig.available }
+  private var cloud: Bool { auth.configured && auth.session != nil && rig.remoteAvailable }
   private var engine: String {
     store.preferences.engine ?? "local"
   }
@@ -208,12 +208,12 @@ final class MacBusiness {
       capabilities += ["apps.scan", "scanFrames"]
       if scanner.canResume(auth.session?.id) { capabilities.append("scanResume") }
     }
-    if cloud || rig.available { capabilities.append("profile.model") }
-    let custom = rig.available ? HostCustomModel.read(account) : nil
-    if rig.available { capabilities.append("profile.api") }
+    if rig.remoteAvailable { capabilities.append("profile.model") }
+    let custom = rig.remoteAvailable ? HostCustomModel.read(account) : nil
+    if rig.remoteAvailable { capabilities.append("profile.api") }
     if rig.available { capabilities.append("modelInstall") }
     if rig.supportsVision && rig.selectedWeight()?.vision != nil && !rig.visionReady { capabilities.append("visionInstall") }
-    if rig.available { capabilities.append("pickChatImage") }
+    if rig.remoteAvailable { capabilities.append("pickChatImage") }
     return [
       "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
       "scope": scope, "storageKey": MacConversations.hash(account), "name": auth.session?.name ?? "访客",
@@ -355,8 +355,23 @@ final class MacBusiness {
       reply(value)
     case "hostSettings":
       if args["page"] as? String == "profile.videos" {
-        guard market.supportsPermissions, foreground else { throw BusinessError("unavailable") }
-        return videos.handle(args, builtin: store.roles.first(where: { $0.id == MacRole.xiaopi.id }) ?? .xiaopi, owner: MacConversations.hash(account), presenter: window, endpoint: VideoPreparation.supported ? HostCustomModel.read(account) : nil,
+        guard market.supportsPermissions else { throw BusinessError("unavailable") }
+        guard foreground else { throw BusinessError("foreground_required") }
+        return videos.handle(args, owner: MacConversations.hash(account), presenter: window,
+          authorize: { [weak self] in
+            guard let self, current(), self.foreground else { return nil }
+            guard VideoPreparation.supported else { return (self.store.roles, nil) }
+            if self.engine == "cloud" {
+              guard self.cloud else { return (self.store.roles, nil) }
+              let model = self.store.preferences.cloudModel
+              return (self.store.roles, .cloud(model) { [weak self] in
+                guard let self, current(), self.foreground, self.cloud, self.engine == "cloud",
+                      self.store.preferences.cloudModel == model else { return nil }
+                return self.auth
+              })
+            }
+            return (self.store.roles, HostCustomModel.read(self.account).map(VideoEndpoint.custom))
+          },
           pick: chooseDocument(lexicon: false, hook: true), current: { [weak self] in current() && self?.foreground == true }, command: runtime.video) { result in
             finish(result.map { $0 as Any })
           }
@@ -415,7 +430,7 @@ final class MacBusiness {
         if args["action"] as? String == "delete" { runtime.refreshGameWeight() }
         if engine == "local" && args["action"] as? String != "cloud" { local["local"] = rig.selectedWeight()?.id }
         guard cloud else {
-          guard rig.available, modelArgs["action"] as? String == "read" else { throw BusinessError("unauthorized") }
+          guard rig.remoteAvailable, modelArgs["action"] as? String == "read" else { throw BusinessError("unauthorized") }
           local["engine"] = engine
           local["cloud"] = false
           return reply(local)
@@ -435,7 +450,7 @@ final class MacBusiness {
         }
       }
       if args["page"] as? String == "profile.api" {
-        guard rig.available else { throw GuestInputError.unavailable }
+        guard rig.remoteAvailable else { throw GuestInputError.unavailable }
         if args["action"] as? String != "read" { videos.stopPreparation() }
         defer { if args["action"] as? String == "search" { runtime.refreshGameSearch() } }
         let search = RigSearch(MacConversations.hash(account))
@@ -660,6 +675,9 @@ final class MacBusiness {
         }
       }
       var value = try store.localRoles(args, tables:market.included(.table))
+      if let action = args["action"] as? String, ["save", "remove"].contains(action) {
+        videos.roleChanged(args["id"] as? String)
+      }
       if let image = value["photo"] as? Data { value["photo"] = FlutterStandardTypedData(bytes: image) }
       reply(value)
     case "settings":
@@ -668,7 +686,7 @@ final class MacBusiness {
       if let selected = selected {
         guard ["local", "cloud", "custom"].contains(selected) else { throw BusinessError("invalid") }
         if selected == "cloud" && !cloud { throw BusinessError("unauthorized") }
-        if selected == "custom" && (!rig.available || HostCustomModel.read(account) == nil) { throw BusinessError("unavailable") }
+        if selected == "custom" && (!rig.remoteAvailable || HostCustomModel.read(account) == nil) { throw BusinessError("unavailable") }
         if selected != engine {
           services?.revokeReader()
           cancel()
@@ -753,7 +771,7 @@ final class MacBusiness {
       }
       if call.method == "pickChatImage" {
         let source = engine
-        guard foreground, active == nil, rig.available else { throw GuestInputError.unavailable }
+        guard foreground, active == nil, rig.remoteAvailable else { throw GuestInputError.unavailable }
         let identity = scope
         return chooseImage { [self] url in
           guard url != nil else { return reply([:]) }

@@ -23,7 +23,13 @@ internal data class HostNetworkOptions(val headers: Map<String, String>, val bas
     val responseFields: List<String> = emptyList(),
     val resourceField: String? = null, val resourceRef: String? = null) {
     companion object {
-        private val allowedHeaders = setOf("accept", "accept-language", "user-agent", "x-requested-with", "referer", "content-type")
+        private val allowedHeaders = setOf(
+            "accept", "accept-language", "user-agent", "x-requested-with", "referer", "content-type",
+            "x-khronos", "x-helios", "x-medusa", "x-ss-stub", "x-ss-req-ticket", "x-gorgon",
+            "x-argus", "x-ladon", "x-xs-from-web", "x-ss-dp", "x-tt-request-tag", "x-tt-store-region",
+            "x-tt-store-region-src", "x-vc-bdturing-sdk-version", "lc", "sdk-version", "x-reading-request",
+            "content-encoding"
+        )
 
         fun parse(raw: String?, validateReferer: (String) -> Any): HostNetworkOptions {
             if (raw == null) return HostNetworkOptions(emptyMap(), false)
@@ -35,15 +41,15 @@ internal data class HostNetworkOptions(val headers: Map<String, String>, val bas
             val headers = linkedMapOf<String, String>()
             if (options.has("headers")) {
                 val source = options.getJSONObject("headers")
-                require(source.length() <= 8)
+                require(source.length() <= 24)
                 var bytes = 0
                 for (name in source.keys()) {
                     val normalized = name.lowercase(Locale.ROOT)
                     require(normalized in allowedHeaders && normalized !in headers)
                     val value = source.get(name)
-                    require(value is String && value.length <= 1024 && value.all { it.code in 32..126 })
+                    require(value is String && value.length <= 4096 && value.all { it.code in 32..126 })
                     bytes += name.length + value.toByteArray(Charsets.UTF_8).size
-                    require(bytes <= 4096)
+                    require(bytes <= 16384)
                     if (normalized == "referer") validateReferer(value)
                     headers[normalized] = value
                 }

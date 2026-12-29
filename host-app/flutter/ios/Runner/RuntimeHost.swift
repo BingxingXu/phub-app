@@ -76,6 +76,7 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
 
   func changeOwner(_ next: String) {
     guard next != owner else { return }
+    preferredMedia = nil
     owner = next
     market = DeviceMarket(owner: next)
     // Retire old handles before dropping the table, including tasks whose
@@ -106,7 +107,10 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
     }
   }
 
-  private weak var preferredMedia: UIViewController?
+  private let playerFocus = MediaRoute.Focus()
+  private weak var preferredMedia: UIViewController? {
+    didSet { if preferredMedia !== oldValue { playerFocus.invalidate() } }
+  }
   private var mediaPages: [(String, PHLynxController)] {
     cards.keys.sorted().compactMap { id in
       guard DeviceMarket.isMedia(id), !closing.contains(id), !revoked.contains(id),
@@ -124,7 +128,8 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
         done(page.videoAction(op,key:handle) as? [String:Any])
       }, permissions: { _, done in done(nil) })
     }
-    MediaRoute.video(routes, action, key, reply: reply)
+    let focused = mediaPages.contains { $0.1 === preferredMedia }
+    MediaRoute.video(routes, action, key, focus: focused ? playerFocus : nil, reply: reply)
   }
 
   func grants() -> [[String: Any]] {

@@ -18,7 +18,7 @@ cp native/apple/tests/BridgeFixture.tsx "$out/js/src/App.tsx"
 (cd "$out/js" && bun run build)
 xcrun clang++ -std=c++17 -O1 -fobjc-arc -DPHUB_APPLE_DIRECT_PREVIEW=1 -DPHUB_MAC_PINNED_HTTP=1 \
   -DUSE_WEAK_SUFFIX_NAPI -isystem .sdk/include -framework Cocoa -framework ImageIO -L.sdk/lib -lLynx -Wl,-rpath,@executable_path/../../.sdk/lib \
-  -framework Network -framework CFNetwork -framework Security -framework AVFoundation -framework CoreGraphics -framework AVKit -framework CoreMedia -lcurl \
+  -framework Network -framework CFNetwork -framework Security -framework AVFoundation -framework QuartzCore -framework CoreGraphics -framework AVKit -framework CoreMedia -lcurl \
   native/apple/*.mm native/lynx/*.mm native/apple/tests/BridgeFixture.mm -o "$out/BridgeFixture"
 (cd "$out" && ./BridgeFixture > probe.log 2>&1) || { grep "^PHUB " "$out/probe.log" |tail -20; exit 7; }
 grep '^PHUB ' "$out/probe.log" | tee "$out/markers"

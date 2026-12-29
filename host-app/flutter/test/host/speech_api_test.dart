@@ -71,9 +71,8 @@ void main() {
     () async {
       final dir = await Directory.systemTemp.createTemp('phub-api-test');
       addTearDown(() => dir.delete(recursive: true));
-      final file = await File(
-        '${dir.path}/personal-name.wav',
-      ).writeAsString('testaudio');
+      final file = await File('${dir.path}/personal-name.wav')
+          .writeAsString('testaudio');
       final api = SpeechApi(
         client: MockClient((req) async {
           expect(req.method, 'POST');
@@ -111,6 +110,35 @@ void main() {
       expect(await api.transcribe(asr, file), '识别结果');
     },
   );
+  test(
+    'video ASR streams only the selected WAV window, without a second file',
+    () async {
+      final api = SpeechApi(
+        client: MockClient((request) async {
+          final body = latin1.decode(request.bodyBytes);
+          expect(body, contains('filename="audio.wav"'));
+          expect(body, contains('RIFF${".".padRight(40, ".")}testdata'));
+          return http.Response('{"text":""}', 200);
+        }),
+      );
+      addTearDown(api.close);
+      final header = Uint8List.fromList(ascii.encode('RIFF'.padRight(44, '.')));
+      expect(
+        await api.transcribeWav(
+          asr,
+          header,
+          Stream.fromIterable([ascii.encode('test'), ascii.encode('data')]),
+          8,
+        ),
+        '',
+      );
+      expect(
+        () => api.transcribeWav(asr, header, const Stream.empty(), 320002),
+        throwsA(isA<PlatformException>()),
+      );
+    },
+  );
+
   test('authentication failures exclude server response details', () async {
     final api = SpeechApi(
       client: MockClient(

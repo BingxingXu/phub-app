@@ -397,6 +397,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       Resize(hwnd);
       return 0;
     }
+#ifdef PHUB_MEDIA_PREVIEW
+    case phub::video::kVideoControl:
+      if (!view || !lifecycle.Running()) return 0;
+      return media.downloads.Receive(wp,[](const auto& command){return media.authorized.Dispatch(command);}) ? 1 : 0;
+#endif
     case kSignal: {
       // Window messages can be posted by other applications. Only consume
       // readiness events recorded by this process's Lynx callbacks.

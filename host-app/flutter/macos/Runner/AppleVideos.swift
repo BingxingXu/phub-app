@@ -39,234 +39,210 @@ final class AppleVideos {
   typealias Command = (String, String, @escaping (Row?) -> Void) -> Void
   #if os(macOS)
     typealias Presenter = NSWindow
-    private var panel: NSWindow?
-    private var windowObserver: NSObjectProtocol?
   #else
     typealias Presenter = UIViewController
-    private weak var screen: AVPlayerViewController?
   #endif
   private var preparation: VideoPreparation?
-  private var captionObserver: Any?
-  private var watchJob: VideoPreparation?
-  private var watchInactive: NSObjectProtocol?
-  private var watchJump: NSObjectProtocol?
-  private var watchRate: NSKeyValueObservation?
-  private func cancelWatch() {
-    watchJob?.cancel()
-    watchJob = nil
+  private weak var cancellingPreparation: VideoPreparation?
+  private var playback: AppleMediaPlayer?
+  private var online: AuthorizedPlayback?
+  private var session: MediaSession?
+  private var summaries = [URL: (String, Row)]()
+  private var cachedHooks: (String, [Hook])?
+
+  // Confined to io. Retain only the last opened or previewed clip. An
+  // account path and the identities of all inputs must match for reuse.
+  private struct TimelineStamp: Equatable {
+    let folder: URL
+    let revision: String
+    let notes, track: String?
+    init(_ clip: Clip) throws {
+      folder = clip.folder
+      revision = try clip.revision()
+      notes = MediaRevision.file(clip.notes)
+      track = MediaRevision.file(clip.track)
+    }
   }
-  // Accessed only from the library queue, keyed by the scoped local file.
-  private var summaries = [URL: (Date, Int, Row)]()
-  private func summary(_ file: URL) -> Row {
-    guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-      let modified = attrs[.modificationDate] as? Date, let size = attrs[.size] as? Int
-    else {
+  private typealias LoadedTimeline = (VideoNotes?, MediaTimeline)
+  private var cachedTimeline: (TimelineStamp, LoadedTimeline)?
+  private func timeline(_ clip: Clip) throws -> LoadedTimeline {
+    let stamp = try TimelineStamp(clip)
+    if let (previous, loaded) = cachedTimeline, previous == stamp { return loaded }
+    cachedTimeline = nil
+    let loaded = try clip.timeline(revision: stamp.revision)
+    // A worker can replace a file while its old contents are being parsed.
+    guard try TimelineStamp(clip) == stamp else { throw BusinessError("invalid") }
+    cachedTimeline = (stamp, loaded)
+    return loaded
+  }
+
+  private func summary(_ file: URL, revision: String, load: () -> Row) -> Row {
+    guard let stamp = MediaRevision.file(file) else {
       summaries[file] = nil
       return [:]
     }
-    if let (date, n, row) = summaries[file], date == modified, size == n { return row }
-    let value = (try? VideoNotes.read(file).summary) ?? ["error": "备课文件无法读取，请重新生成"]
-    summaries[file] = (modified, size, value)
-    return value
+    if let (version, row) = summaries[file], version == stamp + revision { return row }
+    let row = load()
+    summaries[file] = (stamp + revision, row)
+    return row
   }
   private var preparationEpoch = UUID()
   func stopPreparation() {
     preparationEpoch = UUID()
+    if preparation?.active == true, preparation?.ticket?.id == analysis?.ticket.id { stopAnalysis() }
     preparation?.cancel()
     preparation = nil
+    playback?.revoke()
   }
-  private var player: AVPlayer?
-  private var playing: String?
+  func roleChanged(_ id: String?) {
+    if let id, playback?.log.roleID == id { playback?.revoke() }
+  }
   private var epoch = UUID()
+  // Both the page-state callback and the local asset read can finish out of
+  // order. A superseded open may not close the current player or start AI.
+  private var opening = UUID()
   private let io = DispatchQueue(label: "phub.video.library", qos: .userInitiated)
 
   func close() {
     epoch = UUID()
+    playback?.close()
+    online?.detach()
+    online = nil
+    session = nil
     stopPreparation()
-    io.async { [weak self] in self?.summaries.removeAll() }
-    cancelWatch()
-    watchRate = nil
-    if let watchJump { NotificationCenter.default.removeObserver(watchJump) }
-    watchJump = nil
-    if let watchInactive { NotificationCenter.default.removeObserver(watchInactive) }
-    watchInactive = nil
-    if let captionObserver {
-      player?.removeTimeObserver(captionObserver)
-      self.captionObserver = nil
-    }
     stopAnalysis()
-    player?.pause()
-    player?.replaceCurrentItem(with: nil)
-    player = nil
-    playing = nil
-    #if os(macOS)
-      if let windowObserver {
-        NotificationCenter.default.removeObserver(windowObserver)
-        self.windowObserver = nil
-      }
-      panel?.close()
-      panel = nil
-    #else
-      screen?.dismiss(animated: false)
-      screen = nil
-    #endif
+    io.async { [weak self] in
+      self?.summaries.removeAll()
+      self?.cachedHooks = nil
+      self?.cachedTimeline = nil
+    }
   }
 
-  private func captions(_ notes: VideoNotes?, _ endpoint: HostCustomModel?, _ persona: String?, _ search: RigSearch, _ playback: AVPlayer, _ container: AnyObject?) {
-    guard let notes, let endpoint, let persona else { return }
-    #if os(macOS)
-      guard let view = container as? NSView else { return }
-      let label = NSTextField(wrappingLabelWithString: "")
-      label.drawsBackground = true
-      label.alignment = .center
-      label.textColor = .white
-      label.backgroundColor = NSColor.black.withAlphaComponent(0.72)
-      label.font = NSFont.systemFont(ofSize: 18)
-    #else
-      guard let view = container as? UIView else { return }
-      let label = UILabel()
-      label.textAlignment = .center
-      label.numberOfLines = 4
-      label.textColor = .white
-      label.backgroundColor = UIColor.black.withAlphaComponent(0.72)
-      label.font = UIFont.preferredFont(forTextStyle: .body)
-    #endif
-    label.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(label)
-    NSLayoutConstraint.activate([
-      label.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.9),
-      label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      label.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -60),
-    ])
-    #if canImport(PHubSpeech)
-      var next = 0
-      var hideAt = 0
-      var failed = false
-      var history = [String]()
-      func remember(_ text: String) {
-        history.append(text)
-        if history.count > 4 { history.removeFirst() }
+  private func attach(_ args: Row, owner: String, current: @escaping () -> Bool,
+                      command: @escaping Command, done: @escaping (Result<Row, BusinessError>) -> Void) {
+    guard args["action"] as? String == "open",
+          args.keys.allSatisfy({ ["scope","page","action","authorizedSourceId"].contains($0) }),
+          let source = args["authorizedSourceId"] as? String, UUID(uuidString: source)?.uuidString == source
+    else { return done(.failure(BusinessError("invalid"))) }
+    let initial = epoch
+    let request = UUID()
+    opening = request
+    command(AuthorizedPlayback.request(owner), source) { [weak self] row in
+      guard let self, initial == self.epoch, current() else { return done(.failure(BusinessError("account_changed"))) }
+      guard self.opening == request else { return done(.failure(BusinessError("stale_session"))) }
+      guard let state = AuthorizedPlayback.State(row) else { return done(.failure(BusinessError("stale_session"))) }
+      self.playback?.close()
+      self.online?.detach()
+      let view = AuthorizedPlayback(source: source, owner: owner, state: state)
+      self.online = view
+      self.session = view.log
+      done(.success(view.log.snapshot()))
+    }
+  }
+
+  private func controlOnline(_ view: AuthorizedPlayback, _ action: String, args: Row, owner: String,
+                             current: @escaping () -> Bool, command: @escaping Command,
+                             done: @escaping (Result<Row, BusinessError>) -> Void) throws {
+    let reading = action == "events"
+    try view.log.validate(args, owner: owner, reading: reading)
+    guard action != "watch" else { throw BusinessError("unavailable") }
+    guard !view.pending else { throw BusinessError("busy") }
+    if action == "close" {
+      view.detach()
+      online = nil
+      return done(.success(view.log.snapshot()))
+    }
+    let after = args["after"] as? Int
+    guard !reading || (after ?? -1) >= 0 else { throw BusinessError("invalid") }
+    let (op, packet) = try reading ? ("state", AuthorizedPlayback.request(owner)) : view.request(args)
+    view.pending = true
+    command(packet, view.source) { [weak self] row in
+      view.pending = false
+      guard let self, self.online === view, current() else { return done(.failure(BusinessError("stale_session"))) }
+      if row?["stale"] as? Bool == true { return done(.failure(BusinessError("stale_session"))) }
+      guard let state = AuthorizedPlayback.State(row), state.duration == view.log.duration else {
+        view.detach()
+        self.online = nil
+        return done(reading ? .success(view.log.snapshot(after: after)) : .failure(BusinessError("stale_session")))
       }
-      label.isHidden = true
-      #if os(macOS)
-        let inactive = NSApplication.willResignActiveNotification
-      #else
-        let inactive = UIApplication.willResignActiveNotification
-      #endif
-      watchInactive = NotificationCenter.default.addObserver(
-        forName: inactive, object: nil, queue: .main
-      ) { [weak self, weak label] _ in
-        self?.cancelWatch()
-        label?.isHidden = true
-      }
-      watchJump = NotificationCenter.default.addObserver(
-        forName: AVPlayerItem.timeJumpedNotification, object: playback.currentItem, queue: .main
-      ) { [weak self, weak label] _ in
-        self?.cancelWatch()
-        next = 0
-        history.removeAll()
-        label?.isHidden = true
-      }
-      watchRate = playback.observe(\.rate, options: [.new]) { [weak self] player, _ in
-        if player.rate == 0 {
-          DispatchQueue.main.async { [weak self, weak player] in
-            if let player, self?.player === player { self?.cancelWatch() }
+      view.accept(state, op: op)
+      done(.success(view.log.snapshot(after: reading ? after : nil)))
+    }
+  }
+
+  private func control(_ action: String, args: Row, owner: String) throws -> Row {
+    guard let session else { throw BusinessError("stale_session") }
+    try session.validate(args, owner: owner, reading: action == "events")
+    if action == "events" {
+      guard let after = args["after"] as? Int, after >= 0 else { throw BusinessError("invalid") }
+      return session.snapshot(after: after)
+    }
+    guard let playback else { throw BusinessError("stale_session") }
+    switch action {
+    case "close": playback.close()
+    case "command": try playback.command(args)
+    case "watch": try playback.watch(roleID: args["roleId"] as? String, destination: args["destination"] as? String)
+    default: throw BusinessError("invalid")
+    }
+    return session.snapshot()
+  }
+
+  private func open(_ args: Row, owner: String, presenter: Presenter?,
+                    current: @escaping () -> Bool, authorize: @escaping AppleMediaPlayer.Authorization,
+                    done: @escaping (Result<Row, BusinessError>) -> Void) {
+    guard let key = args["id"] as? String, let presenter else { return done(.failure(BusinessError("invalid"))) }
+    let role = args["roleId"] as? String
+    let destination = args["destination"] as? String
+    guard (role == nil) == (destination == nil), args["action"] as? String != "playPrepared" || role != nil
+    else { return done(.failure(BusinessError("invalid"))) }
+    let initial = epoch
+    let request = UUID()
+    opening = request
+    io.async { [self] in
+      do {
+        guard let clip = try Self.clips(owner, matching: key).first else { throw BusinessError("invalid") }
+        let asset = try clip.asset()
+        let (notes, timeline) = try self.timeline(clip)
+        DispatchQueue.main.async {
+          guard self.opening == request else { return done(.failure(BusinessError("stale_session"))) }
+          guard self.epoch == initial, current() else { return done(.failure(BusinessError("account_changed"))) }
+          if let role {
+            guard timeline.canWatch, let permission = authorize(), permission.endpoint?.videoDestination == destination,
+                  permission.roles.contains(where: { $0.id == role }) else { return done(.failure(BusinessError("invalid"))) }
           }
-        }
-      }
-      captionObserver = playback.addPeriodicTimeObserver(
-        forInterval: CMTime(value: 1, timescale: 3), queue: .main
-      ) { [weak self, weak playback, weak label] time in
-        guard let self, let playback, self.player === playback, playback.rate > 0,
-          time.seconds.isFinite, (0...86400).contains(time.seconds) else { return }
-        #if os(macOS)
-          guard NSApp.isActive else { return }
-        #else
-          guard UIApplication.shared.applicationState == .active else { return }
-        #endif
-        let ms = Int(time.seconds * 1000)
-        if ms >= hideAt { label?.isHidden = true }
-        guard !failed, ms >= next, self.watchJob == nil else { return }
-        let evidence = notes.evidence(ms)
-        guard evidence.values.contains(where: { !$0.isEmpty }) else { return }
-        next = ms + 30000
-        let job = VideoPreparation("watch", endpoint: endpoint, search: search)
-        self.watchJob = job
-        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak playback, weak label, history] in
-          let reply = try? job.watch(evidence, at: ms, title: notes.title ?? "", history: history, persona: persona)
-          DispatchQueue.main.async {
-            guard let self, self.watchJob === job else { return }
-            self.watchJob = nil
-            guard let playback, self.player === playback, playback.rate > 0 else { return }
-            let current = playback.currentTime().seconds * 1000
-            guard current >= Double(ms), current <= Double(ms + 12000) else { return }
-            hideAt = Int(current) + 5000
-            let message: String
-            if let reply {
-              guard !reply.isEmpty else { return }
-              remember(reply)
-              message = reply
-            } else {
-              failed = true
-              message = "陪看模型连接失败，视频继续播放"
+          self.playback?.close()
+          self.online?.detach()
+          self.online = nil
+          let view = AppleMediaPlayer(asset: asset, owner: owner, key: key, notes: notes, timeline: timeline, authorize: authorize)
+          do {
+            try view.present(on: presenter, roleID: role, destination: destination)
+            view.didClose = { [weak self, weak view] in
+              if self?.playback === view { self?.playback = nil }
             }
-            label?.isHidden = false
-            #if os(macOS)
-              label?.stringValue = message
-            #else
-              label?.text = message
-            #endif
-          }
+            self.playback = view
+            self.session = view.log
+            done(.success(view.log.snapshot()))
+          } catch { done(.failure(BusinessError("unavailable"))) }
         }
-      }
-    #endif
-  }
-
-  private func show(_ asset: AVAsset, key: String, notes: VideoNotes?, endpoint: HostCustomModel?, persona: String?, search: RigSearch, on presenter: Presenter)
-    throws
-  {
-    #if os(iOS)
-      guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil else {
-        throw BusinessError("busy")
-      }
-    #endif
-    close()
-    let playback = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-    playback.allowsExternalPlayback = false
-    player = playback
-    playing = key
-    #if os(macOS)
-      let view = AVPlayerView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
-      view.player = playback
-      captions(notes, endpoint, persona, search, playback, view.contentOverlayView)
-      let window = NSWindow(
-        contentRect: view.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
-        backing: .buffered, defer: false)
-      panel = window
-      window.isReleasedWhenClosed = false
-      window.title = notes == nil ? "离线播放" : "AI 陪看"
-      window.contentView = view
-      windowObserver = NotificationCenter.default.addObserver(
-        forName: NSWindow.willCloseNotification,
-        object: window, queue: .main
-      ) { [weak playback] _ in playback?.pause() }
-      window.center()
-      window.makeKeyAndOrderFront(nil)
-      playback.play()
-    #else
-      let controller = AVPlayerViewController()
-      controller.allowsPictureInPicturePlayback = false
-      controller.player = playback
-      controller.loadViewIfNeeded()
-      captions(notes, endpoint, persona, search, playback, controller.contentOverlayView)
-      screen = controller
-      presenter.present(controller, animated: true) { [weak playback] in playback?.play() }
-    #endif
+      } catch { DispatchQueue.main.async { done(.failure(BusinessError("invalid"))) } }
+    }
   }
 
   // Mirror the Android bundled frames.analyze hook. Decode only finalized
   // local assets. Nothing from an imported extension runs in the host.
   static let brightnessID = "9febbf088b634dbaed843609ad72f53b56cf2fe2316f7aa45c0fea6d5b4f86bd"
+  // A muxed file can start with audio and no picture at t=0. Permit a short
+  // forward gap, never a sample from the next analysis window.
+  static func sample(_ generator: AVAssetImageGenerator, from ms: Int64, until end: Int64) throws -> CGImage {
+    guard ms >= 0, end > ms else { throw BusinessError("invalid") }
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = CMTime(value: min(250, end - ms - 1), timescale: 1000)
+    var actual = CMTime.invalid
+    let frame = try generator.copyCGImage(at: CMTime(value: ms, timescale: 1000), actualTime: &actual)
+    guard actual.isNumeric, CMTimeCompare(actual,CMTime(value: end,timescale: 1000)) < 0
+    else { throw BusinessError("invalid") }
+    return frame
+  }
   private static func rgba(_ image: CGImage) throws -> [UInt8] {
     let w = image.width
     let h = image.height
@@ -357,6 +333,20 @@ final class AppleVideos {
     let id: String
     let file: URL
     let meta: Row
+    var producer: String { meta["producer"] as? String ?? id }
+    var readsAudio: Bool { meta["audio"] as? Bool == true }
+    var inputs: [String] { meta["inputs"] as? [String] ?? [] }
+    var descriptor: Row {
+      var value = meta
+      value["id"] = producer
+      value["digest"] = id
+      value["enabled"] = true
+      value["inputs"] = inputs
+      value["outputs"] = [meta["output"] as? Row ?? ["id": id, "name": meta["name"] as? String ?? id, "kind": "curve"]]
+      value["requires"] = (inputs.isEmpty ? [] : [MediaTimeline.preparation])
+        + (readsAudio ? [MediaTimeline.audio] : [])
+      return value
+    }
     #if PHUB_VIDEO_HOOKS
       static func describe(_ data: Data) throws -> Row {
         var output = [UInt8](repeating: 0, count: 2048)
@@ -405,20 +395,24 @@ final class AppleVideos {
         let scoped = selection.startAccessingSecurityScopedResource()
         defer { if scoped { selection.stopAccessingSecurityScopedResource() } }
         let data = try read(selection)
-        guard let id = try describe(data)["id"] as? String, id != AppleVideos.brightnessID else {
+        let meta = try describe(data)
+        guard let id = meta["id"] as? String, id != AppleVideos.brightnessID,
+              let producer = meta["producer"] as? String, !producer.hasPrefix("builtin.") else {
           throw BusinessError("invalid")
         }
         let file = try directory(owner).appendingPathComponent(id + ".js")
         let installed = try list(owner)
-        guard FileManager.default.fileExists(atPath: file.path) || installed.count < 32 else {
+        let older = installed.filter { $0.producer == producer && $0.id != id }
+        guard FileManager.default.fileExists(atPath: file.path) || installed.count - older.count < 32 else {
           throw BusinessError("invalid")
         }
         try data.write(to: file, options: .atomic)
+        for hook in older { try FileManager.default.removeItem(at: hook.file) }
       }
 
       func run(
         _ generator: AVAssetImageGenerator, duration: Int64, audio: [[Float]]?,
-        journal: Journal, track: Int, progress: (Int) throws -> Void
+        timeline: MediaTimeline?, journal: Journal, track: Int, progress: (Int) throws -> Void
       ) throws -> Row {
         let source = try Self.read(file)
         guard let interval = meta["intervalMs"] as? Int64, interval > 0,
@@ -429,21 +423,33 @@ final class AppleVideos {
         else { throw BusinessError("invalid") }
         defer { phub_hook_close(worker) }
         let count = min(10000, Int((duration + interval - 1) / interval))
+        let outputSpec = meta["output"] as? [String: String]
+        let curve = (outputSpec?["kind"] ?? "curve") == "curve"
+        let v2 = meta["apiVersion"] as? Int == 2
+        if v2 && duration > interval * 10000 { throw BusinessError("invalid") }
+        var annotations = [Row]()
         var values = [Double]()
         var labels = [String: String]()
         for i in 0..<count {
           try progress(i * 100 / count)
           try autoreleasepool {
             let ms = Int64(i) * duration / Int64(count)
-            if let (value, label) = try journal.read(track, ms) {
+            let end = Int64(i + 1) * duration / Int64(count)
+            if !v2, let (value, label) = try journal.read(track, ms) {
               values.append(value)
               if !label.isEmpty { labels[String(i)] = label }
               return
             }
             var args: Row = ["positionMs": ms, "durationMs": duration]
+            if v2 {
+              args["endMs"] = end
+              if !inputs.isEmpty {
+                guard let timeline else { throw BusinessError("invalid") }
+                args["tracks"] = timeline.inputs(inputs, start: Int(ms), end: Int(end))
+              }
+            }
             if meta["frames"] as? Bool == true {
-              let image = try generator.copyCGImage(
-                at: CMTime(value: ms, timescale: 1000), actualTime: nil)
+              let image = try AppleVideos.sample(generator, from: ms, until: end)
               let pixels = try AppleVideos.rgba(image)
               let digits = Array("0123456789abcdef".utf8)
               var rgb = [UInt8]()
@@ -458,33 +464,51 @@ final class AppleVideos {
                   "rgb": String(decoding: rgb, as: UTF8.self),
                 ] as Row
             }
-            if meta["audio"] as? Bool == true {
+            if readsAudio {
               guard let audio, audio.isEmpty || audio.count == 3 else {
                 throw BusinessError("invalid")
               }
               var scores = [String: Float]()
               for (key, curve) in zip(["activity", "voice", "whisper"], audio) {
-                scores[key] = curve[Int(ms * Int64(curve.count) / duration)]
+                guard !curve.isEmpty else { throw BusinessError("invalid") }
+                let cutoff = end >= duration ? end : max(0, end - 2000)
+                let sample = min(ms * Int64(curve.count) / duration, ((cutoff + 1) * Int64(curve.count) - 1) / duration - 1)
+                if sample >= 0 { scores[key] = curve[Int(sample)] }
               }
               args["audio"] = scores
             }
-            let input = try JSONSerialization.data(withJSONObject: args)
+            var input = try JSONSerialization.data(withJSONObject: args)
+            while input.count > 65536, var tracks = args["tracks"] as? [Row], !tracks.isEmpty {
+              tracks.removeLast()
+              args["tracks"] = tracks
+              input = try JSONSerialization.data(withJSONObject: args)
+            }
             var output = [UInt8](repeating: 0, count: 2048)
             let n = input.withUnsafeBytes { raw in
               phub_hook_analyze(
                 worker, raw.bindMemory(to: UInt8.self).baseAddress, input.count, &output, 2048)
             }
             guard n > 0,
-              let result = try JSONSerialization.jsonObject(with: Data(output.prefix(n))) as? Row,
-              let value = result["value"] as? Double
+              let result = try JSONSerialization.jsonObject(with: Data(output.prefix(n))) as? Row
+            else { throw BusinessError("failed") }
+            if !curve {
+              guard let text = result["text"] as? String, text.utf8.count <= 1280 else { throw BusinessError("failed") }
+              if !text.isEmpty { annotations.append(["startMs": ms, "endMs": end, "text": text]) }
+              return
+            }
+            guard let value = result["value"] as? Double, (0...1).contains(value)
             else { throw BusinessError("failed") }
             values.append(value)
             let label = result["label"] as? String ?? ""
             if !label.isEmpty { labels[String(i)] = label }
-            try journal.append(track, ms, value, label)
+            if !v2 { try journal.append(track, ms, value, label) }
           }
         }
-        return ["values": values, "labels": labels, "name": name, "id": id]
+        var result: Row = ["values": values, "labels": labels, "name": name, "id": id, "producer": producer]
+        result["version"] = meta["version"]
+        result["output"] = outputSpec
+        if !curve { result["annotations"] = annotations }
+        return result
       }
     #endif
     static func list(_ owner: String) throws -> [Hook] {
@@ -495,7 +519,8 @@ final class AppleVideos {
         return entries.sorted { $0.path < $1.path }.compactMap { file -> Hook? in
           guard file.pathExtension == "js", let data = try? read(file),
             let meta = try? describe(data), let id = meta["id"] as? String,
-            id != AppleVideos.brightnessID, file.lastPathComponent == id + ".js"
+            id != AppleVideos.brightnessID, (meta["producer"] as? String)?.hasPrefix("builtin.") != true,
+            file.lastPathComponent == id + ".js"
           else { return nil }
           return Hook(id: id, file: file, meta: meta)
         }
@@ -505,7 +530,16 @@ final class AppleVideos {
     }
   }
 
+  // One submission can span AI preparation and a local pass. Neither a
+  // video ID nor a previous submission authorizes cancelling that work.
+  struct AnalysisTicket {
+    let id = UUID().uuidString
+    let owner: String
+    let unified: Bool
+  }
+
   private final class Analysis {
+    let ticket: AnalysisTicket
     let key: String
     private let lock = NSLock()
     private var stopped = false
@@ -515,7 +549,8 @@ final class AppleVideos {
     let sound: Bool, frames: Bool
     let selected: [String]
     let resume: Bool
-    init(key: String, sound: Bool, frames: Bool, selected: [String], resume: Bool) {
+    init(ticket: AnalysisTicket, key: String, sound: Bool, frames: Bool, selected: [String], resume: Bool) {
+      self.ticket = ticket
       self.resume = resume
       self.selected = selected
       self.key = key
@@ -608,32 +643,41 @@ final class AppleVideos {
         return (0..<3).map { Array(values[($0 * bins)..<(($0 + 1) * bins)]) }
       }
     #endif
-    private func begin(_ clip: Clip, duration: Int64) throws -> Journal {
+    private func begin(_ clip: Clip, duration: Int64, ids: [String]) throws -> Journal {
       lock.lock()
       defer { lock.unlock() }
       guard !stopped else { throw BusinessError("cancelled") }
-      return try Journal(clip, sound: sound, ids: selected, duration: duration, resume: resume)
+      return try Journal(clip, sound: sound, ids: ids, duration: duration, resume: resume)
     }
-    func run(_ clip: Clip, hooks: [Hook]) {
+    private func digests(_ hooks: [Hook]) -> [String] {
+      hooks.map(\.id) + (frames ? [AppleVideos.brightnessID] : [])
+    }
+    func validateResume(_ clip: Clip, hooks: [Hook]) throws {
+      let ids = digests(hooks)
+      // A read-only lookup first avoids creating a journal for a missing
+      // checkpoint. Native open also checks exact duration and file identity.
+      guard let plan = Journal.pending(clip), plan["sound"] as? Bool == sound,
+            plan["plugins"] as? [String] == ids.sorted() else { throw BusinessError("invalid") }
+      _ = try begin(clip, duration: clip.analysisSource().1, ids: ids)
+    }
+    func run(_ clip: Clip, hooks: [Hook], reuseStamp: String?) {
       do {
-        let asset = AVURLAsset(
-          url: clip.video,
-          options: [
-            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
-          ])
-        let seconds = asset.duration.seconds
-        guard seconds.isFinite, seconds > 0, seconds <= 86400 else {
-          throw BusinessError("invalid")
+        guard status.active else { return }
+        let revision = try clip.revision()
+        let old = clip.trace()
+        let (asset, duration) = try clip.analysisSource()
+        if let reuseStamp {
+          guard !sound, MediaRevision.file(clip.track) == reuseStamp,
+                clip.canReuseAudio(old, duration: duration) else { throw BusinessError("invalid") }
         }
-        let duration = Int64(seconds * 1000)
-        guard duration > 0 else { throw BusinessError("invalid") }
-        let journal = try begin(clip, duration: duration)
+        let journal = try begin(clip, duration: duration, ids: digests(hooks))
+        let needsNotes = hooks.contains { !$0.inputs.isEmpty }
+        let notes = needsNotes ? try VideoNotes.read(clip.notes, revision: revision) : nil
+        let timeline = notes.map { MediaTimeline(duration: Int(duration), notes: $0, trace: nil) }
         let count = frames ? max(1, Int((duration + 9999) / 10000)) : 0
         let generator = AVAssetImageGenerator(asset: asset)
         generator.maximumSize = CGSize(width: 96, height: 96)
         generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
         var values = [Double]()
         var labels = [String: String]()
         for i in 0..<count {
@@ -641,8 +685,7 @@ final class AppleVideos {
           let value = try autoreleasepool { () throws -> Double in
             let ms = Int64(i) * duration / Int64(count)
             if let cached = try journal.read(0, ms) { return cached.0 }
-            let frame = try generator.copyCGImage(
-              at: CMTime(value: ms, timescale: 1000), actualTime: nil)
+            let frame = try AppleVideos.sample(generator, from: ms, until: Int64(i + 1) * duration / Int64(count))
             let value = try AppleVideos.brightness(frame)
             try journal.append(0, ms, value)
             return value
@@ -653,10 +696,10 @@ final class AppleVideos {
           progress = (i + 1) * (sound ? 30 : 99) / count / (hasExternal ? 2 : 1)
           lock.unlock()
         }
-        var result: Row = ["values": values, "labels": labels, "duration": duration]
+        var result: Row = ["values": values, "labels": labels, "duration": duration, "mediaRevision": revision]
         #if canImport(PHubSpeech)
           if sound {
-            let prior = clip.trace()?["eventSlot"] as? Int
+            let prior = old?["eventSlot"] as? Int
             let slot = prior == 0 ? 1 : 0
             try beginEvents(journal, slot: slot)
             let curves = try soundTracks(clip, duration: duration, journal: journal)
@@ -670,13 +713,14 @@ final class AppleVideos {
           }
         #endif
         #if PHUB_VIDEO_HOOKS
+          let cachedAudio = reuseStamp == nil ? [] : (old?["audioCurves"] as? [[Double]])?.map { $0.map(Float.init) } ?? []
           var tracks = [Row]()
           var failed = [String]()
           for (index, hook) in hooks.enumerated() {
             do {
               let track = try hook.run(
-                generator, duration: duration, audio: (result["audioCurves"] as? [[Float]]) ?? [],
-                journal: journal, track: index + 1
+                generator, duration: duration, audio: (result["audioCurves"] as? [[Float]]) ?? cachedAudio,
+                timeline: timeline, journal: journal, track: index + 1
               ) { percent in
                 self.lock.lock()
                 defer { self.lock.unlock() }
@@ -694,10 +738,28 @@ final class AppleVideos {
         #endif
         guard !values.isEmpty || result["audioCurves"] != nil || result["extensions"] != nil
         else { throw BusinessError("failed") }
+        let publishingAudio = result["eventSlot"] != nil
+        if let old, old["duration"] as? Int == Int(duration) {
+          if !frames { result["values"] = old["values"]; result["labels"] = old["labels"] }
+          if !sound {
+            result["audioCurves"] = old["audioCurves"]
+            result["audioRevision"] = old["audioRevision"]
+            result["eventSlot"] = old["eventSlot"]
+          }
+          var merged = result["extensions"] as? [Row] ?? []
+          let replaced = Set(merged.flatMap { [$0["id"] as? String, $0["producer"] as? String].compactMap { $0 } })
+          for item in old["extensions"] as? [Row] ?? [] where !replaced.contains(item["id"] as? String ?? "") && !replaced.contains(item["producer"] as? String ?? "") {
+            merged.append(item)
+          }
+          guard merged.count <= 32 else { throw BusinessError("invalid") }
+          if !merged.isEmpty { result["extensions"] = merged }
+        }
         let bytes = try JSONSerialization.data(withJSONObject: result)
         guard bytes.count < 16 * 1024 * 1024 else { throw BusinessError("invalid") }
+        guard revision == (try clip.revision()), reuseStamp == nil || MediaRevision.file(clip.track) == reuseStamp
+        else { throw BusinessError("invalid") }
         try publish(
-          bytes, to: clip.track, journal: journal, audio: result["eventSlot"] != nil,
+          bytes, to: clip.track, journal: journal, audio: publishingAudio,
           clear: result["failedHooks"] == nil ? clip.partial : nil)
       } catch {
         lock.lock()
@@ -713,7 +775,7 @@ final class AppleVideos {
       guard !stopped else { return }
       try data.write(to: url, options: .atomic)
       #if canImport(PHubSpeech)
-        phub_events_commit(journal.handle, audio ? 1 : 0)
+        if audio { phub_events_commit(journal.handle, 1) }
       #endif
       if let clear { try? FileManager.default.removeItem(at: clear) }
       progress = 100
@@ -737,6 +799,29 @@ final class AppleVideos {
     var partial: URL { URL(fileURLWithPath: video.path + ".analysis-partial") }
     var notes: URL { folder.appendingPathComponent("prep.json") }
     var track: URL { folder.appendingPathComponent(AppleVideos.brightnessID + ".track") }
+    func revision() throws -> String { try MediaRevision.key(video, audio) }
+    func analysisSource() throws -> (AVURLAsset, Int64) {
+      let asset = AVURLAsset(url: video, options: [
+        AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+      ])
+      let seconds = asset.duration.seconds
+      guard seconds.isFinite, (0.001...86400).contains(seconds) else { throw BusinessError("invalid") }
+      return (asset, Int64(seconds * 1000))
+    }
+    func timeline(revision: String) throws -> LoadedTimeline {
+      let notes = try? VideoNotes.read(self.notes, revision: revision)
+      let trace = trace()
+      let duration: Int
+      if let known = trace?["duration"] as? Int ?? notes?.durationMs {
+        duration = known
+      } else {
+        let source = AVURLAsset(url: video, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
+        let seconds = source.duration.seconds
+        guard seconds.isFinite, seconds > 0, seconds <= 86_400 else { throw BusinessError("invalid") }
+        duration = Int(seconds * 1000)
+      }
+      return (notes, MediaTimeline(duration: duration, notes: notes, trace: trace))
+    }
     func trace() -> Row? {
       guard let attrs = try? FileManager.default.attributesOfItem(atPath: track.path),
         attrs[.type] as? FileAttributeType == .typeRegular, let length = attrs[.size] as? Int,
@@ -747,41 +832,36 @@ final class AppleVideos {
         values.allSatisfy({ (0...1).contains($0) }), let duration = row["duration"] as? Int,
         (1...86_400_000).contains(duration)
       else { return nil }
-      func preview(_ values: [Double]) -> [Double] {
-        let step = max(1, (values.count + 159) / 160)
-        return stride(from: 0, to: values.count, by: step).map { i in
-          let group = values[i..<min(i + step, values.count)]
-          return group.reduce(0, +) / Double(group.count)
-        }
-      }
-      var result: Row = [:]
-      if !values.isEmpty {
-        result["brightness"] =
-          [
-            "values": preview(values), "samples": values.count, "duration": duration,
-            "dark": values.filter { $0 < 0.2 }.count,
-          ] as Row
-      }
-      if let curves = row["audioCurves"] as? [[Double]], curves.count == 3,
+      if let saved = row["mediaRevision"] as? String, (try? revision()) != saved { return nil }
+      var result: Row = ["duration": duration, "values": values]
+      result["mediaRevision"] = row["mediaRevision"] as? String
+      result["labels"] = row["labels"] as? [String: String]
+      if let curves = row["audioCurves"] as? [[NSNumber]], curves.count == 3,
         curves.allSatisfy({
-          $0.count == min(4096, max(1, duration / 500)) && $0.allSatisfy { (0...1).contains($0) }
+          $0.count == min(4096, max(1, duration / 500)) &&
+            $0.allSatisfy { CFGetTypeID($0) != CFBooleanGetTypeID() && (0...1).contains($0.doubleValue) }
         })
       {
-        result["audioCurves"] = curves.map(preview)
+        result["audioCurves"] = curves.map { $0.map(\.doubleValue) }
+        // A brightness-only write must not upgrade unverified legacy audio
+        // just because the newly sampled brightness has a media revision.
+        result["audioRevision"] = (row["audioRevision"] ?? row["mediaRevision"]) as? String ?? ""
         result["eventSlot"] = row["eventSlot"] as? Int
       }
       if let tracks = row["extensions"] as? [Row], tracks.count <= 32 {
         let external = tracks.compactMap { item -> Row? in
           guard let id = item["id"] as? String, id.count == 64, id.allSatisfy({ $0.isHexDigit }),
             let name = item["name"] as? String, (1...32).contains(name.utf16.count),
-            let samples = item["values"] as? [Double], (1...10000).contains(samples.count),
+            let samples = item["values"] as? [Double], samples.count <= 10000,
+            !samples.isEmpty || (item["annotations"] as? [Row])?.count ?? 10001 <= 10000,
+            (item["producer"] as? String)?.hasPrefix("builtin.") != true,
             samples.allSatisfy({ (0...1).contains($0) })
           else { return nil }
-          return ["id": id, "name": name, "values": preview(samples)]
+          return item
         }
         if !external.isEmpty { result["extensions"] = external }
       }
-      guard !result.isEmpty else { return nil }
+      guard !values.isEmpty || result["audioCurves"] != nil || result["extensions"] != nil else { return nil }
       if let ids = row["failedHooks"] as? [String], ids.count <= 32,
         ids.allSatisfy({ $0.count == 64 && $0.allSatisfy({ $0.isHexDigit }) })
       {
@@ -789,6 +869,67 @@ final class AppleVideos {
       }
       return result
     }
+    func canReuseAudio(_ trace: Row?, duration: Int64? = nil) -> Bool {
+      // trace() already checked the current media identity and all samples.
+      guard let trace, trace["audioCurves"] != nil, let saved = trace["mediaRevision"] as? String,
+            trace["audioRevision"] as? String == saved,
+            let actual = duration ?? (try? analysisSource().1) else { return false }
+      return trace["duration"] as? Int == Int(actual)
+    }
+    func traceSummary() -> Row {
+      guard let trace = trace() else { return [:] }
+      var summary: Row = [
+        "sound": trace["audioCurves"] != nil,
+        "audioReusable": canReuseAudio(trace),
+        "frames": !(trace["values"] as? [Double] ?? []).isEmpty,
+      ]
+      summary["extensions"] = (trace["extensions"] as? [Row] ?? []).map { item in
+        item.filter { ["id", "producer", "name"].contains($0.key) }
+      }
+      summary["failedHooks"] = trace["failedHooks"]
+      return summary
+    }
+
+    func remove(_ producer: String) throws {
+      let files = FileManager.default
+      if producer == MediaTimeline.preparation {
+        try files.removeItem(at: notes)
+        return
+      }
+      guard var row = trace() else { throw BusinessError("invalid") }
+      switch producer {
+      case MediaTimeline.brightness, AppleVideos.brightnessID:
+        guard !(row["values"] as? [Double] ?? []).isEmpty else { throw BusinessError("invalid") }
+        row["values"] = [Double]()
+        row.removeValue(forKey: "labels")
+      case MediaTimeline.audio:
+        guard row.removeValue(forKey: "audioCurves") != nil else { throw BusinessError("invalid") }
+        row.removeValue(forKey: "eventSlot")
+        row.removeValue(forKey: "audioRevision")
+      default:
+        var extensions = row["extensions"] as? [Row] ?? []
+        let count = extensions.count
+        extensions.removeAll { $0["producer"] as? String == producer || $0["id"] as? String == producer }
+        guard count > extensions.count else { throw BusinessError("invalid") }
+        row["extensions"] = extensions.isEmpty ? nil : extensions
+      }
+      if (row["values"] as? [Double] ?? []).isEmpty && row["audioCurves"] == nil && row["extensions"] == nil {
+        try files.removeItem(at: track)
+      } else {
+        try JSONSerialization.data(withJSONObject: row).write(to: track, options: .atomic)
+      }
+      if producer == MediaTimeline.audio {
+        for slot in 0...1 { try? files.removeItem(at: URL(fileURLWithPath: video.path + ".events-\(slot).jsonl")) }
+      }
+      if let plan = Journal.pending(self) {
+        let digests = plan["plugins"] as? [String] ?? []
+        if producer == MediaTimeline.audio && plan["sound"] as? Bool == true ||
+           digests.contains(producer == MediaTimeline.brightness ? AppleVideos.brightnessID : producer) {
+          try? files.removeItem(at: partial)
+        }
+      }
+    }
+
     func asset() throws -> AVAsset {
       let options = [
         AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
@@ -817,7 +958,7 @@ final class AppleVideos {
     }
   }
 
-  private static func clips(_ owner: String) throws -> [Clip] {
+  private static func clips(_ owner: String, matching key: String? = nil) throws -> [Clip] {
     let files = FileManager.default
     guard owner.utf8.count == 64, owner.allSatisfy({ $0.isHexDigit }) else {
       throw BusinessError("invalid")
@@ -832,15 +973,22 @@ final class AppleVideos {
       return info
     }
     guard attributes(root, .typeDirectory) != nil else { throw BusinessError("storage_error") }
-    let entries = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    let entries: [URL]
+    if let key {
+      guard UUID(uuidString: key)?.uuidString == key else { throw BusinessError("invalid") }
+      entries = [root.appendingPathComponent(key, isDirectory: true)]
+    } else {
+      entries = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    }
     return entries.compactMap { folder -> Clip? in
       let name = folder.lastPathComponent
       let video = folder.appendingPathComponent("video.mp4")
       let audio = folder.appendingPathComponent("audio.m4a")
       guard UUID(uuidString: name)?.uuidString == name,
         let info = attributes(folder, .typeDirectory),
-        let date = info[.modificationDate] as? Date,
-        let size = attributes(video, .typeRegular)?[.size] as? Int, size > 0
+        let media = attributes(video, .typeRegular),
+        let date = media[.modificationDate] as? Date ?? info[.creationDate] as? Date,
+        let size = media[.size] as? Int, size > 0
       else { return nil }
       let sound = attributes(audio, .typeRegular)?[.size] as? Int
       if files.fileExists(atPath: audio.path) && (sound ?? 0) <= 0 { return nil }
@@ -863,13 +1011,120 @@ final class AppleVideos {
     return nil
   }
 
+  private static func descriptors(_ hooks: [Hook], audio: Bool) -> [Row] {
+    func builtin(_ id: String, _ outputs: [String], _ grant: String, _ enabled: Bool) -> Row {
+      ["id": id, "digest": id == MediaTimeline.brightness ? brightnessID : id, "name": MediaTimeline.names[id]!,
+       "version": "1", "bundled": true, "enabled": enabled, "inputs": [String](), "grant": grant,
+       "outputs": outputs.map(MediaTimeline.spec), "audio": false, "requires": [String]()]
+    }
+    return [
+      builtin(MediaTimeline.preparation, MediaTimeline.noteIDs, "ASR、关键帧和大模型", VideoPreparation.supported),
+      builtin(MediaTimeline.audio, MediaTimeline.audioIDs, "音轨", audio),
+      builtin(MediaTimeline.brightness, ["brightness"], "缩略图", true)
+    ] + hooks.map(\.descriptor)
+  }
+
+  private func hooks(_ owner: String, refresh: Bool) throws -> [Hook] {
+    if !refresh, let (cached, entries) = cachedHooks, cached == owner { return entries }
+    let all = try Hook.list(owner)
+    var seen = Set<String>()
+    let unique = all.filter { seen.insert($0.producer).inserted }
+    cachedHooks = (owner, unique)
+    return unique
+  }
+
+  private static func flag(_ raw: Any?) -> Bool? {
+    guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+    return number.boolValue
+  }
+
+  // Read only the active worker. A combined submission has a queued local
+  // job even while preparation is running, so the preparation stage wins.
+  private func progress(_ request: Row, owner: String) -> Row? {
+    guard request.count == 3, let key = request["id"] as? String,
+          let token = request["jobId"] as? String, let preparing = Self.flag(request["preparing"])
+    else { return nil }
+    if let prep = preparation, prep.key == key, prep.ticket?.owner == owner, prep.ticket?.id == token {
+      guard prep !== cancellingPreparation else { return nil }
+      let state = prep.state(for: key)
+      if let stage = state["stage"] as? String {
+        guard preparing, !stage.isEmpty else { return nil }
+        return ["id": key, "jobId": token, "stage": stage]
+      }
+      if state["error"] != nil { return nil }
+    }
+    guard !preparing, let job = analysis, job.key == key, job.ticket.owner == owner,
+          job.ticket.id == token else { return nil }
+    let status = job.status
+    guard status.active, (0...99).contains(status.percent) else { return nil }
+    return ["id": key, "jobId": token, "percent": status.percent]
+  }
+
+  private func cancel(_ action: String, key: String, owner: String, token: String?) -> Bool {
+    func permits(_ ticket: AnalysisTicket, legacy: String) -> Bool {
+      guard ticket.owner == owner else { return false }
+      if action == "cancel" { return ticket.id == token }
+      return !ticket.unified && action == legacy && (token == nil || token == ticket.id)
+    }
+    var matched = false
+    if let prep = preparation, prep.key == key, prep.active, let ticket = prep.ticket,
+       permits(ticket, legacy: "cancelPrep") {
+      cancellingPreparation = prep
+      prep.cancel()
+      matched = true
+    }
+    if let job = analysis, job.key == key, job.status.active, permits(job.ticket, legacy: "cancelAnalysis") {
+      stopAnalysis()
+      matched = true
+    }
+    return matched
+  }
+
   func handle(
-    _ args: Row, builtin: MacRole, owner: String, presenter: Presenter?, endpoint: HostCustomModel?,
+    _ args: Row, owner: String, presenter: Presenter?, authorize: @escaping AppleMediaPlayer.Authorization,
     pick: @escaping MacAccount.PickPhoto, current: @escaping () -> Bool,
     command: @escaping Command, done: @escaping (Result<Row, BusinessError>) -> Void
   ) {
     guard var action = args["action"] as? String, current() else {
       return done(.failure(BusinessError("invalid")))
+    }
+    if args["authorizedSourceId"] != nil {
+      return attach(args, owner: owner, current: current, command: command, done: done)
+    }
+    if action == "read", let request = args["progressOnly"] as? Row,
+       let update = progress(request, owner: owner) {
+      return done(.success(["progress": update]))
+    }
+    if ["events", "watch", "command", "close"].contains(action) {
+      do {
+        if let online {
+          return try controlOnline(online, action, args: args, owner: owner, current: current, command: command, done: done)
+        }
+        done(.success(try control(action, args: args, owner: owner)))
+      }
+      catch { done(.failure(error as? BusinessError ?? BusinessError("invalid"))) }
+      return
+    }
+    if ["open", "play", "playPrepared"].contains(action) {
+      return open(args, owner: owner, presenter: presenter, current: current, authorize: authorize, done: done)
+    }
+    if action == "listTracks" || action == "preview" {
+      let preview = action == "preview"
+      let initial = epoch
+      io.async {
+        do {
+          guard let key = args["id"] as? String, let clip = try Self.clips(owner, matching: key).first
+          else { throw BusinessError("invalid") }
+          let (_, timeline) = try self.timeline(clip)
+          let result: Row = preview ? try timeline.preview(args) : [
+            "tracks": timeline.tracks.map(\.descriptor), "durationMs": timeline.duration
+          ]
+          DispatchQueue.main.async {
+            done(initial == self.epoch && current() ? .success(result) : .failure(BusinessError("account_changed")))
+          }
+        } catch { DispatchQueue.main.async { done(.failure(BusinessError("invalid"))) } }
+      }
+      return
     }
     if action == "inspect" || action == "inspection" {
       guard let key = args["id"] as? String, UUID(uuidString:key)?.uuidString == key else {
@@ -885,11 +1140,12 @@ final class AppleVideos {
       if action == "import" || action == "uninstall" {
         let install = action == "import"
         let id = args["id"] as? String
-        if !install, let id, analysis?.selected.contains(id) == true { stopAnalysis() }
+        if analysis?.status.active == true { return done(.failure(BusinessError("busy"))) }
         let update: (URL?) -> Void = { [weak self] url in
           guard let self, current() else { return done(.failure(BusinessError("account_changed"))) }
           self.io.async {
             do {
+              self.cachedHooks = nil
               if install {
                 if let url { try Hook.install(url, owner: owner) }
               } else {
@@ -900,7 +1156,7 @@ final class AppleVideos {
               }
               DispatchQueue.main.async {
                 self.handle(
-                  ["action": "read"], builtin: builtin, owner: owner, presenter: presenter, endpoint: endpoint,
+                  ["action": "read"], owner: owner, presenter: presenter, authorize: authorize,
                   pick: pick, current: current, command: command, done: done)
               }
             } catch {
@@ -926,112 +1182,144 @@ final class AppleVideos {
       [
         "read", "download", "pause", "resume", "play", "delete", "discard", "redo", "analysis",
         "cancelAnalysis", "prepare", "cancelPrep", "deletePrep", "playPrepared",
+        "analyze", "cancel", "removeTrack",
       ].contains(action)
     else { return done(.failure(BusinessError("unavailable"))) }
     let key = args["id"] as? String ?? ""
     guard action == "read" || UUID(uuidString: key)?.uuidString == key else {
       return done(.failure(BusinessError("invalid")))
     }
+    guard let (roles, endpoint) = authorize() else { return done(.failure(BusinessError("unavailable"))) }
     let audioModel = Self.modelState("VIDEO_AUDIO")
     let speechModel = Self.modelState("VIDEO_ASR")
-    let persona = action == "playPrepared" ? builtin.instructions(firstTurn: false) : nil
-    if action == "prepare" || action == "playPrepared" {
-      guard VideoPreparation.supported, let endpoint,
-        args["destination"] as? String == endpoint.videoDestination
+    let unified = action == "analyze"
+    let ids = args["selected"] as? [String] ?? []
+    let prepare = action == "prepare" || unified && ids.contains(MediaTimeline.preparation)
+    let sound = unified ? ids.contains(MediaTimeline.audio) : args["sound"] as? Bool == true
+    let selection = unified ? ids.filter { ![MediaTimeline.preparation, MediaTimeline.audio].contains($0) }
+      .map { $0 == MediaTimeline.brightness ? Self.brightnessID : $0 } : (args["plugins"] as? [String] ?? [])
+    let frames = selection.contains(Self.brightnessID)
+    let resume = unified ? Self.flag(args["restart"]) == false : Self.flag(args["continueAnalysis"]) == true
+    let bindings = args["selectedDigests"] as? [String: String]
+    let reuseAudio = unified && Self.flag(args["reuseAudio"]) == true
+    let analyze = action == "redo" || unified && (sound || !selection.isEmpty)
+    let deleting = ["delete", "deletePrep", "removeTrack", "analysis"].contains(action)
+    if unified {
+      guard !ids.isEmpty, Set(ids).count == ids.count, ids.count <= 35,
+            args["restart"] == nil || Self.flag(args["restart"]) != nil,
+            args["reuseAudio"] == nil || Self.flag(args["reuseAudio"]) != nil,
+            !reuseAudio || !sound,
+            args["selectedDigests"] == nil || bindings != nil,
+            !resume || (!prepare && args["destination"] == nil && args["asrDir"] == nil)
       else { return done(.failure(BusinessError("invalid"))) }
     }
-    if action == "cancelPrep" {
-      if preparation?.key == key { preparation?.cancel() }
-    } else if preparation?.active == true
-      && (["prepare", "play", "playPrepared", "redo"].contains(action)
-        || (preparation?.key == key && ["delete", "deletePrep"].contains(action)))
-    {
-      return done(.failure(BusinessError("busy")))
-    }
-    if action == "deletePrep" || action == "delete", preparation?.key == key { stopPreparation() }
-    let sound = args["sound"] as? Bool == true
-    let selection = args["plugins"] as? [String]
-    let frames = selection?.contains(Self.brightnessID) == true
-    let resume = args["continueAnalysis"] as? Bool == true
-    if action == "redo" {
-      guard args["sound"] is Bool, let selection, Set(selection).count == selection.count,
-        !selection.isEmpty || sound,
-        !sound || audioModel?["installed"] as? Bool == true
-      else {
+    if prepare {
+      guard VideoPreparation.supported, let endpoint, args["destination"] as? String == endpoint.videoDestination,
+            let path = args["asrDir"] as? String else { return done(.failure(BusinessError("invalid"))) }
+      let dir = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+      let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+      guard dir.deletingLastPathComponent().path == temp.path, dir.lastPathComponent.hasPrefix("phub-asr-"),
+            (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
         return done(.failure(BusinessError("invalid")))
       }
     }
-    if action == "cancelAnalysis" {
-      guard analysis?.key == key else { return done(.failure(BusinessError("invalid"))) }
-      stopAnalysis()
+    if analyze {
+      guard unified || Self.flag(args["sound"]) != nil && args["plugins"] is [String] &&
+              (args["continueAnalysis"] == nil || Self.flag(args["continueAnalysis"]) != nil),
+            Set(selection).count == selection.count, !selection.isEmpty || sound,
+            !sound || audioModel?["installed"] as? Bool == true
+      else { return done(.failure(BusinessError("invalid"))) }
     }
-    if let job = analysis,
-      job.status.active
-        && (["redo", "play", "playPrepared", "prepare"].contains(action)
-          || (job.key == key && ["delete", "analysis"].contains(action)))
-    {
-      return done(.failure(BusinessError("busy")))
+    if action == "cancel" || action == "cancelPrep" || action == "cancelAnalysis" {
+      guard args["jobId"] == nil || args["jobId"] is String,
+            cancel(action, key: key, owner: owner, token: args["jobId"] as? String)
+      else { return done(.failure(BusinessError("invalid"))) }
     }
-    if action == "delete", playing == key { close() }
-    if analysis?.key == key && ["delete", "analysis"].contains(action) { stopAnalysis() }
+    if prepare || analyze || deleting {
+      guard preparation?.active != true, analysis?.status.active != true else { return done(.failure(BusinessError("busy"))) }
+      if deleting && playback?.key == key { playback?.close() }
+      if preparation?.key == key && deleting { preparation = nil }
+      if analysis?.key == key && deleting { stopAnalysis() }
+    }
     let initial = epoch
     let generation = preparationEpoch
-    let op =
-      [
-        "play", "delete", "analysis", "redo", "cancelAnalysis", "prepare", "cancelPrep",
-        "deletePrep", "playPrepared",
-      ].contains(action) ? "read" : action
+    let op = (prepare || analyze || deleting || action.hasPrefix("cancel")) ? "read" : action
     let restricted = op == "download" && args["wifi"] as? Bool == true
     command(restricted ? "downloadUnmetered" : op, key) { [weak self, action] live in
       guard let self, initial == self.epoch, current() else {
         return done(.failure(BusinessError("account_changed")))
       }
       guard let live else { return done(.failure(BusinessError("unavailable"))) }
-      let job =
-        action == "redo"
-        ? Analysis(
-          key: key, sound: sound, frames: frames, selected: selection ?? [], resume: resume)
-        : self.analysis
-      if action == "redo" { self.analysis = job }
-      if action == "prepare", let endpoint {
-        guard generation == self.preparationEpoch, self.preparation?.active != true else {
+      if prepare || analyze || deleting {
+        guard self.analysis?.status.active != true, self.preparation?.active != true else {
           return done(.failure(BusinessError("busy")))
         }
-        guard let path = args["asrDir"] as? String,
-              URL(fileURLWithPath: path).lastPathComponent.hasPrefix("phub-asr-")
-        else { return done(.failure(BusinessError("invalid"))) }
-        self.preparation = VideoPreparation(key, endpoint: endpoint, search: RigSearch(owner))
-        self.preparation?.asrDirectory = URL(fileURLWithPath: path)
       }
-      let prep = self.preparation
+      let ticket = prepare || analyze ? AnalysisTicket(owner: owner, unified: unified) : nil
+      if let ticket, prepare, let endpoint, let path = args["asrDir"] as? String {
+        guard generation == self.preparationEpoch, authorize()?.endpoint?.videoDestination == endpoint.videoDestination else {
+          return done(.failure(BusinessError("invalid")))
+        }
+        self.preparation = VideoPreparation(key, endpoint: endpoint, search: RigSearch(owner), ticket: ticket)
+        self.preparation?.asrDirectory = URL(fileURLWithPath: path)
+        if !analyze, self.analysis?.key == key { self.analysis = nil }
+      }
+      if let ticket, analyze {
+        if !prepare, self.preparation?.key == key { self.preparation = nil }
+        self.analysis = Analysis(ticket: ticket, key: key, sound: sound, frames: frames, selected: selection, resume: resume)
+      }
+      let job = self.analysis?.ticket.owner == owner ? self.analysis : nil
+      let prep = self.preparation?.ticket?.owner == owner ? self.preparation : nil
       self.io.async {
         do {
-          let available = try Hook.list(owner)
-          let selected = available.filter { selection?.contains($0.id) == true }
-          if action == "redo" {
-            guard selected.count + (frames ? 1 : 0) == selection?.count,
-              sound || !selected.contains(where: { $0.meta["audio"] as? Bool == true })
+          let available = try self.hooks(owner, refresh: analyze)
+          let selected = available.filter { selection.contains($0.producer) || (!unified && selection.contains($0.id)) }
+          if analyze || unified {
+            guard selected.count + (frames ? 1 : 0) == selection.count,
+              sound || selected.contains(where: { $0.readsAudio }) == reuseAudio
             else { throw BusinessError("invalid") }
+            if unified, let bindings {
+              guard bindings.count == selected.count,
+                    selected.allSatisfy({ bindings[$0.producer] == $0.id })
+              else { throw BusinessError("invalid") }
+            }
           }
           var items = try Self.clips(owner)
-          var asset: AVAsset?
-          var notes: VideoNotes?
-          if ["delete", "play", "analysis", "redo", "prepare", "playPrepared", "deletePrep"]
-            .contains(action)
-          {
+          if deleting || prepare || analyze {
             guard let index = items.firstIndex(where: { $0.key == key }) else {
               throw BusinessError("invalid")
             }
             let clip = items[index]
-            if action == "prepare", let prep {
-              self.analysisQueue.async {
-                prep.run(video: clip.video, audio: clip.audio, output: clip.notes, command: command)
+            if deleting, self.cachedTimeline?.0.folder == clip.folder { self.cachedTimeline = nil }
+            if prepare || analyze {
+              // Validate before starting any phase, including AI preparation.
+              // Recheck the same file on the worker and just before publishing.
+              let reuseStamp: String?
+              if reuseAudio {
+                guard let stamp = MediaRevision.file(clip.track), clip.canReuseAudio(clip.trace()),
+                      stamp == MediaRevision.file(clip.track) else { throw BusinessError("invalid") }
+                reuseStamp = stamp
+              } else { reuseStamp = nil }
+              if !prepare, selected.contains(where: { !$0.inputs.isEmpty }) {
+                _ = try VideoNotes.read(clip.notes, revision: clip.revision())
               }
-            } else if action == "deletePrep" {
-              try FileManager.default.removeItem(at: clip.notes)
-            } else if action == "play" || action == "playPrepared" {
-              if action == "playPrepared" { notes = try VideoNotes.read(clip.notes) }
-              asset = try clip.asset()
+              if resume, analyze {
+                guard let job else { throw BusinessError("invalid") }
+                try job.validateResume(clip, hooks: selected)
+              }
+              self.analysisQueue.async {
+                if prepare, let prep {
+                  prep.run(video: clip.video, audio: clip.audio, output: clip.notes, command: command)
+                  if prep.state(for: key)["error"] != nil {
+                    if analyze { job?.cancel() }
+                    return
+                  }
+                }
+                if analyze { job?.run(clip, hooks: selected, reuseStamp: reuseStamp) }
+              }
+            } else if action == "deletePrep" || action == "removeTrack" {
+              let producer = action == "deletePrep" ? MediaTimeline.preparation : args["producer"] as? String ?? ""
+              try clip.remove(producer)
             } else if action == "analysis" {
               for file in [
                 clip.track, clip.partial,
@@ -1041,13 +1329,14 @@ final class AppleVideos {
               where FileManager.default.fileExists(atPath: file.path) {
                 try FileManager.default.removeItem(at: file)
               }
-            } else if action == "redo" {
-              guard let job else { throw BusinessError("invalid") }
-              self.analysisQueue.async { job.run(clip, hooks: selected) }
             } else if action == "delete" {
               try FileManager.default.removeItem(at: items.remove(at: index).folder)
             }
           }
+          // Sample the job before reading its files. The worker publishes the track atomically
+          // before marking itself idle. A snapshot with old tracks must request another poll.
+          let jobStatus = job?.status
+          let busy = jobStatus?.active == true || prep?.active == true
           let formatter = DateFormatter()
           formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
           var rows: [Row] = []
@@ -1066,36 +1355,64 @@ final class AppleVideos {
             ])
           }
           for item in items {
-            let trace = item.trace()
-            let status = item.key == job?.key ? job?.status : nil
-            let active = status?.active == true
-            let hasAudio = trace?["audioCurves"] != nil
-            let hasFrames = trace?["brightness"] != nil
-            let external = trace?["extensions"] as? [Row] ?? []
-            let previous =
-              (hasFrames ? [Self.brightnessID] : []) + external.compactMap { $0["id"] as? String }
+            let revision = try item.revision()
+            let trace = self.summary(item.track, revision: revision, load: item.traceSummary)
+            let status = item.key == job?.key ? jobStatus : nil
+            var state = prep?.state(for: item.key) ?? [:]
+            state.merge(self.summary(item.notes, revision: revision) {
+              (try? VideoNotes.read(item.notes, revision: revision).summary) ?? ["error": "备课文件无法读取，请重新生成"]
+            }) { original, _ in original }
+            let preparing = state["stage"] != nil
+            let active = status?.active == true || preparing
+            let hasAudio = trace["sound"] as? Bool == true
+            let hasFrames = trace["frames"] as? Bool == true
+            let external = trace["extensions"] as? [Row] ?? []
+            let previous = (hasFrames ? [Self.brightnessID] : []) + external.compactMap { $0["id"] as? String }
+            var producers = [[String: String]]()
+            func add(_ id: String) { producers.append(["id": id, "name": MediaTimeline.names[id]!]) }
+            let prepared = state["ready"] as? Bool == true
+            if prepared { add(MediaTimeline.preparation) }
+            if hasAudio { add(MediaTimeline.audio) }
+            if hasFrames { add(MediaTimeline.brightness) }
+            for ext in external {
+              guard let digest = ext["id"] as? String, let name = ext["name"] as? String else { continue }
+              producers.append(["id": ext["producer"] as? String ?? digest, "name": name])
+            }
+            let background = item.folder.appendingPathComponent("background.json")
+            let details = self.summary(background, revision: revision) {
+              guard let attrs = try? FileManager.default.attributesOfItem(atPath: background.path),
+                attrs[.type] as? FileAttributeType == .typeRegular, let n = attrs[.size] as? Int, n <= 16384,
+                let data = try? Data(contentsOf: background),
+                let info = try? JSONSerialization.jsonObject(with: data) as? Row,
+                let title = (MediaMetadata.sanitize(info)["video"] as? Row)?["title"] as? String
+              else { return [:] }
+              return ["title":String(title.prefix(160))]
+            }
             var row: Row = [
-              "id": item.key, "title": "本地视频 · " + formatter.string(from: item.date),
+              "id": item.key, "title": details["title"] as? String ?? ("本地视频 · " + formatter.string(from: item.date)),
               "active": active, "analyzing": active, "local": true, "bytes": item.bytes,
-              "percent": status?.percent ?? 100, "tracks": previous.count + (hasAudio ? 3 : 0),
-              "analysis": trace != nil,
-              "state": active
-                ? "分析中"
-                : status?.failed == true ? "视频分析失败" : item.audio == nil ? "已下载" : "已下载 · 音视频分轨",
-              "sound": active ? job?.sound == true : hasAudio,
-              "plugins": active ? (job?.selected ?? []) : previous, "extensionCurves": external,
+              "percent": preparing ? -1 : status?.percent ?? 100,
+              "tracks": previous.count + (hasAudio ? 3 : 0) + (prepared ? 3 : 0),
+              "analysis": !trace.isEmpty, "producers": producers,
+              "state": active ? "分析中" : status?.failed == true ? "分析失败" : item.audio == nil ? "已下载" : "已下载 · 音视频分轨",
+              "sound": active ? (status?.active == true && job?.sound == true) : hasAudio,
+              "plugins": active ? (status?.active == true ? job?.selected ?? [] : []) : previous
             ]
-            if !active, status?.failed != true, let failed = trace?["failedHooks"] as? [String],
-              !failed.isEmpty
-            {
-              row["state"] = "部分扩展分析失败"
+            if trace["audioReusable"] as? Bool == true { row["audioReusable"] = true }
+            if active { row["jobId"] = preparing ? prep?.ticket?.id : job?.ticket.id }
+            if status?.failed == true { row["error"] = "分析失败" }
+            if !active, status?.failed != true, let failed = trace["failedHooks"] as? [String], !failed.isEmpty {
+              row["state"] = "部分失败，其他轨道已保存"
+              row["error"] = "部分扩展分析失败"
               row["plugins"] = previous + failed
             }
-            if !active { row["pendingAnalysis"] = Journal.pending(item) }
-            row["brightness"] = trace?["brightness"]
-            row["audioCurves"] = trace?["audioCurves"]
-            var state = prep?.state(for: item.key) ?? [:]
-            state.merge(self.summary(item.notes)) { original, _ in original }
+            if !active, var plan = Journal.pending(item) {
+              if plan["sound"] as? Bool == false, let ids = plan["plugins"] as? [String],
+                 available.contains(where: { $0.readsAudio && ids.contains($0.id) }) {
+                plan["reuseAudio"] = true
+              }
+              row["pendingAnalysis"] = plan
+            }
             if VideoPreparation.supported || !state.isEmpty { row["prep"] = state }
             rows.append(row)
           }
@@ -1109,10 +1426,18 @@ final class AppleVideos {
           #if PHUB_VIDEO_HOOKS
             data["extensions"] = true
           #endif
-          data["analysisBusy"] = job?.status.active == true || prep?.active == true
+          data["mediaVersion"] = 2
+          data["supportsAnalysisProgress"] = true
+          if let source = live["authorizedSourceId"] as? String, UUID(uuidString: source)?.uuidString == source {
+            data["authorizedSourceId"] = source
+          }
+          data["analysisExtensions"] = Self.descriptors(available, audio: audioModel != nil)
+          if unified { data["jobId"] = ticket?.id }
+          data["analysisBusy"] = busy
           data["audioModel"] = audioModel
           data["speechModel"] = speechModel
-          data["rigWatch"] = true
+          data["watchRoles"] = roles.map { ["id": $0.id, "name": $0.name] }
+          data["rigWatch"] = VideoPreparation.supported
           data["prepSupported"] = VideoPreparation.supported
           data["speechCached"] = VideoPreparation.cached
           data["destination"] = endpoint?.videoDestination
@@ -1125,27 +1450,20 @@ final class AppleVideos {
             data["mediaTitle"] = live["mediaTitle"] as? String
             data["split"] = live["split"] as? Bool == true
           }
-          DispatchQueue.main.async { [weak self, asset, data, notes] in
-            guard let self, initial == self.epoch, current() else {
+          DispatchQueue.main.async { [data] in
+            guard initial == self.epoch, current() else {
               return done(.failure(BusinessError("account_changed")))
             }
             var data = data
             data["onPower"] = Self.onPower()
             data["networkConstraint"] = true
-            if let asset {
-              guard let presenter,
-                (try? self.show(asset, key: key, notes: notes, endpoint: endpoint, persona: persona, search: RigSearch(owner), on: presenter)) != nil
-              else {
-                return done(.failure(BusinessError("unavailable")))
-              }
-            }
             done(.success(data))
           }
         } catch {
           DispatchQueue.main.async {
-            if action == "prepare", self.preparation === prep { self.stopPreparation() }
-            if action == "redo", self.analysis === job { self.stopAnalysis() }
-            done(.failure(BusinessError("failed")))
+            if prepare, self.preparation === prep { prep?.cancel(); self.preparation = nil }
+            if analyze, self.analysis === job { self.stopAnalysis() }
+            done(.failure(error as? BusinessError ?? BusinessError("failed")))
           }
         }
       }

@@ -43,7 +43,12 @@ open class HostVideoUI(context: LynxContext, params: Any?) : LynxUI<View>(contex
     private var mediaTracks: String? = null
     private var qualityMenu: String? = null
     private var menuDirty = false
+    private var pendingDanmaku: List<BulletCue>? = null
     private var mediaPlaybackId: String? = null
+    private var cencKey: String? = null
+    private var cencKid: String? = null
+    private var analysisRequested = false
+    private var analysisDirty = false
     private var sourceDirty = false
     private var mTimeUpdateIntervalSec: Float = DEFAULT_TIME_UPDATE_INTERVAL_SEC
     private var mDurationMs: Long = 0
@@ -124,18 +129,40 @@ open class HostVideoUI(context: LynxContext, params: Any?) : LynxUI<View>(contex
     override fun onPropsUpdated() {
         super.onPropsUpdated()
         if (!sourceDirty && menuDirty) (mPlayable as? HostVideoView)?.updateQualityMenu(qualityMenu)
+        if (!sourceDirty && analysisDirty) (mPlayable as? HostVideoView)?.setAnalysis(analysisRequested)
+        analysisDirty = false
         menuDirty = false
-        if (!sourceDirty) return
+        if (!sourceDirty) {
+            applyDanmaku()
+            return
+        }
         sourceDirty = false
         mIsTimeUpdateActive = false
         mHasPlaybackStarted = false
         mHasPlaybackEnded = false
         stopTimeUpdatePolling()
         cancelPendingSerialRequests("request canceled by src change")
-        (mPlayable as? HostVideoView)?.setSources(mSrc, mediaSources, mediaTracks, mediaPlaybackId, qualityMenu)
+        val key = cencKey
+        val kid = cencKid
+        // A subsequent source must supply a fresh pair. Retain only the presence
+        // of each prop, so a partial update cannot silently become a plain URL.
+        cencKey = key?.let { "" }
+        cencKid = kid?.let { "" }
+        (mPlayable as? HostVideoView)?.setSources(mSrc, mediaSources, mediaTracks, mediaPlaybackId,
+            qualityMenu, key, kid, analysisRequested)
+        applyDanmaku()
+    }
+
+    @LynxProp(name = "danmaku")
+    fun setDanmaku(value: String?) { pendingDanmaku = BulletCue.parse(value) }
+    private fun applyDanmaku() {
+        pendingDanmaku?.let { (mPlayable as? HostVideoView)?.setDanmaku(it) }
+        pendingDanmaku = null
     }
 
     override fun destroy() {
+        cencKey = null
+        cencKid = null
         cancelPendingSerialRequests("request canceled by destroy")
         mHandler.removeCallbacksAndMessages(null)
         stopTimeUpdatePolling()
@@ -144,7 +171,10 @@ open class HostVideoUI(context: LynxContext, params: Any?) : LynxUI<View>(contex
         super.destroy()
     }
 
-    fun setAnalysis(enabled:Boolean) { (mPlayable as? HostVideoView)?.setAnalysis(enabled) }
+    fun setAnalysis(enabled:Boolean) {
+        analysisRequested = enabled
+        analysisDirty = true
+    }
     fun setWaveMode(value:String?) { (mPlayable as? HostVideoView)?.waveMode(value ?: "off") }
     fun setWaveButton(show:Boolean) { (mPlayable as? HostVideoView)?.waveButton(show) }
 
@@ -234,6 +264,17 @@ open class HostVideoUI(context: LynxContext, params: Any?) : LynxUI<View>(contex
     @LynxProp(name = "playback-id")
     fun setPlaybackId(value: String?) {
         mediaPlaybackId = value
+        sourceDirty = true
+    }
+
+    // Bound only by the explicit PropsSetter below.
+    fun setCencKey(value: String?) {
+        cencKey = value
+        sourceDirty = true
+    }
+
+    fun setCencKid(value: String?) {
+        cencKid = value
         sourceDirty = true
     }
 
@@ -588,11 +629,14 @@ open class HostVideoUI(context: LynxContext, params: Any?) : LynxUI<View>(contex
     }
 
     override fun onEnded() {
+        if (mHasPlaybackEnded || sourceDirty) return
         dispatchTimeUpdate()
         mIsTimeUpdateActive = false
         mHasPlaybackEnded = true
         stopTimeUpdatePolling()
-        mContext?.eventEmitter?.sendCustomEvent(LynxDetailEvent(sign, "ended"))
+        val event = LynxDetailEvent(sign, "ended")
+        mediaPlaybackId?.let { event.addDetail("playbackId",it) }
+        mContext?.eventEmitter?.sendCustomEvent(event)
     }
 
     override fun onLooped() {
@@ -691,8 +735,11 @@ class `HostVideoUI$$PropsSetter` : com.lynx.tasm.behavior.ui.`LynxUI$$PropsSette
             "media-tracks" -> video.setMediaTracks(
                 if (props.isNull(name)) null else runCatching { props.getString(name) }.getOrNull() ?: ""
             )
-            "quality-menu" -> video.setQualityMenu(if (props.isNull(name)) null else props.getString(name))
+            "quality-menu" -> video.setQualityMenu(if (props.isNull(name)) null else runCatching { props.getString(name) }.getOrNull() ?: "")
+            "danmaku" -> video.setDanmaku(if (props.isNull(name)) null else runCatching { props.getString(name) }.getOrNull())
             "playback-id" -> video.setPlaybackId(runCatching { props.getString(name) }.getOrNull())
+            "cenc-key" -> video.setCencKey(if (props.isNull(name)) null else runCatching { props.getString(name) }.getOrNull() ?: "")
+            "cenc-kid" -> video.setCencKid(if (props.isNull(name)) null else runCatching { props.getString(name) }.getOrNull() ?: "")
             "loop" -> video.setLoop(props.getBoolean(name, false))
             "muted" -> video.setMuted(props.getBoolean(name, false))
             "volume" -> video.setVolume(props.getFloat(name, 1f))

@@ -11,66 +11,6 @@ import ImageIO
   import PHubSpeech
 #endif
 
-struct VideoNotes: Codable {
-  struct Cue: Codable {
-    let start, end: Int
-    let text: String
-  }
-  var title: String?
-  var narration = [Cue]()
-  var dialogue = [Cue]()
-  var seconds = 0
-  var tokens: Int? = 0
-
-  static func read(_ path: URL) throws -> VideoNotes {
-    let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
-    guard attrs[.type] as? FileAttributeType == .typeRegular, let n = attrs[.size] as? Int,
-      n < 16 * 1024 * 1024
-    else { throw BusinessError("invalid") }
-    let notes = try JSONDecoder().decode(Self.self, from: Data(contentsOf: path))
-    try notes.validate()
-    return notes
-  }
-
-  func validate() throws {
-    let notes = self
-    guard !notes.narration.isEmpty else { throw BusinessError("invalid") }
-    for list in [notes.narration, notes.dialogue] {
-      var previous = 0
-      for cue in list {
-        guard previous <= cue.start, cue.start < cue.end, cue.end <= 86_400_000,
-          !cue.text.isEmpty, cue.text.utf8.count <= 8192
-        else { throw BusinessError("invalid") }
-        previous = cue.end
-      }
-    }
-  }
-
-  var summary: [String: Any] {
-    var value: [String: Any] = [
-      "ready": true, "lines": narration.count, "dialogue": dialogue.count,
-      "seconds": seconds,
-      "preview": narration.prefix(3).map { ["ms": $0.start, "text": $0.text] as [String: Any] },
-    ]
-    value["tokens"] = tokens
-    return value
-  }
-
-  func evidence(_ ms: Int) -> [String: [[Any]]] {
-    func recent(_ list: [Cue]) -> [[Any]] {
-      var lo = 0
-      var hi = list.count
-      while lo < hi {
-        let i = (lo + hi) / 2
-        if list[i].start <= ms { lo = i + 1 } else { hi = i }
-      }
-      return list[..<lo].suffix(8).filter { $0.end > ms - 8000 }
-        .map { [$0.start, $0.end, String($0.text.prefix(160))] }
-    }
-    return ["dialogue": recent(dialogue), "narration": recent(narration)]
-  }
-}
-
 class RigJob: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   typealias Row = [String: Any]
   fileprivate let lock = NSLock()
@@ -281,12 +221,60 @@ final class RigSearch: RigJob, @unchecked Sendable {
 }
 
 
+// Resolve the hosted model only from a consented worker. Catalog reads,
+// previews and offline playback must never fetch credentials.
+enum VideoEndpoint {
+  case custom(HostCustomModel)
+  case cloud(String?, () -> MacAccount?)
+
+  var videoDestination: String {
+    switch self {
+    case .custom(let endpoint): return endpoint.videoDestination
+    case .cloud(let id, _): return (id ?? "默认模型") + " · PHub 云端"
+    }
+  }
+
+  static func model(_ access: MacAccount.ChatAccess) throws -> HostCustomModel {
+    let base = access.base.lastPathComponent == "v1" ? access.base : access.base.appendingPathComponent("v1")
+    return try HostCustomModel(address: base.absoluteString, model: access.model, secret: access.key)
+  }
+
+  private final class Pending: @unchecked Sendable {
+    let ready = DispatchSemaphore(value: 0)
+    var access: Result<MacAccount.ChatAccess, BusinessError>?
+  }
+
+  func resolve(for job: RigJob) throws -> HostCustomModel {
+    if case .custom(let endpoint) = self { return endpoint }
+    guard case .cloud(let id, let current) = self, !Thread.isMainThread else {
+      throw BusinessError("unavailable")
+    }
+    let pending = Pending()
+    DispatchQueue.main.async {
+      guard let auth = current(), (try? job.check()) != nil else { pending.ready.signal(); return }
+      auth.chatAccess(model: id) { result in
+        if current() === auth { pending.access = result }
+        pending.ready.signal()
+      }
+    }
+    let deadline = ProcessInfo.processInfo.systemUptime + 30
+    while pending.ready.wait(timeout: .now() + 0.1) == .timedOut {
+      try job.check()
+      guard ProcessInfo.processInfo.systemUptime < deadline else { throw BusinessError("unavailable") }
+    }
+    try job.check()
+    guard let access = pending.access else { throw BusinessError("account_changed") }
+    return try Self.model(access.get())
+  }
+}
+
 // Owned by the current account and cancelled on loss of foreground. Only
 // the worker touches the media, ASR callbacks and model response buffers.
 final class VideoPreparation: RigJob, @unchecked Sendable {
   private let search: RigSearch?
   let key: String
-  private var endpoint: HostCustomModel?
+  let ticket: AppleVideos.AnalysisTicket?
+  private var endpoint: VideoEndpoint?
   private var observation: NSObjectProtocol?
   static var supported: Bool {
     #if canImport(PHubSpeech)
@@ -303,7 +291,9 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
     #endif
   }
   var asrDirectory: URL?
-  init(_ key: String, endpoint: HostCustomModel, search: RigSearch? = nil) {
+  init(_ key: String, endpoint: VideoEndpoint, search: RigSearch? = nil,
+       ticket: AppleVideos.AnalysisTicket? = nil) {
+    self.ticket = ticket
     self.search = search
     self.key = key
     self.endpoint = endpoint
@@ -317,6 +307,10 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
     { [weak self] _ in self?.cancel() }
   }
   deinit { if let observation { NotificationCenter.default.removeObserver(observation) } }
+  override func cancel() {
+    super.cancel()
+    search?.cancel()
+  }
   var active: Bool {
     lock.lock()
     defer { lock.unlock() }
@@ -404,7 +398,8 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         pictures.removeAll()
       }
       guard let endpoint else { throw BusinessError("cancelled") }
-      let api = try endpoint.videoRequest(body)
+      var api = try endpoint.resolve(for: self).videoRequest(body)
+      if !labels.isEmpty { api.timeoutInterval = 180 }
       return try perform(api, timeout: 200)
     }
     override func exchange(_ request: Row) throws -> Data {
@@ -553,12 +548,12 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
       return cuts
     }
 
-    func watch(_ evidence: [String: [[Any]]], at ms: Int, title: String, history: [String], persona: String) throws -> String {
+    func watch(_ evidence: [String: [[Any]]], at ms: Int, title: String, history: [String], persona: String, analysis: [Row] = []) throws -> String {
       let title = MediaMetadata.text(title) ?? ""
       let input = try JSONSerialization.data(withJSONObject: [
         "mode": "watch", "kind": "auto", "persona": persona,
         "webContext": search?.lookup("video", title) ?? "",
-        "state": ["positionMs": ms, "title": String(title.prefix(160))] as Row, "evidence": evidence, "history": history.joined(separator: "\n"),
+        "state": ["positionMs": ms, "title": String(title.prefix(160)), "analysis": analysis] as Row, "evidence": evidence, "history": history.joined(separator: "\n"),
       ] as Row)
       let result = try rig(input)
       try check()
@@ -618,6 +613,7 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         response = Data()
       }
       do {
+        let revision = try MediaRevision.key(video, audio)
         let start = Date()
         let options = [
           AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
@@ -641,6 +637,9 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         }
         try readTracks(command)
         var notes = VideoNotes()
+        notes.mediaRevision = revision
+        notes.durationMs = total
+        notes.summaries = []
         if let title = (background["video"] as? Row)?["title"] as? String {
           notes.title = String(title.prefix(160))
         }
@@ -662,6 +661,9 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
             let shots = try scan(source, audio: false)
             error = "请检查网络及模型是否支持图片和工具调用"
             previous = try chunk(shots, previous: previous, notes: &notes)
+            if !previous.isEmpty {
+              notes.summaries?.append(.init(start: offset, end: offset + duration, text: String(previous.unicodeScalars.prefix(320))))
+            }
           }
         }
         error = "解说保存失败"
@@ -673,6 +675,7 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !stopped, FileManager.default.fileExists(atPath: video.path) else { return }
+        guard revision == (try MediaRevision.key(video, audio)) else { return }
         try data.write(to: output, options: .atomic)
         stage = nil
         error = ""

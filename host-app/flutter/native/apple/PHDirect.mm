@@ -164,17 +164,56 @@ static NSDictionary *keychainItem(NSArray *parts) {
 }
 @end
 
-static BOOL validHeaders(NSDictionary *headers, NSSet *hosts, BOOL video) {
+static BOOL validReferer(NSString *value, NSSet *hosts) {
+  if ([value containsString:@" "] || [value containsString:@"\\"]) return NO;
+  NSURL *ref = [NSURL URLWithString:value];
+  return PHOrigin(ref) && [hosts containsObject:ref.host.lowercaseString] && !ref.query;
+}
+
+// Range requests have their own policy. API header additions do not apply
+// to video, audio or downloads, even under the same origin grant.
+static BOOL validMediaHeaders(NSDictionary *headers, NSSet *hosts) {
   if (![headers isKindOfClass:NSDictionary.class] || headers.count > 8) return NO;
   for (NSString *key in headers) {
     NSString *value = headers[key];
     if (!text(value) || value.length > 1024 || ![value canBeConvertedToEncoding:NSASCIIStringEncoding] ||
         [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return NO;
     if ([key isEqual:@"Referer"]) {
-      NSURL *ref = [NSURL URLWithString:value];
-      if (!PHOrigin(ref) || ![hosts containsObject:ref.host.lowercaseString] || ref.query) return NO;
-    } else if (![key isEqual:@"User-Agent"] &&
-        (video || ![@[@"Content-Type",@"Accept",@"Accept-Language"] containsObject:key])) return NO;
+      if (!validReferer(value,hosts)) return NO;
+    } else if (![key isEqual:@"User-Agent"]) return NO;
+  }
+  return YES;
+}
+
+static BOOL validRequestHeaders(NSDictionary *headers, NSSet *hosts) {
+  if (![headers isKindOfClass:NSDictionary.class] || headers.count > 24) return NO;
+  static NSSet *allowed;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    allowed = [NSSet setWithArray:@[
+      @"accept", @"accept-language", @"user-agent", @"x-requested-with", @"referer", @"content-type",
+      @"x-khronos", @"x-helios", @"x-medusa", @"x-ss-stub", @"x-ss-req-ticket", @"x-gorgon",
+      @"x-argus", @"x-ladon", @"x-xs-from-web", @"x-ss-dp", @"x-tt-request-tag", @"x-tt-store-region",
+      @"x-tt-store-region-src", @"x-vc-bdturing-sdk-version", @"lc", @"sdk-version", @"x-reading-request",
+      @"content-encoding"
+    ]];
+  });
+  NSMutableSet *seen = [NSMutableSet set];
+  NSUInteger bytes = 0;
+  for (NSString *key in headers) {
+    if (!text(key) || ![key canBeConvertedToEncoding:NSASCIIStringEncoding]) return NO;
+    NSString *name = key.lowercaseString;
+    if (![allowed containsObject:name] || [seen containsObject:name]) return NO;
+    [seen addObject:name];
+    NSString *value = headers[key];
+    if (![value isKindOfClass:NSString.class] || value.length > 4096) return NO;
+    bytes += key.length + value.length;
+    if (bytes > 16384) return NO;
+    for (NSUInteger i = 0; i < value.length; ++i) {
+      unichar c = [value characterAtIndex:i];
+      if (c < 32 || c > 126) return NO;
+    }
+    if ([name isEqual:@"referer"] && !validReferer(value,hosts)) return NO;
   }
   return YES;
 }
@@ -313,6 +352,13 @@ static BOOL validHeaders(NSDictionary *headers, NSSet *hosts, BOOL video) {
       // POST bodies and credentials must never travel via automatic redirects.
       if (!request.HTTPShouldHandleCookies || ![request.HTTPMethod isEqual:@"GET"] || ![self allows:next grant:grant] ||
           (media && ![self mediaAllowed:next])) { reply(nil,nil); return; }
+      if (![PHOrigin(url) isEqual:PHOrigin(next)]) {
+        // A group grant allows the hop, not sharing origin-specific headers.
+        // Keep only the original portable fields. Cookies are rebuilt below.
+        NSArray *portable = @[@"accept",@"accept-language",@"user-agent",@"referer",@"content-type"];
+        for (NSString *key in request.allHTTPHeaderFields.allKeys)
+          if (![portable containsObject:key.lowercaseString]) [request setValue:nil forHTTPHeaderField:key];
+      }
       request.URL = next;
       [self send:request token:token requestID:requestID limit:limit redirects:hops+1 media:media reply:reply];
       return;
@@ -397,6 +443,9 @@ static BOOL validHeaders(NSDictionary *headers, NSSet *hosts, BOOL video) {
 + (NSDictionary *)capabilitiesWithGroups:(BOOL)groups memoryOnly:(BOOL)memoryOnly {
   if (!PHUB_APPLE_DIRECT_PREVIEW) return @{};
   NSMutableDictionary *features = [@{@"mediaHeaders":@1,@"backupSources":@1,@"splitTracks":@1} mutableCopy];
+#if PH_MEDIA_HAS_CLEAR_KEY
+  features[@"clearKey"] = @1;
+#endif
   if (groups) {
     features[@"networkGroups"] = @1;
     if (!memoryOnly) features[@"securePersistence"] = @1;
@@ -468,7 +517,7 @@ static BOOL validHeaders(NSDictionary *headers, NSSet *hosts, BOOL video) {
   NSDictionary *headers = options[@"headers"] ?: @{};
   NSString *body = options[@"body"], *rid = options[@"requestId"] ?: NSUUID.UUID.UUIDString;
   if (!text(token) || (![token hasPrefix:@"ng:"] && ![token isEqual:origin]) || !text(rid) || rid.length > 100 || ![@[@"GET",@"POST"] containsObject:verb] ||
-      ![@[@"text",@"status",@"base64"] containsObject:type] || !validHeaders(headers,_hosts,NO) ||
+      ![@[@"text",@"status",@"base64"] containsObject:type] || !validRequestHeaders(headers,_hosts) ||
       (body && (![verb isEqual:@"POST"] || !text(body)))) { reply(error(@"invalid_value")); return; }
   BOOL binary = [type isEqual:@"base64"];
   NSArray *fields = options[@"responseFields"];
@@ -607,7 +656,7 @@ static BOOL validHeaders(NSDictionary *headers, NSSet *hosts, BOOL video) {
     if (![source isKindOfClass:NSDictionary.class] || !text(source[@"src"]) || [source[@"src"] length] > 4096 ||
         [source[@"src"] rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
         ![[NSSet setWithArray:source.allKeys] isSubsetOfSet:[NSSet setWithArray:@[@"src",@"sessionId",@"headers"]]] ||
-        !validHeaders(source[@"headers"] ?: @{}, _hosts, YES)) return nil;
+        !validMediaHeaders(source[@"headers"] ?: @{}, _hosts)) return nil;
     NSURL *url = [NSURL URLWithString:source[@"src"]];
     NSString *origin = PHOrigin(url), *token = source[@"sessionId"];
     if (![self mediaAllowed:url]) return nil;

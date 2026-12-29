@@ -543,6 +543,30 @@ pub unsafe extern "C" fn tinyasr_file_push(f: *mut CFile, pcm: *const f32, n: us
     }
 }
 
+/// Read one private video window directly from disk. PCM never enters the Dart heap.
+/// SAFETY: f is a live file handle, path is a NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_push_pcm16(f: *mut CFile, path: *const c_char, bytes: usize) -> i32 {
+    use std::io::Read;
+    let Some(file) = (unsafe { f.as_mut() }) else { return 0 };
+    if bytes == 0 || bytes % 2 != 0 || bytes > 90000 * 32 { return 0 }
+    let Ok(mut input) = std::fs::File::open(unsafe { text(path) }) else { return 0 };
+    if input.metadata().map(|m| m.len()).ok() != Some(bytes as u64) { return 0 }
+    let mut buf = [0u8; 8192];
+    let mut floats = [0f32; 4096];
+    let mut remaining = bytes;
+    while remaining != 0 {
+        let n = remaining.min(buf.len());
+        if input.read_exact(&mut buf[..n]).is_err() { return 0 }
+        for (out, pair) in floats.iter_mut().zip(buf[..n].chunks_exact(2)) {
+            *out = i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0;
+        }
+        file.f.push(&floats[..n / 2]);
+        remaining -= n;
+    }
+    1
+}
+
 /// Signal end-of-audio so `tinyasr_file_next` flushes the remaining pieces.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_file_finish(f: *mut CFile) {

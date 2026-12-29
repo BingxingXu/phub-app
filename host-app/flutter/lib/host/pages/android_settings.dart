@@ -1,16 +1,17 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:phub_media/phub_media.dart';
 
 import '../services/business.dart';
 import 'profile_route.dart';
 import '../services/speech_api.dart';
-import '../services/video_asr.dart';
 import 'speech_api_page.dart';
 
 part 'android_settings_models.dart';
@@ -70,6 +71,8 @@ class _SettingsState extends State<_SettingsPage> {
   _Data data = {};
   String? message;
   bool busy = false, reading = false, networkEnabled = false;
+  Completer<void>? _videoRefresh;
+  bool _videoDetailOpen = false;
   Timer? poll;
   bool tinyBusy = false;
   String? tinyResult;
@@ -162,9 +165,9 @@ class _SettingsState extends State<_SettingsPage> {
       // A selection or a download may have changed while the catalog was loading.
       data['cloudModels'] = result['cloudModels'] as List;
       if (page == 'profile.voice' && data['mode'] == 'PHUB') {
-        final current = rows(
-          'cloudModels',
-        ).where((m) => m['id'] == data['selected']).firstOrNull;
+        final current = rows('cloudModels')
+            .where((m) => m['id'] == data['selected'])
+            .firstOrNull;
         if (current != null) data['label'] = current['label'];
       }
     } catch (_) {
@@ -174,7 +177,7 @@ class _SettingsState extends State<_SettingsPage> {
     }
   }
 
-  bool? sound;
+  String? watchRoleId;
   Set<String>? plugins;
   void changePlan(VoidCallback change) => setState(change);
   final address = TextEditingController();
@@ -185,6 +188,8 @@ class _SettingsState extends State<_SettingsPage> {
   final transcript = TextEditingController();
 
   List<Map> rows(String key) => (data[key] as List?)?.cast<Map>() ?? const [];
+  Map? get _videoRow =>
+      rows('videos').where((row) => row['id'] == widget.videoId).firstOrNull;
 
   @override
   void initState() {
@@ -199,7 +204,6 @@ class _SettingsState extends State<_SettingsPage> {
 
   @override
   void dispose() {
-    videoAsr?.close();
     poll?.cancel();
     if (playingCustom && b.scope == scope) b.playback.stop();
     if (page == 'profile.voice' && b.scope == scope) unawaited(_stopVoice());
@@ -225,6 +229,9 @@ class _SettingsState extends State<_SettingsPage> {
   }
 
   void _pollWhenActive() {
+    poll?.cancel();
+    // A list refresh may still be in flight when the detail route opens.
+    if (_videoDetailOpen) return;
     final active = switch (page) {
       'profile.asr' => data['speechModel']?['downloading'] == true,
       'profile.model' => data['working'] == true,
@@ -233,7 +240,7 @@ class _SettingsState extends State<_SettingsPage> {
             rows('videos').any(
               (v) =>
                   v['active'] == true ||
-                  (v['afterDownload'] == true && v['local'] == true) ||
+                  v['analyzing'] == true ||
                   v['prep']?['stage'] != null,
             ),
       'profile.voice' =>
@@ -249,12 +256,21 @@ class _SettingsState extends State<_SettingsPage> {
     }
   }
 
-  VideoAsr? videoAsr;
   Future<void> run(
     String action, {
     _Data args = const {},
     bool silent = false,
   }) async {
+    // A silent progress read must not swallow an explicit cancel or retry.
+    if (action != 'read' && _videoRefresh != null) {
+      if (action == 'cancel' &&
+          args['preparing'] == true &&
+          mounted &&
+          b.scope == scope) {
+        b.videos.withdrawPreparation(args['id'], args['jobId']);
+      }
+      await _videoRefresh!.future;
+    }
     if (busy || reading || !mounted || b.scope != scope) return;
     if (b.busy &&
         ['profile.api', 'profile.model'].contains(page) &&
@@ -266,6 +282,7 @@ class _SettingsState extends State<_SettingsPage> {
     }
     poll?.cancel();
     reading = true;
+    if (silent && page == 'profile.videos') _videoRefresh = Completer<void>();
     if (!silent) {
       setState(() {
         busy = true;
@@ -293,34 +310,13 @@ class _SettingsState extends State<_SettingsPage> {
         b.playback.stop();
       }
       if (!mounted || scope != b.scope) return;
-      if (action == 'cancelPrep') {
-        videoAsr?.close();
-      }
-      if (action == 'prepare') {
-        final config = b.speech.active(SpeechKind.asr);
-        final language = b.speech.language;
-        if (args['asrConfig'] != config || args['language'] != language) return;
-        videoAsr?.close();
-        videoAsr = VideoAsr(
-          config,
-          language,
-          () =>
-              mounted &&
-              scope == b.scope &&
-              b.speech.active(SpeechKind.asr) == config &&
-              b.speech.language == language,
-        );
-        args = {
-          'id': args['id'],
-          'destination': args['destination'],
-          'asrDir': videoAsr!.start(),
-        };
-      }
-      final result = await b.androidCall('hostSettings', {
-        'page': page == 'profile.asr' ? 'profile.videos' : page,
-        'action': action,
-        ...args,
-      });
+      final result = page == 'profile.videos'
+          ? await _videoAction(action, args, silent: silent)
+          : await b.androidCall('hostSettings', {
+              'page': page == 'profile.asr' ? 'profile.videos' : page,
+              'action': action,
+              ...args,
+            });
       if (!mounted || scope != b.scope) return;
       if (action == 'inspect') {
         await _showPlaybackInfo(result['query'] as String);
@@ -342,15 +338,25 @@ class _SettingsState extends State<_SettingsPage> {
         }
         if (!mounted || scope != b.scope) return;
       }
-      data = result;
       if (page == 'profile.videos' &&
-          action == 'read' &&
-          !rows('videos').any(
-            (v) =>
-                v['prep']?['stage'] != null || v['prep']?['occupied'] == true,
-          )) {
-        videoAsr?.close();
-        videoAsr = null;
+          result['error'] != null &&
+          result['videos'] is! List) {
+        message = result['error'];
+        _pollWhenActive();
+        return;
+      }
+      final previous = widget.videoId == null ? null : _videoRow;
+      data = result;
+      // The checkpoint contains only unfinished producers. Reset once upon
+      // interruption so a later refresh does not discard manual edits.
+      if (previous != null &&
+          data['mediaVersion'] == 2 &&
+          (action == 'analyze' ||
+              previous['active'] == true ||
+              previous['analyzing'] == true ||
+              previous['prep']?['stage'] != null) &&
+          _videoRow?['pendingAnalysis'] != null) {
+        plugins = null;
       }
       if (!checkedCloud &&
           (page != 'profile.voice' || widget.cloudVoice) &&
@@ -359,6 +365,7 @@ class _SettingsState extends State<_SettingsPage> {
         unawaited(refreshCloud());
       }
       if (widget.videoId != null &&
+          data['error'] == null &&
           (action == 'delete' || action == 'discard')) {
         Navigator.of(context).pop();
         return;
@@ -394,7 +401,7 @@ class _SettingsState extends State<_SettingsPage> {
         model.text = data['model'] ?? '';
         secret.clear();
       }
-      if (action == 'import') {
+      if (action == 'import' && page != 'profile.videos') {
         sampleName.clear();
         transcript.clear();
       }
@@ -406,10 +413,23 @@ class _SettingsState extends State<_SettingsPage> {
       }
       if (mounted && scope == b.scope) _pollWhenActive();
     } catch (e) {
-      if (action == 'prepare') videoAsr?.close();
-      if (mounted && scope == b.scope) message = businessError(e);
+      if (mounted && scope == b.scope) {
+        message = page == 'profile.videos' && e is PlatformException
+            ? switch (e.code) {
+                'stale_session' => context.tr('播放器状态已更改，请重新操作。'),
+                'stale_job' => context.tr('分析任务已结束，请刷新后重试。'),
+                'invalid' when action == 'playPrepared' => context.tr(
+                  '角色或模型已变更，请重新选择并确认。',
+                ),
+                _ => businessError(e),
+              }
+            : businessError(e);
+        if (page == 'profile.videos') _pollWhenActive();
+      }
     } finally {
       reading = false;
+      _videoRefresh?.complete();
+      _videoRefresh = null;
       if (action == 'inspect' && mounted && scope == b.scope) _pollWhenActive();
       if (mounted) setState(() => busy = false);
     }
@@ -421,10 +441,12 @@ class _SettingsState extends State<_SettingsPage> {
     String action, [
     _Data args = const {},
   ]) async {
+    if (page == 'profile.videos') poll?.cancel();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(title),
+        scrollable: true,
         content: Text(detail),
         actions: [
           TextButton(
@@ -440,6 +462,8 @@ class _SettingsState extends State<_SettingsPage> {
     );
     if (mounted && ok == true && scope == b.scope) {
       await run(action, args: args);
+    } else if (mounted && page == 'profile.videos' && scope == b.scope) {
+      _pollWhenActive();
     }
   }
 
@@ -766,7 +790,8 @@ class _SettingsState extends State<_SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final contents = data.isEmpty
+    final contents =
+        data.isEmpty || (page == 'profile.videos' && scope != b.scope)
         ? <Widget>[]
         : switch (page) {
             'profile.appearance' || 'profile.language' => preferences(),

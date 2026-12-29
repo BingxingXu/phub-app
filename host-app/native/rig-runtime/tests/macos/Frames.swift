@@ -4,7 +4,10 @@ import Foundation
 private typealias Frame = [String:Any]
 private func exchange(_ request: Frame, frames: [Frame] = [], success: Bool = true) throws -> [Frame] {
     let helper = Process(), input = Pipe(), output = Pipe()
-    helper.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHubRig")
+    let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
+    let full = helpers.appendingPathComponent("PHubRig")
+    helper.executableURL = FileManager.default.isExecutableFile(atPath: full.path)
+        ? full : helpers.appendingPathComponent("PHubRigCloud")
     helper.standardInput = input
     helper.standardOutput = output
     helper.standardError = FileHandle.nullDevice
@@ -37,12 +40,7 @@ func testFrames() throws {
     precondition((2...64).contains(speed[0]["count"] as? Int ?? 0))
     precondition((speed[0]["firstMs"] as? Int ?? -1) >= 0 && (speed[0]["rate"] as? Double ?? 0) > 0)
     _ = try exchange(["mode":"benchmark","file":file,"prompt":"not allowed"],success:false)
-    let chat = try exchange(["prompt":"hi"], frames:[["text":"你"], ["text":"好"], ["end":true]])
-    precondition(chat.first?["op"] as? String == "model" && chat.first?["prompt"] as? String == "hi")
-    stream(Array(chat.dropFirst()), choices:["你好"])
-    let photo = try exchange(["prompt":"看图", "imageBase64":"/9j/2Q=="], frames:[["text":"收到"], ["end":true]])
-    precondition(photo.first?["prompt"] as? String == "看图")
-    stream(Array(photo.dropFirst()), choices:["收到"])
+    try testRemoteFrames()
 
     var action: Frame = ["file":file, "persona":"只按要求输出动作。", "context":[], "prompt":"请选择 play4。"]
     for choices in [["pass","play4","_x-7"], ["a","ab"], [String(repeating:"A",count:40)],
@@ -79,4 +77,24 @@ func testFrames() throws {
         precondition(events.count == 1 && tool.isEqual(events[0]))
     }
     print("PASS PHubRig stream, action grammar, score tool and rejected replies")
+}
+
+func testRemoteFrames(cloudOnly: Bool = false) throws {
+    let chat = try exchange(["prompt":"hi"], frames:[["text":"你"], ["text":"好"], ["end":true]])
+    precondition(chat.first?["op"] as? String == "model" && chat.first?["prompt"] as? String == "hi")
+    stream(Array(chat.dropFirst()), choices:["你好"])
+    let photo = try exchange(["prompt":"看图", "imageBase64":"/9j/2Q=="], frames:[["text":"收到"], ["end":true]])
+    precondition(photo.first?["prompt"] as? String == "看图")
+    stream(Array(photo.dropFirst()), choices:["收到"])
+
+    if cloudOnly {
+        for request: Frame in [["prompt":"hi", "file":"/tmp/untrusted.gguf"],
+                               ["prompt":"hi", "actions":["pass"]],
+                               ["prompt":"hi", "mode":"score"],
+                               ["prompt":"hi", "mode":"benchmark"],
+                               ["prompt":"hi", "projector":"invalid"]] {
+            let rejected = try exchange(request, success:false)
+            precondition(rejected.isEmpty)
+        }
+    }
 }

@@ -1,7 +1,9 @@
 """Run with Python, CMake and a C++17 compiler. No Windows SDK required."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -10,7 +12,94 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def cross_compile(root, build):
+    subprocess.run(["cmake", "-DOUT="+str(build/"runtime_pins.h"),
+                    "-P", ROOT/"runner/pins.cmake"], check=True)
+    sources = ["runner/runtime_manager.cpp", "helpers/lynx/main.cpp"]
+    includes = []
+    if os.getenv("PHUB_TEST_FFMPEG_ROOT"):
+        includes.extend(["-DPHUB_MEDIA_CLEARKEY=1", "-isystem",
+                         str(Path(os.environ["PHUB_TEST_FFMPEG_ROOT"])/"include")])
+    if os.getenv("FLUTTER_ROOT"):
+        platform = Path(os.environ["FLUTTER_ROOT"])/"engine/src/flutter/shell/platform"
+        for name in ("windows/client_wrapper/include", "common/client_wrapper/include",
+                     "common/client_wrapper/include/flutter", "windows/public", "common/public"):
+            includes.extend(["-isystem", str(platform/name)])
+        sources.append("runner/flutter_window.cpp")
+    for source in sources:
+        subprocess.run([os.environ["ZIG"], "c++", "-target", "x86_64-windows-gnu",
+            "-std=c++17", "-U_WIN32_WINNT", "-D_WIN32_WINNT=0x0A00",
+            "-DPHUB_LYNX_UPDATES=1", "-DPHUB_WINDOWS_MEDIA", "-DPHUB_LYNX_GAME=0",
+            "-DPHUB_MEDIA_PREVIEW=1", "-DPHUB_LYNX_STORAGE=1", "-DNOMINMAX", "-DUNICODE",
+            "-D_UNICODE", "-DBUILDING_NODE_EXTENSION", "-DUSE_WEAK_SUFFIX_NAPI",
+            "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-I", str(root), "-I", str(ROOT), *includes,
+            "-I", str(build), "-isystem", os.environ["LYNX_INCLUDE"], "-isystem",
+            os.environ["JSON_INCLUDE"], "-c", ROOT/source,
+            "-o", build/(Path(source).name+".obj")], check=True)
+
+
 class MediaPackages(unittest.TestCase):
+    def test_reviewed_contract_policy(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy = root / "bililite/resources/windows.json"
+            policy.parent.mkdir(parents=True)
+            raw = b'{"app":"bililite"}'
+            row = dict(id="bililite", title="sample", engine="Lynx", role="media", bridge="ready",
+                       source="preview", storage=True, onlyKey="items", manifest="a"*64, bundle="b"*64,
+                       windowsPolicy=hashlib.sha256(raw).hexdigest())
+            review = root / "desktop.json"
+            review.write_text(json.dumps([row]))
+            output = root / "policy.inc"
+            env = dict(os.environ, PHUB_DISTRIBUTION_DIR=str(root))
+
+            def run():
+                return subprocess.run([sys.executable, "-B", ROOT / "tests/stage_contract.py", root, output],
+                                      env=env, capture_output=True, text=True)
+
+            self.assertIn("invalid media metadata", run().stderr)
+            policy.write_bytes(raw)
+            self.assertEqual(0, run().returncode)
+            self.assertEqual(raw, json.loads(output.read_text()).encode())
+            policy.write_bytes(raw + b" ")
+            self.assertIn("unreviewed media metadata", run().stderr)
+            review.write_text("[]")
+            self.assertIn("Missing reviewed bililite", run().stderr)
+
+    @unittest.skipUnless(os.getenv("PHUB_TEST_MEDIA_PACKAGES"), "Optional local reviewed media inputs")
+    def test_reviewed_resources(self):
+        # Use the production review and RC generation. No distribution release,
+        # native SDK download, device or untrusted package code is involved.
+        packages = Path(os.environ["PHUB_TEST_MEDIA_PACKAGES"]).resolve(strict=True)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build"
+            (root/"CMakeLists.txt").write_text("""cmake_minimum_required(VERSION 3.14)
+project(preview LANGUAGES NONE)
+include("${helpers}/review.cmake")
+include("${helpers}/lynx/media_packages.cmake")
+set(resource "${first_bundle}")
+configure_file("${helpers}/lynx/bundle.rc.in" PHubMedia.rc @ONLY)
+""")
+            subprocess.run(["cmake", "-S", root, "-B", build, "-Dhelpers="+(ROOT/"helpers").as_posix(),
+                            "-DPHUB_MEDIA_PACKAGES_DIR="+packages.as_posix()], check=True)
+            if os.getenv("ZIG") and os.getenv("LYNX_INCLUDE"):
+                cross_compile(build/"reviewed", build)
+                output = build/"PHubMedia.res"
+                resinator = os.getenv("PHUB_TEST_RESINATOR")
+                compiler = [resinator] if resinator else [os.environ["ZIG"], "rc"]
+                executable = shutil.which(compiler[0])
+                self.assertTrue(executable, compiler[0])
+                # RC treats an absolute Unix path as a command-line switch.
+                subprocess.run([Path(executable).resolve(), *compiler[1:], "--", "PHubMedia.rc",
+                                output.name], cwd=build, check=True)
+                data = output.read_bytes()
+                bundled = list(build.glob("media-*.bundle"))
+                self.assertTrue(bundled)
+                for bundle in bundled:
+                    self.assertTrue(bundle.read_bytes() in data, bundle.name)
+                print("Windows preview compiled with reviewed RC inputs", sum(p.stat().st_size for p in bundled))
+
     def test_resources(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -37,8 +126,12 @@ class MediaPackages(unittest.TestCase):
                 rows.append(dict(id=app, title=app, engine="Lynx", role="table", bridge="ready",
                                  source="table", seats=[app], manifest="a"*64,
                                  bundle=write("dist/main.lynx.bundle", app.encode())))
-            review = root / "inputs.json"
+            review = root / "desktop.json"
             review.write_text(json.dumps(rows))
+            preflight = [sys.executable, "-B", ROOT/"helpers/media/verify_windows.py",
+                         "--check-inputs", "--packages", root]
+            env = dict(os.environ, PHUB_DISTRIBUTION_DIR=str(root))
+            subprocess.run(preflight, env=env, check=True)
             subprocess.run([sys.executable, "-B", ROOT/"helpers/review.py", root, review], check=True)
             (root/"CMakeLists.txt").write_text('''cmake_minimum_required(VERSION 3.14)
 project(check LANGUAGES CXX)
@@ -102,6 +195,11 @@ int main() {
             subprocess.run(configure, check=True)
             subprocess.run(["cmake", "--build", build], check=True)
             subprocess.run(["ctest", "-C", "Debug", "--output-on-failure"], cwd=build, check=True)
+            # Compile the complete preview translation unit with test-only
+            # manifests. Never package these fixtures into a distributable.
+            if os.getenv("ZIG") and os.getenv("LYNX_INCLUDE"):
+                cross_compile(root, build)
+                print("Windows x64 media runner and Lynx preview compiled with fixture packages")
             for source, prefix, group in [("check","media",rows[:2]), ("companion","companion",rows[2:4]), ("table","table",rows[4:])]:
                 rc = (build/(source+".rc")).read_text()
                 for index, row in enumerate(group, 101):
@@ -117,6 +215,9 @@ int main() {
             result = subprocess.run(configure, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"Unreviewed media bundle sample-b", result.stderr)
+            result = subprocess.run(preflight, env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Unreviewed", result.stderr)
 
 
 if __name__ == "__main__":

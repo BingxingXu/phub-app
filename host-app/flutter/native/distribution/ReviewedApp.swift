@@ -188,14 +188,54 @@ struct MediaRoute {
     }
   }
 
-  static func video(_ pages: [Self], _ action: String, _ key: String, reply: @escaping (Row?) -> Void) {
+  /// A window can become preferred again. Never let its former Dart handle come back to life.
+  /// Only the native page sees the underlying item UUID.
+  final class Focus {
+    private var item: String?
+    private var alias: String?
+    private(set) var epoch = UUID()
+    func invalidate() {
+      epoch = UUID()
+      item = nil
+      alias = nil
+    }
+    fileprivate func expose(_ raw: String?) -> String? {
+      guard let raw, UUID(uuidString: raw)?.uuidString == raw else {
+        invalidate()
+        return nil
+      }
+      if item != raw {
+        invalidate()
+        item = raw
+        alias = UUID().uuidString
+      }
+      return alias
+    }
+    fileprivate func resolve(_ key: String) -> String? { key == alias ? item : nil }
+  }
+
+  static func video(_ pages: [Self], _ action: String, _ key: String, focus: Focus? = nil,
+                    reply: @escaping (Row?) -> Void) {
+    if action.hasPrefix("player:") {
+      guard let focus, let item = focus.resolve(key), let page = pages.first, page.current(),
+            action.utf8.count <= 160, action.utf8.allSatisfy({ (33...126).contains($0) })
+      else { return reply(nil) }
+      page.video(action, item) { row in
+        reply(page.current() && focus.resolve(key) == item ? row : nil)
+      }
+      return
+    }
     guard ["read","download","downloadUnmetered","inspect","inspection","prepStart","prepNext","pause","resume","discard"].contains(action),
           action == "read" || UUID(uuidString:key)?.uuidString == key else { return reply(nil) }
     guard !pages.isEmpty else { return reply(action == "read" ? [:] : nil) }
     if action == "read" {
+      let epoch = focus?.epoch
       collect(pages, { $0.video("read", "", $1) }) { (rows: [Row]?) in
         guard let rows else { return reply(nil) }
         var result = rows.first { $0["candidate"] != nil } ?? [:]
+        // Downloads still aggregate across pages. Only the preferred window exposes a player.
+        result["authorizedSourceId"] = focus?.epoch == epoch
+          ? focus?.expose(rows.first?["authorizedSourceId"] as? String) : nil
         result["jobs"] = rows.flatMap { $0["jobs"] as? [Row] ?? [] }
         reply(result)
       }
@@ -203,7 +243,13 @@ struct MediaRoute {
     }
     func execute(_ page: Self) {
       guard page.current() else { return reply(nil) }
-      page.video(action, key) { row in reply(page.current() ? row : nil) }
+      page.video(action, key) { row in
+        guard page.current(), var result = row else { return reply(nil) }
+        // Mutations may be routed to a non-focused page. Only read can expose
+        // the preferred player's alias. A job must never replace it with a raw UUID.
+        result.removeValue(forKey: "authorizedSourceId")
+        reply(result)
+      }
     }
     // A previous page's download or subtitle request may outlive it. Even a
     // sole remaining page must prove ownership before receiving the handle.

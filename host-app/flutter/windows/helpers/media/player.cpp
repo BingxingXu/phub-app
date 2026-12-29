@@ -5,6 +5,7 @@
 #include <mfplay.h>
 #include <commctrl.h>
 #include <evr.h>
+#include "danmaku_mixer.h"
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstring>
@@ -112,6 +113,8 @@ class VideoStream final : public IStream {
 constexpr UINT kTracksReady=WM_APP+0x518;
 constexpr UINT kQualityTimeout=WM_APP+0x519;
 constexpr UINT kPlaybackError=WM_APP+0x51a;
+constexpr UINT kPrepare=WM_APP+0x51b;
+constexpr UINT kDanmaku=WM_APP+0x51c;
 std::wstring MenuText(const std::string& text) {
   wchar_t label[33]{};
   Require(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.c_str(),-1,label,33)>0);
@@ -127,7 +130,7 @@ struct Pair {
   std::mutex mutex;
   HWND window=nullptr;
   ComPtr<IMFMediaSource> parts[2],aggregate;
-  bool split=false,failed=false,delivered=false;
+  bool split=false,failed=false,delivered=false,offline=false;
   bool seeking=false; // UI thread only, suppress preroll frames until POSITION_SET
   bool Complete() const { return parts[0] && (!split || parts[1]); }
   DWORD picture=0;
@@ -262,9 +265,17 @@ class Events final : public IMFPMediaPlayerCallback {
         case MFP_EVENT_TYPE_MEDIAITEM_SET:
           if (auto tracks=tracks_.lock()) {
             tracks->Resize();
-            SetTimer(tracks->window,kTracksReady,125,nullptr);
+            if (!tracks->offline) SetTimer(tracks->window,kTracksReady,125,nullptr);
           }
           return notify_("loaded");
+        case MFP_EVENT_TYPE_MF: {
+          auto tracks=tracks_.lock();
+          if (!tracks) return;
+          const auto type=reinterpret_cast<MFP_MF_EVENT*>(e)->MFEventType;
+          if (type==MEBufferingStarted) notify_("buffering");
+          if (type==MEBufferingStopped) notify_("buffered");
+          return;
+        }
         case MFP_EVENT_TYPE_PLAY: return notify_("play");
         case MFP_EVENT_TYPE_PAUSE: return notify_("pause");
         case MFP_EVENT_TYPE_POSITION_SET:
@@ -292,6 +303,39 @@ struct Player::Impl {
   Player* owner=nullptr;
   bool firstFrame=false;
   bool keepParent=false;
+  std::function<bool()> prepared;
+  Fetch input;
+  bool resolving=false;
+  void BeginResolve() {
+    resolving=true;
+    // MF may ask for the stream length immediately when wrapping IStream.
+    // Bind the protected cursor only after the worker has completed.
+    ComPtr<IStream> stream;
+    stream.Attach(new VideoStream(std::move(input),alive));
+    Check(MFCreateMFByteStreamOnStream(stream.Get(),&bytes));
+    ComPtr<IMFAttributes> meta;
+    Check(bytes.As(&meta));
+    Check(meta->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"video/mp4"));
+    for (unsigned i=0;i<(pair->split ? 2u : 1u);++i) {
+      ComPtr<Resolve> resolver;
+      resolver.Attach(new Resolve(pair,i));
+      resolver->Begin(i ? audio.Get() : bytes.Get());
+    }
+  }
+  DanmakuMixer overlay;
+  bool ticking=false;
+  void Schedule(bool enable) {
+    if (enable==ticking) return;
+    if (enable) ticking=SetTimer(video,kDanmaku,USER_TIMER_MINIMUM,nullptr)!=0;
+    else { KillTimer(video,kDanmaku); ticking=false; }
+  }
+  void Tick() {
+    if (!ticking || pair->seeking || !overlay.clock.Moving()) return Schedule(false);
+    try {
+      if (!overlay.Prepare(pair->renderer.Get()) || !overlay.Draw(owner->Position())) return Schedule(false);
+      Schedule(overlay.clock.Moving());
+    } catch (...) { overlay.Clear(); Schedule(false); }
+  }
   HWND qualityButton=nullptr;
   QualityMenu quality;
   std::function<void(std::string)> select;
@@ -301,7 +345,9 @@ struct Player::Impl {
     RECT rect{};
     GetClientRect(video,&rect);
     const int dpi=static_cast<int>(GetDpiForWindow(video));
-    const int width=MulDiv(100,dpi,96),height=MulDiv(30,dpi,96),pad=MulDiv(8,dpi,96);
+    const int pad=MulDiv(8,dpi,96);
+    const int width=std::clamp<int>(rect.right-2*pad,1,MulDiv(172,dpi,96));
+    const int height=std::clamp<int>(rect.bottom-2*pad,1,MulDiv(32,dpi,96));
     SetWindowPos(qualityButton,HWND_TOP,std::max<int>(0,rect.right-width-pad),
                  std::max<int>(0,rect.bottom-height-pad),width,height,SWP_NOACTIVATE);
   }
@@ -330,6 +376,20 @@ struct Player::Impl {
   static LRESULT CALLBACK Ready(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR context) {
     auto* self=reinterpret_cast<Impl*>(context);
     if (msg==WM_SIZE) { self->pair->Resize(); self->LayoutButton(); }
+    if (msg==WM_DPICHANGED_AFTERPARENT) self->LayoutButton();
+    if (msg==WM_TIMER && w==kDanmaku) { self->Tick(); return 0; }
+    if (msg==WM_TIMER && w==kPrepare) {
+      if (!self->prepared) return 0;
+      try {
+        // Continue checking the grant while paused or playing buffered data.
+        if (self->prepared() && !self->resolving) self->BeginResolve();
+      } catch (...) {
+        KillTimer(hwnd,kPrepare);
+        self->prepared={};
+        try { auto callback=self->notify; callback("error"); } catch (...) {}
+      }
+      return 0;
+    }
     if (self->qualityButton && ((msg==WM_KEYDOWN && w=='Q' && !(l&(1L<<30))) ||
         msg==WM_CONTEXTMENU || (msg==WM_COMMAND && reinterpret_cast<HWND>(l)==self->qualityButton &&
          HIWORD(w)==BN_CLICKED))) {
@@ -411,11 +471,15 @@ struct Player::Impl {
   bool full=false;
   ~Impl() {
     *alive=false;
+    prepared={};
+    Schedule(false);
+    overlay.Clear();
     if (pair) {
       std::lock_guard<std::mutex> guard(pair->mutex);
       pair->window=nullptr;
       KillTimer(video,kTracksReady);
       KillTimer(video,kQualityTimeout);
+      KillTimer(video,kPrepare);
       RemoveWindowSubclass(video,Ready,1);
     }
     if (player) player->Shutdown();
@@ -426,7 +490,8 @@ struct Player::Impl {
   }
 };
 
-Player::Player(HWND parent, const RECT& bounds, Fetch fetch, Event notify, Fetch audio, bool keepParent)
+Player::Player(HWND parent, const RECT& bounds, Fetch fetch, Event notify, Fetch audio, bool keepParent,
+               std::function<bool()> prepared)
     : impl_(std::make_unique<Impl>()) {
   Require(IsWindow(parent) && bool(notify) && bool(fetch));
   impl_->owner=this;
@@ -442,6 +507,7 @@ Player::Player(HWND parent, const RECT& bounds, Fetch fetch, Event notify, Fetch
   impl_->pair=std::make_shared<Pair>();
   impl_->pair->window=impl_->video;
   impl_->pair->split=bool(audio);
+  impl_->pair->offline=keepParent;
   Check(MFCreateVideoRendererActivate(impl_->video,&impl_->pair->renderer));
   // A failed replacement can release this player. Leave the MFPlay callback
   // before rolling back so Shutdown never runs inside its own error callback.
@@ -450,12 +516,7 @@ Player::Player(HWND parent, const RECT& bounds, Fetch fetch, Event notify, Fetch
     else notify(name);
   },impl_->pair));
   Check(MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,events.Get(),impl_->video,&impl_->player));
-  ComPtr<IStream> input;
-  input.Attach(new VideoStream(std::move(fetch),impl_->alive));
-  Check(MFCreateMFByteStreamOnStream(input.Get(),&impl_->bytes));
-  ComPtr<IMFAttributes> meta;
-  Check(impl_->bytes.As(&meta));
-  Check(meta->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"video/mp4"));
+  impl_->input=std::move(fetch);
   if (audio) {
     ComPtr<IStream> sound;
     sound.Attach(new VideoStream(std::move(audio),impl_->alive));
@@ -465,11 +526,10 @@ Player::Player(HWND parent, const RECT& bounds, Fetch fetch, Event notify, Fetch
     Check(soundMeta->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"audio/mp4"));
   }
   Require(SetWindowSubclass(impl_->video,Impl::Ready,1,reinterpret_cast<DWORD_PTR>(impl_.get()))!=FALSE);
-  for (unsigned i=0;i<(impl_->pair->split ? 2u : 1u);++i) {
-    ComPtr<Resolve> resolver;
-    resolver.Attach(new Resolve(impl_->pair,i));
-    resolver->Begin(i ? impl_->audio.Get() : impl_->bytes.Get());
-  }
+  if (prepared) {
+    impl_->prepared=std::move(prepared);
+    Require(SetTimer(impl_->video,kPrepare,125,nullptr)!=0,"video_error");
+  } else impl_->BeginResolve();
 }
 Player::~Player()=default;
 void Player::SetBounds(const RECT& b) {
@@ -479,16 +539,44 @@ void Player::SetBounds(const RECT& b) {
   impl_->player->UpdateVideo();
 }
 void Player::Play() { Check(impl_->player->Play()); }
-void Player::Pause() { Check(impl_->player->Pause()); }
+void Player::Pause() {
+  Check(impl_->player->Pause());
+  impl_->notify("pausing");
+}
+void Player::Speed(float rate) {
+  Require(rate>=0.25f && rate<=4.0f);
+  Check(impl_->player->SetRate(rate));
+}
+void Player::Volume(float level) {
+  Require(level>=0 && level<=1);
+  Check(impl_->player->SetVolume(level));
+}
 void Player::Stop() { Check(impl_->player->Stop()); }
 void Player::Mute(bool mute) { Check(impl_->player->SetMute(mute)); }
 bool Player::Fullscreen() const { return impl_->full; }
+bool Player::Playing() const {
+  MFP_MEDIAPLAYER_STATE state{};
+  Check(impl_->player->GetState(&state));
+  return state==MFP_MEDIAPLAYER_STATE_PLAYING;
+}
 bool Player::Muted() const {
   BOOL muted=FALSE;
   Check(impl_->player->GetMute(&muted));
   return muted!=FALSE;
 }
 void Player::PostError() { PostMessageW(impl_->video,kPlaybackError,0,0); }
+void Player::SetDanmaku(const Danmaku::Batch& items) {
+  auto& clock=impl_->overlay.clock;
+  clock.Set(items);
+  if (clock.Empty()) impl_->overlay.Clear();
+  impl_->Schedule(clock.Moving() && !impl_->pair->seeking);
+}
+void Player::DanmakuEvent(const char* event) {
+  auto& clock=impl_->overlay.clock;
+  clock.Event(event);
+  if (clock.Lines().empty()) impl_->overlay.Clear();
+  impl_->Schedule(clock.Moving() && !impl_->pair->seeking);
+}
 void Player::QualityDeadline(bool enable) {
   KillTimer(impl_->video,kQualityTimeout);
   impl_->deadline=enable ? GetTickCount64()+15000 : 0;
@@ -510,7 +598,7 @@ void Player::SetQualityMenu(const QualityMenu& menu,std::function<void(std::stri
     Require(button!=nullptr,"video_error");
   }
   for (const auto& entry:menu.options)
-    if (entry.first==menu.current) SetWindowTextW(button,MenuText(entry.second).c_str());
+    if (entry.first==menu.current) SetWindowTextW(button,(L"清晰度 · "+MenuText(entry.second)+L"  ▾").c_str());
   impl_->LayoutButton();
   ShowWindow(button,SW_SHOWNOACTIVATE);
 }
@@ -521,6 +609,7 @@ void Player::Seek(int64_t ms) {
   t.hVal.QuadPart=ms*10000;
   Check(impl_->player->SetPosition(GUID_NULL,&t));
   impl_->pair->seeking=true;
+  impl_->notify("seeking");
 }
 int64_t Player::Duration() const {
   PROPVARIANT t{};
@@ -560,5 +649,6 @@ void Player::Fullscreen(bool enabled) {
     impl_->full=false;
     SetBounds(impl_->bounds);
   }
+  impl_->LayoutButton();
 }
 }  // namespace phub::media
