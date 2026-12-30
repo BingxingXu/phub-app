@@ -19,7 +19,6 @@
 #include <mutex>
 #include <set>
 #include <memory>
-#include <regex>
 #include <sstream>
 #include <cstring>
 #ifndef _WIN32
@@ -65,7 +64,6 @@ Pack* Resolve(const std::string& mode) {
 #endif
   if (mode == "VIDEO_ASR") return &senseVoice;
   if (mode == "VIDEO_AUDIO") return &audioTagger;
-  if (mode == "MALE") return &male;
 #ifdef PHUB_NEUTTS
   if (mode == "NEUTTS") return &neuTts;
 #endif
@@ -341,11 +339,9 @@ int phub_voice_write(void* transfer, const uint8_t* bytes, size_t size) {
   return 1;
 }
 
-#ifdef PHUB_SHERPA
+#if defined(PHUB_SHERPA) && (defined(PHUB_TINYMIX) || defined(PHUB_NEUTTS))
 namespace {
-using VoiceEngine = std::unique_ptr<const SherpaOnnxOfflineTts,decltype(&SherpaOnnxDestroyOfflineTts)>;
 struct CachedVoice {
-  VoiceEngine model{nullptr,SherpaOnnxDestroyOfflineTts};
 #ifdef PHUB_TINYMIX
   std::unique_ptr<Engine> tiny;
 #endif
@@ -355,7 +351,6 @@ struct CachedVoice {
 #ifdef PHUB_TINYMIX
     tiny.reset();
 #endif
-    model.reset();
     loaded = nullptr;
     PackLock lock(dir.parent_path() / (pack.folder + ".lock"));
     Require(Complete(dir,pack));
@@ -378,26 +373,7 @@ struct CachedVoice {
       return;
     }
 #endif
-    SherpaOnnxOfflineTtsConfig config{};
-    config.max_num_sentences = 1;
-    config.silence_scale = .2f;
-    config.model.num_threads = 3;
-    config.model.provider = "cpu";
-    const auto path = dir.u8string() + "/";
-    Require(path.find(',') == std::string::npos);
-    const auto tokens = path+"tokens.txt";
-    const auto network = path + "vits-aishell3.int8.onnx";
-    const auto lexicon = path + "lexicon.txt";
-    auto& vits = config.model.vits;
-    vits.tokens = tokens.c_str();
-    vits.model = network.c_str();
-    vits.lexicon = lexicon.c_str();
-    vits.noise_scale = .667f;
-    vits.noise_scale_w = .8f;
-    vits.length_scale = 1.f;
-    model.reset(SherpaOnnxCreateOfflineTts(&config));
-    Require(model != nullptr);
-    loaded = &pack;
+    throw std::runtime_error("unsupported voice");
   }
 };
 int Deliver(const float* samples, int count, int rate, PhubVoiceOutput output, void* context) {
@@ -410,29 +386,12 @@ int Deliver(const float* samples, int count, int rate, PhubVoiceOutput output, v
   }
   return !output(context,pcm.data(),count,rate);
 }
-std::string Normalized(const std::string& text) {
-  static const std::regex terms("wi-fi|wifi|bluetooth|python|json",std::regex::icase);
-  std::string line;
-  size_t start = 0;
-  auto letter = [](char c){return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');};
-  for (std::sregex_iterator it(text.begin(),text.end(),terms),end; it != end; ++it) {
-    const auto i = static_cast<size_t>(it->position());
-    const auto after = i+it->length();
-    if ((i && letter(text[i-1])) || (after < text.size() && letter(text[after]))) continue;
-    auto word = it->str();
-    word.erase(std::remove(word.begin(),word.end(),'-'),word.end());
-    for (auto& c : word) if (c >= 'A' && c <= 'Z') c += 'a'-'A';
-    line += text.substr(start,i-start) + word;
-    start = after;
-  }
-  return line + text.substr(start);
-}
 }
 #endif
 int phub_voice_render(const char* root, const char* assets, const char* mode, const char* text,
                       const char* transcript, const uint8_t* reference, size_t bytes,
                       PhubVoiceOutput output, void* context) {
-#ifdef PHUB_SHERPA
+#if defined(PHUB_SHERPA) && (defined(PHUB_TINYMIX) || defined(PHUB_NEUTTS))
   try {
     static std::mutex mutex;
     static CachedVoice cache;
@@ -470,22 +429,7 @@ int phub_voice_render(const char* root, const char* assets, const char* mode, co
       return Deliver(audio.data(),static_cast<int>(audio.size()),24000,output,context);
     }
 #endif
-    SherpaOnnxGenerationConfig generation{};
-    generation.speed = 1.f;
-    generation.silence_scale = .2f;
-    generation.sid = 10;
-    const auto normalized = Normalized(text);
-    struct State { PhubVoiceOutput output; void* context; } state{output,context};
-    auto progress = [](const float*,int32_t,float,void* opaque) -> int32_t {
-      const auto& s = *static_cast<State*>(opaque);
-      return s.output(s.context,nullptr,0,0) ? 0 : 1;
-    };
-    auto release = SherpaOnnxDestroyOfflineTtsGeneratedAudio;
-    std::unique_ptr<const SherpaOnnxGeneratedAudio,decltype(release)> result(
-      SherpaOnnxOfflineTtsGenerateWithConfig(cache.model.get(),normalized.c_str(),&generation,progress,&state),release);
-    Require(result && result->samples && result->n > 0 && result->sample_rate >= 8000 &&
-            result->sample_rate <= 48000 && result->n <= 120*result->sample_rate);
-    return Deliver(result->samples,result->n,result->sample_rate,output,context);
+    return 0;
   } catch (...) { return 0; }
 #else
   return 0;

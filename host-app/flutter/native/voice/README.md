@@ -6,7 +6,7 @@ iOS、macOS 和 Windows 共用 speech.h。内置 LtVox 直接使用 Android 的�
 
 默认构建无需安装额外语音 SDK。宿主只报告已链接引擎支持的模型。模型下载不含动态库。不要把 Android 的 AAR 或 .so 链接到其他平台。
 
-- AISHELL-3 使用 [Sherpa-ONNX 2.0.3 C API](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/sherpa-onnx/c-api/c-api.h)。SDK 需包含 CPU TTS、规则处理及匹配的 ONNX Runtime。
+- 可选语音包和视频声音分析共用构建开关，启用时需配置 [Sherpa-ONNX 2.0.3 C API](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/sherpa-onnx/c-api/c-api.h)。SDK 需包含声音分类、语音识别接口及匹配的 ONNX Runtime。
 - Windows 设置 CMake 变量 PHUB_SHERPA_ROOT。该目录需有 include/sherpa-onnx/c-api/c-api.h、lib/sherpa-onnx-c-api.lib、bin/sherpa-onnx-c-api.dll 和 bin/onnxruntime.dll。使用将其他依赖静态链接到 C API 的版本。
 - Apple 在对应 Runner target 保留继承设置，向 HEADER_SEARCH_PATHS 添加 SDK 的 include 目录，向 GCC_PREPROCESSOR_DEFINITIONS 添加 PHUB_SHERPA=1。为设备架构链接对应的静态 C API、ONNX Runtime 和依赖。工程已引用共享源文件、资源和模块映射。
 - Tiny Mix 额外依赖 ONNX Runtime C++ API、Flite 预测表与 PCRE2 10.45。用 android/tinymix/prepare.py --portable 准备固定版本的头文件和表，跳过 Android AAR。使用与该 API 兼容的运行库。Windows 打开 PHUB_TINYMIX，SDK 的 include 提供 pcre2.h，lib 提供 onnxruntime.lib 和 pcre2-8-static.lib。Apple 添加 PHUB_TINYMIX=1 和 PCRE2_STATIC，包含 android/build/tinymix 及 PCRE2 头文件路径，链接 8 位 PCRE2 静态库。许可随资源分发。
@@ -35,4 +35,4 @@ iOS、macOS 和 Windows 共用 speech.h。内置 LtVox 直接使用 Android 的�
 
 ## 维护
 
-Android 的 HostVoiceDownload.kt 是清单来源。在 Flutter 工程运行 python3 native/voice/manifest.py --check 比较 11 个文件的版本、路径、大小和摘要。审查 Android 变更后去掉 --check 生成 packs.inc。native/tests/check-ltvox.sh 是需编译的独立回归入口。额外模型还需分别在目标平台验证中断续传、损坏文件拒绝、试听停止、切换账号、样本删除和回放。本轮仅做源码检查。
+Android 的 HostVoiceDownload.kt 是清单来源。在 Flutter 工程运行 python3 native/voice/manifest.py --check 比较 8 个文件的版本、路径、大小和摘要。审查 Android 变更后去掉 --check 生成 packs.inc。native/tests/check-ltvox.sh 是需编译的独立回归入口。额外模型还需分别在目标平台验证中断续传、损坏文件拒绝、试听停止、切换账号、样本删除和回放。本轮仅做源码检查。

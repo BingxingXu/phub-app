@@ -299,7 +299,7 @@ struct Speaker {
     tasks.emplace_back(std::async(std::launch::async,std::move(work)));
   }
   std::string Mode() const { return currentVoice.substr(0,currentVoice.find(':')); }
-  bool Native() const { return currentVoice == "LTVOX" || currentVoice == "MALE" ||
+  bool Native() const { return currentVoice == "LTVOX" ||
       currentVoice == "TINY_FEMALE" || currentVoice == "TINY_MALE" || Mode() == "NEUTTS"; }
   void Download(const std::string& id,bool cancel) {
     auto root = local::VoiceDirectory();
@@ -419,7 +419,7 @@ struct Speaker {
   void Choose(const std::string& id, bool required = false) {
     if (!required && currentVoice == id) return;
     auto mode = id.substr(0,id.find(':'));
-    if (mode == "TINY_FEMALE" || mode == "TINY_MALE" || mode == "MALE" || mode == "NEUTTS") {
+    if (mode == "TINY_FEMALE" || mode == "TINY_MALE" || mode == "NEUTTS") {
       auto state = phub_voice_state(local::VoiceDirectory().c_str(),mode.c_str());
       if (required && !state.installed) throw Failure{"unavailable"};
       Stop();
@@ -458,7 +458,7 @@ struct Speaker {
     auto mode = Mode();
     struct Model { const char* id; const char* title; const char* label; bool sample; };
     const Model models[] = {{"TINY_FEMALE","Tiny Mix","中英双语女声",false},{"TINY_MALE","Tiny Mix","中英双语男声",false},
-      {"MALE","AISHELL-3","中文男声",false},{"NEUTTS","NeuTTS Mini 1","Lin 女声",true}};
+      {"NEUTTS","NeuTTS Mini 1","Lin 女声",true}};
     for (const auto& model : models) {
       auto state = phub_voice_state(local::VoiceDirectory().c_str(),model.id);
       if (!state.enabled) continue;
@@ -510,7 +510,7 @@ struct Speaker {
   ~Speaker() {
     phub_weight_cancel();
     if (render) render->cancelled = true;
-    for (auto id : {"TINY_FEMALE","MALE","NEUTTS","VIDEO_AUDIO","VIDEO_ASR"}) phub_voice_cancel(id);
+    for (auto id : {"TINY_FEMALE","NEUTTS","VIDEO_AUDIO","VIDEO_ASR"}) phub_voice_cancel(id);
     tasks.clear();
     if (voice) voice->Release(); }
 

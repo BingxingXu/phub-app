@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechAudioTest {
+    @Test fun retiredVoiceMigratesWithoutReplacingTinyMix() {
+        assertSame(VoiceStyle.NEUTTS, VoiceStyle.from("MALE"))
+        assertSame(VoiceStyle.TINY_MALE, VoiceStyle.from("TINY_MALE"))
+        assertFalse(VoiceStyle.entries.any { it.name == "MALE" })
+    }
+
     @Test fun ltvoxRenderedFramesAndLanguage() {
         val ids = byteArrayOf(1,4,25,25,47,37,0,(128+14).toByte(),(128+38).toByte())
         val audio = SpeechAudio(FloatArray(1800){.1f},16000,ltVoxPhones(ids,1800))

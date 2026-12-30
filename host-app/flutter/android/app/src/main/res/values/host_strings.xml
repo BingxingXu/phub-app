@@ -360,7 +360,6 @@
     <string name="host_2000_local_account_only_clear_to_restore">"%1$s / 2000 · Local account only. Clear to restore the default."</string>
     <string name="host_restore_default_prompt">"Restore default prompt"</string>
     <string name="host_built_in_chinese_and_english_16_khz">"Built in · Chinese and English · 16 kHz"</string>
-    <string name="host_chinese_male_8_khz">"Chinese · Male · 8 kHz"</string>
     <string name="host_about_mib_wi_fi_recommended">"About %1$s MiB · Wi-Fi recommended"</string>
     <string name="host_checking_downloaded_files">"Checking downloaded files…"</string>
     <string name="host_download_or_verification_failed_tap_to_retry">"Download or verification failed. Tap to retry."</string>
@@ -372,7 +371,6 @@
     <string name="host_tiny_info">Mandarin and English · 24 kHz</string>
     <string name="host_tiny_preview">Good morning! 今天我们一起去公园吧。</string>
     <string name="host_ltvox_soft">"LtVox · Soft"</string>
-    <string name="host_male">"Male"</string>
     <string name="host_female">"Female"</string>
     <string name="host_steps">"%1$s · %2$s steps"</string>
     <string name="host_choose_a_local_wav_or_mp3_file">"Choose a local WAV or MP3 file"</string>

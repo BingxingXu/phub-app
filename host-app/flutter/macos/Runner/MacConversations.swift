@@ -165,6 +165,18 @@ final class MacConversations {
     // occupying the same runtime role never inherits the user's selection.
     mutating func importLegacy() -> Bool {
       var changed = false
+      if systemVoice == "MALE" {
+        systemVoice = "NEUTTS"
+        changed = true
+      }
+      for i in roles.indices where roles[i].narration == "MALE" {
+        roles[i].narration = "NEUTTS"
+        changed = true
+      }
+      for key in (retained ?? [:]).keys where retained?[key]?.narration == "MALE" {
+        retained?[key]?.narration = "NEUTTS"
+        changed = true
+      }
       if let iceRole, let app = ReviewedApp.legacyCompanionID {
         if companionRoles == nil { companionRoles = [:] }
         if companionRoles?[app] == nil && roles.contains(where: { $0.id == iceRole }) {

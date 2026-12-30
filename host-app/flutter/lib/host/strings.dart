@@ -46,7 +46,6 @@ String voiceName(
   String? sample,
 ]) => switch (voice['id']) {
   'LTVOX' => "LtVox-${context.tr('内置女声')}",
-  'MALE' => 'AISHELL-3',
   'NEUTTS' => "NeuTTS Mini 1-${sample ?? context.tr('女声')}",
   _ => "${voice['title']}-${voice['label']}",
 };

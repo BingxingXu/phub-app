@@ -143,6 +143,8 @@ int main(int argc, char** argv) {
   CheckWeights();
   CheckAnalysisCache();
   assert(argc == 2);
+  assert(!phub_voice_state(argv[1],"MALE").enabled);
+  assert(!phub_voice_start("MALE"));
 #ifndef PHUB_SHERPA
   assert(!phub_voice_state(argv[1],"VIDEO_AUDIO").enabled);
   assert(!phub_audio_open(argv[1],0));

@@ -198,6 +198,11 @@ void CheckCloud() {
   auto fresh = Guest::Read("", false);
   assert(fresh.systemVoice == "LTVOX" && Guest::Read(fresh.Write(),false).systemVoice == "LTVOX");
   assert(guest.systemVoice.empty());
+  fresh.systemVoice = "MALE";
+  fresh.roleVoices[kBuiltin] = "MALE";
+  const auto migrated = Guest::Read(fresh.Write(), false);
+  assert(migrated.systemVoice == "NEUTTS" && migrated.Narration(kBuiltin) == "NEUTTS");
+  assert(!migrated.ValidNarration("MALE"));
   const std::string sampleKey(32,'a');
   guest.voiceSamples[sampleKey] = "录音";
   guest.systemVoice = "NEUTTS:" + sampleKey;

@@ -27,6 +27,13 @@ struct CompanionTests {
     let role = try store.saveGuestRole(nil, name: "测试", persona: "测试")
     let apps = ReviewedApp.templates.filter { $0.role == .companion }
     precondition(apps.count == 2)
+    var legacy = store.preferences
+    legacy.systemVoice = "MALE"
+    legacy.roles[0].narration = "MALE"
+    legacy.retained = [role.id: legacy.roles[0]]
+    precondition(legacy.importLegacy())
+    precondition(legacy.systemVoice == "NEUTTS" && legacy.roles[0].narration == "NEUTTS")
+    precondition(legacy.retained?[role.id]?.narration == "NEUTTS" && !legacy.importLegacy())
     let saved = try store.selectCompanion(["id": role.id, "entryId": "right"], apps: apps)
     precondition(saved["companionRole"] == role.id)
     let reopened = MacConversations(account: "first", base: root)

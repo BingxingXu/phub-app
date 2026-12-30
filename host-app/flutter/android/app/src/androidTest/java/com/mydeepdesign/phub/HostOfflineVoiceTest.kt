@@ -152,27 +152,14 @@ class HostOfflineVoiceTest {
         }
     }
 
-    @Test fun defaultsAndMixedText() {
+    @Test fun defaultsAndLegacyVoices() {
         assertNull(VoiceStyle.from("kokoro-3"))
         assertEquals(1, VoiceStyle.entries.count { it.pack == neuTtsPack })
-        for (key in listOf("CHAT", "SOFT", "BRIGHT", "STEADY", "ORIGINAL", "ZIP_FAST", "ZIP_QUALITY")) {
+        for (key in listOf("CHAT", "SOFT", "BRIGHT", "STEADY", "ORIGINAL", "ZIP_FAST", "ZIP_QUALITY", "MALE")) {
             assertEquals(VoiceStyle.NEUTTS, VoiceChoice.resolve(app, key)?.mode)
         }
-        assertSame(malePack, VoiceChoice.resolve(app, "MALE")?.pack)
-        assertEquals("请用python读取json，wifi和bluetooth", VoiceStyle.normalize("请用Python读取JSON，Wi-Fi和Bluetooth"))
-        assertEquals("JSONParser", VoiceStyle.normalize("JSONParser"))
-    }
-
-    @Test fun installedMaleVoiceSynthesizes() {
-        assumeTrue(malePack.installed(app))
-        val tts = VoiceStyle.MALE.open(malePack.directory(app))
-        try {
-            val audio = VoiceStyle.MALE.synthesize(tts, VoiceStyle.SAMPLE)
-            assertEquals(8000, audio.sampleRate)
-            assertTrue(audio.samples.all { it.isFinite() } && audio.samples.any { it > .01f })
-        } finally {
-            tts.release()
-        }
+        assertTrue(VoiceStyle.entries.none { it.name == "MALE" })
+        assertSame(tinyMixPack, VoiceChoice.resolve(app, "TINY_MALE")?.pack)
     }
 
     @Test fun neuTtsOfficialDownload() {

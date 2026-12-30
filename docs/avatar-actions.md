@@ -43,5 +43,5 @@ Android 离线合成统一返回 SpeechAudio。samples 为单声道浮点 PCM，
 播放时读取 AudioTrack 的 playbackHeadPosition。时间线重叠、越界或取值非法时，整段回退为 PCM 音量。合法时间线的空隙也按音量处理。显式静音或闭唇的帧保持闭嘴。停止和切换播放代次会解除旧口型。
 
 - LtVox 在解码器裁剪和插入停顿后采集帧级音素编号。每帧对应 200 个 16 kHz 采样点，使用语言标志区分中英文编号。
-- Tiny Mix 前端生成发音标记，当前推理只取 audio。AISHELL-3 和 NeuTTS Mini 1 分别通过 Sherpa 和 NeuTTS 接口获得 PCM，均使用原有音量算法。
+- Tiny Mix 前端生成发音标记，当前推理只取 audio。NeuTTS Mini 1 通过 NeuTTS 接口获得 PCM。两者均使用原有音量算法。
 - 系统在线语音当前只上报播放状态，继续使用播放期间模拟开合。它没有提供可直接分析的 PCM。

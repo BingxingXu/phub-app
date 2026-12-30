@@ -30,17 +30,6 @@ internal val tinyMixPack = VoicePack(
 
 internal val cloudPack = VoicePack("system-network", "", R.string.host_system_online_voice, emptyList(), bundled = true)
 
-// Apache-2.0: https://huggingface.co/csukuangfj/vits-zh-aishell3
-internal val malePack = VoicePack(
-    "aishell3-vits-int8-v1", "csukuangfj/vits-zh-aishell3/resolve/ae95e353daa4b3fa413d5ec298532a1ae37300cc",
-    R.string.host_chinese_male_8_khz,
-    listOf(
-        VoiceFile("tokens.txt", 1671L, "50b45a7b7de1752fd3c7b4755661c285f1547f59186eca2281089a81307ad953"),
-        VoiceFile("lexicon.txt", 2042943L, "ab2e61d357551e7b24ddd965d924aca784c20165ff58c150794e539c6b5e9e35"),
-        VoiceFile("vits-aishell3.int8.onnx", 39870124L, "5ef667dbbe0795688da93d779828cf38e6ad8ef8e82aa7dc5804873a50556057"),
-    ),
-)
-
 // Unmodified Neuphonic models, NeuTTS Open License 1.1. Fetch the notices with every installation.
 private const val NEU_ROOT = "https://phub.mydeepdesign.com/downloads/neutts-mini-1/63e0677c"
 internal val neuTtsPack = VoicePack(

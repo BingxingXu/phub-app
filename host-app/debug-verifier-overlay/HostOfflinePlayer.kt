@@ -7,7 +7,6 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.k2fsa.sherpa.onnx.OfflineTts
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 
@@ -31,13 +30,11 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
     private val style = choice.mode
     @Volatile private var speechCall: HostChatCall? = null
     private val cloud = if (style == VoiceStyle.CLOUD && choice.phub == null) HostCloudVoice(context) else null
-    private val directory by lazy { style.pack.directory(context) }
     private var neu: NeuTts? = null
     private val synthesis = Executors.newSingleThreadExecutor()
     private val playback = Executors.newSingleThreadExecutor()
     private val buffers = Semaphore(2)
     private val main = Handler(Looper.getMainLooper())
-    private var model: OfflineTts? = null
     @Volatile private var generation = 0
     // A progress sample belongs to a single playback generation.
     @Volatile private var position = -1
@@ -59,28 +56,15 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
         }
     }
 
-    private fun prepareModel(): OfflineTts? {
-        if (choice.phub != null) return null
-        if (style == VoiceStyle.LTVOX) {
-            LtVox.ensureLoaded()
-            return null
-        }
-        if (style.tinySpeaker >= 0) {
-            if (!tinyLoaded) {
+    private fun prepareModel() {
+        when (style) {
+            VoiceStyle.CLOUD -> Unit
+            VoiceStyle.LTVOX -> LtVox.ensureLoaded()
+            VoiceStyle.TINY_FEMALE, VoiceStyle.TINY_MALE -> if (!tinyLoaded) {
                 TinyMix.acquire(app)
                 tinyLoaded = true
             }
-            return null
-        }
-        if (style == VoiceStyle.NEUTTS) {
-            if (neu == null) neu = NeuTts(app, choice)
-            return null
-        }
-        model?.let { return it }
-        val start = SystemClock.elapsedRealtime()
-        return style.open(directory).also {
-            model = it
-            android.util.Log.d("HostVoice", "${style.modelName} loadMs=${SystemClock.elapsedRealtime() - start}")
+            VoiceStyle.NEUTTS -> if (neu == null) neu = NeuTts(app, choice)
         }
     }
 
@@ -114,7 +98,7 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
             var submitted = false
             try {
                 if (turn != generation) return@execute
-                val tts = prepareModel()
+                prepareModel()
                 if (turn != generation) return@execute
                 val start = SystemClock.elapsedRealtime()
                 val audio = when {
@@ -128,7 +112,6 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
                     }
                     tinyLoaded -> TinyMix.synthesize(text, style.tinySpeaker)
                     style == VoiceStyle.NEUTTS -> checkNotNull(neu).synthesize(text)
-                    tts != null -> style.synthesize(tts, text)
                     else -> LtVox.synthesize(text)
                 }
                 android.util.Log.d("HostVoice", "${style.modelName} audioMs=${audio.samples.size * 1000L / audio.sampleRate} synthesisMs=${SystemClock.elapsedRealtime() - start}")
@@ -210,8 +193,6 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
             }
             neu?.close()
             neu = null
-            model?.release()
-            model = null
             playback.shutdown()
         }
         synthesis.shutdown()

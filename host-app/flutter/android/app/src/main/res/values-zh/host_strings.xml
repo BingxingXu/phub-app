@@ -360,7 +360,6 @@
     <string name="host_2000_local_account_only_clear_to_restore">"%1$s / 2000 · 仅用于本机当前账号，清空后恢复默认。"</string>
     <string name="host_restore_default_prompt">"恢复默认提示词"</string>
     <string name="host_built_in_chinese_and_english_16_khz">"安装包内置 · 中英双语 · 16 kHz · 无需下载"</string>
-    <string name="host_chinese_male_8_khz">"中文 · 男声 · 8 kHz"</string>
     <string name="host_about_mib_wi_fi_recommended">"约 %1$s MiB，建议使用 Wi-Fi"</string>
     <string name="host_checking_downloaded_files">"正在校验已下载文件…"</string>
     <string name="host_download_or_verification_failed_tap_to_retry">"下载或校验失败，点击重试"</string>
@@ -372,7 +371,6 @@
     <string name="host_tiny_info">中英混读 · 24 kHz</string>
     <string name="host_tiny_preview">早上好，今天一起去 hiking 吧！</string>
     <string name="host_ltvox_soft">"LtVox · 轻语"</string>
-    <string name="host_male">"男声"</string>
     <string name="host_female">"女声"</string>
     <string name="host_steps">"%1$s · %2$s 步"</string>
     <string name="host_choose_a_local_wav_or_mp3_file">"请选择本机 WAV 或 MP3 文件"</string>

@@ -2,11 +2,6 @@
 static Pack tinyMix{"tiny-mix-030-160k", {
   {"announcers.onnx", 21546047, "c1cf7e327d9c39bec712bbf73a5b5a9c5089046d6757b58e30cdaeb2d31125f4", "https://huggingface.co/huyyxy/tiny-voca-mix/resolve/dfde6144d25ba49da9a2f14e95dc0ea26dabf1b2/v0.3.0/best/announcers.onnx"},
 }};
-static Pack male{"aishell3-vits-int8-v1", {
-  {"tokens.txt", 1671, "50b45a7b7de1752fd3c7b4755661c285f1547f59186eca2281089a81307ad953", "https://huggingface.co/csukuangfj/vits-zh-aishell3/resolve/ae95e353daa4b3fa413d5ec298532a1ae37300cc/tokens.txt"},
-  {"lexicon.txt", 2042943, "ab2e61d357551e7b24ddd965d924aca784c20165ff58c150794e539c6b5e9e35", "https://huggingface.co/csukuangfj/vits-zh-aishell3/resolve/ae95e353daa4b3fa413d5ec298532a1ae37300cc/lexicon.txt"},
-  {"vits-aishell3.int8.onnx", 39870124, "5ef667dbbe0795688da93d779828cf38e6ad8ef8e82aa7dc5804873a50556057", "https://huggingface.co/csukuangfj/vits-zh-aishell3/resolve/ae95e353daa4b3fa413d5ec298532a1ae37300cc/vits-aishell3.int8.onnx"},
-}};
 static Pack neuTts{"neutts-mini-1-63e0677c", {
   {"LICENSE", 11078, "bd94b97b12bd2f5f70a2d54b51e74a4a9cc057f18684f51492b51f2a8fef2fe9", "https://phub.mydeepdesign.com/downloads/neutts-mini-1/63e0677c/LICENSE"},
   {"THIRD_PARTY_NOTICES.md", 2672, "a1cf8fc7ee62733b4317812413832543aedfdb2b0d86baee39118e7198c697ef", "https://phub.mydeepdesign.com/downloads/neutts-mini-1/63e0677c/THIRD_PARTY_NOTICES.md"},

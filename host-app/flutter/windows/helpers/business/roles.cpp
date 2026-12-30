@@ -152,8 +152,7 @@ std::string Guest::Narration(const std::string& id) const {
   return it == roleVoices.end() ? std::string() : it->second;
 }
 bool Guest::ValidNarration(const std::string& key) const {
-  if (key.empty() || key == "LTVOX" || key == "TINY_FEMALE" || key == "TINY_MALE" ||
-      key == "MALE") return true;
+  if (key.empty() || key == "LTVOX" || key == "TINY_FEMALE" || key == "TINY_MALE") return true;
   const auto colon = key.find(':');
   const auto mode = key.substr(0,colon);
   return mode == "NEUTTS" &&
@@ -179,6 +178,7 @@ Guest Guest::Read(const std::string& document, bool legacy_voice) {
     return guest;
   }
   guest.systemVoice = data.value("systemVoice", "");
+  if (guest.systemVoice == "MALE") guest.systemVoice = "NEUTTS";
   if (data.contains("voiceSamples")) guest.voiceSamples = data.at("voiceSamples").get<std::map<std::string,std::string>>();
   for (const auto& item : guest.voiceSamples) {
     Validate(item.first.size() == 32 && item.first.find_first_not_of("0123456789abcdef") == std::string::npos &&
@@ -188,7 +188,10 @@ Guest Guest::Read(const std::string& document, bool legacy_voice) {
   Validate(guest.ValidNarration(voice) ||
            (voice.size() == 64 && voice.find_first_not_of("0123456789abcdef") == std::string::npos));
   if (data.contains("roleVoices")) guest.roleVoices = data.at("roleVoices").get<std::map<std::string,std::string>>();
-  for (const auto& entry : guest.roleVoices) Validate(guest.ValidNarration(entry.second));
+  for (auto& entry : guest.roleVoices) {
+    if (entry.second == "MALE") entry.second = "NEUTTS";
+    Validate(guest.ValidNarration(entry.second));
+  }
   if (data.contains("experiences")) {
     const auto& entries = data.at("experiences");
     Validate(entries.is_array());

@@ -171,7 +171,7 @@ enum VoiceModels {
   static let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("PHub/Voices-v1")
   static let entries = [("TINY_FEMALE","Tiny Mix","中英双语女声"),("TINY_MALE","Tiny Mix","中英双语男声"),
-                        ("MALE","AISHELL-3","中文男声"),("NEUTTS","NeuTTS Mini 1","Lin 女声")]
+                        ("NEUTTS","NeuTTS Mini 1","Lin 女声")]
 
   static func rows() -> [[String: Any]] {
     entries.compactMap { id, title, label in

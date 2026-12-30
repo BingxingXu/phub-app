@@ -265,10 +265,10 @@ void main() {
           'systemOnly': true,
           'sample': sample,
           'voices': [
-            for (final id in ['LTVOX', 'MALE', 'NEUTTS'])
+            for (final id in ['LTVOX', 'TINY_MALE', 'NEUTTS'])
               {
                 'id': id,
-                'title': id,
+                'title': id == 'TINY_MALE' ? 'Tiny Mix' : id,
                 'label': 'test',
                 'installed': true,
                 'sample': id == 'NEUTTS',
@@ -289,7 +289,7 @@ void main() {
       );
       await select(t, '语音模型');
       expect(find.text('LtVox-内置女声'), findsNWidgets(2));
-      expect(find.text('AISHELL-3'), findsOneWidget);
+      expect(find.text('Tiny Mix-test'), findsOneWidget);
       expect(find.text('NeuTTS Mini 1-女声'), findsOneWidget);
       await select(t, 'NeuTTS Mini 1-小雨');
       expect(mode, 'NEUTTS');
