@@ -1,6 +1,6 @@
 # Windows 原生网络和媒体组件
 
-在 GitHub Actions 的 Host packages 手动运行时，可选 `windows_only` 单独检查 Windows 桌面宿主、离线媒体构建和九项测试。该模式不运行 Android 签名。推送版本标签仍会构建四端。
+在 GitHub Actions 的 Host packages 手动运行时，可选 `windows_only` 单独检查 Windows 桌面宿主、离线媒体构建和九项测试。该模式不运行 Android 签名。推送版本标签时构建 Android、macOS 和 Windows。
 
 ### 可选的窗口实播验证
 

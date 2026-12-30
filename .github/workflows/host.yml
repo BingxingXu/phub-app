@@ -167,7 +167,7 @@ jobs:
 
   sign-android:
     if: github.event_name == 'push' || (!inputs.windows_only && inputs.sign_android)
-    needs: [android, apple, windows]
+    needs: [android, macos, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: android-official
@@ -212,17 +212,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  apple:
+  macos:
     if: github.event_name == 'push' || !inputs.windows_only
     needs: interpreter
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos, ios]
     runs-on: macos-26-intel
     timeout-minutes: 65
-    env:
-      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -243,19 +237,16 @@ jobs:
       - uses: actions/cache@v4
         id: rig
         with:
-          path: host-app/native/rig-runtime/out/${{ matrix.platform }}/libphub_rig_runtime.a
-          key: rig-v1-${{ matrix.platform }}-arm64-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+          path: host-app/native/rig-runtime/out/macos/libphub_rig_runtime.a
+          key: rig-v1-macos-arm64-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
       - name: Build isolated MiniService runtime
         working-directory: host-app/native
         run: |
           rustup update stable --no-self-update
           target=aarch64-apple-darwin
-          if [[ $PLATFORM == ios ]]; then
-            target=aarch64-apple-ios
-          fi
           rustup target add "$target"
           if [[ "${{ steps.rig.outputs.cache-hit }}" != true ]]; then
-            (cd rig-runtime && cargo build --locked --release --target "$target" && mkdir -p "out/$PLATFORM" && cp target/"$target"/release/libphub_rig_runtime.a "out/$PLATFORM/")
+            (cd rig-runtime && cargo build --locked --release --target "$target" && mkdir -p "out/macos" && cp target/"$target"/release/libphub_rig_runtime.a "out/macos/")
           fi
           cd service-runtime/video
           cargo build --locked --release --target "$target"
@@ -264,21 +255,15 @@ jobs:
       - name: Prepare generic Lynx engine
         working-directory: host-app/flutter
         run: |
-          if [[ $PLATFORM == ios ]]; then
-            python3 ios/prepare-lynx.py --download
-            mkdir -p build/apple-direct
-            python3 native/apple/suffixes.py "$(/usr/libexec/java_home)/lib/security/public_suffix_list.dat" build/apple-direct/public_suffix.txt
-          else
-            zip="$RUNNER_TEMP/lynx.zip"
-            curl -fsSL --retry 3 https://github.com/lynx-family/lynx/releases/download/4.3.0/lynx_sdk_macos_arm64.zip -o "$zip"
-            echo "827dcf088f785ac987737ecbff35bce8c37315d4011c25073d01f04f37cfc79d  $zip" | shasum -a 256 -c -
-            unzip -qo "$zip" -d .sdk
-          fi
-      - name: Prepare and verify arm64 Apple media libraries
+          zip="$RUNNER_TEMP/lynx.zip"
+          curl -fsSL --retry 3 https://github.com/lynx-family/lynx/releases/download/4.3.0/lynx_sdk_macos_arm64.zip -o "$zip"
+          echo "827dcf088f785ac987737ecbff35bce8c37315d4011c25073d01f04f37cfc79d  $zip" | shasum -a 256 -c -
+          unzip -qo "$zip" -d .sdk
+      - name: Prepare and verify arm64 macOS media libraries
         working-directory: host-app/flutter
         run: |
-          sdk="$PWD/build/mp4-$PLATFORM"
-          bash ../plugins/phub_media/native/prepare.sh "$PLATFORM" "$sdk"
+          sdk="$PWD/build/mp4-macos"
+          bash ../plugins/phub_media/native/prepare.sh macos "$sdk"
           for lib in avformat avcodec avutil; do
             xcrun lipo "$sdk/lib/lib$lib.a" -verify_arch arm64
           done
@@ -288,32 +273,18 @@ jobs:
           flutter pub get --enforce-lockfile
           python3 -B native/distribution/review.py generate
           python3 android/tinymix/prepare.py --portable
-          if [[ $PLATFORM == ios ]]; then
-            # Flutter can hide Xcode script failures behind a provisioning hint.
-            if ! flutter build ios --no-codesign --release --no-pub -v > "$RUNNER_TEMP/ios.log" 2>&1; then
-              grep -Ei 'error:|failed|no such file|undefined symbols|not found|cannot |fatal:' "$RUNNER_TEMP/ios.log" | cut -c1-400 | tail -80 || true
-              exit 1
-            fi
-            mkdir Payload
-            ditto build/ios/iphoneos/Runner.app Payload/Runner.app
-            test -s Payload/Runner.app/Runner
-            ditto -c -k --keepParent Payload PHub-ios-unsigned.ipa
-          else
-            export XCODE_XCCONFIG_FILE="$PWD/macos/Runner/Configs/Xcode27.xcconfig"
-            flutter build macos --release --no-pub
-            app="build/macos/Build/Products/Release/PHub Desktop.app"
-            test -s "$app/Contents/MacOS/PHub Desktop"
-            bash ../native/rig-runtime/agent-dylib.sh ../native/rig-runtime/out/macos/libphub_rig_runtime.a "$app/Contents/Frameworks/libPHubRig.dylib"
-            test -x "$app/Contents/Helpers/PHub Local.app/Contents/MacOS/PHubLocal"
-            codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
-            ditto -c -k --keepParent "$app" PHub-macos-arm64.zip
-          fi
+          export XCODE_XCCONFIG_FILE="$PWD/macos/Runner/Configs/Xcode27.xcconfig"
+          flutter build macos --release --no-pub
+          app="build/macos/Build/Products/Release/PHub Desktop.app"
+          test -s "$app/Contents/MacOS/PHub Desktop"
+          bash ../native/rig-runtime/agent-dylib.sh ../native/rig-runtime/out/macos/libphub_rig_runtime.a "$app/Contents/Frameworks/libPHubRig.dylib"
+          test -x "$app/Contents/Helpers/PHub Local.app/Contents/MacOS/PHubLocal"
+          codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
+          ditto -c -k --keepParent "$app" PHub-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: PHub-${{ matrix.platform }}-arm64-${{ github.sha }}
-          path: |
-            host-app/flutter/PHub-macos-arm64.zip
-            host-app/flutter/PHub-ios-unsigned.ipa
+          name: PHub-macos-arm64-${{ github.sha }}
+          path: host-app/flutter/PHub-macos-arm64.zip
           if-no-files-found: error
           retention-days: 14
 

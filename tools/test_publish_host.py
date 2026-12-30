@@ -21,6 +21,13 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 host.source({**self.run, key: value})
 
+    def test_three_platform_release(self):
+        self.assertEqual(host.PACKAGES, {
+            "android-arm64": "phub-latest.apk",
+            "macos-arm64": "PHub-macos-arm64.zip",
+            "windows-x64": "PHub-windows-x64.zip",
+        })
+
     def test_signed_only(self):
         item = dict(name="PHub-android-arm64-sha", expired=False)
         unsigned = dict(item, name="unsigned-for-signing-sha")
