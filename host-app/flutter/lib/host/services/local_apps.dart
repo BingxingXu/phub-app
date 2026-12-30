@@ -298,7 +298,7 @@ class LocalApps {
       // A wildcard in app.json must not widen an exact published origin.
       final media = <String>{};
       for (final domain
-          in (config['mediaDomains'] as List? ?? permitted).cast<String>()) {
+          in (config['mediaDomains'] as List?)?.cast<String>() ?? permitted) {
         if (caps['networkUnrestricted'] == true || ceiling.contains(domain)) {
           media.add(domain);
         } else if (domain.startsWith('*.')) {
