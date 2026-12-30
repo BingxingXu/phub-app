@@ -178,7 +178,8 @@ NSString *readResult(NSFileHandle *output) {
 #endif
   NSString *_handle;
   NSURL *_lexiconFolder;
-  NSString *_companionApp;
+  NSString *_companionApp, *_companionRole, *_requestID;
+  void (^_deliverCompanion)(NSString *);
   NSString *_companionName, *_companionStyle;
   AVSpeechSynthesizer *_speaker;
   phub::GameFeedback _feedback;
@@ -198,6 +199,12 @@ NSString *readResult(NSFileHandle *output) {
 }
 - (void)finish:(NSDictionary *)result {
   PHGameAnswer reply = _pending;
+  if (_requestID && self.sendCompanion) {
+    NSData *cancel = [NSJSONSerialization dataWithJSONObject:@{@"cancel":_requestID} options:0 error:nil];
+    self.sendCompanion([cancel base64EncodedStringWithOptions:0]);
+  }
+  _requestID = nil;
+  _deliverCompanion = nil;
   _eventPending = NO;
   _pending = nil;
   _generation++;
@@ -219,6 +226,14 @@ NSString *readResult(NSFileHandle *output) {
   _handle = nil;
   _remaining = 0;
   [self finish:failure(@"cancelled")];
+}
+- (void)setCompanionEngine:(NSString *)engine {
+  if (_companionApp && ![_companionEngine isEqual:engine] && (_listening || _pending)) [self revoke];
+  _companionEngine = [engine copy];
+}
+- (void)setWeightID:(NSString *)weightID {
+  if (_companionApp && ![_weightID isEqual:weightID] && (_listening || _pending)) [self revoke];
+  _weightID = [weightID copy];
 }
 - (void)close { _closed = YES; [self revoke]; }
 - (BOOL)current:(NSUInteger)generation {
@@ -408,6 +423,7 @@ NSString *readResult(NSFileHandle *output) {
 }
 - (NSString *)companionName { return _companionName ?: @"小皮"; }
 - (void)selectCompanion {
+  _companionRole = @"phub.builtin.xiaopi";
   _companionName = @"小皮";
   _companionStyle = @"你是小皮，活泼、体贴。";
   NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
@@ -419,6 +435,7 @@ NSString *readResult(NSFileHandle *output) {
   for (NSDictionary *role in prefs[@"roles"]) {
     if (![role isKindOfClass:NSDictionary.class] || ![role[@"id"] isEqual:selected] ||
         !validText(role[@"name"]) || ![role[@"persona"] isKindOfClass:NSString.class]) continue;
+    _companionRole = selected;
     _companionName = [[role[@"name"] componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet]
                       componentsJoinedByString:@" "];
     NSString *style = role[@"persona"];
@@ -437,6 +454,22 @@ NSString *readResult(NSFileHandle *output) {
   speech.voice = [AVSpeechSynthesisVoice voiceWithLanguage:@"zh-CN"];
   [_speaker speakUtterance:speech];
   _feedback.Remember(line.UTF8String);
+}
+- (NSString *)companionDisclosure {
+  if ([self.companionEngine isEqual:@"cloud"]) return @"本局事件和角色设定将发送到 PHub 云端。";
+  if ([self.companionEngine isEqual:@"custom"]) return @"本局事件和角色设定将发送到自定义 API。";
+  return @"仅使用本机模型。";
+}
+- (void)receiveCompanion:(NSString *)frame {
+  if (!_requestID || frame.length > 4096) return;
+  NSData *bytes = [[NSData alloc] initWithBase64EncodedString:frame options:0];
+  NSDictionary *row = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
+  if (![row isKindOfClass:NSDictionary.class] || ![_requestID isEqual:row[@"id"]]) return;
+  _requestID = nil;
+  void (^deliver)(NSString *) = _deliverCompanion;
+  _deliverCompanion = nil;
+  if (validText(row[@"text"])) deliver(row[@"text"]);
+  else [self finish:failure(@"inference_failed")];
 }
 - (void)feedback:(NSString *)raw reply:(PHGameAnswer)reply {
   if (!_listening) return reply(failure(@"inactive"));
@@ -483,8 +516,22 @@ NSString *readResult(NSFileHandle *output) {
         [self finish:@{}];
       };
       if (line.length) deliver(line);
-      else [self infer:prompt actions:nil persona:[self->_companionStyle stringByAppendingString:@"。只回一句简短的中文陪伴，不报数据，不指挥。"]
-            generation:generation decoded:deliver];
+      else {
+        NSString *persona = [self->_companionStyle stringByAppendingString:@"。只回一句简短的中文陪伴，不报数据，不指挥。"];
+        if (!self.companionEngine || [self.companionEngine isEqual:@"local"]) {
+          return [self infer:prompt actions:nil persona:persona generation:generation decoded:deliver];
+        }
+        if (!self.sendCompanion) return [self finish:failure(@"unavailable")];
+        NSString *background = self.searchBackground ?: @"";
+        NSString *event = background.length && background.length <= 320 && background.length + prompt.length < 2000
+          ? [NSString stringWithFormat:@"%@\n%@",background,prompt] : prompt;
+        self->_requestID = NSUUID.UUID.UUIDString;
+        self->_deliverCompanion = [deliver copy];
+        NSDictionary *packet = @{@"id":self->_requestID, @"engine":self.companionEngine, @"role":self->_companionRole,
+                                 @"persona":persona, @"prompt":event};
+        NSData *data = [NSJSONSerialization dataWithJSONObject:packet options:0 error:nil];
+        self.sendCompanion([data base64EncodedStringWithOptions:0]);
+      }
     });
   });
 }

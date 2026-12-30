@@ -176,7 +176,10 @@ class GodotSessionActivity : ComponentActivity() {
             }
             delay(50)
         }
-        val model = withContext(Dispatchers.IO) { gameModel()?.first }
+        val selection = gameSelection(identity.signedIn)
+        val remote = if (selection.engine == "local") null
+            else GameRemote(this@GodotSessionActivity, identity.signedIn ?: HOST_GUEST, selection)
+        val model = if (remote != null) null else withContext(Dispatchers.IO) { dialogueLocalModel()?.first }
         if (ticket != epoch || !current()) { closeTask(); return@launch }
         val endpoint = Messenger(Handler(mainLooper) { msg ->
             if (msg.sendingUid != android.os.Process.myUid() || ticket != epoch) return@Handler true
@@ -195,7 +198,7 @@ class GodotSessionActivity : ComponentActivity() {
                 }
                 GODOT_HIDDEN -> state("background")
                 GODOT_FAILED -> failed("engine_failed")
-                else -> if (model != null) handle(msg, model, identity.signedIn)
+                else -> if (model != null || remote != null) handle(msg, model, remote, identity.signedIn)
             }
             true
         })
@@ -212,6 +215,8 @@ class GodotSessionActivity : ComponentActivity() {
                     putString("game", request.game)
                     putString("owner", identity.owner)
                     putString("companionAccount", identity.signedIn)
+                    putString("engine", selection.engine)
+                    putString("cloudModel", selection.cloudModel)
                     putString("model", model?.name)
                     putString("title", request.info.name)
                     putString("version", request.info.version)
@@ -239,8 +244,9 @@ class GodotSessionActivity : ComponentActivity() {
             .putExtra("name", gameTitle.take(64)).putExtra("id", id).putExtra("broker", broker))
     }
 
-    private fun handle(msg: Message, model: LocalFiles, signedIn: String?) {
+    private fun handle(msg: Message, model: LocalFiles?, remote: GameRemote?, signedIn: String?) {
         if (msg.what == 3) {
+            if (model == null) return
             val ticket = epoch
             lifecycleScope.launch(Dispatchers.Default) {
                 runCatching {
@@ -266,7 +272,9 @@ class GodotSessionActivity : ComponentActivity() {
         }
         val prompt = body.getString("prompt") ?: return
         val input = body.getString("input") ?: return
-        if (prompt.codePointCount(0, prompt.length) + input.codePointCount(0, input.length) >
+        if (remote != null && prompt.length + input.length + body.getString("scene").orEmpty().length +
+            body.getString("previous").orEmpty().length + body.getString("context").orEmpty().length > 65536) return fail("budget_exceeded")
+        if (remote == null && prompt.codePointCount(0, prompt.length) + input.codePointCount(0, input.length) >
             HostPromptComposer.LOCAL_BUDGET) return fail("budget_exceeded")
         val count = body.getInt("choiceCount")
         if (count !in 0..12 || (count != 0 && !body.getBoolean("decision"))) return fail("invalid_actions")
@@ -281,6 +289,12 @@ class GodotSessionActivity : ComponentActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.Default) {
                 runCatching {
+                    if (remote != null) {
+                        val message = GameMessage(prompt, input, body.getString("scene").orEmpty(),
+                            body.getString("previous").orEmpty(), body.getString("context")?.let { org.json.JSONObject(it) })
+                        return@runCatching remote.send(message, call)
+                    }
+                    requireNotNull(model)
                     val file = model.file(applicationContext)
                     if (!model.verified(file)) throw unavailableGameModel()
                     LocalEngine.run(file, request, if (count > 0) 4 else if (decision) 16 else 40) {
@@ -391,6 +405,24 @@ internal class GameInference(private val endpoint: Messenger, override val model
     // Called only on the companion worker. A late reply has its own mailbox.
     override fun generate(prompt: HostPromptInput, call: HostChatCall, decision: Boolean): String {
         check(model != null)
+        return exchange(call, Bundle().apply {
+            putString("prompt", prompt.system)
+            putString("input", prompt.user)
+            putBoolean("decision", decision)
+            putInt("choiceCount", prompt.choiceCount)
+        })
+    }
+
+    fun remote(message: GameMessage, call: HostChatCall) = exchange(call, Bundle().apply {
+        putString("prompt", message.system)
+        putString("input", message.input)
+        putString("scene", message.scene)
+        putString("previous", message.previous)
+        putString("context", message.context?.toString())
+    })
+
+    private fun exchange(call: HostChatCall, payload: Bundle): String {
+        if (call.isCancelled) throw HostChatCancelledException()
         val replies = ArrayBlockingQueue<Bundle>(1)
         val id = ids.incrementAndGet()
         endpoint.send(Message.obtain(null, 1, id, 0).apply {
@@ -400,12 +432,7 @@ internal class GameInference(private val endpoint: Messenger, override val model
                 }
                 true
             })
-            data = Bundle().apply {
-                putString("prompt", prompt.system)
-                putString("input", prompt.user)
-                putBoolean("decision", decision)
-                putInt("choiceCount", prompt.choiceCount)
-            }
+            data = payload
         })
         val until = SystemClock.elapsedRealtime() + 55000
         while (!call.isCancelled && SystemClock.elapsedRealtime() < until) {
@@ -419,7 +446,7 @@ internal class GameInference(private val endpoint: Messenger, override val model
         }
         runCatching { endpoint.send(Message.obtain(null, 2, id, 0)) }
         if (call.isCancelled) throw HostChatCancelledException()
-        throw HostAgentTurnException("inference_timeout", "本机推理超时，请稍后重试")
+        throw HostAgentTurnException("inference_timeout", "模型推理超时，请稍后重试")
     }
 }
 

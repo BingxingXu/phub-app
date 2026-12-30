@@ -49,6 +49,7 @@ declare module '@lynx-js/types' {
     bindqualityrequest?: (event: { detail: { id: string; token: string } }) => void;
     bindqualitychange?: (event: { detail: { id: string } }) => void;
     bindqualityerror?: (event: { detail: { id: string; code: string } }) => void;
+    'media-type'?: 'mp4' | 'hls';
     'media-sources'?: string;
     'media-tracks'?: string;
     'cenc-key'?: string;
@@ -68,7 +69,7 @@ declare module '@lynx-js/types' {
 }
 
 type PlayerState =
-  | ({ key: object; mode: 'native'; authorization?: ReturnType<typeof authorizeVideo>; id: string; src: string; poster?: string; menu?: string; choices?: readonly HostVideoQuality[]; capabilities?: HostFeatures } & NativeMediaProps)
+  | ({ key: object; mode: 'native'; type: 'mp4' | 'hls'; authorization?: ReturnType<typeof authorizeVideo>; id: string; src: string; poster?: string; menu?: string; choices?: readonly HostVideoQuality[]; capabilities?: HostFeatures } & NativeMediaProps)
   | { key: object; mode: 'web' }
   | { key: object; mode: 'error'; message: string };
 
@@ -78,7 +79,8 @@ export function HostVideo({ id, src, playbackId, sources, splitTracks, qualities
   // Snapshot the two fields before negotiation, even if the caller reuses a mutable object.
   const pair = clearKey && typeof clearKey === 'object' && !Array.isArray(clearKey)
     ? {kid:clearKey.kid, key:clearKey.key} : clearKey;
-  const source = JSON.stringify({id, src, playbackId, type, poster, sources, splitTracks, qualities, defaultQuality, dynamic:resolveQuality !== undefined});
+  const metadata = protectedSource ? qualities?.map(q => ({id:q?.id,label:q?.label})) : qualities;
+  const source = JSON.stringify({id, src, playbackId, type, poster, sources, splitTracks, qualities:metadata, defaultQuality, dynamic:resolveQuality !== undefined});
   // Opaque identity only. Never put keys into serialized metadata or React element keys.
   const key = useMemo(() => ({}), [source, cencKey, clearKey !== undefined, pair?.kid, pair?.key, protectedSource && audioAnalysis]);
   const [state, setState] = useState<PlayerState | null>(null);
@@ -116,7 +118,7 @@ export function HostVideo({ id, src, playbackId, sources, splitTracks, qualities
             menu = encodeQualityMenu(choices, defaultQuality, src, !!resolveQuality);
           }
           const media = encodeNativeMedia({src, playbackId, type, sources:primarySources, splitTracks:primaryTracks}, support.capabilities);
-          if (active) setState({ key, mode: 'native', authorization, id, src, poster, menu, choices, capabilities:support.capabilities, ...media });
+          if (active) setState({ key, mode: 'native', type, authorization, id, src, poster, menu, choices, capabilities:support.capabilities, ...media });
         } else if (active) {
           setState({ key, mode: 'web' });
         }
@@ -147,7 +149,7 @@ export function HostVideo({ id, src, playbackId, sources, splitTracks, qualities
   }
   const plain = !state.authorization && state.mediaSources === undefined && state.mediaTracks === undefined;
   return (
-    <video id={state.id} className={classes} muted={muted} media-sources={state.mediaSources}
+    <video id={state.id} className={classes} muted={muted} media-type={state.type} media-sources={state.mediaSources}
       media-tracks={state.mediaTracks} playback-id={state.playbackId}
       cenc-key={state.authorization === 'clearKey' ? pair?.key : state.authorization === 'mediaDecrypt' ? cencKey : undefined}
       cenc-kid={state.authorization === 'clearKey' ? pair?.kid : undefined} src={state.src}
@@ -164,7 +166,7 @@ export function HostVideo({ id, src, playbackId, sources, splitTracks, qualities
         if (state.key !== latestKey.current || !state.choices) return;
         let reply: Record<string, unknown>;
         try {
-          const source = await resolveQualitySource(quality, state.choices, resolveQuality, state.capabilities ?? {});
+          const source = await resolveQualitySource(quality, state.choices, resolveQuality, state.capabilities ?? {}, state.authorization === 'clearKey');
           reply = {action:'resolve', token, ...source};
         } catch (error) {
           reply = {action:'reject', token, code:error instanceof HostCapabilityError ? error.code : 'network_error'};
@@ -174,11 +176,11 @@ export function HostVideo({ id, src, playbackId, sources, splitTracks, qualities
       } : undefined}
       bindqualitychange={(event) => {
         'background only';
-        if (state.menu && state.key === latestKey.current) onQualityChange?.(event.detail.id);
+        if ((state.menu || state.type === 'hls') && state.key === latestKey.current) onQualityChange?.(event.detail.id);
       }}
       bindqualityerror={(event) => {
         'background only';
-        if (state.menu && state.key === latestKey.current) onQualityError?.(event.detail.id, new HostCapabilityError(event.detail.code, '清晰度切换失败'));
+        if ((state.menu || state.type === 'hls') && state.key === latestKey.current) onQualityError?.(event.detail.id, new HostCapabilityError(event.detail.code, '清晰度切换失败'));
       }}
       bindtimeupdate={onTimeUpdate ? (event) => {
         'background only';

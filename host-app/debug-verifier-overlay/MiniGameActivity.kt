@@ -286,8 +286,8 @@ open class MiniGameActivity : FragmentActivity() {
         if (reviewed) require(current != null && current.userId == owner)
         val signedIn = if (native == null) current?.userId else native.companionAccount
         companionRoute = CompanionRoute(runtime, owner, signedIn,
-            { DirectGameInference(::gameModel) }, native?.inference,
-            preferLocal = native == null && HostCustomModel(this).local?.isCompanion == true)
+            { DirectGameInference(::dialogueLocalModel) }, native?.inference,
+            selection = native?.gameSelection ?: gameSelection(signedIn))
         val page = companionRoute.page(staticConfig, { if (native == null) store.load()?.userId else signedIn },
             SystemClock::elapsedRealtime)
         agentContext = page

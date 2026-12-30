@@ -27,7 +27,7 @@ def cross_compile(root, build):
             includes.extend(["-isystem", str(platform/name)])
         sources.append("runner/flutter_window.cpp")
     for source in sources:
-        subprocess.run([os.environ["ZIG"], "c++", "-target", "x86_64-windows-gnu",
+        command = [os.environ["ZIG"], "c++", "-target", "x86_64-windows-gnu",
             "-std=c++17", "-U_WIN32_WINNT", "-D_WIN32_WINNT=0x0A00",
             "-DPHUB_LYNX_UPDATES=1", "-DPHUB_WINDOWS_MEDIA", "-DPHUB_LYNX_GAME=0",
             "-DPHUB_MEDIA_PREVIEW=1", "-DPHUB_LYNX_STORAGE=1", "-DNOMINMAX", "-DUNICODE",
@@ -35,17 +35,23 @@ def cross_compile(root, build):
             "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-I", str(root), "-I", str(ROOT), *includes,
             "-I", str(build), "-isystem", os.environ["LYNX_INCLUDE"], "-isystem",
             os.environ["JSON_INCLUDE"], "-c", ROOT/source,
-            "-o", build/(Path(source).name+".obj")], check=True)
+            "-o", build/(Path(source).name+".obj")]
+        subprocess.run(command, check=True)
+        if source == "helpers/lynx/main.cpp":
+            command[command.index("-DPHUB_MEDIA_PREVIEW=1")] = "-DPHUB_IMPORTED=1"
+            command.remove("-DPHUB_LYNX_UPDATES=1")
+            command[-1] = build / "local-main.cpp.obj"
+            subprocess.run(command, check=True)
 
 
 class MediaPackages(unittest.TestCase):
     def test_reviewed_contract_policy(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            policy = root / "bililite/resources/windows.json"
+            policy = root / "sample-video/resources/windows.json"
             policy.parent.mkdir(parents=True)
-            raw = b'{"app":"bililite"}'
-            row = dict(id="bililite", title="sample", engine="Lynx", role="media", bridge="ready",
+            raw = b'{"app":"sample-video"}'
+            row = dict(id="sample-video", title="sample", engine="Lynx", role="media", bridge="ready",
                        source="preview", storage=True, onlyKey="items", manifest="a"*64, bundle="b"*64,
                        windowsPolicy=hashlib.sha256(raw).hexdigest())
             review = root / "desktop.json"
@@ -61,10 +67,21 @@ class MediaPackages(unittest.TestCase):
             policy.write_bytes(raw)
             self.assertEqual(0, run().returncode)
             self.assertEqual(raw, json.loads(output.read_text()).encode())
+            second = root / "sample-series/resources/windows.json"
+            second.parent.mkdir(parents=True)
+            series = b'{"app":"sample-series"}'
+            second.write_bytes(series)
+            review.write_text(json.dumps([row,dict(row, id="sample-series", windowsPolicy=hashlib.sha256(series).hexdigest())]))
+            self.assertEqual(0, run().returncode)
+            self.assertCountEqual([raw.decode(),series.decode()], json.loads("[" + output.read_text() + "]"))
+            second.write_bytes(raw)
+            review.write_text(json.dumps([row,dict(row, id="sample-series")]))
+            self.assertIn("another package", run().stderr)
+            review.write_text(json.dumps([row]))
             policy.write_bytes(raw + b" ")
             self.assertIn("unreviewed media metadata", run().stderr)
             review.write_text("[]")
-            self.assertIn("Missing reviewed bililite", run().stderr)
+            self.assertIn("Missing reviewed media", run().stderr)
 
     @unittest.skipUnless(os.getenv("PHUB_TEST_MEDIA_PACKAGES"), "Optional local reviewed media inputs")
     def test_reviewed_resources(self):

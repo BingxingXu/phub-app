@@ -445,6 +445,7 @@ static BOOL validRequestHeaders(NSDictionary *headers, NSSet *hosts) {
   NSMutableDictionary *features = [@{@"mediaHeaders":@1,@"backupSources":@1,@"splitTracks":@1} mutableCopy];
 #if PH_MEDIA_HAS_CLEAR_KEY
   features[@"clearKey"] = @1;
+  features[@"clearKeyQuality"] = @1;
 #endif
   if (groups) {
     features[@"networkGroups"] = @1;
@@ -641,7 +642,7 @@ static BOOL validRequestHeaders(NSDictionary *headers, NSSet *hosts) {
 // narrow to a displayed concrete origin, never to an entire CDN in the grant.
 - (BOOL)mediaAllowed:(NSURL *)url {
   NSString *host = url.host.lowercaseString;
-  if (!PHOrigin(url) || [@[@"mpd",@"m3u8"] containsObject:url.pathExtension.lowercaseString]) return NO;
+  if (!PHOrigin(url) || [url.pathExtension.lowercaseString isEqual:@"mpd"]) return NO;
   for (NSString *raw in _mediaDomains) {
     NSString *rule = raw.lowercaseString;
     if ([rule isEqual:host] || ([rule hasPrefix:@"*."] && [host hasSuffix:[rule substringFromIndex:1]]))
@@ -687,6 +688,25 @@ static BOOL validRequestHeaders(NSDictionary *headers, NSSet *hosts) {
     }
     answer([self validateSources:sources primary:primary]);
   });
+}
+- (dispatch_block_t)readHLS:(NSString *)address limit:(NSUInteger)limit offset:(int64_t)offset reply:(PHBytes)reply {
+  if (!address.length || !limit || limit>(24u<<20) || offset < -1 || offset>(1LL<<40)-(int64_t)limit ||
+      ![self validateSources:@[@{@"src":address}] primary:address]) { reply(nil,nil); return nil; }
+  NSURL *url=[NSURL URLWithString:address];
+  NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];
+  request.HTTPShouldHandleCookies=NO;
+  request.timeoutInterval=12;
+  if (offset>=0) [request setValue:[NSString stringWithFormat:@"bytes=%lld-%lld",offset,offset+(int64_t)limit-1]
+      forHTTPHeaderField:@"Range"];
+  [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
+  NSString *rid=NSUUID.UUID.UUIDString;
+  [self send:request token:[@"media:" stringByAppendingString:PHOrigin(url)] requestID:rid
+       limit:limit redirects:0 media:YES reply:reply];
+  __weak PHDirect *weak=self;
+  return ^{
+    PHDirect *host=weak;
+    if (host) [host->_pending[rid] cancel];
+  };
 }
 - (dispatch_block_t)readSource:(NSDictionary *)source from:(long long)start to:(long long)end reply:(PHBytes)reply {
   if (start < 0 || end < start || end - start >= 512*1024 ||

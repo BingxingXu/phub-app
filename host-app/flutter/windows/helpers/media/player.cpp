@@ -125,6 +125,7 @@ constexpr UINT kTracksReady=WM_APP+0x518;
 constexpr UINT kQualityTimeout=WM_APP+0x519;
 constexpr UINT kPlaybackError=WM_APP+0x51a;
 constexpr UINT kPrepare=WM_APP+0x51b;
+constexpr UINT kWindowEnded=WM_APP+0x51d;
 constexpr UINT kDanmaku=WM_APP+0x51c;
 std::wstring MenuText(const std::string& text) {
   wchar_t label[33]{};
@@ -309,10 +310,31 @@ struct Player::Impl {
   bool firstFrame=false;
   bool keepParent=false;
   std::function<bool()> prepared;
-  Fetch input;
+  Fetch input,soundInput;
+  std::function<PreparedTracks()> tracksReady;
   bool resolving=false;
   void BeginResolve() {
     resolving=true;
+    if (tracksReady) {
+      auto tracks=tracksReady();
+      tracksReady={};
+      if (tracks.ended) {
+        KillTimer(video,kPrepare);
+        prepared={};
+        Require(PostMessageW(video,kWindowEnded,0,0)!=FALSE);
+        return;
+      }
+      soundInput=std::move(tracks.audio);
+    }
+    pair->split=bool(soundInput);
+    if (soundInput) {
+      ComPtr<IStream> sound;
+      sound.Attach(new VideoStream(std::move(soundInput),alive));
+      Check(MFCreateMFByteStreamOnStream(sound.Get(),&audio));
+      ComPtr<IMFAttributes> soundMeta;
+      Check(audio.As(&soundMeta));
+      Check(soundMeta->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"audio/mp4"));
+    }
     // MF may ask for the stream length immediately when wrapping IStream.
     // Bind the protected cursor only after the worker has completed.
     ComPtr<IStream> stream;
@@ -399,6 +421,12 @@ struct Player::Impl {
         msg==WM_CONTEXTMENU || (msg==WM_COMMAND && reinterpret_cast<HWND>(l)==self->qualityButton &&
          HIWORD(w)==BN_CLICKED))) {
       try { self->ShowQuality(); } catch (...) {}
+      return 0;
+    }
+    if (msg==kWindowEnded) {
+      // The view can replace this player to fetch the next live window.
+      // Never shut down MFPlay inside its own media-ended callback.
+      try { auto callback=self->notify; callback("ended"); } catch (...) {}
       return 0;
     }
     if (msg==kPlaybackError || (msg==WM_TIMER && w==kQualityTimeout)) {
@@ -502,7 +530,7 @@ struct Player::Impl {
 };
 
 Player::Player(HWND parent, const RECT& bounds, Fetch fetch, Event notify, Fetch audio, bool keepParent,
-               std::function<bool()> prepared)
+               std::function<bool()> prepared,std::function<PreparedTracks()> tracks)
     : impl_(std::make_unique<Impl>()) {
   Require(IsWindow(parent) && bool(notify) && bool(fetch));
   impl_->owner=this;
@@ -517,25 +545,19 @@ Player::Player(HWND parent, const RECT& bounds, Fetch fetch, Event notify, Fetch
   impl_->notify=notify;
   impl_->pair=std::make_shared<Pair>();
   impl_->pair->window=impl_->video;
-  impl_->pair->split=bool(audio);
+  impl_->tracksReady=std::move(tracks);
   impl_->pair->offline=keepParent;
   Check(MFCreateVideoRendererActivate(impl_->video,&impl_->pair->renderer));
   // A failed replacement can release this player. Leave the MFPlay callback
   // before rolling back so Shutdown never runs inside its own error callback.
-  events.Attach(new Events(impl_->alive,[window=impl_->video,notify=std::move(notify)](const char* name){
+  events.Attach(new Events(impl_->alive,[window=impl_->video,notify=std::move(notify),defer=bool(impl_->tracksReady)](const char* name){
     if (!std::strcmp(name,"error")) PostMessageW(window,kPlaybackError,0,0);
+    else if (defer && !std::strcmp(name,"ended")) PostMessageW(window,kWindowEnded,0,0);
     else notify(name);
   },impl_->pair));
   Check(MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,events.Get(),impl_->video,&impl_->player));
   impl_->input=std::move(fetch);
-  if (audio) {
-    ComPtr<IStream> sound;
-    sound.Attach(new VideoStream(std::move(audio),impl_->alive));
-    Check(MFCreateMFByteStreamOnStream(sound.Get(),&impl_->audio));
-    ComPtr<IMFAttributes> soundMeta;
-    Check(impl_->audio.As(&soundMeta));
-    Check(soundMeta->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"audio/mp4"));
-  }
+  impl_->soundInput=std::move(audio);
   Require(SetWindowSubclass(impl_->video,Impl::Ready,1,reinterpret_cast<DWORD_PTR>(impl_.get()))!=FALSE);
   if (prepared) {
     impl_->prepared=std::move(prepared);

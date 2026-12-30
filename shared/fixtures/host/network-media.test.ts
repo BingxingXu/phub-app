@@ -223,3 +223,31 @@ test('playbackId is validated and carried with both combined and split sources',
     expect(() => encodeNativeMedia({...input,playbackId:invalid},caps)).toThrow();
   }
 });
+
+test('ClearKey quality requires capability and resolves one independent authorization per choice', async () => {
+  const { encodeQualityMenu, resolveQualitySource } = await import('../../../sdk/miniapp/src/host-video-web');
+  const pair = { kid:'a'.repeat(32), key:'b'.repeat(32) };
+  const other = { kid:'c'.repeat(32), key:'d'.repeat(32) };
+  const src = 'https://example.org/sd.mp4';
+  const hd = 'https://example.org/hd.mp4';
+  const choices = [{id:'sd',label:'360P',src},{id:'hd',label:'720P'}];
+  const support = {clearKey:1,clearKeyQuality:1} as const;
+  const resolve = async (id: string) => id === 'hd' ? {src:hd, clearKey:other} : {src,clearKey:pair};
+  const props = {type:'mp4' as const,clearKey:pair,qualities:choices,defaultQuality:'sd',resolveQuality:resolve};
+  expect(authorizeVideo(props, true, support)).toBe('clearKey');
+  expect(() => authorizeVideo(props, true, {clearKey:1})).toThrow();
+  expect(() => authorizeVideo({...props,resolveQuality:undefined},true,support)).toThrow();
+  expect(() => authorizeVideo({...props,audioAnalysis:true},true,support)).toThrow();
+  const malformed = {...choices[0],clearKey:pair};
+  expect(() => authorizeVideo({...props,qualities:[malformed]},true,support)).toThrow();
+  const menu = encodeQualityMenu(choices, 'sd', src, true);
+  expect(menu).not.toContain(pair.key);
+  expect(menu).not.toContain(src);
+  expect(await resolveQualitySource('hd',choices,resolve,support,true)).toEqual({src:hd,clearKey:other});
+  expect(await resolveQualitySource('sd',choices,resolve,support,true)).toEqual({src,clearKey:pair});
+  for (const item of [{src:hd},{src:hd,clearKey:{...other,kid:''}},{src:hd,clearKey:pair,sources:[]},
+      {src:'http://example.org/a',clearKey:pair}]) {
+    await expect(resolveQualitySource('hd',choices,()=>item,support,true)).rejects.toThrow();
+  }
+  await expect(resolveQualitySource('hd',choices,resolve,support,false)).rejects.toThrow();
+});

@@ -243,7 +243,7 @@ internal class FlutterRoles(
         for (mode in VoiceStyle.entries) {
             if (mode == VoiceStyle.CLOUD || !mode.pack.installed(activity)) continue
             add(VoiceChoice(mode))
-            if (mode.steps > 0) for (sample in VoiceSamples.list(activity)) add(VoiceChoice(mode, sample))
+            if (mode.supportsSamples) for (sample in VoiceSamples.list(activity)) add(VoiceChoice(mode, sample))
         }
     }
     private fun voice(key: Any?): VoiceChoice? = if (key == "") null else

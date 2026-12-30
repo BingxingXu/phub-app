@@ -149,7 +149,7 @@ const player = <HostVideo id="screen" type="mp4" src={sources[0].src}
   clearKey={{kid: license.kid, key: license.key}} />
 ```
 
-来源仍须符合声明的 HTTPS 域名范围并获用户授权。只支持单一裸 `src`，可带 `playbackId`。不与 `sources`、双流、清晰度菜单、音频分析或旧 `cencKey` 混用。旧能力 `mediaDecrypt` 和新版 `clearKey` 分开协商，传入单个 key 无法满足新版要求。浏览器、未启用的宿主和参数不全的请求均返回错误。不会改由普通播放器打开同一地址。撤权、停止或换源后需重新授权。首版需在内存准备完整媒体，输入及输出各限 64 MiB。详见[构建、支持范围与验收](../../host-app/plugins/phub_media/native/README.md)。
+来源仍须符合声明的 HTTPS 域名范围并获用户授权。只支持单一裸 `src`，可带 `playbackId`。不与 `sources`、双流、音频分析或旧 `cencKey` 混用。旧能力 `mediaDecrypt` 和新版 `clearKey` 分开协商，传入单个 key 无法满足新版要求。浏览器、未启用的宿主和参数不全的请求均返回错误。不会改由普通播放器打开同一地址。撤权、停止或换源后需重新授权。首版需在内存准备完整媒体，输入及输出各限 64 MiB。详见[构建、支持范围与验收](../../host-app/plugins/phub_media/native/README.md)。
 
 `network.request` 的受控请求头最多 24 个，每值最多 4096 个可打印 ASCII 字符，名称和值合计最多 16384 字节。名称大小写不敏感，拒绝重复和名单外字段。常规请求可用 Accept、Accept-Language、User-Agent、X-Requested-With、Referer、Content-Type、Content-Encoding 和宿主审核的应用元数据字段。禁止手写 Cookie、Authorization、Host、Range 等字段。媒体取流继续使用独立的请求头和域名授权，不能借用 API 请求的头。
 
@@ -182,9 +182,16 @@ const player = capabilities?.splitTracks === 1
 
 Android、iOS、macOS 和 Windows 的原生播放器通过 `video.getSupport().qualityVersion === 1` 声明清晰度选择能力。未声明的宿主沿用默认源，新的查询和选择方法返回 `unavailable`。浏览器预览仍拒绝增强播放源。
 
-Android 的多分辨率 HLS 直接传主列表地址和 `type="hls"`。宿主从可播放的视频轨道读取高度，提供 `auto` 和诸如 `720` 的选项。同高度只列一项。播放器的自动模式会随网络调整，查询返回的是选择模式。仅有一种分辨率时不显示菜单。
+四端的多分辨率 HLS 直接传主列表地址和 `type="hls"`。宿主根据 Android 的视频轨道或其他三端主清单中的 `RESOLUTION` 识别高度，提供 `auto` 和诸如 `720` 的选项。同高度只列一项。播放器的自动模式会随网络调整，查询返回的是选择模式。仅有一种分辨率时不显示菜单。
 
-四端均可使用多个 MP4 或独立音视频源。独立音视频还需检查 capabilities.splitTracks，Apple 和 Windows 的直连播放器不支持 HLS 清单。
+四端默认构建均可播放常规 HLS 点播和直播。Android 沿用 Media3，iOS、macOS 和 Windows 共用清单解析与分片读取逻辑。应用只需传入同一个 HLS 地址，无需提供独立的 `splitTracks`、密钥或业务回调。
+
+- 直播按 `EXT-X-TARGETDURATION` 和媒体序号刷新。播放到窗口末尾时继续等待新分片，收到 `EXT-X-ENDLIST` 且最后一片播完才发送 `ended`。切换清晰度时按距直播边缘的时间对齐各档位。Apple 和 Windows 会在窗口交界或 `EXT-X-DISCONTINUITY` 处重新准备原生播放项，可能短暂缓冲。进度、时长和跳转位置相对于当前播放窗口。
+- 外置音频由 `EXT-X-STREAM-INF` 的 `AUDIO` 属性关联到 `EXT-X-MEDIA` 音频组。三端依次优先选取默认轨、自动选择轨、第一条轨道。支持 fMP4、MPEG-TS 中的 AAC 和独立 ADTS 分片。音视频应有对齐的时间轴和分片边界。未提供应用层手动选音轨接口。
+- 视频支持带 `EXT-X-MAP` 的 fMP4 和 H.264 MPEG-TS。支持 `EXT-X-BYTERANGE` 及标准 `AES-128` 整片加密，密钥格式为 `identity`。密钥由宿主按清单获取，支持显式 IV、按媒体序号生成的 IV、密钥轮换和切回明文。加密初始化段须显式指定 IV。此路径不支持 SAMPLE-AES 或 DRM。
+- Apple 和 Windows 对主清单、子清单、音轨、初始化段、分片和密钥均要求已授权的同源 HTTPS。请求不携带 Cookie，不跟随重定向。范围请求要求服务器返回匹配的 206。清单和初始化段各限 1 MiB，单片限 24 MiB，每份清单最多 10,000 片。关闭默认 FFmpeg 构建时仅支持未加密 fMP4。暂不支持低延迟 HLS 部分分片和 HLS 离线保存。
+
+四端均可使用多个 MP4 或独立音视频源。独立音视频还需检查 `capabilities.splitTracks`。
 
 ```tsx
 import { HostVideo, type QualitySource } from './host-video';
@@ -216,9 +223,10 @@ async function selectHD() {
 }
 ```
 
-- 初始项声明与顶层相同的 `src`，`defaultQuality` 表示初始项。保持 `id`、`playbackId` 和组件实例稳定。不要在回调中重写默认源。最多 32 项，ID 为 1 至 64 个英文字符、数字、下划线或短横线，不能重复或使用保留值 `auto`。标签为 1 至 32 个 UTF-16 码元。
-- 每个选项可以提供 `{src}`、`{src, sources}` 或 `{src, splitTracks}`。没有地址的项在每次选中时调用 `resolveQuality(id)`，返回同样的对象或 Promise。小程序只列出当前账号有权播放的档位，负责获取临时地址。沿用上文的授权与主备、分轨规则，按画质分别声明请求头和会话。
-- 取址期间旧画质继续播放。新选择使上一次取址失效。取址和新源首帧各有 15 秒超时。新源准备期间再次切换返回 `busy`。显式换源在首帧确认后通知，HLS 在设置选轨策略时通知。播放进度、播放或暂停状态、倍速和全屏保持不变。
+- ClearKey 多档 MP4 需要 `qualityVersion === 1`、`capabilities.clearKey === 1` 和 `capabilities.clearKeyQuality === 1`。提供稳定的 `playbackId` 和 `defaultQuality`，顶层传入初始档的 `src` 和 `clearKey`。菜单项只传 `{id, label}`。每次切档（包括切回初始档）由 `resolveQuality(id)` 返回目标档的 `{src, clearKey}`，禁止混入普通源。旧宿主仅传初始源和授权，省略菜单。
+- 普通源的初始项声明与顶层相同的 `src`，`defaultQuality` 表示初始项。保持 `id`、`playbackId` 和组件实例稳定。不要在回调中重写默认源。最多 32 项，ID 为 1 至 64 个英文字符、数字、下划线或短横线，不能重复或使用保留值 `auto`。标签为 1 至 32 个 UTF-16 码元。
+- 普通源的每个选项可以提供 `{src}`、`{src, sources}` 或 `{src, splitTracks}`。没有地址的项在每次选中时调用 `resolveQuality(id)`，返回同样的对象或 Promise。小程序只列出当前账号有权播放的档位，负责获取临时地址。沿用上文的授权与主备、分轨规则，按画质分别声明请求头和会话。
+- 取址期间旧画质继续播放。新选择使上一次取址失效。取址和新源首帧各有 15 秒超时。新源准备期间再次切换返回 `busy`。显式换源和 Apple、Windows 的 HLS 手动选档在新源首帧确认后通知。Android 的 HLS 在设置选轨策略时通知。播放进度、播放或暂停状态、倍速和全屏保持不变。
 - 取址失败保留当前源。新源解码失败时尝试重新授权检查并恢复原源。授权撤销停止播放。切换失败走 `onQualityError`，播放器无法继续时另走 `onError`。不要记录签名地址、请求头、会话句柄或原始异常。
 
 ## 受审媒体会话

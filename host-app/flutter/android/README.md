@@ -13,7 +13,7 @@ cd android
 python3 tools/verify_apk.py --community app/build/outputs/apk/community/debug/*.apk
 ```
 
-准备脚本会安装锁定的导航依赖，校验 QuickJS 和内含 ONNX Runtime 的 Sherpa AAR，复制 AIDL 和图标，从 shared/design 生成主题与市场图片。社区版不包含专有设备驱动。默认使用内置的 [LtVox U16](https://github.com/lotsbiss/ltvox-esp32c3)，无需下载。声学模型、声码器和词库编入 libphub_ltvox.so，通过 JNI 按句返回 16 kHz 单声道音频。源码与资源版本见 [ltvox/README.md](app/src/main/cpp/ltvox/README.md)。在「我的 → 语音模型」也可按需下载 [Tiny Mix 中英双语男女声](tinymix/README.md)、MeloTTS FP32、AISHELL-3 INT8 或 ZipVoice Distill FP32。已选且可用的默认音色和角色音色保留。APK 内含 MeloTTS 发音修正词表及一段由 MeloTTS 合成的参考女声（24 kHz 单声道 PCM16）。单元测试结果在 app/build/reports/tests/，按 ABI 拆分的 APK 在 app/build/outputs/apk/community/debug/。
+准备脚本会安装锁定的导航依赖，校验 QuickJS 和内含 ONNX Runtime 的 Sherpa AAR，复制 AIDL 和图标，从 shared/design 生成主题与市场图片。社区版不包含专有设备驱动。默认使用内置的 [LtVox U16](https://github.com/lotsbiss/ltvox-esp32c3)，无需下载。声学模型、声码器和词库编入 libphub_ltvox.so，通过 JNI 按句返回 16 kHz 单声道音频。源码与资源版本见 [ltvox/README.md](app/src/main/cpp/ltvox/README.md)。在「我的 → 语音模型」也可按需下载 [Tiny Mix 中英双语男女声](tinymix/README.md)、AISHELL-3 INT8 或 [NeuTTS Mini 1](https://phub.mydeepdesign.com/#neutts)。NeuTTS 使用 [Neuphonic 官方运行库](https://github.com/neuphonic/neutts) 和 Lin 音色，关闭遥测。首次准备需 NDK 28.2.13676358、CMake、Ninja、JDK 和 zip。模型权重由 PHub 官网按需分发（含音色编码器约 122 MiB），音色样本只在本机处理。运行库及权重适用 NeuTTS Open License 1.1，正式分发前需核对许可兼容性和商用限制。单元测试结果在 app/build/reports/tests/，按 ABI 拆分的 APK 在 app/build/outputs/apk/community/debug/。
 
 通过环境变量或用户级 `~/.gradle/gradle.properties` 设置客户端配置，同名环境变量优先。以下为示例，替换为对应部署的真实值。
 
@@ -164,7 +164,7 @@ Android 主工程将 `app/src/main/assets/companion.lex` 打进 assets。
 只检索当前事件。结构化游戏事件仅接受玩家操作的事件名，按公开事件的“事件”或“本次事件”字段取标题。对普通文本先识别安静、边界和排除情况，其余要求含完整触发短语，再按场景提示词的字符二元组 BM25 排序。第一名分数不足第二名的 1.2 倍时不选词条。部分明确场景直接选句，其余命中时为陪玩模型提供两句示例。超长、多句或客服式输出可由词典替换。未命中保持原有生成。按当前页面与角色维护最近 30 条已显示文本，优先选未出现的主句。
 
 ### PHub 陪玩版
-可从 [Hugging Face 公开仓库](https://huggingface.co/BingXingXu/PHub-Qwen3.5-0.8B-Companion-GGUF) 分别下载 Qwen3.5-0.8B 陪玩版 V2 和 V4（Q4_K_M，仅文本）。APK 不含模型权重。每版使用独立文件名和固定仓库修订，下载后校验大小和 SHA-256，保持已有 V2 选择。选中后，已登录的 Lynx 和 WebView 游戏也走本地陪玩，Godot 沿用本地 IPC。自由回复关闭思考，温度 0.4、top-k 20、top-p 0.9，不加重复惩罚。决策仍使用确定性解码。
+可从 [Hugging Face 公开仓库](https://huggingface.co/BingXingXu/PHub-Qwen3.5-0.8B-Companion-GGUF) 分别下载 Qwen3.5-0.8B 陪玩版 V2 和 V4（Q4_K_M，仅文本）。APK 不含模型权重。每版使用独立文件名和固定仓库修订，下载后校验大小和 SHA-256，保持已有 V2 选择。Lynx、WebView 和 Godot 在启动时读取当前账号的对话模型。选择 PHub 云端或自定义 API 无需安装 GGUF。Godot 的模型请求由主进程执行，游戏不接收密钥。切换到在线服务后，首次使用需在游戏里确认开启陪伴。自由回复关闭思考，温度 0.4、top-k 20、top-p 0.9，不加重复惩罚。决策仍使用确定性解码。
 
 ## 统一宿主社区调试包
 

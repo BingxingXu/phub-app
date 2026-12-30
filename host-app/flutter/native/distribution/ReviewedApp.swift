@@ -331,3 +331,51 @@ struct LynxApproval: Equatable {
     data.count == bytes && SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == digest
   }
 }
+
+/// One approved companion window. The helper never supplies a model ID or endpoint.
+final class CompanionChannel {
+  struct Request: Decodable {
+    let id, engine, prompt, persona, role: String
+  }
+  typealias Start = (Request, @escaping (String?) -> Void) -> (() -> Void)?
+  private var pending: String?
+  private var stop: (() -> Void)?
+
+  func cancel() {
+    pending = nil
+    let previous = stop
+    stop = nil
+    previous?()
+  }
+
+  func receive(_ frame: String, start: Start, send: @escaping (String) -> Void) {
+    guard frame.utf8.count <= 16384, let data = Data(base64Encoded: frame) else { return }
+    if let control = try? JSONDecoder().decode([String:String].self, from: data),
+       let id = control["cancel"] {
+      if id == pending { cancel() }
+      return
+    }
+    guard let request = try? JSONDecoder().decode(Request.self, from: data),
+          UUID(uuidString: request.id) != nil, pending == nil,
+          ["cloud", "custom", "apple"].contains(request.engine),
+          (1...2000).contains(request.prompt.utf16.count), request.persona.utf16.count <= 2000,
+          (1...256).contains(request.role.utf8.count) else { return }
+    pending = request.id
+    let finish: (String?) -> Void = { [weak self] text in
+      guard let self, self.pending == request.id else { return }
+      self.pending = nil
+      self.stop = nil
+      let line = String((text ?? "").prefix(80))
+      if let bytes = try? JSONEncoder().encode(["id": request.id, "text": line]), bytes.count <= 3072 {
+        send(bytes.base64EncodedString())
+      }
+    }
+    let cancel = start(request, finish)
+    if pending == request.id {
+      stop = cancel
+      if cancel == nil { finish(nil) }
+    }
+  }
+
+  deinit { cancel() }
+}

@@ -22,8 +22,19 @@ path.write_text(json.dumps(rows))
 for target, data in review['generated'](review['load'](path),out):
     if target.name == 'Catalog.swift':
         (out/target.name).write_text(data)
+    if target.name == 'profiles.inc':
+        (out/target.name).write_text(data)
 PY
 xcrun --sdk macosx swiftc -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
   native/distribution/ReviewedApp.swift "$out/Catalog.swift" macos/Runner/{MacConversations,MacReplays}.swift \
   ios/Runner/DeviceBusiness.swift native/tests/CompanionTests.swift -o "$out/check"
 "$out/check"
+
+# Use the fixture review without replacing the developer's distribution.
+mkdir -p "$out"/native/{lynx,apple,distribution/generated}
+cp native/lynx/PHGameAgent.{mm,h} "$out/native/lynx/"
+cp native/apple/PHReviewedApps.h "$out/native/apple/"
+cp "$out/profiles.inc" "$out/native/distribution/generated/"
+xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -Inative/lynx -framework Foundation \
+  -framework AVFoundation "$out/native/lynx/PHGameAgent.mm" native/tests/CompanionModel.mm -o "$out/companion"
+"$out/companion"

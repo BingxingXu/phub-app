@@ -41,52 +41,34 @@ internal val malePack = VoicePack(
     ),
 )
 
-internal val meloPack = VoicePack(
-    "melotts-zh-en-fp32-v1", "csukuangfj/vits-melo-tts-zh_en/resolve/a0d5c6a264c0ef92d70d8661d8cc502d79627cd6",
-    R.string.host_chinese_and_english_female_44_1_khz,
+// Unmodified Neuphonic models, NeuTTS Open License 1.1. Fetch the notices with every installation.
+private const val NEU_ROOT = "https://phub.mydeepdesign.com/downloads/neutts-mini-1/63e0677c"
+internal val neuTtsPack = VoicePack(
+    "neutts-mini-1-63e0677c", "neuphonic/neutts-mini-1",
+    R.string.host_neutts_info,
     listOf(
-        VoiceFile("LICENSE", 1053L, "88a50e5a02bbc2a5c2f084dc19da751aa97b1690f5fda76cd8005c8634d1ca70"),
-        VoiceFile("tokens.txt", 655L, "d18664a7e12bd7ea1022ddaf951e534e136815016c5a809d6b64156bffb4369d"),
-        VoiceFile("lexicon.txt", 6837671L, "7236884b02435ac5d10cf69b4be40a61b45aa676b5300f0e412f185748fee528"),
-        VoiceFile("phone.fst", 88630L, "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7"),
-        VoiceFile("date.fst", 59154L, "eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718"),
-        VoiceFile("number.fst", 64482L, "743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd"),
-        VoiceFile("new_heteronym.fst", 21974L, "ca14b2127e27baa571664e4bb791e143e7425f56a6bc29db08d74f97e6aa4e29"),
-        VoiceFile("model.onnx", 170429550L, "bf30582eb1b012250a35b1a4a80e7dfbcf8485e7bb9de0d95efbbeef0e4ad86d"),
+        VoiceFile("LICENSE", 11078L, "bd94b97b12bd2f5f70a2d54b51e74a4a9cc057f18684f51492b51f2a8fef2fe9", "$NEU_ROOT/LICENSE"),
+        VoiceFile("THIRD_PARTY_NOTICES.md", 2672L, "a1cf8fc7ee62733b4317812413832543aedfdb2b0d86baee39118e7198c697ef", "$NEU_ROOT/THIRD_PARTY_NOTICES.md"),
+        VoiceFile("Apache-2.0.txt", 11358L, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", "$NEU_ROOT/Apache-2.0.txt"),
+        VoiceFile("config.json", 209L, "ec547e9ac8d964987062919bbc89c9d5145ca7190f8dd7f517041ec6805ee574", "$NEU_ROOT/config.json"),
+        VoiceFile("neutts-backbone-q8_0.gguf", 54083840L, "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119", "$NEU_ROOT/neutts-backbone-q8_0.gguf"),
+        VoiceFile("neutts-decoder-q8_0.gguf", 24452704L, "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d", "$NEU_ROOT/neutts-decoder-q8_0.gguf"),
+        VoiceFile("neutts-voice-encoder-q8_0.gguf", 49207712L, "716fae94ff76eabd4dca162e6b07f37f4c8b020478bf67ee84dc0b7f9a7a4f08", "$NEU_ROOT/neutts-voice-encoder-q8_0.gguf"),
     ),
-    prepare = ::buildLexicon,
-)
-
-private const val ZIP_FRONTEND = "https://raw.githubusercontent.com/learnMoresss/ShengSu/e41a31b2cc341641692d6428c89157c03a72f0be/assets/models/zipvoice"
-private const val SHERPA_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
-
-internal val zipVoicePack = VoicePack(
-    "zipvoice-distill-fp32-v1", "k2-fsa/ZipVoice/resolve/889dd609a42f0de9cf9aac335eae42677becb1b9/zipvoice_distill",
-    R.string.host_chinese_and_english_female_24_khz_vocos,
-    listOf(
-        VoiceFile("tokens.txt", 2570L, "ce98c1afc5f7a20c2484dffdd68a1fff0a4a2cc707328833750c4476c37cdbda",
-            "$ZIP_FRONTEND/tokens.txt"),
-        VoiceFile("lexicon.txt", 1727147L, "c94b049d970e971acdc2a7e5e7b23ca594222a9d640e417c711f2ad1e7bb7d46",
-            "$ZIP_FRONTEND/lexicon.txt"),
-        VoiceFile("lexicon-en-us.txt", 6305773L, "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a",
-            "$SHERPA_RELEASES/tts-models/lexicon-en-us.txt"),
-        VoiceFile("vocos_24khz.onnx", 54157409L, "bcb3b970e384161c4d634f0bb9e999ff1c471b34c9bc0b1049a5014065ed3cc0",
-            "$SHERPA_RELEASES/vocoder-models/vocos_24khz.onnx"),
-        VoiceFile("text_encoder.onnx", 17633735L, "495eca2d5f8a911f5c361bcce5bd55cdd2508ccdd26ce3e9bf1d3c29eb974861"),
-        VoiceFile("fm_decoder.onnx", 477534010L, "4510d4f5f049f14ef80207fca695e13c820e2cea61635f402954950bc62b1e3c"),
-    ),
-)
-
-private fun buildLexicon(context: Context, directory: File) {
-    val additions = context.assets.open("tts/melo.txt").bufferedReader().use { it.readLines() }
-    val words = additions.map { it.substringBefore(' ') }.toSet()
-    File(directory, "plus.txt").bufferedWriter().use { writer ->
-        File(directory, "lexicon.txt").forEachLine { line ->
-            if (line.substringBefore(' ') !in words) writer.appendLine(line)
+    prepare = { context, root ->
+        // The native text frontend needs real paths, not compressed AssetManager streams.
+        fun copyAsset(path: String, target: File) {
+            val children = requireNotNull(context.assets.list(path))
+            if (children.isEmpty()) {
+                context.assets.open(path).use { input -> target.outputStream().use { input.copyTo(it) } }
+            } else {
+                check(target.isDirectory || target.mkdirs())
+                children.forEach { copyAsset("$path/$it", File(target, it)) }
+            }
         }
-        additions.forEach { writer.appendLine(it) }
-    }
-}
+        copyAsset("tts/neutts", root)
+    },
+)
 
 /** Downloads are started explicitly from the profile. Each pack owns its cancellation state. */
 internal class VoicePack(

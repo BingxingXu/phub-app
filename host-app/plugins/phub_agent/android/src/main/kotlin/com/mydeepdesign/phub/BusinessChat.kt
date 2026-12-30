@@ -339,7 +339,7 @@ internal class BusinessChat(
         val choice = local ?: VoiceChoice.saved(activity).takeUnless { it.mode == VoiceStyle.CLOUD }
             ?: VoiceChoice(VoiceStyle.LTVOX)
         if (!choice.pack.installed(activity)) throw BusinessFailure("unavailable")
-        if (choice.mode.steps == 0 || local?.sample != null) return choice
+        if (!choice.mode.supportsSamples || local?.sample != null) return choice
         val hash = RoleMedia.voice(activity, account, role) ?: return choice
         return choice.copy(reference = RoleReference(account, role, hash))
     }

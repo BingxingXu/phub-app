@@ -408,7 +408,7 @@ final class MacConversations {
     let parts = key.components(separatedBy:":")
     if parts.count <= 2, VoiceModels.entries.contains(where: { $0.0 == parts[0] }),
        phub_voice_state(VoiceModels.root.path,parts[0]).installed != 0,
-       parts.count == 1 || (parts[0].hasPrefix("ZIP_") && preferences.voiceSamples?[parts[1]] != nil) {
+       parts.count == 1 || (parts[0] == "NEUTTS" && preferences.voiceSamples?[parts[1]] != nil) {
       return key
     }
 #endif
@@ -813,7 +813,7 @@ final class ChatVoice {
       if phub_voice_state(VoiceModels.root.path,id).installed != 0 {
         let sample = args["sample"] as? String
         if let sample {
-          guard id.hasPrefix("ZIP_"), store.preferences.voiceSamples?[sample] != nil,
+          guard id == "NEUTTS", store.preferences.voiceSamples?[sample] != nil,
                 FileManager.default.fileExists(atPath: try store.voiceURL(sample).path)
           else { throw ChatVoiceError.invalid }
         }

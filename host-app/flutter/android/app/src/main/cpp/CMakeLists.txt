@@ -18,6 +18,12 @@ set_source_files_properties(ltvox/assets.S PROPERTIES OBJECT_DEPENDS
 
 # The pinned Android SDK ships only arm64. Other splits retain ordinary chat and games.
 if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(neu "${CMAKE_CURRENT_SOURCE_DIR}/../../../../build/neutts")
+    add_library(phub_neutts SHARED ../../../../neutts/neu-jni.cpp)
+    target_compile_features(phub_neutts PRIVATE cxx_std_17)
+    target_include_directories(phub_neutts PRIVATE "${neu}/include" "../../../../../native/voice")
+    target_link_libraries(phub_neutts PRIVATE "-L${neu}/jniLibs/arm64-v8a" -lneutts)
+    target_link_options(phub_neutts PRIVATE -Wl,-z,max-page-size=16384)
     set(avatar "${CMAKE_CURRENT_SOURCE_DIR}/../../../../avatar")
     set(ayatsuri "${avatar}/build/ayatsuri2d-sdk-0.6.6-android-arm64")
     if(NOT EXISTS "${ayatsuri}/include/ayatsuri.h")

@@ -12,7 +12,7 @@
 
 ## 默认构建
 
-Android arm64、macOS arm64、iOS 真机和 Windows x64 默认启用 ClearKey。首次构建通过 [prepare.sh](prepare.sh) 下载并校验 FFmpeg 8.1.1 源码，按目标平台缓存静态库和许可文本。构建仅使用 MP4/MOV、avformat、avcodec 和 avutil，禁用外部协议、网络和程序。发布前仍需核对许可说明和可重链接材料。
+Android arm64、macOS arm64、iOS 真机和 Windows x64 默认启用 ClearKey。首次构建通过 [prepare.sh](prepare.sh) 下载并校验 FFmpeg 8.1.1 源码，按目标平台缓存静态库和许可文本。构建使用 avformat、avcodec 和 avutil，禁用外部协议、网络和程序。Apple 和 Windows 默认构建另启用 MPEG-TS 和 ADTS 解复用、H.264 与 AAC 解析及 AAC 处理，用于在内存中重封装已授权的 HLS 直播和点播分片。标准 HLS AES-128 分片用 libavutil 和清单授权的密钥处理，独立于单文件 CENC 接口。更新旧的外置 SDK 时需按新配置重新构建。发布前仍需核对许可说明和可重链接材料。
 
 Android 使用项目 NDK，也可通过 Gradle 的 phubMediaFfmpegRoot 指定 SDK。Apple 通过 PHUB_MEDIA_FFMPEG_ROOT 覆盖，iOS 与 macOS 须使用各自的库。Windows 使用 MSVC 与 MSYS2，也可指定 PHUB_FFMPEG_ROOT，见[构建说明](../../../flutter/windows/helpers/media/README.md)。需要离线准备时可执行 bash prepare.sh 目标平台 输出目录，平台取 android、macos、ios，Windows 使用 prepare-windows.cmd 输出目录。
 

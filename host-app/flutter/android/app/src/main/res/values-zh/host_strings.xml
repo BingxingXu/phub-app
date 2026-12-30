@@ -345,7 +345,6 @@
     <string name="host_voice_and_mode">"朗读音色与模式"</string>
     <string name="host_use_default_voice">"跟随「我的」"</string>
     <string name="host_built_in_no_download">"内置 · 无需下载"</string>
-    <string name="host_zipvoice_built_in_female_voice">"ZipVoice · 内置女声"</string>
     <string name="host_custom_voices">"自定义音色"</string>
     <string name="host_download_models_or_import_voices_in_me">"在「我的 → 语音模型」下载模型或导入音色。"</string>
     <string name="host_download_a_voice_pack_in_me_voice">"请先在「我的 → 语音模型」下载语音包"</string>
@@ -362,8 +361,6 @@
     <string name="host_restore_default_prompt">"恢复默认提示词"</string>
     <string name="host_built_in_chinese_and_english_16_khz">"安装包内置 · 中英双语 · 16 kHz · 无需下载"</string>
     <string name="host_chinese_male_8_khz">"中文 · 男声 · 8 kHz"</string>
-    <string name="host_chinese_and_english_female_44_1_khz">"中文与英语 · 官方女声 · 44.1 kHz"</string>
-    <string name="host_chinese_and_english_female_24_khz_vocos">"中英双语 · 合成女声 · 24 kHz · Vocos"</string>
     <string name="host_about_mib_wi_fi_recommended">"约 %1$s MiB，建议使用 Wi-Fi"</string>
     <string name="host_checking_downloaded_files">"正在校验已下载文件…"</string>
     <string name="host_download_or_verification_failed_tap_to_retry">"下载或校验失败，点击重试"</string>
@@ -377,8 +374,6 @@
     <string name="host_ltvox_soft">"LtVox · 轻语"</string>
     <string name="host_male">"男声"</string>
     <string name="host_female">"女声"</string>
-    <string name="host_zipvoice_fast_4_steps">"ZipVoice · 极速 4 步"</string>
-    <string name="host_zipvoice_standard_8_steps">"ZipVoice · 标准 8 步"</string>
     <string name="host_steps">"%1$s · %2$s 步"</string>
     <string name="host_choose_a_local_wav_or_mp3_file">"请选择本机 WAV 或 MP3 文件"</string>
     <string name="host_enter_a_name_up_to_24_characters">"请填写音色名称，最多 24 个字符"</string>
@@ -1054,7 +1049,7 @@
     <string name="role_media_update">更新头像与参考音频</string>
     <string name="game_companion_settings">"角色陪伴"</string>
     <string name="game_step">"代玩一次"</string>
-    <string name="game_native_access">"游戏使用本机存档。陪玩与单步代玩使用本地模型。"</string>
+    <string name="game_native_access">"游戏使用本机存档。陪玩与单步代玩使用你选择的对话模型。"</string>
     <string name="game_restore">"恢复内置游戏"</string>
     <string name="game_hide">"隐藏入口"</string>
     <string name="host_godot_warning">安全提示</string>
@@ -1115,4 +1110,6 @@
     <string name="auth_revoke">"撤销授权"</string>
     <string name="auth_revoke_all">"撤销全部"</string>
     <string name="auth_revoke_effect">"撤销后，应用需要重新授权才能继续获取这些信息。已分享的数据由开发者管理。"</string>
+    <string name="host_neutts_lin">"NeuTTS Mini 1 · Lin 女声"</string>
+    <string name="host_neutts_info">"Neuphonic · PHub 官网下载 · 24 kHz · NeuTTS Open License 1.1"</string>
 </resources>

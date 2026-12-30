@@ -144,6 +144,7 @@ internal class HostVideoView(
         val old = protectedSession
         protectedSession = null
         old?.close()
+        if (fallbackQuality?.authorization != null) discardFallback()
     }
     private fun missingSource() = enhanced && sources == null && protectedSession == null
     private var activePlaybackId: String? = null
@@ -173,12 +174,11 @@ internal class HostVideoView(
     }
     var onQualityEvent: ((String, String, String?, String?) -> Unit)? = null
     fun updateQualityMenu(raw: String?) = runOnMainThread {
-        if (!protectedSource) quality.updateMenu(raw)
-        else if (raw != null) failPlayback(-1, "unavailable: 授权视频不支持切换清晰度")
+        if (!protectedSource || (protectedSession != null && activePlaybackId != null)) quality.updateMenu(raw)
     }
     fun qualityCommand(request: JSONObject, reply: QualityReply) {
         if (isReleased) return reply(null, "closed")
-        if (protectedSource) return reply(null, "unavailable")
+        if (protectedSource && (protectedSession == null || activePlaybackId == null)) return reply(null, "unavailable")
         quality.command(request, reply)
     }
 
@@ -260,13 +260,14 @@ internal class HostVideoView(
         remote.retire()
         finishStartup(); isBuffering=false
         val reason = message.substringBefore(':')
+        if (quality.playbackFailed(reason)) return
         if (protectedSource) {
             closeProtectedSession()
             hasFiredFirstFrame = false
             player.pause()
             player.stop()
             player.clearMediaItems()
-        } else if (quality.playbackFailed(reason)) return
+        }
         if (fallbackQuality != null) {
             // Neither the requested source nor its fallback could be authorized or prepared.
             fallbackQuality = null
@@ -451,7 +452,7 @@ internal class HostVideoView(
             updateControls()
             if (!hasFiredFirstFrame) {
                 hasFiredFirstFrame = true
-                fallbackQuality = null
+                discardFallback()
                 quality.firstFrame()
                 val durationMs = cachedDurationMs
                 notifyCallback { onFirstFrame(durationMs) }
@@ -689,7 +690,27 @@ internal class HostVideoView(
     }
 
     // Only keep the last approved plan during preparation. A retry checks the grants again.
-    private class ResumeSource(val src: String, val plan: HostMediaSources?, val position: Long)
+    private class ResumeSource(val src: String, val plan: HostMediaSources?, val position: Long,
+                               val authorization: HostClearKeySession? = null)
+
+    private fun discardFallback() {
+        val previous = fallbackQuality
+        fallbackQuality = null
+        previous?.authorization?.takeUnless { it === protectedSession }?.close()
+    }
+
+    private fun authorizedSource(src: String, kid: String, key: String): HostClearKeySession {
+        check(HostClearKeySession.supported)
+        val url = session.validateMediaUrl(src)
+        require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null)
+        val entry = HostMediaSource(src, emptyMap(), null)
+        session.checkMediaSource(entry)
+        val owner = session
+        return HostClearKeySession(src, kid, key, owner.mediaSourceClient(entry)) {
+            owner.requireMediaPlayback()
+            owner.checkMediaSource(entry)
+        }
+    }
     private var fallbackQuality: ResumeSource? = null
     private var interruptedPosition: Long? = null
 
@@ -705,9 +726,18 @@ internal class HostVideoView(
     }
 
     private fun replaceQuality(request: JSONObject) {
-        check(!protectedSource)
         require(hasFiredFirstFrame && !isExplicitlyStopped && playbackError == null)
         val src = request.get("src") as String
+        val pair = qualityAuthorization(request, protectedSource)
+        if (pair != null) {
+            session.requireMediaPlayback()
+            val position = player.currentPosition.coerceAtLeast(0)
+            val previous = ResumeSource(requireNotNull(currentSrc), null, position, checkNotNull(protectedSession))
+            val next = authorizedSource(src, pair.kid, pair.key)
+            fallbackQuality = previous
+            activateProtectedQuality(ResumeSource(src, null, position, next))
+            return
+        }
         val raw = if (request.has("mediaSources")) request.get("mediaSources") as String else null
         val tracks = if (request.has("mediaTracks")) request.get("mediaTracks") as String else null
         val plan = if (raw == null && tracks == null) null else HostMediaSources.forPlayer(raw, tracks, src)
@@ -718,8 +748,29 @@ internal class HostVideoView(
 
     private fun restoreQuality() {
         val previous = fallbackQuality ?: return // rejected before the current source was changed
-        activateQuality(previous) {}
+        if (protectedSource) {
+            session.requireMediaPlayback()
+            session.checkMediaSource(HostMediaSource(previous.src, emptyMap(), null))
+            val failed = protectedSession
+            try {
+                activateProtectedQuality(previous)
+            } finally {
+                if (failed !== protectedSession) failed?.close()
+            }
+        } else activateQuality(previous) {}
         fallbackQuality = null
+    }
+
+    private fun activateProtectedQuality(source: ResumeSource) {
+        protectedSession = checkNotNull(source.authorization)
+        currentSrc = source.src
+        hasFiredFirstFrame = false
+        finishStartup()
+        // Use the same player and surface. Preserve speed, pause state and position.
+        prepareSource(source.position)
+        if (player.playWhenReady) scheduleStartup()
+        refreshPlaybackSnapshot()
+        updateControls()
     }
 
     private fun activateQuality(source: ResumeSource, validated: () -> Unit) {
@@ -767,7 +818,7 @@ internal class HostVideoView(
                 (wasProtected && src != null && src == currentSrc)
             analysisRequested = analyze
             interruptedPosition = null
-            quality.reset(qualityMenu.takeUnless { protectedSource })
+            quality.reset(qualityMenu)
             fallbackQuality = null
             // A stable ID explicitly identifies alternate encodings of one title.
             // URLs change between qualities and cannot establish this identity.
@@ -837,19 +888,12 @@ internal class HostVideoView(
                 session.requireMediaPlayback()
                 if (protectedSource) {
                     check(HostClearKeySession.supported)
-                    require(raw == null && tracks == null && qualityMenu == null && !analysisRequested)
+                    require(raw == null && tracks == null && !analysisRequested)
                     val hex = Regex("[0-9a-fA-F]{32}")
                     require(keyHex != null && hex.matches(keyHex) && kidHex != null && hex.matches(kidHex))
-                    val url = session.validateMediaUrl(src)
-                    require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null)
-                    val entry = HostMediaSource(src, emptyMap(), null)
-                    session.checkMediaSource(entry)
                     activePlaybackId = HostMediaSources.playbackIdentity(playbackId)
-                    val owner = session
-                    protectedSession = HostClearKeySession(src, kidHex, keyHex, owner.mediaSourceClient(entry)) {
-                        owner.requireMediaPlayback()
-                        owner.checkMediaSource(entry)
-                    }
+                    require(qualityMenu == null || (activePlaybackId != null && VideoQualityMenu.parse(qualityMenu) != null))
+                    protectedSession = authorizedSource(src, kidHex, keyHex)
                 } else if (enhanced) {
                     val plan = HostMediaSources.forPlayer(raw, tracks, src)
                     plan.checkAll(session::checkMediaSource)

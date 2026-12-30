@@ -14,11 +14,15 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
   private var states = [String: [String: Any]]()
   var event: (([String: Any]) -> Void)?
   // Optional business integration. The standalone task host has no model service.
+  var companionEngine: (() -> String?)?
+  var startCompanion: CompanionChannel.Start?
+  private func sendModel(_ page: PHLynxController) {
+    page.receiveCompanionEngine(companionEngine?() ?? "local")
+    page.receiveWeight(gameWeight?() ?? "qwen")
+  }
   var gameWeight: (() -> String?)?
   func refreshGameWeight() {
-    for page in cards.values {
-      (page as? PHLynxController)?.receiveWeight(gameWeight?() ?? "qwen")
-    }
+    for case let page as PHLynxController in cards.values { sendModel(page) }
   }
   var gameBackground: ((String, String, @escaping (String) -> Void) -> Void)?
 
@@ -30,7 +34,7 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
 
   private func loadBackground(_ id: String, _ page: PHLynxController) {
     let owner = gameOwner
-    page.receiveWeight(gameWeight?() ?? "qwen")
+    sendModel(page)
     gameBackground?(owner, id) { [weak self, weak page] text in
       guard let self, let page, self.gameOwner == owner, self.cards[id] === page,
             !self.closing.contains(id), !self.revoked.contains(id), text.utf8.count <= 1024 else { return }
@@ -278,6 +282,16 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
             let lynx = PHLynxController(template: data, manifest: manifest, account: gameOwner,
                                         appID: id, hosts: product.role == .media ?
                                           Set(manifest["networkHosts"] as? [String] ?? []) : [], preview: true) else { return nil }
+      if product.role == .companion {
+        let channel = CompanionChannel()
+        lynx.onCompanion = { [weak self, weak lynx] frame in
+          guard let self, let lynx, self.cards[id] === lynx, let start = self.startCompanion else { return }
+          channel.receive(frame, start: { request, reply in
+            guard self.topViewController === lynx, UIApplication.shared.applicationState == .active else { return nil }
+            return start(request, reply)
+          }, send: { [weak lynx] reply in lynx?.receiveCompanion(reply) })
+        }
+      }
       if ReviewedApp.isTable(id) { configureCoach?(id,lynx) }
       if let resume, !lynx.selectResume(resume) { return nil }
       configureStudio(lynx)

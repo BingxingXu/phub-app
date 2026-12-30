@@ -129,6 +129,9 @@
     };
   }
 #endif
+  if (game) macPage.sendCompanion = ^(NSString *frame) {
+    if (frame.length && frame.length <= 16384) report(("companion " + std::string(frame.UTF8String)).c_str());
+  };
   auto meta = std::make_shared<LynxLoadMeta>();
   meta->SetUrl(demo ? "phub-package://verified/main.lynx.bundle" : [NSURL fileURLWithPath:path].absoluteString.UTF8String);
   meta->SetBinaryData(std::move(bytes));
@@ -146,6 +149,18 @@
         continue;
       }
       if (strlen(line)>8200) break;
+      if (game && !strncmp(line, "companion-engine ", 17)) {
+        line[strcspn(line, "\n")] = 0;
+        NSString *engine = [NSString stringWithUTF8String:line+17];
+        if (engine) dispatch_async(dispatch_get_main_queue(), ^{ [macPage receiveCompanionEngine:engine]; });
+        continue;
+      }
+      if (game && !strncmp(line, "companion ", 10)) {
+        line[strcspn(line, "\n")] = 0;
+        NSString *frame = [NSString stringWithUTF8String:line+10];
+        if (frame) dispatch_async(dispatch_get_main_queue(), ^{ [macPage receiveCompanion:frame]; });
+        continue;
+      }
       if ((game || table) && !strncmp(line, "weight ", 7)) {
         line[strcspn(line, "\n")] = 0;
         NSString *key = [NSString stringWithUTF8String:line+7];

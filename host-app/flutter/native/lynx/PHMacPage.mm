@@ -14,7 +14,7 @@ NSDictionary *unavailable(NSString *code) {
 }
 
 @interface PHMacPage ()
-@property(nonatomic,readonly) NSString *companionName;
+@property(nonatomic,readonly) NSString *companionName, *companionDisclosure;
 @end
 
 @implementation PHMacPage {
@@ -38,6 +38,8 @@ NSDictionary *unavailable(NSString *code) {
   // The signed helper is nested at Contents/Helpers/PHub Lynx.app.
   return NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
 }
+- (void)receiveCompanionEngine:(NSString *)engine { _game.companionEngine = engine; }
+- (void)receiveCompanion:(NSString *)frame { [_game receiveCompanion:frame]; }
 - (void)receiveWeight:(NSString *)key {
   if (!_closed && key.length && key.length <= 64) _game.weightID = key;
 }
@@ -160,9 +162,13 @@ NSDictionary *unavailable(NSString *code) {
           @"允许本地角色小皮在 3 分钟内代操作当前席位，最多 5 步？" :
           [op isEqual:@"act"] ? @"允许本地角色小皮选择一次游戏操作？" :
           @"允许本地角色小皮根据本局场景给出一次建议？";
-        [weak confirm:detail message:@"只使用本机模型。切到其他应用、关闭或点击窗口的撤权按钮会取消授权。"
+        [weak confirm:detail message:[([op isEqual:@"start"] ? weak.companionDisclosure : @"只使用本机模型。") stringByAppendingString:@"切到其他应用、关闭或撤权时停止。"]
              button:@"允许" answer:answer];
       }];
+    _game.sendCompanion = ^(NSString *frame) {
+      PHMacPage *page = weak;
+      if (page.sendCompanion) page.sendCompanion(frame);
+    };
     [_game configureCompanion:owner appID:appID];
   }
 #if PHUB_TABLES
@@ -319,6 +325,7 @@ NSDictionary *unavailable(NSString *code) {
     });
   });
 }
+- (NSString *)companionDisclosure { return _game.companionDisclosure; }
 - (NSString *)companionName { return _game.companionName; }
 - (void)stop:(id)sender { [self revoke]; }
 - (void)foreground:(BOOL)visible {

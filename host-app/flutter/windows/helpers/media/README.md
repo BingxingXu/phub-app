@@ -1,6 +1,6 @@
-# Windows 原生网络和 MP4 组件
+# Windows 原生网络和媒体组件
 
-在 GitHub Actions 的 Host packages 手动运行时，可选 `windows_only` 单独检查 Windows 桌面宿主、离线媒体构建和八项测试。该模式不运行 Android 签名。推送版本标签仍会构建四端。
+在 GitHub Actions 的 Host packages 手动运行时，可选 `windows_only` 单独检查 Windows 桌面宿主、离线媒体构建和九项测试。该模式不运行 Android 签名。推送版本标签时构建 Android、macOS 和 Windows。
 
 ### 可选的窗口实播验证
 
@@ -9,7 +9,7 @@
 从 windows 目录运行 `<build>\Release\media_window_test.exe tests\fixtures\media_clock.mp4`。
 单配置生成器的程序直接位于构建目录。样本会播放短测试音，可使用独立的虚拟音频输出。
 该用例通过 Player 的 Range 读取接口加载本地样本，要求原生渲染器报告首帧、播放时间前进并自然结束。
-窗口用例独立于八项无界面测试。Wine 和虚拟音频输出可检查消息和时钟，不能验证实体声卡或原生 Windows 显卡驱动。
+窗口用例独立于九项无界面测试。Wine 和虚拟音频输出可检查消息和时钟，不能验证实体声卡或原生 Windows 显卡驱动。
 
 默认构建通过 PHubLocal 链接原生媒体库。安装包的 networkHosts 经过用户同意后可发送匿名 GET 和 POST，支持受控请求头与原始文本响应。登录组、投影与资源引用沿用独立策略。普通包无需提供 resources/windows.json。
 
@@ -30,7 +30,7 @@ Flutter 确认后，宿主按审核 ID 启动独立进程，通过继承管道�
 3. 启动工作线程前初始化 COM 和 Media Foundation。将 `Registry::video` 工厂挂到原生视频元素，提交完整的 `src` 和互斥的 `media-sources` 或 `media-tracks` 后再创建播放器。UI 线程维护每个元素各自的 Player 并调用播放、暂停、跳转、全屏和尺寸接口。收到 `loaded` 后可以开始播放。收到 EVR 的有效帧图像后才发出 `firstframe`，图像随即释放。同一挂载元素用相同 playback-id 切换清晰度时尝试恢复播放进度和暂停状态。点击画面或空格切换播放，M 切换静音，方向键跳转，F 切换全屏，Esc 退出全屏。销毁组件时先释放 Player，再关闭窗口和 Media Foundation。
 4. 将 `current` 绑定到可跨窗口读取的真实账号和授权代次。关闭单个窗口时调用 `Close`。退出、切号或撤权应提前作废旧代次、关闭关联播放器并调用 `Revoke`，待删除完成后报告结果。仅显式同意持久化的域组保存带有效期的 Cookie。DPAPI 保护的本地数据按账号、应用、预览身份、域组、来源和代次隔离。清除会话后，其他窗口持有的旧代次无法写回。
 
-网络仅接受 HTTPS 默认端口和已批准来源。WinHTTP 关闭自动 Cookie、自动身份验证、自动跳转和代理。每一跳解析 IPv4 并检查地址，使用 [WinHTTP 的解析主机选项](https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags#winhttp_option_resolution_hostname) 固定解析结果。不支持该选项或只有 IPv6 时拒绝请求。组内请求只支持 GET 和 POST。跨来源媒体需绑定独立来源，播放器禁止跨域跳转。媒体授权与登录授权分开。仅给显式许可的媒体来源和指定会话添加 Cookie。原生 MP4 通过自定义可寻址 IStream 读取 Range，要求服务器返回匹配的 206 和长度。备用源应为同一文件的镜像。分轨只接受显式 videoSrc 和 audioSrc，两路独立校验，禁止将音频当作视频备用源。异步解析后分别检查单一视频流和单一音频流，通过 MFCreateAggregateSource 共用一个 MFPlay 播放器。未接入 HLS 或 DASH 清单解析。
+网络仅接受 HTTPS 默认端口和已批准来源。WinHTTP 关闭自动 Cookie、自动身份验证、自动跳转和代理。每一跳解析 IPv4 并检查地址，使用 [WinHTTP 的解析主机选项](https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags#winhttp_option_resolution_hostname) 固定解析结果。不支持该选项或只有 IPv6 时拒绝请求。组内请求只支持 GET 和 POST。跨来源媒体需绑定独立来源，播放器禁止跨域跳转。媒体授权与登录授权分开。仅给显式许可的媒体来源和指定会话添加 Cookie。原生 MP4 通过自定义可寻址 IStream 读取 Range，要求服务器返回匹配的 206 和长度。备用源应为同一文件的镜像。渐进式分轨只接受显式 videoSrc 和 audioSrc，两路独立校验，禁止将音频当作视频备用源。异步解析后分别检查单一视频流和单一音频流，通过 MFCreateAggregateSource 共用一个 MFPlay 播放器。HLS 直播和点播通过同源授权读取和共享分片索引接入 IStream。后台线程准备清单、AES-128 密钥和首片，按音频组绑定独立音轨。当前直播窗口结束后在窗口线程上衔接下一批分片。支持范围见 [HostVideo SDK](../../../../../sdk/miniapp/README.md#播放中切换清晰度)。不解析 DASH 清单。
 
 通用 `requestWithOptions` 与 Android 共用同一组 24 种允许的头名，按 ASCII 小写去重。每项值最多 4096 个可打印 ASCII 字符，头名和值合计最多 16384 字节。`Referer` 必须符合已授权的 HTTPS 来源且无查询串。跨源重定向清空调用方请求头，再按目标重新核验会话。媒体取流只接受 `Referer` 和 `User-Agent`，每项最多 1024 字节。
 
@@ -44,9 +44,9 @@ Flutter 确认后，宿主按审核 ID 启动独立进程，通过继承管道�
 
 ## HostVideo 清晰度
 
-已授权的原生播放器通过 `getVideoSupport` 返回 `qualityVersion: 1`。同一 `playback-id` 下，首帧显示后，含多个选项的 `quality-menu` 会在画面右下角显示当前清晰度。点击按钮、右击画面或按 Q 可选择清晰度。关闭控件后仍可用 SDK 读取和选择画质。此功能仅支持明确提供的 MP4 档位，包括单文件、备用源及分离音视频轨道。
+已授权的原生播放器通过 `getVideoSupport` 返回 `qualityVersion: 1`。同一 `playback-id` 下，首帧显示后，含多个选项的 `quality-menu` 会在画面右下角显示当前清晰度。点击按钮、右击画面或按 Q 可选择清晰度。关闭控件后仍可用 SDK 读取和选择画质。HLS 的档位和音频组由原生宿主从主清单读取，无需业务侧提供换源回调。
 
-选择时宿主通过 `qualityrequest` 发送档位编号和一次性令牌。SDK 通过 `quality` 方法返回该档的地址或错误。地址解析与新播放器准备各限 15 秒。宿主重新验证来源和会话，保留进度、播放或暂停状态、静音及全屏状态，收到目标画面的有效帧后才发送 `qualitychange`。切换失败时发送 `qualityerror`，经重新授权后恢复原来源。停止、卸载和更换内容都会使未完成的请求失效。
+选择显式声明的 MP4 档位时宿主通过 `qualityrequest` 发送档位编号和一次性令牌。SDK 通过 `quality` 方法返回该档的地址或错误。地址解析与新播放器准备各限 15 秒。宿主重新验证来源和会话，保留进度、播放或暂停状态、静音及全屏状态，收到目标画面的有效帧后才发送 `qualitychange`。切换失败时发送 `qualityerror`，经重新授权后恢复原来源。停止、卸载和更换内容都会使未完成的请求失效。
 
 ## 接管当前在线播放器
 
@@ -70,7 +70,7 @@ Flutter 确认后，宿主按审核 ID 启动独立进程，通过继承管道�
 
 ## 检查
 
-在 `windows` 目录执行。使用 nlohmann/json 3.11 或更高版本。网络契约测试的真实包用例需要包含 BiliLite 的已审核分发清单。指定 `ZIG` 后交叉编译并链接 Windows x64 测试 EXE。同时设置 `FLUTTER_ROOT` 和 `LLAMA_SRC` 会编译启用和禁用第三方扩展的两种 Windows 宿主业务对象。
+在 `windows` 目录执行。使用 nlohmann/json 3.11 或更高版本。指定 `ZIG` 后交叉编译并链接 Windows x64 测试 EXE。同时设置 `FLUTTER_ROOT` 和 `LLAMA_SRC` 会编译启用和禁用第三方扩展的两种 Windows 宿主业务对象。
 
 ```sh
 export PHUB_DISTRIBUTION_DIR="$(cd ../../../../tools/distribution && pwd)"
@@ -122,11 +122,11 @@ ctest --test-dir .cache/native -C Release --output-on-failure
 
 样本由 FFmpeg 8.1.1 的本地测试源生成，使用 H.264 Constrained Baseline 和 AAC-LC。前后各 4 秒为黑画面和 440 Hz 测试音，中间 4 秒为白画面和静音。备课读音频时提前最多 250 毫秒开始解码，按原时间窗裁剪，以免跳转后丢失 AAC 首帧。测试要求五个一秒窗口分别有 16,000 个实际解码的采样点，静音窗口也要满足。已安装 FFmpeg、ffprobe 和 libx264 时，可用 `python -B tests/media_fixture.py --verify` 独立校验现有样本，去掉 `--verify` 将重新生成并校验。Windows CTest 直接读取仓库样本，无需 FFmpeg。
 
-独立 CTest 和 `check.sh` 的 `network_media_contract` 始终先执行合成策略用例，所有请求均由内存替身响应。未提供受审输入时，独立 CI 无需同级小程序仓库，不验证在线模板。设置 `PHUB_DISTRIBUTION_DIR` 或传入非空的 `-DPHUB_MEDIA_PACKAGES_DIR:PATH=<包根目录>` 后，测试还会执行 BiliLite 真实策略用例，校验受审目录、应用 ID、`resources/windows.json` 摘要和路由行为。任一输入缺失或不匹配都会使配置失败。只传分发目录时沿用同级 `miniapps`，也可以通过同名环境变量指定包根目录。此处只检查策略，整包检查另验清单和模板。
+独立 CTest 和 `check.sh` 的 `network_media_contract` 始终先执行合成策略用例，所有请求均由内存替身响应。未提供受审输入时，独立 CI 无需同级小程序仓库，不验证在线模板。设置 `PHUB_DISTRIBUTION_DIR` 或传入非空的 `-DPHUB_MEDIA_PACKAGES_DIR:PATH=<包根目录>` 后，测试还会逐一校验受审媒体应用的 ID、`resources/windows.json` 摘要和策略结构。路由行为由独立的合成样例覆盖。任一输入缺失或不匹配都会使配置失败。只传分发目录时沿用同级 `miniapps`，也可以通过同名环境变量指定包根目录。此处只检查策略，整包检查另验清单和模板。
 
 ## Windows x64 媒体整包验证
 
-Windows 的 `host.yml` 先构建常规便携包，再用 `python -B helpers/media/verify_windows.py --library-only` 在 `build/windows-media-library` 单独构建离线媒体库。该模式不需要在线模板，要求运行器没有预览标记、没有 PHubMedia.exe 且预览摘要为空。它与下方完整模式都检查本地辅助程序、Lynx 库、TinyASR 模型和导出符号，要求八项 Release CTest 全部启用且通过。脚本使用 CTest 3.21 或更高版本的 JUnit 报告逐项核实执行结果，拒绝缺失、跳过、重复、失败或缺少原生程序成功输出的记录。工作流仍只上传常规便携包。
+Windows 的 `host.yml` 先构建常规便携包，再用 `python -B helpers/media/verify_windows.py --library-only` 在 `build/windows-media-library` 单独构建离线媒体库。该模式不需要在线模板，要求运行器没有预览标记、没有 PHubMedia.exe 且预览摘要为空。它与下方完整模式都检查本地辅助程序、Lynx 库、TinyASR 模型和导出符号，要求九项 Release CTest 全部启用且通过。脚本使用 CTest 3.21 或更高版本的 JUnit 报告逐项核实执行结果，拒绝缺失、跳过、重复、失败或缺少原生程序成功输出的记录。工作流仍只上传常规便携包。
 
 `helpers/media/verify_windows.py` 在本地验证已审核的媒体清单、策略和模板。先将 `PHUB_DISTRIBUTION_DIR` 设为受信任分发目录的绝对路径。在任意系统执行 `python -B helpers/media/verify_windows.py --check-inputs --packages <审核包根目录>` 可单独检查输入。
 

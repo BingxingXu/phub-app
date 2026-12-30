@@ -675,7 +675,7 @@ internal class SpeechSentences(
                 emit(sentence)
             }
         }
-        // Each ZipVoice call processes the reference again. Keep adjacent short clauses together.
+        // Keep adjacent clauses together for natural prosody.
         for (raw in delta) {
             // Group a completed cloud reply into bounded requests, preserving surrogate pairs.
             if (phub) {
@@ -765,8 +765,8 @@ internal class HostVoicePlayer(context: Context) {
         firstTextAt = 0L
         queuedAt = 0L
         sentences = SpeechSentences(
-            shortChunks = style.mode.steps == 0,
-            wholePhrases = style.mode.steps > 0,
+            shortChunks = !style.mode.supportsSamples,
+            wholePhrases = style.mode.supportsSamples,
             tinyMix = style.mode.tinySpeaker >= 0,
             phub = style.phub != null,
         )

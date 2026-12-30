@@ -14,7 +14,6 @@ TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 CERT = "d4118dc00cfb3f61b1d81071330cbbfde62d7cdb07082cd654f5979d879a1e85"
 PACKAGES = {
     "android-arm64": "phub-latest.apk",
-    "ios-arm64": "PHub-ios-unsigned.ipa",
     "macos-arm64": "PHub-macos-arm64.zip",
     "windows-x64": "PHub-windows-x64.zip",
 }
@@ -139,8 +138,7 @@ def publish(run_id):
         files.append(sums)
         notes = (f"PHub {tag} · [构建记录](https://github.com/{REPO}/actions/runs/{run_id})\n\n"
                  "- Android ARM64 正式签名 APK\n- macOS Apple Silicon 测试版，未经 Apple 公证\n"
-                 "- Windows x64 便携版，解压后运行 phub_desktop.exe\n"
-                 "- iOS 未签名 IPA，需自行签名后安装\n\n校验文件见 SHA256SUMS。")
+                 "- Windows x64 便携版，解压后运行 phub_desktop.exe\n\n校验文件见 SHA256SUMS。")
         if not release:
             subprocess.run(["gh", "release", "create", tag, "--repo", REPO, "--verify-tag",
                             "--draft", "--title", f"PHub {tag}", "--notes", notes], check=True)

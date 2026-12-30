@@ -42,6 +42,51 @@ class GodotTaskDeviceTest {
         }
     }
 
+    @Test fun cloudCompanionEnablesWithoutDownloadedModel() {
+        // Never replace an existing login or start a paid turn. Keep the menu open while checking activation.
+        org.junit.Assume.assumeTrue(BuildConfig.DEBUG && app.packageName.endsWith(".minigametest") &&
+            InstrumentationRegistry.getArguments().getString("companionFixture") == "1")
+        val sessions = HostSessionStore(app)
+        check(sessions.load() == null && sessions.lastLocalAccountId() == null)
+        check(pid("godot") == null && tasks(GodotSessionActivity::class.java).isEmpty())
+        val user = UUID.randomUUID().toString()
+        val settings = app.getSharedPreferences("chat-settings", 0)
+        fun AccessibilityNodeInfo.hasLabel(label: String) =
+            text?.contains(label) == true || contentDescription?.contains(label) == true
+        fun click(label: String) {
+            await(label) {
+                val node = dialogNodes().firstOrNull { it.isVisibleToUser && it.hasLabel(label) }
+                generateSequence(node) { it.parent }.firstOrNull { it.isEnabled && it.isClickable }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+        }
+        try {
+            sessions.save(HostSession("fixture", "fixture", System.currentTimeMillis()/1000 + 3600, user, "", null))
+            check(settings.edit().putString("rig-engine-$user", "cloud").putString("model-$user", "fixture-id").commit())
+            launchRuntimeFixture().use { scenario ->
+                scenario.onActivity { host ->
+                    check(host.dialogueLocalModel() == null)
+                    assertTrue(GodotTasks.openBundled(host, "orbit-tap", user))
+                }
+                click(if (BuildConfig.RUNTIME_OVERLAY) "陪玩" else "角色陪伴")
+                await("cloud disclosure") { dialogNodes().any { it.hasLabel("PHub 云端") } }
+                click("开启陪伴")
+                await("active companion controls") { dialogNodes().any { it.hasLabel("语音播报") } }
+                val hold = InstrumentationRegistry.getArguments().getString("holdMs")?.toLongOrNull() ?: 0L
+                SystemClock.sleep(hold.coerceIn(0L, 10000L))
+                click("开启陪伴")
+                await("disabled") { dialogNodes().none { it.hasLabel("语音播报") } }
+            }
+        } finally {
+            tasks(GodotSessionActivity::class.java).forEach { it.finishAndRemoveTask() }
+            if (sessions.load()?.userId == user) sessions.clear()
+            if (sessions.lastLocalAccountId() == user) {
+                app.getSharedPreferences("workbench_host_local_account", 0).edit().remove("last_account_id").commit()
+            }
+            settings.edit().remove("rig-engine-$user").remove("model-$user").commit()
+        }
+    }
+
     @Test fun downloadedWarningUsesCurrentLanguageAndCancelClosesTask() {
         check(app.packageName.endsWith(".minigametest"))
         check(tasks(GodotSessionActivity::class.java).isEmpty() && pid("godot") == null)

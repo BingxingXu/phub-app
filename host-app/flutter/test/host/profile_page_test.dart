@@ -247,7 +247,7 @@ void main() {
   });
 
   testWidgets(
-    'ZipVoice steps and sample are one choice and custom names are required',
+    'NeuTTS and sample are one choice and custom names are required',
     (t) async {
       String mode = 'LTVOX';
       String? sample;
@@ -265,13 +265,13 @@ void main() {
           'systemOnly': true,
           'sample': sample,
           'voices': [
-            for (final id in ['LTVOX', 'MALE', 'ZIP_FAST', 'ZIP_QUALITY'])
+            for (final id in ['LTVOX', 'MALE', 'NEUTTS'])
               {
                 'id': id,
                 'title': id,
                 'label': 'test',
                 'installed': true,
-                'sample': id.startsWith('ZIP'),
+                'sample': id == 'NEUTTS',
               },
           ],
           'samples': [
@@ -289,12 +289,11 @@ void main() {
       );
       await select(t, '语音模型');
       expect(find.text('LtVox-内置女声'), findsNWidgets(2));
-      expect(find.text('MeloTTS-AISHELL'), findsOneWidget);
-      expect(find.text('ZipVoice4步-女声'), findsOneWidget);
-      await select(t, 'ZipVoice8步-小雨');
-      expect(mode, 'ZIP_QUALITY');
+      expect(find.text('AISHELL-3'), findsOneWidget);
+      expect(find.text('NeuTTS Mini 1-女声'), findsOneWidget);
+      await select(t, 'NeuTTS Mini 1-小雨');
+      expect(mode, 'NEUTTS');
       expect(sample, 'a');
-      expect(find.text('ZipVoice 音色'), findsNothing);
       await select(t, '导入声音');
       final importButton = find.text('选择 WAV / MP3 并导入');
       await t.ensureVisible(importButton);

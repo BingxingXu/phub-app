@@ -7,9 +7,13 @@ mkdir -p "$2"
 dst=$(cd "$2" && pwd)
 mkdir -p "$dst/build"
 cd "$dst/build"
-case "$3" in
+target=$3
+case "$target" in
     macos)
-        set -- --arch=aarch64 --target-os=darwin --cc=clang --extra-cflags=-mmacosx-version-min=12.0 --extra-ldflags=-mmacosx-version-min=12.0 ;;
+        # The macOS package targets Apple Silicon even on an Intel CI runner.
+        set -- --arch=aarch64 --target-os=darwin --enable-cross-compile --cc=clang \
+            --extra-cflags="-arch arm64 -mmacosx-version-min=12.0" \
+            --extra-ldflags="-arch arm64 -mmacosx-version-min=12.0" ;;
     ios)
         set -- --arch=aarch64 --target-os=darwin --enable-cross-compile --cc="$(xcrun --sdk iphoneos -f clang)" \
             --sysroot="$(xcrun --sdk iphoneos --show-sdk-path)" --extra-cflags="-arch arm64 -miphoneos-version-min=15.0" \
@@ -24,9 +28,20 @@ case "$3" in
             --ar="$tc/llvm-ar" --ranlib="$tc/llvm-ranlib" --nm="$tc/llvm-nm" --strip="$tc/llvm-strip" ;;
     *) echo 'expected macos | ios | android | windows' >&2; exit 2 ;;
 esac
+# Android already uses Media3 for HLS. The other targets transmux each
+# authorized transport segment in memory, with FFmpeg networking disabled.
+if [ "$target" != android ]; then
+    set -- --enable-demuxer=mpegts,aac --enable-parser=h264,aac --enable-decoder=aac --enable-bsf=aac_adtstoasc "$@"
+fi
 "$src/configure" --prefix="$dst" --disable-everything --disable-autodetect --disable-doc \
     --disable-network --disable-programs --disable-shared --enable-pic --enable-static \
     --disable-avfilter --disable-avdevice --disable-swscale --disable-swresample --disable-debug \
     --disable-iconv --disable-asm --enable-small --enable-muxer=mp4 --enable-demuxer=mov \
     --disable-videotoolbox --disable-audiotoolbox --disable-securetransport --disable-protocols "$@"
-make -j "${JOBS:-4}" install-libs install-headers
+set -- -j "${JOBS:-4}" install-libs install-headers
+if [ "$target" = windows ]; then
+    # The MOV muxer already builds cbs_apv.o. Register it in the format
+    # table: an empty cbs_type_table crashes MSVC 19.44 (C1001).
+    set -- --eval='libavformat/cbs.o: CPPFLAGS += -DCBS_APV=1' "$@"
+fi
+make "$@"

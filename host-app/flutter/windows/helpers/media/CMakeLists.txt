@@ -82,6 +82,17 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   target_compile_features(media_routes_test PRIVATE cxx_std_17)
   target_link_libraries(media_routes_test PRIVATE phub_media_json)
   add_test(NAME media_routes COMMAND media_routes_test)
+  add_executable(media_hls_test ../../../native/hls/stream_test.cpp)
+  target_compile_features(media_hls_test PRIVATE cxx_std_17)
+  if(PHUB_MEDIA_CLEARKEY)
+    target_compile_definitions(media_hls_test PRIVATE PHUB_MEDIA_CLEARKEY=1)
+    target_include_directories(media_hls_test SYSTEM PRIVATE "${PHUB_FFMPEG_ROOT}/include")
+    target_link_libraries(media_hls_test PRIVATE "${PHUB_avformat}" "${PHUB_avcodec}" "${PHUB_avutil}"
+      Threads::Threads ${PHUB_FFMPEG_LIBS})
+  endif()
+  add_test(NAME media_hls COMMAND media_hls_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../android/app/src/androidTest/assets/video-test"
+    "${CMAKE_CURRENT_BINARY_DIR}")
   add_executable(media_danmaku_test ../../tests/media_danmaku.cpp)
   target_compile_features(media_danmaku_test PRIVATE cxx_std_17)
   target_link_libraries(media_danmaku_test PRIVATE phub_media_json)
@@ -129,8 +140,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
       set(packages "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../miniapps")
     endif()
     set(stage_contract "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/stage_contract.py")
+    file(GLOB policies CONFIGURE_DEPENDS "${packages}/*/resources/windows.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stage_contract}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/../lynx/stage_media.py" "${packages}/bililite/resources/windows.json")
+      "${CMAKE_CURRENT_SOURCE_DIR}/../lynx/stage_media.py" ${policies})
     execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${stage_contract}" "${packages}"
       "${review_dir}/contract_policy.inc" RESULT_VARIABLE stage_result)
     if(NOT "${stage_result}" STREQUAL "0")

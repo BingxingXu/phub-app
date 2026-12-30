@@ -90,7 +90,9 @@ constexpr bool kDemo = true;
 constexpr bool kDemo = false;
 #endif
 namespace packages=phub::packages;
+#ifndef PHUB_IMPORTED
 WORD resourceId = 101;
+#endif
 auto app=kDemo ? packages::demo : kMedia ? packages::Template{} :
                    (kSession || kGame) ? packages::Template{} : packages::settings;
 Lifecycle lifecycle(kGame, kSession || kMedia || kDemo);

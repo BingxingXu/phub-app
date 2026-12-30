@@ -20,12 +20,12 @@ internal data class VoiceChoice(
     val phub: PhubSpeech? = null,
 ) {
     init {
-        require(sample == null || mode.steps > 0)
+        require(sample == null || mode.supportsSamples)
         require(phub == null || mode == VoiceStyle.CLOUD)
     }
 
     val key get() = sample?.let { "${mode.name}:${it.id}" } ?: mode.name
-    val label get() = if (sample == null) mode.label else tr(R.string.host_steps, sample.name, mode.steps)
+    val label get() = sample?.name ?: mode.label
     val pack get() = mode.pack
 
     companion object {
@@ -33,7 +33,7 @@ internal data class VoiceChoice(
             if (key == null) return null
             val mode = VoiceStyle.from(key.substringBefore(':')) ?: return null
             if (':' !in key) return VoiceChoice(mode)
-            if (mode.steps == 0) return null
+            if (!mode.supportsSamples) return null
             val id = key.substringAfter(':')
             val sample = VoiceSamples.lookup(context, id) ?: return null
             return VoiceChoice(mode, sample)

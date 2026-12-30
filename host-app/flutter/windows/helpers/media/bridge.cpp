@@ -126,7 +126,7 @@ uint64_t Number(std::string_view text) {
   Require(parsed.ec == std::errc{} && parsed.ptr == text.data()+text.size(), "invalid_response");
   return n;
 }
-Range Chunk(Response response, uint64_t offset, uint32_t count) {
+Range Chunk(Response response, uint64_t offset, uint32_t count,bool mp4=true) {
   auto& range = response.range;
   auto dash = range.find('-'), slash = range.find('/');
   Require(response.status==206 && range.rfind("bytes ",0)==0 && dash > 6 &&
@@ -136,7 +136,7 @@ Range Chunk(Response response, uint64_t offset, uint32_t count) {
   auto total = Number(view.substr(slash+1));
   Require(first==offset && last>=first && last<total && total <= (uint64_t{1} << 40) &&
           last-first+1 == response.body.size() && response.body.size()<=count, "invalid_response");
-  if (!offset) {
+  if (mp4 && !offset) {
     Require(response.body.size() >= 12 && response.body.compare(4,4,"ftyp")==0, "invalid_response");
   }
   return {std::move(response.body),total};
@@ -462,6 +462,7 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
           result["capabilities"]={{"mediaHeaders",1},{"backupSources",1},{"splitTracks",1}};
 #if defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
           result["capabilities"]["clearKey"]=1;
+          result["capabilities"]["clearKeyQuality"]=1;
 #endif
         }
       } else if (method=="getVideoSupport") throw Denied{"unavailable"};
@@ -580,6 +581,29 @@ std::string Bridge::ReadImage(const std::string& src) {
   auto response=Send(request,[&]{ Active(); });
   Active();
   Require(response.status==200 && !response.body.empty() && response.body.size()<=request.max_bytes,"invalid_response");
+  return std::move(response.body);
+}
+void Bridge::CheckHLS(const std::string& root) const {
+  Active();
+  Require(MediaHost(grant_,Parse(root)),"host_not_allowed");
+}
+std::string Bridge::ReadHLS(const std::string& root,const std::string& address,size_t limit,int64_t offset) const {
+  Require(limit && limit<=(24u<<20) && offset>=-1 && offset<=(int64_t{1}<<40)-int64_t(limit));
+  const auto url=Parse(address);
+  auto check=[&] {
+    CheckHLS(root);
+    Require(url.Origin()==Parse(root).Origin() && MediaHost(grant_,url),"host_not_allowed");
+  };
+  check();
+  Request request{url,"GET","",{{"Accept-Encoding","identity"}},limit};
+  if (offset>=0) request.headers["Range"]="bytes="+std::to_string(offset)+"-"+std::to_string(offset+limit-1);
+  auto response=Send(request,check);
+  check();
+  if (offset>=0) {
+    Require(response.body.size()==limit,"invalid_response");
+    return Chunk(std::move(response),uint64_t(offset),uint32_t(limit),false).bytes;
+  }
+  Require(response.status==200 && !response.body.empty() && response.body.size()<=limit,"invalid_response");
   return std::move(response.body);
 }
 Tracks Bridge::OpenSingle(const std::string& src) {

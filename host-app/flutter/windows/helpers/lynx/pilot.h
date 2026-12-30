@@ -6,6 +6,7 @@
 #include <mutex>
 #include <thread>
 #include "pilot_decision.h"
+#include "companion_model.h"
 #ifdef PHUB_SESSION_RELEASE
 #include "live_coach.h"
 #else
@@ -39,7 +40,7 @@ class Pilot {
     }
     void Reply(const Json& row) { Post(row.dump()); }
     void Fail(const char* code) {
-      Reply({{"ok",false},{"error",{{"code",code},{"message","本地游戏陪玩未完成"}}}});
+      Reply({{"ok",false},{"error",{{"code",code},{"message","游戏陪玩未完成"}}}});
     }
   };
 #ifdef PHUB_SESSION_RELEASE
@@ -87,6 +88,7 @@ class Pilot {
     std::string title, companionStyle;
 #ifndef PHUB_SESSION_RELEASE
     GameFeedback feedback;
+    std::string engine, revision, role;
 #endif
     std::string owner;
     std::shared_ptr<local::RigSearch> search;
@@ -226,6 +228,7 @@ class Pilot {
   std::string owner_;
   ISpVoice* voice_ = nullptr;
   GameFeedback feedback_;
+  std::string companionEngine_, companionRevision_, companionRole_;
 
   void Silence() {
     if (voice_) voice_->Speak(nullptr,SPF_ASYNC | SPF_PURGEBEFORESPEAK,nullptr);
@@ -284,7 +287,11 @@ class Pilot {
       const auto& role = guest.Get(guest.RolesFor(profile_.app.id).companion);
       auto name = local::Wide(role.name);
       for (auto& c : name) if (c < 32 || c == 127) c = L' ';
-      const auto question = L"允许" + name + L"根据本局事件和已启用的陪玩词典用系统语音陪玩？仅在本机处理，切出窗口或再次点击陪玩可停止。";
+      const auto revision = guest.engine == "custom" ? local::CustomModel::Load(owner_).revision : std::string{};
+      const auto disclosure = guest.engine == "cloud" ? L"本局事件和角色设定将发送到 PHub 云端。" :
+          guest.engine == "custom" ? L"本局事件和角色设定将发送到自定义 API。" : L"仅在本机处理。";
+      const auto question = L"允许" + name + L"根据本局事件和已启用的陪玩词典用系统语音陪玩？" +
+          disclosure + L"切出窗口或再次点击陪玩可停止。";
       asking_ = true;
       int result = MessageBoxW(hwnd,question.c_str(),
                                profile_.app.caption,MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
@@ -299,6 +306,9 @@ class Pilot {
       while (length && length < role.persona.size() && (role.persona[length] & 0xc0) == 0x80) --length;
       companionStyle_ = "你是" + role.name + "。" + role.persona.substr(0,length) +
           "。只回一句简短的中文陪伴，不报数据，不指挥。";
+      companionRole_ = role.id;
+      companionEngine_ = guest.engine;
+      companionRevision_ = revision;
       listening_ = true;
       return request.Reply({{"ok",true},{"active",true}});
     }
@@ -366,6 +376,9 @@ class Pilot {
 #else
       job->title = profile_.app.title;
       if (request.op == "event") {
+        job->engine = companionEngine_;
+        job->role = companionRole_;
+        job->revision = companionRevision_;
         job->feedback = feedback_;
         job->companionStyle = companionStyle_;
       }
@@ -383,9 +396,32 @@ class Pilot {
             const auto web = job->search->Lookup(job->owner,"game",title,job->cancelled);
             auto prompt = job->decision.prompt;
             if (!web.empty() && web.size()+1+prompt.size() <= 16384) prompt = web + "\n" + prompt;
-            if (!job->cancelled)
-              job->result = local::RunGame(prompt,job->decision.actions,job->cancelled,job->companionStyle,
-                  local::SelectedWeight(local::LoadGuest(job->owner).localModel));
+            if (!job->cancelled) {
+              const auto guest = local::LoadGuest(job->owner);
+              auto offline = [&](const std::string& id) {
+                return local::RunGame(prompt,job->decision.actions,job->cancelled,job->companionStyle,
+                                      local::SelectedWeight(id));
+              };
+#ifndef PHUB_SESSION_RELEASE
+              if (job->request.op == "event") {
+                if (job->engine != guest.engine) throw local::Failure{"cancelled"};
+                const CompanionModel model{guest.engine, guest.cloudModel, guest.localModel};
+                job->result = model.Generate(offline, [&](const std::string& id) {
+                  auto account = local::RestoreAccount();
+                  if (account.owner != job->owner) throw local::Failure{"unauthorized"};
+                  return local::CloudChat(account,id,job->role,job->companionStyle,{},prompt,"",
+                                          job->cancelled,[](std::string) {});
+                }, [&] {
+                  const auto endpoint = local::CustomModel::Load(job->owner);
+                  if (endpoint.revision.empty() || endpoint.revision != job->revision ||
+                      (local::LoginConfigured() && local::RestoreAccount().owner != job->owner))
+                    throw local::Failure{"cancelled"};
+                  return endpoint.Send(job->companionStyle,{},prompt,"",job->cancelled,[](std::string) {});
+                });
+              } else
+#endif
+              job->result = offline(guest.localModel);
+            }
           }
         }
         catch (local::Failure error) { job->failure = error.code; }

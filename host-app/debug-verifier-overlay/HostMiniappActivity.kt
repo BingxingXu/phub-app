@@ -511,7 +511,7 @@ open class HostMiniappActivity : ComponentActivity() {
         val store = HostSessionStore(this)
         val signedIn = store.load()?.userId
         val route = CompanionRoute(CompanionRuntime.LYNX, userId, signedIn,
-            { DirectGameInference(::gameModel) }, preferLocal = HostCustomModel(this).local?.isCompanion == true)
+            { DirectGameInference(::dialogueLocalModel) }, selection = gameSelection(signedIn))
         val page = route.page(agentConfig, { store.load()?.userId }, SystemClock::elapsedRealtime)
         agentContext = page
         if (!development && intent.getStringExtra("recentGame") == null) {

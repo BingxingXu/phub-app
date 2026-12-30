@@ -345,7 +345,6 @@
     <string name="host_voice_and_mode">"Voice and mode"</string>
     <string name="host_use_default_voice">"Use default voice"</string>
     <string name="host_built_in_no_download">"Built in · No download"</string>
-    <string name="host_zipvoice_built_in_female_voice">"ZipVoice · Built-in female voice"</string>
     <string name="host_custom_voices">"Custom voices"</string>
     <string name="host_download_models_or_import_voices_in_me">"Download models or import voices in Me → Voice models."</string>
     <string name="host_download_a_voice_pack_in_me_voice">"Download a voice pack in Me → Voice models first"</string>
@@ -362,8 +361,6 @@
     <string name="host_restore_default_prompt">"Restore default prompt"</string>
     <string name="host_built_in_chinese_and_english_16_khz">"Built in · Chinese and English · 16 kHz"</string>
     <string name="host_chinese_male_8_khz">"Chinese · Male · 8 kHz"</string>
-    <string name="host_chinese_and_english_female_44_1_khz">"Chinese and English · Female · 44.1 kHz"</string>
-    <string name="host_chinese_and_english_female_24_khz_vocos">"Chinese and English · Female · 24 kHz · Vocos"</string>
     <string name="host_about_mib_wi_fi_recommended">"About %1$s MiB · Wi-Fi recommended"</string>
     <string name="host_checking_downloaded_files">"Checking downloaded files…"</string>
     <string name="host_download_or_verification_failed_tap_to_retry">"Download or verification failed. Tap to retry."</string>
@@ -377,8 +374,6 @@
     <string name="host_ltvox_soft">"LtVox · Soft"</string>
     <string name="host_male">"Male"</string>
     <string name="host_female">"Female"</string>
-    <string name="host_zipvoice_fast_4_steps">"ZipVoice · Fast, 4 steps"</string>
-    <string name="host_zipvoice_standard_8_steps">"ZipVoice · Standard, 8 steps"</string>
     <string name="host_steps">"%1$s · %2$s steps"</string>
     <string name="host_choose_a_local_wav_or_mp3_file">"Choose a local WAV or MP3 file"</string>
     <string name="host_enter_a_name_up_to_24_characters">"Enter a name up to 24 characters"</string>
@@ -1054,7 +1049,7 @@
     <string name="role_media_update">Update portrait and reference audio</string>
     <string name="game_companion_settings">"Companion settings"</string>
     <string name="game_step">"Play one move"</string>
-    <string name="game_native_access">"Saves are stored locally. Companion and single-move decisions use the on-device model."</string>
+    <string name="game_native_access">"Saves are stored locally. Companion and single-move decisions use your selected chat model."</string>
     <string name="game_restore">"Restore built-in games"</string>
     <string name="game_hide">"Hide shortcut"</string>
     <string name="host_godot_warning">Security warning</string>
@@ -1115,4 +1110,6 @@
     <string name="auth_revoke">"Revoke"</string>
     <string name="auth_revoke_all">"Revoke all"</string>
     <string name="auth_revoke_effect">"The app will need permission to access this data again. The developer manages data already shared."</string>
+    <string name="host_neutts_lin">"NeuTTS Mini 1 · Lin"</string>
+    <string name="host_neutts_info">"Neuphonic · PHub download · 24 kHz · NeuTTS Open License 1.1"</string>
 </resources>

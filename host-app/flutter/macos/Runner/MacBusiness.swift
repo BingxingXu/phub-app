@@ -107,6 +107,31 @@ final class MacBusiness {
       guard let self, let pid = self.live?.activePID else { return nil }
       return self.runtime.coachBackground(pid:pid)
     }
+    runtime.companionEngine = { [weak self] in self?.engine }
+    runtime.startCompanion = { [weak self] request, reply in
+      guard let self, request.engine == self.engine else { return nil }
+      let model = MacRig()
+      let identity = self.scope
+      let selected = self.store.preferences.cloudModel
+      func start(_ model: MacRig, _ access: MacAccount.ChatAccess?, _ custom: HostCustomModel?) {
+        guard self.scope == identity, self.engine == request.engine else { return reply(nil) }
+        model.send(prompt: request.prompt, context: [], role: request.role, persona: request.persona,
+                   token: access?.key, origin: access?.base, cloudModel: access?.model, custom: custom,
+                   delta: { _ in }) { result in
+          reply(self.scope == identity && self.engine == request.engine ? try? result.get() : nil)
+        }
+      }
+      if request.engine == "cloud", self.cloud {
+        self.auth.chatAccess(model: selected) { [weak model] result in
+          guard let model, self.scope == identity, self.store.preferences.cloudModel == selected,
+                let access = try? result.get() else { return reply(nil) }
+          start(model, access, nil)
+        }
+      } else if request.engine == "custom", let endpoint = HostCustomModel.read(self.account) {
+        start(model, nil, endpoint)
+      } else { return nil }
+      return { model.cancel() }
+    }
     runtime.gameBackground = RigSearch.game
     runtime.gameWeight = { [weak self] in self?.rig.selectedWeight()?.id }
     rig.selectedWeight = { [weak self] in HostWeight.selected(self?.store.preferences.localModel) }
@@ -503,6 +528,7 @@ final class MacBusiness {
           services?.revokeReader()
           cancel()
           try store.update { $0.engine = "cloud"; $0.cloudModel = id }
+          runtime.refreshGameWeight()
         }) { [weak self] result in
           guard self?.scope == identity else { return reply(FlutterError(code: "account_changed", message: nil, details: nil)) }
           switch result {
@@ -523,6 +549,7 @@ final class MacBusiness {
             services?.revokeReader()
             cancel()
             try store.update { $0.engine = selected }
+            runtime.refreshGameWeight()
           }
         })
       }
@@ -759,6 +786,7 @@ final class MacBusiness {
         if let selected = selected { $0.engine = selected }
         if let voice = voice { $0.voice = voice }
       }
+      if selected != nil { runtime.refreshGameWeight() }
       services?.refresh()
       reply(true)
     case "installModel", "installVision":

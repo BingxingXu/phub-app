@@ -3,6 +3,24 @@ import Foundation
 @main
 struct CompanionTests {
   static func main() throws {
+    let channel = CompanionChannel()
+    let request = UUID().uuidString
+    func frame(_ row: [String:String]) throws -> String {
+      try JSONEncoder().encode(row).base64EncodedString()
+    }
+    let event = try frame(["id":request, "engine":"cloud", "prompt":"胜利", "persona":"小皮", "role":"test"])
+    var complete: ((String?) -> Void)?
+    var cancelled = false
+    channel.receive(event, start: { row, done in
+      precondition(row.engine == "cloud" && row.prompt == "胜利")
+      complete = done
+      return { cancelled = true }
+    }, send: { _ in preconditionFailure("late reply") })
+    precondition(complete != nil)
+    channel.receive(try frame(["cancel":request]), start: { _,_ in preconditionFailure() },
+                    send: { _ in preconditionFailure() })
+    precondition(cancelled)
+    complete?("已失效")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = MacConversations(account: "first", base: root)

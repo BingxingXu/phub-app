@@ -1,7 +1,6 @@
 package com.mydeepdesign.phub
 
 import androidx.test.platform.app.InstrumentationRegistry
-import com.k2fsa.sherpa.onnx.GeneratedAudio
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -135,8 +134,7 @@ class HostOfflineVoiceTest {
     @Test fun freshSandboxPlaysWithoutDownloads() {
         assumeTrue(app.packageName.endsWith(".voicetest"))
         assumeTrue(!app.getSharedPreferences("chat-settings", 0).contains("meloStyle"))
-        assertFalse(meloPack.installed(app))
-        assertFalse(zipVoicePack.installed(app))
+        assertFalse(neuTtsPack.installed(app))
         val choice = VoiceChoice.saved(app)
         assertEquals(VoiceStyle.LTVOX, choice.mode)
         val player = HostOfflinePlayer(app, choice)
@@ -156,21 +154,20 @@ class HostOfflineVoiceTest {
 
     @Test fun defaultsAndMixedText() {
         assertNull(VoiceStyle.from("kokoro-3"))
-        assertEquals(1, VoiceStyle.entries.count { it.pack == meloPack })
-        for (key in listOf("CHAT", "SOFT", "BRIGHT", "STEADY", "ORIGINAL")) {
-            assertEquals(VoiceStyle.CHAT, VoiceChoice.resolve(app, key)?.mode)
+        assertEquals(1, VoiceStyle.entries.count { it.pack == neuTtsPack })
+        for (key in listOf("CHAT", "SOFT", "BRIGHT", "STEADY", "ORIGINAL", "ZIP_FAST", "ZIP_QUALITY")) {
+            assertEquals(VoiceStyle.NEUTTS, VoiceChoice.resolve(app, key)?.mode)
         }
         assertSame(malePack, VoiceChoice.resolve(app, "MALE")?.pack)
         assertEquals("请用python读取json，wifi和bluetooth", VoiceStyle.normalize("请用Python读取JSON，Wi-Fi和Bluetooth"))
         assertEquals("JSONParser", VoiceStyle.normalize("JSONParser"))
-        assertTrue(app.assets.open("tts/melo.txt").bufferedReader().use { it.readText() }.contains("还款 h uan"))
     }
 
     @Test fun installedMaleVoiceSynthesizes() {
         assumeTrue(malePack.installed(app))
         val tts = VoiceStyle.MALE.open(malePack.directory(app))
         try {
-            val audio = VoiceStyle.MALE.synthesize(tts, VoiceStyle.SAMPLE, null)
+            val audio = VoiceStyle.MALE.synthesize(tts, VoiceStyle.SAMPLE)
             assertEquals(8000, audio.sampleRate)
             assertTrue(audio.samples.all { it.isFinite() } && audio.samples.any { it > .01f })
         } finally {
@@ -178,56 +175,29 @@ class HostOfflineVoiceTest {
         }
     }
 
-    @Test fun installedStylesSynthesize() {
-        assumeTrue(meloPack.installed(app))
-        for (style in VoiceStyle.entries.filter { it.pack == meloPack }) {
-            val tts = style.open(meloPack.directory(app))
-            try {
-                val audio = tts.generate(VoiceStyle.normalize("银行行长用Wi-Fi。"), 0, 1f)
-                assertEquals(44100, audio.sampleRate)
-                assertTrue(audio.samples.any { it > .01f })
-            } finally {
-                tts.release()
-            }
+    @Test fun neuTtsOfficialDownload() {
+        assumeTrue(app.packageName.endsWith(".voicetest"))
+        assumeTrue(InstrumentationRegistry.getArguments().getString("downloadNeuTts") == "true")
+        neuTtsPack.start(app)
+        val deadline = android.os.SystemClock.elapsedRealtime() + 600000
+        while (neuTtsPack.state.value.active && android.os.SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(250)
         }
+        assertTrue(neuTtsPack.installed(app))
+        assertTrue(java.io.File(neuTtsPack.directory(app), "LICENSE").isFile)
+        installedNeuTtsSynthesis()
     }
 
-    @Test fun zipVoiceSettings() {
-        assertEquals(4, VoiceStyle.from("ZIP_FAST")!!.generationConfig(app)!!.numSteps)
-        assertEquals(8, VoiceStyle.ZIP_QUALITY.generationConfig(app)!!.numSteps)
-        assertSame(meloPack, VoiceStyle.from("CHAT")!!.pack)
-        assertSame(zipVoicePack, VoiceStyle.ZIP_FAST.pack)
-    }
-
-    @Test fun installedZipVoiceSynthesis() {
-        assumeTrue(zipVoicePack.installed(app))
-        if (app.packageName.endsWith(".voicetest")) {
-            val intent = requireNotNull(app.packageManager.getLaunchIntentForPackage(app.packageName))
-            app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-        val style = VoiceStyle.ZIP_FAST
-        val tts = style.open(zipVoicePack.directory(app))
-        try {
-            for (mode in listOf(style, VoiceStyle.ZIP_QUALITY)) {
-                val config = requireNotNull(mode.generationConfig(app))
-                val texts = if (mode == style) listOf("你好，欢迎回来。", "别急，我在听。", VoiceStyle.SAMPLE,
-                    "你可以先休息一下，等天气凉快了，我们再一起出去走走，看看海边的晚霞。",
-                    "Good morning! How was your weekend?", "这个版本支持Wi-Fi和Bluetooth吗？",
-                    "银行行长步行去重庆。", VoiceStyle.SAMPLE) else listOf(VoiceStyle.SAMPLE)
-                for ((index, text) in texts.withIndex()) {
-                    val start = android.os.SystemClock.elapsedRealtime()
-                    val audio = mode.synthesize(tts, text, config)
-                    val ms = android.os.SystemClock.elapsedRealtime() - start
-                    assertEquals(24000, audio.sampleRate)
-                    assertTrue(audio.samples.all { it.isFinite() } && audio.samples.any { it > .01f })
-                    android.util.Log.i("ZipVoiceTest", "${mode.steps} $index $ms ${audio.samples.size}")
-                    if (app.packageName.endsWith(".voicetest")) {
-                        GeneratedAudio(audio.samples, audio.sampleRate).save(java.io.File(app.cacheDir, "zip-${mode.steps}-$index.wav").path)
-                    }
-                }
+    @Test fun installedNeuTtsSynthesis() {
+        assumeTrue(neuTtsPack.installed(app))
+        NeuTts(app, VoiceChoice(VoiceStyle.NEUTTS)).use { engine ->
+            for (text in listOf("你好，欢迎回来。", "Good morning!", VoiceStyle.SAMPLE)) {
+                val start = android.os.SystemClock.elapsedRealtime()
+                val audio = engine.synthesize(text)
+                assertEquals(24000, audio.sampleRate)
+                assertTrue(audio.samples.all { it.isFinite() } && audio.samples.any { it > .01f })
+                android.util.Log.i("NeuTtsTest", "ms=${android.os.SystemClock.elapsedRealtime()-start} samples=${audio.samples.size}")
             }
-        } finally {
-            tts.release()
         }
     }
 
@@ -235,7 +205,7 @@ class HostOfflineVoiceTest {
         assumeTrue(app.packageName.endsWith(".voicetest"))
         val wav = java.io.File(app.cacheDir, "sample.wav")
         val mp3 = java.io.File(app.cacheDir, "sample.mp3")
-        assumeTrue(wav.exists() && mp3.exists() && zipVoicePack.installed(app))
+        assumeTrue(wav.exists() && mp3.exists() && neuTtsPack.installed(app))
         val intent = requireNotNull(app.packageManager.getLaunchIntentForPackage(app.packageName))
         app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         val owner = java.util.UUID.randomUUID().toString()
@@ -243,7 +213,7 @@ class HostOfflineVoiceTest {
         val saved = mutableListOf<VoiceSample>()
         val texts = listOf("今天有点累吧？早点休息，明天见。", VoiceStyle.SAMPLE)
         try {
-            val mode = VoiceStyle.ZIP_FAST
+            val mode = VoiceStyle.NEUTTS
             for ((i, file) in listOf(wav, mp3).withIndex()) {
                 val sample = kotlinx.coroutines.runBlocking {
                     file.inputStream().use { VoiceSamples.add(app, it, "test-$i-${owner.take(6)}", texts[i]) }
@@ -254,19 +224,16 @@ class HostOfflineVoiceTest {
                 assertEquals(choice, VoiceChoice.role(app, owner, i.toString()))
                 assertNull(VoiceChoice.role(app, "other-$owner", i.toString()))
             }
-            val tts = mode.open(zipVoicePack.directory(app))
-            try {
-                for (i in saved.indices) {
-                    val selected = requireNotNull(VoiceChoice.role(app, owner, i.toString()))
-                    val config = requireNotNull(mode.generationConfig(app, selected.sample))
-                    assertEquals(texts[i], config.referenceText)
-                    assertEquals(24000, config.referenceSampleRate)
-                    assertTrue(config.referenceAudio!!.size in 24000..360000)
-                    val result = mode.synthesize(tts, "晚上好，今天过得怎么样？", config)
+            for (i in saved.indices) {
+                val selected = requireNotNull(VoiceChoice.role(app, owner, i.toString()))
+                val (transcript, pcm) = VoiceSamples.read(app, saved[i])
+                assertEquals(texts[i], transcript)
+                assertTrue(pcm.size in 48000..720000)
+                NeuTts(app, selected).use { engine ->
+                    val result = engine.synthesize("晚上好，今天过得怎么样？")
                     assertTrue(result.samples.all { it.isFinite() } && result.samples.any { it > .01f })
-                    assertTrue(GeneratedAudio(result.samples, result.sampleRate).save(java.io.File(app.cacheDir, "role-$i.wav").path))
                 }
-            } finally { tts.release() }
+            }
             VoiceSamples.remove(app, saved[0])
             assertNull(VoiceChoice.role(app, owner, "0"))
             assertEquals(saved[1], VoiceChoice.role(app, owner, "1")?.sample)

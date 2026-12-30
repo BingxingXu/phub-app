@@ -111,10 +111,16 @@ static NSDictionary *gameError(NSString *code) {
         [NSString stringWithFormat:@"允许%@根据本局事件和已启用的陪玩词典用系统语音陪玩？再次点击陪玩可停止。",weak.agent.companionName] :
         [op isEqual:@"authorizeSeat"] ? @"允许小皮代操作当前席位 3 分钟，最多 5 步？" :
         [op isEqual:@"act"] ? @"允许小皮选择一次游戏操作？" : @"允许小皮根据本局场景给出一次建议？";
-    [weak ask:title detail:@"仅使用本机模型。离开游戏或撤销授权时停止。" options:@[@"允许"]
+    [weak ask:title detail:[([op isEqual:@"start"] ? weak.agent.companionDisclosure : @"仅使用本机模型。") stringByAppendingString:@"离开游戏或撤权时停止。"] options:@[@"允许"]
          reply:^(NSString *value) { answer(value != nil); }];
   }];
-  if (PHProfile(appID)[@"companion"]) [_agent configureCompanion:owner appID:appID];
+  if (PHProfile(appID)[@"companion"]) {
+    _agent.sendCompanion = ^(NSString *frame) {
+      PHLynxController *page = weak.page;
+      if (page.onCompanion) page.onCompanion(frame);
+    };
+    [_agent configureCompanion:owner appID:appID];
+  }
   if (!PHProfile(appID)[@"table"]) return self;
   NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                      inDomains:NSUserDomainMask].firstObject;
@@ -616,7 +622,7 @@ LYNX_PROP_SETTER("src", setSource, NSString *) {
   NSString *_primary, *_sources, *_tracks, *_playbackID, *_menu, *_danmakuJSON;
   NSString *_pendingKey, *_pendingKid;
   BOOL _keySet, _kidSet, _licensed, _analysis, _analysisChanged;
-  BOOL _changed, _unmuted, _menuChanged, _danmakuChanged;
+  BOOL _hlsHint, _changed, _unmuted, _menuChanged, _danmakuChanged;
   UIButton *_qualityButton;
   NSArray *_options;
   PHDanmakuView *_danmaku;
@@ -722,6 +728,10 @@ LYNX_PROP_SETTER("audio-analysis", setAudioAnalysis, BOOL) {
   _analysis = !requestReset && value;
   _analysisChanged = YES;
 }
+LYNX_PROP_SETTER("media-type", setMediaType, NSString *) {
+  BOOL next=!requestReset && [value isEqual:@"hls"];
+  if (_hlsHint!=next) { _hlsHint=next; _changed=YES; }
+}
 LYNX_PROP_SETTER("media-sources", setSources, NSString *) { _sources = requestReset ? nil : [value copy]; _changed = YES; }
 LYNX_PROP_SETTER("media-tracks", setTracks, NSString *) { _tracks = requestReset ? nil : [value copy]; _changed = YES; }
 LYNX_PROP_SETTER("playback-id", setPlaybackID, NSString *) { _playbackID = requestReset ? nil : [value copy]; _changed = YES; }
@@ -815,10 +825,11 @@ LYNX_PROP_SETTER("muted", setMuted, BOOL) {
     };
   }
   if (!_primary.length) { [_video close]; return; }
-  if (_licensed && (_analysis || _menu || (reload && (!key || !kid)))) {
+  if (_licensed && (_analysis || (_menu && !_playbackID.length) || (reload && (!key || !kid)))) {
     [_video rejectSource];
     return;
   }
+  _video.hlsHint=_hlsHint;
   if (reload) [_video load:_primary sources:_sources tracks:_tracks playbackID:_playbackID cencKey:key cencKid:kid];
   if (reload || menu) [_video updateQualityMenu:_menu];
   if (comments) [_video updateDanmaku:_danmakuJSON];
@@ -1086,6 +1097,8 @@ LYNX_UI_METHOD(seek) {
 #endif
 }
 - (NSString *)coachBackground { return _game.agent.searchBackground; }
+- (void)receiveCompanionEngine:(NSString *)engine { _game.agent.companionEngine = engine; }
+- (void)receiveCompanion:(NSString *)frame { [_game.agent receiveCompanion:frame]; }
 - (void)receiveWeight:(NSString *)key {
   if (key.length && key.length <= 64) _game.agent.weightID = key;
 }
@@ -1120,6 +1133,7 @@ LYNX_UI_METHOD(seek) {
 #endif
   self.onProgress = nil;
   self.onFirstFrame = nil;
+  self.onCompanion = nil;
   self.onCoach = nil;
   self.stopCoach = nil;
   [_direct revoke];

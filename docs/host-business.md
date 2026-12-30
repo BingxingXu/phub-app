@@ -43,7 +43,7 @@ macOS、iOS、Windows 在业务通道按页面声明能力。它们不依赖 And
 | hostAvatar | 配置[动态形象引擎](../host-app/flutter/native/avatar/README.md)后可预览内置小皮、选择本地 ZIP 或随目录角色安装模型。原生负责文件选择、暂存、按账号保存和位置读写。Flutter 校验资源并绘制编辑器和聊天形象。 |
 | hostPreferences | hostSettings 通过 profile.appearance 和 profile.language 读写 Apple UserDefaults 或 Windows 当前用户注册表。其他设置按独立能力开放。 |
 | permissions | macOS、iOS 和 Windows 选配 BiliLite 时，grants 只展示当前页面的临时网络来源。revoke 撤销整页授权、取消请求并停止媒体。授权变动或任务重启后旧句柄失效。Cookie、请求路径和页面会话令牌不传给 Flutter。 |
-| profile.voice | read、select、preview、stop 用于列出内置 LtVox 和可用的系统声音、按账号选择和试听。新建配置默认使用 LtVox，旧配置保留系统选择。自动朗读与单条回放共用所选声音。支持 roleVoice 的宿主允许在角色编辑器中试听并指定已安装的本地音色。空值跟随账号设置，删除样本会同时清理角色引用。试听不改变自动朗读偏好。配置[本地语音引擎](../host-app/flutter/native/voice/README.md)后，download、cancel 管理额外模型包，import、delete 管理当前账号的 ZipVoice 参考录音。Flutter 只传音色名和逐字稿，录音由系统文件选择器提供。 |
+| profile.voice | read、select、preview、stop 用于列出内置 LtVox 和可用的系统声音、按账号选择和试听。新建配置默认使用 LtVox，旧配置保留系统选择。自动朗读与单条回放共用所选声音。支持 roleVoice 的宿主允许在角色编辑器中试听并指定已安装的本地音色。空值跟随账号设置，删除样本会同时清理角色引用。试听不改变自动朗读偏好。配置[本地语音引擎](../host-app/flutter/native/voice/README.md)后，download、cancel 管理额外模型包，import、delete 管理当前账号的 NeuTTS Mini 1 参考录音。Flutter 只传音色名和逐字稿，录音由系统文件选择器提供。 |
 | profile.network | 通过 hostSettings 读取、测试和保存应用代理。开启时留空跟随系统，关闭时直连。Apple 支持 HTTP 和 SOCKS5，Windows 支持 HTTP。测试只对配置发布源的 /workspace 发送无凭据 HEAD 请求。新设置对后续登录、对话、市场下载及 Apple 小程序网络请求生效。旧版小程序代理在重新保存前不用于账号请求。 |
 | profile.model | 已登录且 PHub 云端可用时，hostSettings 支持 read、cloudList、cloud。通过 /api/models 获取启用的聊天模型，只接受列表内 ID 或表示自动选择的空串。账号切换清除列表，已选 ID 随账号偏好保存。本地模型页允许访客使用。启用 modelCatalog 时，models 返回原生模型 ID、名称、大小、安装和删除状态。支持视觉的模型还返回 vision 和 visionBytes。download、select、benchmark 和 delete 以 id 指定模型，视觉下载另传 vision=true。refresh 由宿主获取陪玩模型清单。working、workingOn、operation、progress 和 failed 表示进度和结果，cancel 可停止任务并保留下载断点。测速返回 speed 中的 rate、firstMs、count，失败返回 benchmarkFailed。模型文件全设备共享，local 标识当前账号正在使用的本地模型。iOS 通过 localChoices 补充 Apple 系统模型。 |
 | profile.api | hostSettings 支持 read、save、clear。保存后启用自定义服务。仅接受 HTTPS，不跟随重定向。地址不变可以留空密钥。Apple 钥匙串和 Windows DPAPI 按账号保存密钥，读取只返回地址、模型与启用状态。清除当前使用的配置后切回本地。searchAvailable 为真时可用 search 单独设置 searchAddress 和 searchEnabled，搜索服务仅支持无凭据的 HTTPS 地址，默认关闭。 |
@@ -91,9 +91,9 @@ Android 通过 `flutterPages` 声明 [Flutter 路由](../host-app/flutter/lib/ho
 
 支持 iceCompanion 的构建通过 Flutter 陪玩词典页选择已安装角色。profile.lexicon 的 selectCompanion 只接收角色 ID。原生端校验并按账号保存，移除所选角色后恢复小皮。选择仅影响下次事件陪玩。模型使用角色名称和设定摘要，不注入对话历史。
 
-三端受信 ICE-X 运行器通过 agentCompanion 的 start 请求本次游戏的本地语音陪玩权限。再次点击、stop 或 suspend 会停止播报并撤销授权。status 和 restore 只读当前状态。invalidate 取消过期事件，保留陪玩状态。切出窗口或更换账号后需要重新启用。
+三端受信 ICE-X 运行器通过 agentCompanion 的 start 请求本次游戏的事件陪玩权限。再次点击、stop 或 suspend 会停止播报并撤销授权。status 和 restore 只读当前状态。invalidate 取消过期事件，保留陪玩状态。切出窗口或更换账号后需要重新启用。
 
-event 支持 game.feedback.v1，时限 1 至 30 秒。只识别 ICE-X 发出的成功解锁、损失一条生命、闯关成功、本局结束、持续探索五种公开事件标题。启用词典后优先从当前账号的导入词条中选择最长匹配，前三种事件也可用内置短句。其余请求由本机模型生成。回复仅由系统语音朗读，事件回执只包含启用状态。一次性建议、代操作、投票不读取陪玩词典。
+event 支持 game.feedback.v1，时限 1 至 30 秒。只识别 ICE-X 发出的成功解锁、损失一条生命、闯关成功、本局结束、持续探索五种公开事件标题。启用词典后优先从当前账号的导入词条中选择最长匹配，前三种事件也可用内置短句。其余事件按账号的对话模型选择本地推理、PHub 云端或自定义 API。在线模式会在确认时说明接收方，模型不可用时不会切换服务。回复仅由系统语音朗读，事件回执只包含启用状态。一次性建议、代操作、投票不读取陪玩词典。
 
 ## 多角色对局和语音
 

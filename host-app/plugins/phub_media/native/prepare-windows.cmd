@@ -1,5 +1,10 @@
 @echo off
 setlocal
+if "%~1"=="" (
+  echo Usage: prepare-windows.cmd output-directory 1>&2
+  exit /b 2
+)
+set "PHUB_SDK=%~f1"
 if not defined PHUB_MSYS_ROOT set "PHUB_MSYS_ROOT=C:\msys64"
 if not exist "%PHUB_MSYS_ROOT%\usr\bin\make.exe" (
   echo Install MSYS2 make and set PHUB_MSYS_ROOT or supply PHUB_FFMPEG_ROOT.

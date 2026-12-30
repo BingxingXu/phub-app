@@ -14,6 +14,7 @@ node ../../package-host-design.mjs "$res"
 assets="$PWD/app/src/main/assets"
 python3 ../../prepare-sherpa.py "$PWD/app" "$assets"
 python3 tinymix/prepare.py
+bash neutts/prepare.sh
 bash avatar/prepare.sh
 ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973" bash ../../plugins/phub_media/native/prepare.sh android .gradle/phub-mp4
 mkdir -p "$assets/licenses"
