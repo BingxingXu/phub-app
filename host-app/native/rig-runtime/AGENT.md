@@ -106,4 +106,4 @@ macOS 通过真实 PHub Local 测试时，未激活窗口发起 run 会被拒绝
 
 Pad 操作步骤见 [Android Godot 验收](../../../sdk/godot/README.md#rig-agent-真机验收)。独立 Godot 验收场景不加入正式包。Mac 的 [调试入口](../../flutter/tool/rig_device.dart) 通过标准输入接收测试包及测试账户，使用真实 PHub Local 子进程及启动授权，诊断输出仅含阶段、产物大小和错误码。默认小程序仍需手动点击执行。
 
-离线检查在本目录运行 `cargo test --locked`，Flutter 工程运行 `flutter test test/host/rig_{bridge,dispatch,service,skill,image}_test.dart`。小程序仓库运行 `bun run typecheck && bun run sdk:check && bun test && bun tools/check-miniapps.ts rig-lab`。在线测试脚本单独放在 Flutter tool 目录，常规回归不会触发付费请求。
+离线检查在本目录运行 `cargo test --locked`，Flutter 工程运行 `flutter test test/host/rig_{bridge,dispatch,service,skill,image}_test.dart`。在 phub-app 仓库根目录运行 `bun run typecheck && bun run test:sdk && python3 -B tools/host_boundary.py`。在线测试脚本单独放在 Flutter tool 目录，常规回归不会触发付费请求。
