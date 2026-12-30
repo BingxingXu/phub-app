@@ -10,18 +10,11 @@
 - 不开放受保护播放源的备课、下载、导出和分析权限。撤权时中止准备并拒绝后续读取。Android 退到后台会关闭该会话，需重新提交授权。Windows 已发出的同步网络操作可能等到返回或超时，迟到的结果不会进入新的会话。
 - 旧的 `mediaDecrypt` 能力无法代替 `clearKey`。新实现不广播旧能力。缺少 KID、未启用原生后端、权限不足时均不可降级至明文播放。
 
-## 可选构建
+## 默认构建
 
-默认构建无需 FFmpeg。测试基线为 FFmpeg 8.1.1，使用已审核的源码及各平台独立输出目录。[build-mp4.sh](build-mp4.sh) 只生成静态 libavformat、libavcodec、libavutil，关掉程序、网络、外部协议、编解码器和依赖自动探测。发布前重新核验版本、许可、分发说明和可重链接材料。本地测试不更改正式渠道开关。
+Android arm64、macOS arm64、iOS 真机和 Windows x64 默认启用 ClearKey。首次构建通过 [prepare.sh](prepare.sh) 下载并校验 FFmpeg 8.1.1 源码，按目标平台缓存静态库和许可文本。构建仅使用 MP4/MOV、avformat、avcodec 和 avutil，禁用外部协议、网络和程序。发布前仍需核对许可说明和可重链接材料。
 
-在本目录执行 `sh build-mp4.sh /path/to/ffmpeg /path/to/output macos`。Apple Silicon、iOS 设备、Linux 上的 Android NDK 构建目标分别为 `macos`、`ios`、`android`。Android 另设置 `ANDROID_NDK_HOME`。
-
-| 平台 | 构建配置 |
-| --- | --- |
-| Android arm64 | Gradle 传 `-PphubMediaFfmpegRoot=<output>`，仅打包成功加载的 JNI 才声明能力 |
-| macOS arm64 | 原生直连模板启用 `PHUB_APPLE_DIRECT_PREVIEW=1`，设置 `PHUB_MEDIA_CLEARKEY=1` 与 `PHUB_MEDIA_FFMPEG_ROOT=<output>` |
-| iOS arm64 | 使用经审核的原生直连模板，将同名开关和对应 iOS 库路径传入 Xcode build settings |
-| Windows x64 | 见 [Windows 构建说明](../../../flutter/windows/helpers/media/README.md)，CMake 启用 `PHUB_WINDOWS_MEDIA` 与 `PHUB_MEDIA_CLEARKEY`，提供 `PHUB_FFMPEG_ROOT`。MinGW 交叉链接另见 [cross-ffmpeg.sh](../../../flutter/windows/helpers/media/tests/cross-ffmpeg.sh) |
+Android 使用项目 NDK，也可通过 Gradle 的 phubMediaFfmpegRoot 指定 SDK。Apple 通过 PHUB_MEDIA_FFMPEG_ROOT 覆盖，iOS 与 macOS 须使用各自的库。Windows 使用 MSVC 与 MSYS2，也可指定 PHUB_FFMPEG_ROOT，见[构建说明](../../../flutter/windows/helpers/media/README.md)。需要离线准备时可执行 bash prepare.sh 目标平台 输出目录，平台取 android、macos、ios，Windows 使用 prepare-windows.cmd 输出目录。
 
 ## 本地测试
 
