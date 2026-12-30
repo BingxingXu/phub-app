@@ -74,6 +74,46 @@ final class DeviceBusiness {
       oldValue?.configureCoach = nil
       oldValue?.gameBackground = nil
       oldValue?.gameWeight = nil
+      oldValue?.companionEngine = nil
+      oldValue?.startCompanion = nil
+      runtime?.companionEngine = { [weak self] in
+        guard let self else { return nil }
+        return self.engine == "local" && self.selectedLocal == "apple" ? "apple" : self.engine
+      }
+      runtime?.startCompanion = { [weak self] request, reply in
+        guard let self, self.foreground else { return nil }
+        let turn = DeviceTurn()
+        let identity = self.scope
+        let selected = self.store.preferences.cloudModel
+        func send(_ turn: DeviceTurn, _ url: URLRequest) {
+          turn.cloud(prompt: request.prompt, image: nil, request: url, custom: request.engine == "custom",
+            delta: { _ in }, done: { text, _ in
+              reply(self.scope == identity && self.foreground && self.engine == request.engine ? text : nil)
+            })
+        }
+        switch request.engine {
+        case "apple" where self.engine == "local" && self.selectedLocal == "apple":
+          turn.start(prompt: request.prompt, persona: request.persona, weight: nil, history: [], image: nil) {
+            reply(self.scope == identity && self.foreground ? $0 : nil)
+          }
+        case "custom" where self.engine == "custom":
+          guard let endpoint = HostCustomModel.read(Self.account(self.auth)),
+                let url = try? endpoint.request(persona: request.persona, history: [], prompt: request.prompt, scene: "")
+          else { return nil }
+          send(turn, url)
+        case "cloud" where self.engine == "cloud" && self.cloudReady:
+          self.auth?.chatAccess(model: selected) { [weak turn] result in
+            guard let turn, self.scope == identity, self.foreground, self.engine == "cloud",
+                  self.store.preferences.cloudModel == selected, let access = try? result.get(),
+                  let url = try? RigCloud.request(origin: access.base, token: access.key, model: access.model,
+                    role: request.role, persona: request.persona, history: [], prompt: request.prompt, scene: "")
+            else { return reply(nil) }
+            send(turn, url)
+          }
+        default: return nil
+        }
+        return { turn.cancel() }
+      }
       runtime?.gameWeight = { [weak self] in self?.gameWeight?.id }
       runtime?.gameBackground = RigSearch.game
       runtime?.configureCoach = { [weak self] entry, page in
@@ -571,6 +611,7 @@ final class DeviceBusiness {
             services?.revokeReader()
             cancel()
             try store.update { $0.engine = "cloud"; $0.cloudModel = id }
+            runtime?.refreshGameWeight()
           }) { [weak self] result in
             guard self?.scope == identity else { return reply(FlutterError(code: "account_changed", message: nil, details: nil)) }
             switch result {
@@ -591,6 +632,7 @@ final class DeviceBusiness {
               services?.revokeReader()
               cancel()
               try store.update { $0.engine = selected }
+              runtime?.refreshGameWeight()
             }
           })
         }
@@ -691,6 +733,7 @@ final class DeviceBusiness {
         try store.applyGuestSettings(args, cloudReady: cloudReady,
           customReady: PHHasRig() && HostCustomModel.read(Self.account(auth)) != nil)
         if previous != engine {
+          runtime?.refreshGameWeight()
           services?.revokeReader()
           cancel()
           services?.refresh()

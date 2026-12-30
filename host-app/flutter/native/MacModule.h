@@ -15,7 +15,7 @@ using namespace lynx::pub;
 #include "services/desktop_demo.h"
 #endif
 
-// Only native status, validated numeric progress and approved HTTPS origins cross this pipe.
+// Native status and bounded page-specific messages. Never forward credentials.
 static FILE *statusPipe = stdout;
 static void report(const char *event) {
   fprintf(statusPipe, "PHUB %s\n", event);

@@ -35,18 +35,12 @@ internal class HostGameCompanion(
     private fun disable() { choices.edit().putBoolean("$key/enabled", false).apply() }
     private val main = Handler(Looper.getMainLooper())
     private val api by lazy { HostApiClient(requireNotNull(hostClientConfig.releaseOrigin)) }
-    // A cached public release can outlive its launch token. Resolve the same
-    // account from native storage on the worker thread for each cloud request.
-    private val store = HostSessionStore(activity)
-    private val authorization = GameAuthorization(account, { rejected ->
-        val auth = HostAuthClient(
-            requireNotNull(hostClientConfig.authOrigin),
-            hostClientConfig.authKey,
-            store,
-        )
-        if (auth.restore()?.userId != account) throw HostAuthMissingException()
-        if (rejected == null) auth.requireSession() else auth.refreshAfterUnauthorized(rejected)
-    }, { store.load()?.userId })
+    private val remote by lazy { GameRemote(activity, account, route.selection) }
+    private fun sendRemote(message: GameMessage, call: HostChatCall): String =
+        if (activity is GodotGameActivity) activity.inference.remote(message, call)
+        else remote.send(message, call)
+
+    private val destination = if (route.selection.engine == "custom") "自定义 API" else "PHub 云端"
     private val voice = HostVoicePlayer(activity)
     // An urgent local cue takes precedence. Keep AI replies visible without talking over it.
     var onActiveChanged: (() -> Unit)? = null
@@ -151,7 +145,8 @@ internal class HostGameCompanion(
                 val restoring = op == "restore"
                 val remembered = choices.getString(key, null)
                 val enabled = if (choices.contains("$key/enabled")) choices.getBoolean("$key/enabled", false) else null
-                if (restoring && !route.restoreAllowed(enabled, role != null, grants.isNotEmpty())) {
+                val needsConsent = local == null && choices.getString("$key/engine", null) != route.selection.engine
+                if (restoring && (needsConsent || !route.restoreAllowed(enabled, role != null, grants.isNotEmpty()))) {
                     HostCapabilityJson.success(cb, JSONObject().put("active", role != null))
                     return
                 }
@@ -194,7 +189,7 @@ internal class HostGameCompanion(
                             val selected = cards.firstOrNull { it.id == remembered } ?: cards.first()
                             activate(selected, choices.getBoolean("$key/audio", false))
                             if (remembered == null) display(if (local != null) "已开启本地陪玩 · 可在角色陪伴中关闭"
-                                else "已开启云端陪玩 · 点左上角图标可关闭")
+                                else "已开启${destination}陪玩 · 点左上角图标可关闭")
                             HostCapabilityJson.success(cb, JSONObject().put("active",role != null))
                         } else choose(cards, cb, decision, seat)
                     }
@@ -269,7 +264,7 @@ internal class HostGameCompanion(
         if (choices.getBoolean("$key/avatar",true)) avatar()?.reaction("companion.start")
         speech = if (audio) speechChoice() else null
         choices.edit().putString(key, selected.id).putBoolean("$key/audio", audio)
-            .putBoolean("$key/enabled", true).apply()
+            .putBoolean("$key/enabled", true).putString("$key/engine", route.selection.engine).apply()
         attach()
     }
 
@@ -327,7 +322,7 @@ internal class HostGameCompanion(
                     }
                 }, "companion-history").start()
             },
-            disclosure = if (local == null) "开启后在前台向云端角色发送应用事件和状态，关闭后隐藏 Live2D" else null,
+            disclosure = if (local == null) "开启后在前台向${destination}发送应用事件和状态，关闭后隐藏 Live2D" else null,
             extra = {
                 val game = activity as? MiniGameActivity
                 card {
@@ -336,15 +331,15 @@ internal class HostGameCompanion(
                             game.setHelping(it)
                         }
                     }
-                    if (local == null && HostBootstrap.serviceTools != null) {
-                        row("使用服务工具", "仅本次陪伴有效，逐项授权后将结果发给云端角色") {
+                    if (route.selection.engine == "cloud" && activity !is GodotGameActivity && HostBootstrap.serviceTools != null) {
+                        row("使用服务工具", "仅本次陪伴有效，逐项授权后将结果发给${destination}") {
                             clearTools()
                             requestTools()
                         }
                     }
                 }
                 if (local != null) note("本机推理 · ${local.model}。仅在前台回应应用事件，每分钟最多 8 次。")
-                else note("仅在前台将应用提供的事件和状态发给云端角色，每分钟最多 8 次。")
+                else note("仅在前台将应用提供的事件和状态发给${destination}，每分钟最多 8 次。")
             })
         val sheet = menu.sheet
         prompt = sheet
@@ -370,9 +365,9 @@ internal class HostGameCompanion(
         val selected = sheet.choice("角色", cards.map { it.name }, cards.indexOfFirst { it.id == saved }.coerceAtLeast(0))
         when {
             seat != null && local != null -> sheet.note("由本机模型选择席位 $seat 的操作。最多 5 次，3 分钟内有效。点击收回或离开页面即停止。")
-            seat != null -> sheet.note("将席位 $seat 的观察和候选操作发送给云端角色，自动执行选择。最多 5 次，3 分钟内有效。点击收回或离开页面即停止。")
+            seat != null -> sheet.note("将席位 $seat 的观察和候选操作发送给${destination}，自动执行选择。最多 5 次，3 分钟内有效。点击收回或离开页面即停止。")
             decision != null && local != null -> sheet.note("由本机模型选择一步，仅执行一次。可选操作：${decision.labels}")
-            decision != null -> sheet.note("将当前局面和合法操作发送给云端角色，仅执行一次。可选操作：${decision.labels}")
+            decision != null -> sheet.note("将当前局面和合法操作发送给${destination}，仅执行一次。可选操作：${decision.labels}")
         }
         sheet.onClosed = { if (prompt === sheet && waiting === cb) cancelPrompt() }
         sheet.action("取消") { sheet.dismiss() }
@@ -475,8 +470,8 @@ internal class HostGameCompanion(
         val selected = role
         val game = activity as? GodotGameActivity
         val decision = runCatching { Decision.parse(godotDecisionInput(state)) }.getOrNull()
-        if (game?.autoPlay != true || local !is GameInference || selected == null ||
-            !visible() || waiting != null || decision == null || !state.optBoolean("paused")) {
+        if (game?.autoPlay != true || selected == null || !visible() || waiting != null ||
+            decision == null || !state.optBoolean("paused") || (local == null && !cloudDecisionFits(decision.input))) {
             HostCapabilityJson.error(cb, "inactive", "当前无法操作")
             return
         }
@@ -500,11 +495,7 @@ internal class HostGameCompanion(
                 val profile = PromptRole.load(activity, account, selected)
                 val prompt = compose(profile, PromptTask.DECISION, frame.copy(config = search.game(frame.config, title, call)))
                 generate(prompt.copy(choiceCount = ballot?.count ?: 0), call) {
-                    authorization.run(call) { token ->
-                        HostNewApi.shared.chat(token, listOf(HostChatMessagePayload("user", decision.input)),
-                            null, call, systemPrompt = prompt.system,
-                            agentContext = prompt.context).trim()
-                    }
+                    sendRemote(GameMessage(prompt.system, decision.input, context = prompt.context), call)
                 }
             }
             val id = result.getOrNull()?.let { if (ballot == null) it else ballot.resolve(it.trim()) }
@@ -534,7 +525,7 @@ internal class HostGameCompanion(
     }
 
     fun cancelLocalPrompt() {
-        if (local != null && waiting != null) cancelPrompt()
+        if ((local != null || activity is GodotGameActivity) && waiting != null) cancelPrompt()
     }
 
     private fun cancelPrompt() {
@@ -615,7 +606,7 @@ internal class HostGameCompanion(
                 val answer = session?.let {
                     HostAgentToolTurn(it, { body ->
                         rigStructuredTurn(body.optString("event", event), call) {
-                            authorization.run(call) { token ->
+                            remote.authorization.run(call) { token ->
                                 check(live() && !it.revoked)
                                 api.characterToolTurn(token, body, call, deadline - SystemClock.elapsedRealtime())
                             }
@@ -647,13 +638,8 @@ internal class HostGameCompanion(
                 val scene = listOfNotNull(PromptTask.COMPANION.instruction, plan?.hint, reaction?.prompt).joinToString("\n")
                 try {
                     generate(enhanced, call) {
-                        authorization.run(call) { token ->
-                            check(live())
-                            HostNewApi.shared.chat(token, buildList {
-                                if (previous.isNotEmpty()) add(HostChatMessagePayload("assistant", previous))
-                                add(HostChatMessagePayload("user", event))
-                            }, scene, call, systemPrompt = prompt.system, agentContext = context).trim()
-                        }
+                        check(live())
+                        sendRemote(GameMessage(prompt.system, event, scene, previous, context), call)
                     }
                 } catch (e: HostAgentTurnException) {
                     if (local == null || plan == null || e.code != "budget_exceeded" || !live()) throw e

@@ -7,6 +7,8 @@ python3 -B helpers/review.py "$out"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror helpers/lynx/lifecycle_test.cpp -o "$out/lifecycle"
 "$out/lifecycle"
 echo "Lynx startup lifecycle checks passed"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror helpers/lynx/companion_model_test.cpp -o "$out/companion-model"
+"$out/companion-model"
 [[ -n "${ZIG:-}" ]] || exit 0
 
 archive="${PHUB_LYNX_SDK:-$out/lynx_sdk_windows_x64.zip}"

@@ -40,6 +40,8 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
     internal val authorized get() = ::launch.isInitialized
     internal val gameTitle get() = if (authorized) gameInfo.name else intent.getStringExtra("name").orEmpty()
     internal val companionAccount get() = launch.getString("companionAccount")
+    internal val gameSelection get() = GameModelSelection(requireNotNull(launch.getString("engine")),
+        launch.getString("cloudModel"))
     internal val agentConfiguration get() = launch.getString("agentConfig")
     private val game by lazy { requireNotNull(launch.getString("game")) }
     private val download by lazy {
@@ -155,7 +157,7 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
                         android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 }
-                if (launch.getString("model") != null) {
+                if (launch.getString("model") != null || gameSelection.engine != "local") {
                     bound = bindService(android.content.Intent(this, GodotInferenceService::class.java),
                         connection, android.content.Context.BIND_AUTO_CREATE)
                 }

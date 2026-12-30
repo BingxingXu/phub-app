@@ -51,7 +51,15 @@ private struct MacRuntimeTests {
     if mode == "clean" { exit(0) }
     if mode == "hang" { sleep(8); exit(99) }
     while let command = readLine() {
-      if command == "focus" { try record("focus") }
+      if mode == "companion", command == "companion-engine cloud" {
+        let event = ["id": "283D1301-FB24-4F42-9DA7-D43194BA8ED1", "role":"player", "engine":"cloud",
+                     "prompt":String(repeating:"赢", count:1800), "persona":String(repeating:"好", count:480)]
+        say("PHUB companion " + (try JSONEncoder().encode(event)).base64EncodedString() + "\n")
+      } else if mode == "companion", command.hasPrefix("companion ") {
+        let data = Data(base64Encoded: String(command.dropFirst(10)))!
+        let response = try JSONDecoder().decode([String:String].self, from: data)
+        if response["text"] == "恭喜" { try record("companion") }
+      } else if command == "focus" { try record("focus") }
       else if command == "weight qwen" && ["ice-x", "silent-seven"].contains(args[1]) { try record("weight") }
       else if command == "revoke" { try record("revoke") }
       else if command == "coach " + frame { try record("coach") }
@@ -188,6 +196,26 @@ private struct MacRuntimeTests {
     print("PASS overlong and malformed frames discarded, silent-seven-only coach, revoke and one-time detach")
   }
 
+  static func companion() throws {
+    try mode("companion")
+    let m = RuntimeManager(contents: root)
+    defer { m.shutdown() }
+    m.companionEngine = { "cloud" }
+    m.startCompanion = { request, reply in
+      precondition(request.prompt.count == 1800 && request.engine == "cloud")
+      reply("恭喜")
+      return nil
+    }
+    let row = try m.open(id: "ice-x", requestId: "companion", storageKey: key)
+    wait("cloud companion reply") {
+      guard let pid = m.snapshot().first?["pid"] as? Int else { return false }
+      return FileManager.default.fileExists(atPath: mark("companion", pid: Int32(pid)).path)
+    }
+    try close(m, row)
+    wait("companion reaped") { m.allReaped }
+    print("PASS companion cloud round trip without local weights")
+  }
+
   static func failures() throws {
     let m = RuntimeManager(contents: root, timeout: 1, grace: 0.15)
     defer { m.shutdown() }
@@ -301,6 +329,7 @@ private struct MacRuntimeTests {
     try mode("normal")
     try catalog()
     try transport()
+    try companion()
     try failures()
     try isolation()
   }

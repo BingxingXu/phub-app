@@ -9,10 +9,19 @@ struct MacRuntimeError: Error {
 // state transitions and nonblocking pipe handlers are main-queue confined.
 final class RuntimeManager {
   var onPet: ((String) -> Void)?
+  var companionEngine: (() -> String?)?
+  var startCompanion: CompanionChannel.Start?
+  private func sendModel(_ s: Session) {
+    if s.entry.role == .companion, let engine = companionEngine?() {
+      s.companion.cancel()
+      write("companion-engine " + engine, to: s)
+    }
+    write("weight " + (gameWeight?() ?? "qwen"), to: s)
+  }
   var gameWeight: (() -> String?)?
   func refreshGameWeight() {
     for s in latest.values where s.state == .ready && s.entry.game {
-      write("weight " + (gameWeight?() ?? "qwen"), to: s)
+      sendModel(s)
     }
   }
   var gameBackground: ((String, String, @escaping (String) -> Void) -> Void)?
@@ -68,6 +77,7 @@ final class RuntimeManager {
     var state = State.opening
     var seq = 0
     var error: String?
+    let companion = CompanionChannel()
     var background = ""
     var progress: String?
     var firstScreen = false
@@ -372,7 +382,7 @@ final class RuntimeManager {
 
   private func updateBackground(_ s: Session) {
     guard s.state == .ready, let owner, s.entry.game else { return }
-    write("weight " + (gameWeight?() ?? "qwen"), to: s)
+    sendModel(s)
     gameBackground?(owner, s.id) { [weak self, weak s] text in
       guard let self, let s, self.owner == owner, self.latest[s.id] === s, s.state == .ready,
         text.utf8.count <= 1024 else { return }
@@ -460,6 +470,7 @@ final class RuntimeManager {
   }
 
   private func detach(_ s: Session) {
+    s.companion.cancel()
     for nonce in Array(s.videoReplies.keys) { s.finishVideo(nonce, nil) }
     s.finishPermissions(nil)
     guard s.entry.role == .table, !s.detached, s.pid > 0 else { return }
@@ -540,7 +551,7 @@ final class RuntimeManager {
           s.rejected = false
           if !s.state.live { return }
         } else if !s.rejected {
-          if (32...126).contains(byte), s.line.count < (s.entry.role == .media ? 32832 : 8203) { s.line.append(byte) }
+          if (32...126).contains(byte), s.line.count < (s.entry.role == .media ? 32832 : s.entry.role == .companion ? 16400 : 8203) { s.line.append(byte) }
           else { s.rejected = true }
         }
       }
@@ -579,6 +590,15 @@ final class RuntimeManager {
       return s.finishVideo(nonce, row)
     }
     if event.hasPrefix("permissions ") { return permissionsFrame(event, s) }
+    if event.hasPrefix("companion ") {
+      guard s.entry.role == .companion, s.entry.helper == "Lynx", s.state == .ready,
+            s.process.isRunning, let start = startCompanion else { return }
+      s.companion.receive(String(event.dropFirst(10)), start: start) { [weak self, weak s] reply in
+        guard let self, let s, self.latest[s.id] === s, s.state == .ready else { return }
+        self.write("companion " + reply, to: s)
+      }
+      return
+    }
     if event.hasPrefix("coach ") {
       guard s.entry.role == .table, s.state == .ready, s.process.isRunning else { return }
       let payload = String(event.dropFirst(6))

@@ -18,10 +18,25 @@ class LocalCompanionTest {
     @Test fun signedInCompanionUsesLocalWithoutChangingOwnerChecks() {
         val model = Inference()
         for (runtime in listOf(CompanionRuntime.LYNX, CompanionRuntime.WEBVIEW)) {
-            val route = CompanionRoute(runtime, "p", "p", { model }, preferLocal = true)
+            val route = CompanionRoute(runtime, "p", "p", { model }, selection = GameModelSelection("local"))
             assertSame(model, route.local)
             assertTrue(route.admitted(null))
-            assertFalse(CompanionRoute(runtime, "p", "other", { model }, preferLocal = true).admitted(null))
+            assertFalse(CompanionRoute(runtime, "p", "other", { model }, selection = GameModelSelection("local")).admitted(null))
+        }
+    }
+
+    @Test fun explicitSelectionIsIndependentOfRuntimeAndInstalledWeights() {
+        for (runtime in CompanionRuntime.values()) {
+            val direct = Inference("direct")
+            val ipc = Inference("ipc")
+            val offline = CompanionRoute(runtime, "player", "player", { direct }, ipc, GameModelSelection("local"))
+            assertSame(if (runtime == CompanionRuntime.GODOT) ipc else direct, offline.local)
+            val custom = CompanionRoute(runtime, "player", "player", { direct }, ipc, GameModelSelection("custom"))
+            assertNull(custom.local)
+            val personal = card.copy(id = "local:custom")
+            assertEquals(listOf(personal), custom.cards({ listOf(personal) }))
+            assertTrue(runCatching { custom.generate(prompt, HostChatCall()) { error("API offline") } }.isFailure)
+            assertTrue(ipc.requests.isEmpty() && direct.requests.isEmpty())
         }
     }
 
@@ -35,7 +50,7 @@ class LocalCompanionTest {
         assertEquals(listOf(card), companionCards(card, emptySet(), emptyList()))
         assertEquals(listOf(card, legacy), route.cards({ owner -> assertEquals("p", owner); saved }))
         assertTrue(route.cards({ emptyList() }).isEmpty())
-        val offline = CompanionRoute(CompanionRuntime.LYNX, "p", "p", { Inference() }, preferLocal = true)
+        val offline = CompanionRoute(CompanionRuntime.LYNX, "p", "p", { Inference() }, selection = GameModelSelection("local"))
         assertEquals(saved, offline.cards({ saved }))
     }
 
@@ -144,6 +159,17 @@ class LocalCompanionTest {
         }
     }
 
+    @Test fun signedInCloudStartAndRestoreIgnoreLocalFilesAcrossRuntimes() {
+        for (runtime in CompanionRuntime.values()) for (model in listOf(null, "installed")) {
+            val ipc = Inference(model)
+            val route = CompanionRoute(runtime, "user", "user", { error("local") }, ipc)
+            assertNull("cloud must bypass local enable check for $runtime", route.local)
+            assertEquals(listOf(card), route.cards({ listOf(card) }))
+            assertEquals("cloud", route.generate(prompt, HostChatCall()) { "cloud" })
+            assertTrue(ipc.requests.isEmpty())
+        }
+    }
+
     @Test fun signedInRoutesAndLogoutDoNotReusePrivateRoles() {
         for (runtime in CompanionRuntime.values()) {
             val ipc = Inference()
@@ -151,7 +177,7 @@ class LocalCompanionTest {
             val route = CompanionRoute(runtime, "account", owner, { error("unexpected direct model") }, ipc)
             assertEquals(runtime != CompanionRuntime.LYNX, route.admitted(null))
             assertTrue(route.admitted("token"))
-            assertEquals(if (runtime == CompanionRuntime.GODOT) "太棒了！" else "cloud",
+            assertEquals("cloud",
                 route.generate(prompt, HostChatCall()) { "cloud" })
             val page = route.page(AgentConfig(), { owner }, { 0L })
             page.setForeground(true)

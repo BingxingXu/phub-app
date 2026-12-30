@@ -1054,7 +1054,7 @@
     <string name="role_media_update">更新头像与参考音频</string>
     <string name="game_companion_settings">"角色陪伴"</string>
     <string name="game_step">"代玩一次"</string>
-    <string name="game_native_access">"游戏使用本机存档。陪玩与单步代玩使用本地模型。"</string>
+    <string name="game_native_access">"游戏使用本机存档。陪玩与单步代玩使用你选择的对话模型。"</string>
     <string name="game_restore">"恢复内置游戏"</string>
     <string name="game_hide">"隐藏入口"</string>
     <string name="host_godot_warning">安全提示</string>

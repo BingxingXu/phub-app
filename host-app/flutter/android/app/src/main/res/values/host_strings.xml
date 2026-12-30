@@ -1054,7 +1054,7 @@
     <string name="role_media_update">Update portrait and reference audio</string>
     <string name="game_companion_settings">"Companion settings"</string>
     <string name="game_step">"Play one move"</string>
-    <string name="game_native_access">"Saves are stored locally. Companion and single-move decisions use the on-device model."</string>
+    <string name="game_native_access">"Saves are stored locally. Companion and single-move decisions use your selected chat model."</string>
     <string name="game_restore">"Restore built-in games"</string>
     <string name="game_hide">"Hide shortcut"</string>
     <string name="host_godot_warning">Security warning</string>

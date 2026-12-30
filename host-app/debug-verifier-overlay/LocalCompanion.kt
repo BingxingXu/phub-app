@@ -17,22 +17,22 @@ internal class CompanionRoute(
     private val signedIn: String?,
     direct: () -> LocalGameInference,
     ipc: LocalGameInference? = null,
-    preferLocal: Boolean = false,
+    val selection: GameModelSelection = GameModelSelection(if (signedIn == null) "local" else "cloud"),
 ) {
     val account = signedIn ?: HOST_GUEST
     private val matches = signedIn == null || signedIn == storageOwner
     val local = when {
+        selection.engine != "local" -> null
         runtime == CompanionRuntime.GODOT -> requireNotNull(ipc)
-        signedIn == null || preferLocal -> direct()
-        else -> null
+        else -> direct()
     }
 
     fun admitted(launchToken: String?) = matches &&
-        (runtime != CompanionRuntime.LYNX || local != null || !launchToken.isNullOrBlank())
+        (runtime != CompanionRuntime.LYNX || selection.engine != "cloud" || !launchToken.isNullOrBlank())
 
     fun page(config: AgentConfig, current: () -> String?, now: () -> Long) =
         HostAgentContext(config, account, {
-            if (matches) agentPageOwner(current(), local != null) else null
+            if (matches) agentPageOwner(current(), selection.engine != "cloud") else null
         }, now).also { if (runtime == CompanionRuntime.GODOT) it.useGodotDeadline() }
 
     fun avatarOwner(page: HostAgentContext) = account.takeIf { page.isCurrentPage() }
@@ -49,7 +49,11 @@ internal class CompanionRoute(
         activeSettings: Boolean = false,
     ): List<HostCharacter> {
         check(matches)
-        if (local == null) return installed(account).hostedRoles()
+        if (selection.engine == "cloud") {
+            check(signedIn != null)
+            return installed(account).hostedRoles()
+        }
+        if (local == null) return installed(account)
         // Keep the stop control accessible even after the active model was removed.
         if (!activeSettings && local.prepare() == null) throw unavailableGameModel()
         return installed(account)
