@@ -1,13 +1,18 @@
 import 'strings.dart';
+
 import 'dart:async';
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+
 import '../artwork.dart';
 import '../runner.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'services/host_state.dart';
 import 'pages/inbox_page.dart';
 import 'widgets/host_glass.dart';
@@ -82,6 +87,30 @@ class _HostShellState extends ConsumerState<HostShell>
 
   int get index => ref.read(navigationProvider).tab;
   String? _owner;
+  final _refresh = TabRefresh();
+  bool _hidden = false;
+  int _resumeRequest = 0;
+
+  Future<void> _resume() async {
+    final request = ++_resumeRequest;
+    final owner = b.scope;
+    final visited = ref.read(navigationProvider).visited;
+    await b.refresh(refreshChat: false);
+    if (!mounted || request != _resumeRequest || owner != b.scope || !b.ready) {
+      return;
+    }
+    _refresh.invalidate(visited);
+    _activate(index);
+  }
+
+  void _activate(int tab) {
+    if (!_refresh.activate(tab)) return;
+    if (tab == 0) {
+      unawaited(b.refreshChatData());
+    } else {
+      setState(() {});
+    }
+  }
 
   @override
   void initState() {
@@ -116,6 +145,7 @@ class _HostShellState extends ConsumerState<HostShell>
       return;
     }
     if (b.scope == _owner) return;
+    _refresh.reset();
     if (b.signedIn && b.supports('webMarketResume')) {
       final owner = b.scope;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -146,11 +176,14 @@ class _HostShellState extends ConsumerState<HostShell>
       if (defaultTargetPlatform == TargetPlatform.android) {
         unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
       }
-      unawaited(b.refresh());
+      _hidden = false;
+      unawaited(_resume());
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      unawaited(b.stopVoice());
+      if (!_hidden) unawaited(b.stopVoice());
+      _hidden = true;
+      _resumeRequest++;
     }
   }
 
@@ -170,6 +203,7 @@ class _HostShellState extends ConsumerState<HostShell>
     if (index == 0) unawaited(b.stopVoice());
     FocusManager.instance.primaryFocus?.unfocus();
     ref.read(navigationProvider.notifier).select(i);
+    _activate(i);
   }
 
   Future<void> store([bool downloads = false]) async {
@@ -383,9 +417,8 @@ class _HostShellState extends ConsumerState<HostShell>
           : GlassContainer.card(
               useOwnLayer: true,
               settings: LiquidGlassSettings(
-                glassColor: Theme.of(
-                  context,
-                ).colorScheme.surface.withValues(alpha: .8),
+                glassColor: Theme.of(context).colorScheme.surface
+                    .withValues(alpha: .8),
                 thickness: 16,
               ),
               padding: EdgeInsets.zero,
@@ -418,14 +451,7 @@ class _HostShellState extends ConsumerState<HostShell>
           s.scope,
           s.score,
           s.scoreExpanded,
-          s.error,
-          s.roles,
-          s.busy,
-          s.replaying,
-          s.selected,
-          s.loadingHistory,
-          s.hasMore,
-          s.messages.isEmpty,
+          s.ready ? null : s.error,
           s.supports('permissions'),
           s.supports('market'),
           s.appRevision,
@@ -438,19 +464,22 @@ class _HostShellState extends ConsumerState<HostShell>
     final back = inbox && nav.detail;
     final media = MediaQuery.of(context);
     final floating =
-        !rail &&
-        !(index == 0 && back) &&
-        media.viewInsets.bottom == 0;
+        !rail && !(index == 0 && back) && media.viewInsets.bottom == 0;
     void closeDetail() {
       unawaited(b.stopVoice());
       FocusManager.instance.primaryFocus?.unfocus();
       ref.read(navigationProvider.notifier).showDetail(false);
     }
 
-    final chat = ChatPage(
-      business: b,
-      onSettings: () => select(3),
-      onBack: back ? closeDetail : null,
+    final chat = Consumer(
+      builder: (context, ref, _) {
+        ref.watch(chatControlsProvider);
+        return ChatPage(
+          business: b,
+          onSettings: () => select(3),
+          onBack: back ? closeDetail : null,
+        );
+      },
     );
     final list = const InboxPage(split: false);
 
@@ -473,6 +502,7 @@ class _HostShellState extends ConsumerState<HostShell>
                 AppsPage(
                   host: host,
                   appRevision: b.appRevision,
+                  resumeRevision: _refresh.version(1),
                   business: b,
                   onDownloads: b.supports('downloads')
                       ? () => store(true)
@@ -484,11 +514,21 @@ class _HostShellState extends ConsumerState<HostShell>
               else
                 const SizedBox.shrink(),
               if (nav.visited.contains(2))
-                DevicesPage(business: b)
+                DevicesPage(business: b, resumeRevision: _refresh.version(2))
               else
                 const SizedBox.shrink(),
               if (nav.visited.contains(3))
-                ProfilePage(business: b, store: store, active: index == 3)
+                Consumer(
+                  builder: (context, ref, _) {
+                    ref.watch(businessProvider.select((b) => b.stateRevision));
+                    return ProfilePage(
+                      business: b,
+                      store: store,
+                      active: index == 3,
+                      resumeRevision: _refresh.version(3),
+                    );
+                  },
+                )
               else
                 const SizedBox.shrink(),
             ],
@@ -552,7 +592,9 @@ class _HostShellState extends ConsumerState<HostShell>
                               data: media.copyWith(
                                 padding: EdgeInsets.only(
                                   top: b.score == null ? media.padding.top : 0,
-                                  bottom: media.padding.bottom + (floating ? 84 : 0),
+                                  bottom:
+                                      media.padding.bottom +
+                                      (floating ? 84 : 0),
                                 ),
                               ),
                               child: body,

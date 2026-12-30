@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,8 @@ void main() {
       const channel = MethodChannel('phub/business/v1');
       final messenger = tester.binding.defaultBinaryMessenger;
       var owner = 'one';
+      final pending = Completer<void>();
+      final bytes = File('test/fixtures/icon.png').readAsBytesSync();
       final reads = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
@@ -32,9 +35,8 @@ void main() {
           case 'hostRoles':
             final args = call.arguments as Map;
             reads.add('${args['scope']}:${args['page']}');
-            return {
-              'photo': await File('test/fixtures/icon.png').readAsBytes(),
-            };
+            await pending.future;
+            return {'photo': owner == 'one' ? bytes : null};
           default:
             return null;
         }
@@ -55,7 +57,11 @@ void main() {
           child: MaterialApp(home: Row(children: [portrait(40), portrait(32)])),
         ),
       );
+      await tester.pump();
+      expect(find.text('empty'), findsNothing);
+      pending.complete();
       await tester.pumpAndSettle();
+      expect(find.byType(Image), findsNWidgets(2));
       expect(reads, ['one:roles']);
       await b.refresh();
       await tester.pumpAndSettle();
@@ -64,6 +70,7 @@ void main() {
       await b.refresh();
       await tester.pumpAndSettle();
       expect(reads, ['one:roles', 'two:roles']);
+      expect(find.text('empty'), findsNWidgets(2));
     },
   );
 }

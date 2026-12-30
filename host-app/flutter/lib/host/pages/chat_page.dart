@@ -47,6 +47,7 @@ class _ChatPageState extends State<ChatPage> {
     super.initState();
     _sync();
     b.addListener(_sync);
+    b.drafts.addListener(_sync);
   }
 
   @override
@@ -54,8 +55,10 @@ class _ChatPageState extends State<ChatPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.business != b) {
       oldWidget.business.removeListener(_sync);
+      oldWidget.business.drafts.removeListener(_sync);
       _sync();
       b.addListener(_sync);
+      b.drafts.addListener(_sync);
     }
   }
 
@@ -75,6 +78,7 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     b.removeListener(_sync);
+    b.drafts.removeListener(_sync);
     _focus.dispose();
     _input.dispose();
     super.dispose();

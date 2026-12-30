@@ -19,10 +19,12 @@ class ProfilePage extends StatefulWidget {
     required this.business,
     required this.store,
     this.active = true,
+    this.resumeRevision = 0,
   });
 
   final Business business;
   final bool active;
+  final int resumeRevision;
   final Future<void> Function(bool downloads) store;
 
   @override
@@ -50,7 +52,11 @@ class _ProfilePageState extends State<ProfilePage> {
     super.didUpdateWidget(oldWidget);
     final key = (b.scope, b.signedIn);
     if (identityKey == key) {
-      if (widget.active && !oldWidget.active) refreshSummary();
+      if (widget.active &&
+          (!oldWidget.active ||
+              oldWidget.resumeRevision != widget.resumeRevision)) {
+        refreshSummary();
+      }
       return;
     }
     identityKey = key;

@@ -28,10 +28,14 @@ void main() {
   final replays = <Completer<bool>>[];
   var replayEnabled = false;
   var stops = 0;
+  final reads = <String>[];
+  var images = false;
   int? serviceReads;
   String? language;
   String? serviceError;
   setUp(() {
+    reads.clear();
+    images = false;
     serviceError = null;
     replayEnabled = false;
     replays.clear();
@@ -41,9 +45,9 @@ void main() {
     serviceWindow = Completer<bool>();
     turns = [];
     serviceOpened = false;
-    messenger.setMockMethodCallHandler(
-      business,
-      (call) async => switch (call.method) {
+    messenger.setMockMethodCallHandler(business, (call) async {
+      reads.add(call.method);
+      return switch (call.method) {
         'state' => {
           'scope': 'a',
           'language': language ?? 'zh',
@@ -58,6 +62,8 @@ void main() {
             'voice',
             if (replayEnabled) 'replayVoice',
             'services',
+            'deviceList',
+            if (images) 'pickChatImage',
             if (serviceReads != null) 'serviceList',
             'devices',
             'downloads',
@@ -84,6 +90,11 @@ void main() {
           stops++;
           return true;
         }(),
+        'devices' => [],
+        'pickChatImage' => {
+          'token': 'photo',
+          'bytes': File('test/fixtures/icon.png').readAsBytesSync(),
+        },
         'services' => () {
           serviceReads = serviceReads! + 1;
           return [
@@ -114,11 +125,11 @@ void main() {
         ],
         'downloads' => [],
         _ => true,
-      },
-    );
-    messenger.setMockMethodCallHandler(
-      host,
-      (call) async => switch (call.method) {
+      };
+    });
+    messenger.setMockMethodCallHandler(host, (call) async {
+      reads.add(call.method);
+      return switch (call.method) {
         'catalog' => [
           {
             'entryId': '1',
@@ -130,8 +141,8 @@ void main() {
           },
         ],
         _ => [],
-      },
-    );
+      };
+    });
     messenger.setMockMethodCallHandler(events, (_) async => null);
   });
   tearDown(() {
@@ -139,6 +150,64 @@ void main() {
       messenger.setMockMethodCallHandler(c, null);
     }
   });
+  testWidgets('shell renders attachment changes without relying on resume', (
+    t,
+  ) async {
+    images = true;
+    await t.pumpWidget(const HostApp());
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('添加图片'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('移除图片'), findsOneWidget);
+    await t.tap(find.byTooltip('移除图片'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('移除图片'), findsNothing);
+    expect(reads, contains('discardChatImage'));
+  });
+
+  testWidgets('resume on profile defers hidden tab reads until visible', (
+    t,
+  ) async {
+    await t.pumpWidget(const HostApp());
+    await t.pumpAndSettle();
+    Future<void> tab(String name) async {
+      await t.tapAt(t.getCenter(find.bySemanticsLabel(name).first));
+      await t.pumpAndSettle();
+    }
+
+    for (final name in ['应用', '设备', '我的']) {
+      await tab(name);
+    }
+    reads.clear();
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      binding.handleAppLifecycleStateChanged(state);
+    }
+    await t.pumpAndSettle();
+    expect(
+      reads.where(
+        ['history', 'catalog', 'snapshot', 'grants', 'devices'].contains,
+      ),
+      isEmpty,
+    );
+    expect(reads.where((m) => m == 'state'), hasLength(1));
+    expect(reads.where((m) => m == 'stopVoice'), hasLength(1));
+    await tab('应用');
+    expect(reads.where((m) => m == 'catalog'), hasLength(1));
+    await tab('设备');
+    expect(reads.where((m) => m == 'devices'), hasLength(1));
+    await tab('应用');
+    expect(reads.where((m) => m == 'catalog'), hasLength(1));
+    await tab('聊天');
+    expect(reads.where((m) => m == 'history'), hasLength(1));
+  });
+
   testWidgets(
     'leaving chat or hiding the host stops playback and ignores late failures',
     (t) async {

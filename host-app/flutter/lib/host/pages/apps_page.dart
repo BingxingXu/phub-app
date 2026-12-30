@@ -1,10 +1,12 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../artwork.dart' show PHubMark, Wallpaper;
@@ -12,6 +14,7 @@ import '../services/business.dart';
 import '../services/channel.dart';
 import '../services/local_apps.dart';
 import '../services/session.dart';
+import '../services/refresh_state.dart';
 import '../widgets/app_tile.dart';
 import 'grants_page.dart';
 import 'app_install.dart';
@@ -23,12 +26,14 @@ class AppsPage extends StatefulWidget {
     this.business,
     this.onStore,
     this.appRevision = 0,
+    this.resumeRevision,
     this.onDownloads,
     this.canManageGrants = true,
     this.embedded = false,
   });
   final HostChannel host;
   final int appRevision;
+  final int? resumeRevision;
   final Business? business;
   final Future<void> Function()? onStore, onDownloads;
   final bool canManageGrants, embedded;
@@ -43,10 +48,8 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   final _scroll = ScrollController();
   StreamSubscription<HostSession>? _events;
   List<HostEntry>? _entries;
-  List<RecentGame> _history = const [];
-  static const _pageSize = 15;
-  bool _more = false, _fetching = false;
-  int _visible = _pageSize;
+  final _recent = RecentApps();
+  bool _fetching = false;
   Map<String, String?> _icons = const {};
   String? _iconUrl(HostEntry entry) =>
       _icons[_supports('entryIcons') ? entry.id : entry.downloadId];
@@ -57,37 +60,28 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     try {
       final icons = await widget.business!.installedIcons(refresh);
       if (!mounted || revision != _revision) return;
-      setState(() => _icons = icons);
+      if (!mapEquals(_icons, icons)) setState(() => _icons = icons);
     } catch (_) {
       // A directory outage must not prevent opening an installed app.
     }
   }
 
   Future<void> _next() async {
-    if (_loading || _fetching || !_more) return;
+    if (_loading || _fetching || !_recent.more) return;
     if (_stored) {
-      setState(() {
-        _visible += _pageSize;
-        _more = _history.length > _visible;
-      });
+      setState(_recent.reveal);
       return;
     }
     final revision = _revision;
     setState(() => _fetching = true);
     try {
       final rows = await widget.host.recent(
-        offset: _history.length,
-        limit: _pageSize + 1,
+        offset: _recent.rows.length,
+        limit: RecentApps.pageSize + 1,
       );
       if (!mounted || revision != _revision) return;
-      final before = _history.length;
-      final seen = _history.map((e) => e.handle).toSet();
       setState(() {
-        _history = [
-          ..._history,
-          ...rows.take(_pageSize).where((e) => seen.add(e.handle)),
-        ];
-        _more = rows.length > _pageSize && _history.length > before;
+        _recent.append(rows);
         _historyFailed = false;
       });
     } catch (_) {
@@ -179,7 +173,9 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    if (widget.resumeRevision == null) {
+      WidgetsBinding.instance.addObserver(this);
+    }
     _refresh();
   }
 
@@ -187,7 +183,9 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
   void didUpdateWidget(AppsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     // A download can start from the role or device tab in the shared market.
-    if (!_navigating && oldWidget.appRevision != widget.appRevision) {
+    if (!_navigating &&
+        (oldWidget.appRevision != widget.appRevision ||
+            oldWidget.resumeRevision != widget.resumeRevision)) {
       unawaited(_refresh());
     }
   }
@@ -212,15 +210,14 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     setState(() => _error = '应用状态已断开，请刷新');
   }
 
-  Future<void> _refreshVisits() async {
+  Future<void> _refreshVisits({bool reset = false}) async {
     if (!_stored || !_feed || !mounted) return;
     final revision = ++_historyRevision;
     try {
       final rows = await widget.business!.visits();
       if (!mounted || revision != _historyRevision) return;
       setState(() {
-        _history = rows;
-        _more = rows.length > _visible;
+        _recent.replace(rows, stored: true, reset: reset);
         _historyFailed = false;
       });
     } catch (_) {
@@ -230,15 +227,13 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool reset = false}) async {
     final revision = ++_revision;
-    _icons = const {};
+    _historyRevision++;
     unawaited(_readGrants());
     setState(() {
       _loading = true;
-      _visible = _pageSize;
       _fetching = false;
-      _more = false;
       _error = null;
     });
     try {
@@ -275,10 +270,14 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       var history = const <RecentGame>[];
       var failed = false;
       if (_stored) {
-        await _refreshVisits();
+        await _refreshVisits(reset: reset);
       } else if (_feed) {
         try {
-          history = await widget.host.recent(limit: _pageSize + 1);
+          history = await _recent.reload(
+            widget.host,
+            reset: reset,
+            current: () => mounted && revision == _revision,
+          );
         } catch (_) {
           failed = true;
         }
@@ -286,8 +285,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
       if (!mounted || revision != _revision) return;
       setState(() {
         if (!_stored) {
-          _more = history.length > _pageSize;
-          _history = history.take(_pageSize).toList();
+          if (!failed) _recent.replace(history, stored: false, reset: reset);
           _historyFailed = failed;
         }
         _loading = false;
@@ -296,13 +294,22 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           _sessions.merge(event);
         }
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted || revision != _revision) return;
+      final keep = _entries != null && temporaryReadFailure(error);
       setState(() {
         _loading = false;
-        _entries = null;
-        _error = '无法读取应用列表';
+        if (!keep) {
+          _entries = null;
+          _icons = const {};
+          _recent.replace([], stored: false, reset: true);
+          _error = '无法读取应用列表';
+        }
       });
+      if (keep) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(context.tr('无法读取应用列表'))));
+      }
     }
   }
 
@@ -734,9 +741,9 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
 
   Widget _home(List<HostEntry> entries) {
     final byId = {for (final app in entries) app.id: app};
-    final visits = (_stored ? _history.take(_visible) : _history).where(
-      (row) => byId.containsKey(row.entry),
-    );
+    final visits = _recent.rows
+        .take(_recent.visible)
+        .where((row) => byId.containsKey(row.entry));
     final tasks = entries.where((entry) {
       final state = _sessions[entry.id]?.state;
       return state != null && state != SessionState.closed;
@@ -758,7 +765,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         return false;
       },
       child: RefreshIndicator(
-        onRefresh: _refresh,
+        onRefresh: () => _refresh(reset: true),
         child: HomeSections(
           key: ValueKey(('apps', business?.scope)),
           controller: _scroll,
@@ -840,7 +847,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
               ],
               if (_historyFailed)
                 TextButton(
-                  onPressed: _more ? _next : _refresh,
+                  onPressed: _recent.more ? _next : _refresh,
                   child: Text(context.tr('重试加载最近使用')),
                 )
               else if (_fetching)
@@ -848,7 +855,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
                   padding: EdgeInsets.all(12),
                   child: CircularProgressIndicator(),
                 )
-              else if (_more)
+              else if (_recent.more)
                 TextButton(onPressed: _next, child: Text(context.tr('加载更多'))),
             ],
           ),
@@ -921,7 +928,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     }
     if (_error != null || entries == null || entries.isEmpty) {
       return RefreshIndicator(
-        onRefresh: _refresh,
+        onRefresh: () => _refresh(reset: true),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: widget.embedded
@@ -972,7 +979,7 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
             : 1;
         if (_feed) return _home(entries);
         return RefreshIndicator(
-          onRefresh: _refresh,
+          onRefresh: () => _refresh(reset: true),
           child: ListView.builder(
             key: const PageStorageKey('host-apps'),
             restorationId: 'host-apps',

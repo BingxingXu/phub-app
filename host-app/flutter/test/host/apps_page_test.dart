@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:cached_network_image_ce/cached_network_image.dart';
+import 'package:phub_desktop/host/services/market_icon_cache.dart';
 
 import 'package:phub_desktop/host/services/local_apps.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,6 +67,7 @@ void main() {
   late List<Map<String, Object>> data;
   late List<Map<String, Object>> snapshot;
   late List<MethodCall> calls;
+  String catalogError = 'auth';
   late bool failCatalog;
   int pageCount = 0;
   List<Map<String, Object>>? visits;
@@ -87,6 +92,7 @@ void main() {
     snapshot = [];
     calls = [];
     failCatalog = false;
+    catalogError = 'auth';
     opening = null;
     messenger.setMockMethodCallHandler(events, (call) async {
       calls.add(call);
@@ -97,7 +103,7 @@ void main() {
       switch (call.method) {
         case 'catalog':
           if (failCatalog) {
-            throw PlatformException(code: 'auth', message: 'sensitive');
+            throw PlatformException(code: catalogError, message: 'sensitive');
           }
           return data;
         case 'recent':
@@ -153,10 +159,29 @@ void main() {
     const port = MethodChannel('phub/icons-test/v1');
     final business = Business(channel: port);
     final reads = <bool>[];
+    final iconsPending = Completer<void>();
+    const url = 'https://example.org/market-icons/ice/1.png';
+    final provider = ResizeImage(
+      CachedNetworkImageProvider(url, cacheManager: marketIconCache),
+      width: 192,
+    );
+    final imageKey = await provider.obtainKey(ImageConfiguration.empty);
+    final recording = ui.PictureRecorder();
+    ui.Canvas(recording).drawColor(const Color(0xff645aff), ui.BlendMode.src);
+    final picture = recording.endRecording();
+    final image = picture.toImageSync(12, 12);
+    picture.dispose();
+    final cache = PaintingBinding.instance.imageCache;
+    cache.putIfAbsent(
+      imageKey,
+      () => OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image))),
+    );
+    addTearDown(() => cache.evict(imageKey));
     messenger.setMockMethodCallHandler(port, (call) async {
       if (call.method == 'installedIcons') {
         reads.add(call.arguments['refresh']);
-        return {'ice': 'test-icon'};
+        if (reads.length > 2) await iconsPending.future;
+        return {'ice': url};
       }
       return {
         'scope': 'owner',
@@ -189,11 +214,23 @@ void main() {
         .where((w) => w.entry.id == 'ice');
     expect(tiles, isNotEmpty);
     expect(
-      tiles.every(
-        (w) => w.iconUrl == 'test-icon' && w.entry.downloadId == null,
-      ),
+      tiles.every((w) => w.iconUrl == url && w.entry.downloadId == null),
       isTrue,
     );
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 16));
+    final tile = find.byType(EntryIcon).first;
+    expect(cache.containsKey(imageKey), isTrue);
+    expect(
+      find.descendant(of: tile, matching: find.byType(Image)),
+      findsOneWidget,
+    );
+    expect(t.widget<EntryIcon>(tile).iconUrl, url);
+    iconsPending.complete();
+    await t.pumpAndSettle();
+    expect(t.widget<EntryIcon>(tile).iconUrl, url);
   });
 
   testWidgets('Embedded library pages on upward scroll and resets on pull', (
@@ -262,6 +299,10 @@ void main() {
     expect(find.byType(ListView), findsNWidgets(2));
     final before = t.getTopLeft(downloaded);
     await t.drag(list, const Offset(0, -1500));
+    await t.pumpAndSettle();
+    expect(find.text('ICE-X · row-17'), findsOneWidget);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await t.pumpAndSettle();
     expect(find.text('ICE-X · row-17'), findsOneWidget);
     expect(t.getTopLeft(downloaded), before);
@@ -653,6 +694,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('关闭中'), findsOneWidget);
     expect(find.textContaining('运行中'), findsNothing);
+  });
+
+  testWidgets('catalog retry keeps prior rows only for a transient failure', (
+    t,
+  ) async {
+    await launch(t);
+    failCatalog = true;
+    catalogError = 'failed';
+    await t.tap(find.byTooltip('刷新应用'));
+    await t.pumpAndSettle();
+    expect(find.text('ICE-X'), findsWidgets);
+    catalogError = 'account_changed';
+    await t.tap(find.byTooltip('刷新应用'));
+    await t.pumpAndSettle();
+    expect(find.text('ICE-X'), findsNothing);
   });
 
   testWidgets('Resuming in the middle of the list preserves scroll position', (

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'business.dart';
 
 /// One channel and one owner per Flutter engine. Only invalidate consumers
@@ -44,6 +45,12 @@ final navigationProvider = NotifierProvider<HostNavigation, NavigationState>(
   HostNavigation.new,
 );
 
+final draftChangesProvider = Provider.autoDispose<void>((ref) {
+  final drafts = ref.watch(businessProvider.select((b) => b.drafts));
+  drafts.addListener(ref.notifyListeners);
+  ref.onDispose(() => drafts.removeListener(ref.notifyListeners));
+});
+
 final inboxProvider = FutureProvider.autoDispose
     .family<List<Conversation>, String>((ref, scope) async {
       final (owner, _) = ref.watch(
@@ -53,3 +60,47 @@ final inboxProvider = FutureProvider.autoDispose
       final rows = await ref.read(businessProvider).conversations();
       return [...rows]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     }, retry: (_, _) => null);
+
+/// A resume invalidates mounted tabs once. A tab's first build already loads
+/// its data. Repeated background trips while hidden need only one later read.
+class TabRefresh {
+  final _pending = <int>{};
+  final _versions = <int, int>{};
+
+  int version(int tab) => _versions[tab] ?? 0;
+
+  void invalidate(Set<int> visited) => _pending.addAll(visited);
+
+  bool activate(int tab) {
+    if (!_pending.remove(tab)) return false;
+    _versions[tab] = version(tab) + 1;
+    return true;
+  }
+
+  void reset() {
+    _pending.clear();
+    _versions.clear();
+  }
+}
+
+// Keep chat controls out of the scaffold's rebuild path.
+final chatControlsProvider = Provider(
+  (ref) => ref.watch(
+    businessProvider.select(
+      (b) => (
+        b.stateRevision,
+        b.error,
+        b.busy,
+        b.selected,
+        b.replaying,
+        b.loadingHistory,
+        b.hasMore,
+        b.messages.isEmpty,
+        b.attachment,
+        b.pickingImage,
+        b.transcribing,
+        b.voice,
+      ),
+    ),
+  ),
+);

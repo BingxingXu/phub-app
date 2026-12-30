@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'avatar_runtime.dart';
+import 'chat_state.dart';
+import 'refresh_state.dart';
 import 'ble_manager.dart';
 import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
@@ -18,6 +20,8 @@ import 'service_catalog.dart';
 import 'distribution.dart';
 import 'service_worker.dart';
 import 'video_queue.dart';
+
+export 'chat_state.dart' show ChatKey;
 
 class ChatRole {
   const ChatRole(
@@ -32,8 +36,6 @@ class ChatRole {
   final bool editable;
   final String id, name, description;
 }
-
-typedef ChatKey = ({String role, String? thread});
 
 /// The archive token belongs to a single engine and version of the last message.
 /// A removed role has no live ChatKey but its local history is still recoverable.
@@ -849,24 +851,23 @@ class Business extends ChangeNotifier {
 
   String companionRole = '';
   Map<String, String> profileDetails = const {};
+  int stateRevision = 0;
   int inboxRevision = 0;
   int appRevision = 0, serviceRevision = 0;
   int accountRevision = 0;
   String? _thread;
   String? get thread => _thread;
   ChatKey get selected => (role: roleId, thread: _thread);
-  String draftFor(ChatKey key) => _drafts[key] ?? '';
-  Iterable<ChatKey> get draftKeys => _drafts.keys;
+  final drafts = ChatDrafts();
+  final streaming = StreamingReply();
+  String get partial => streaming.text;
+  String draftFor(ChatKey key) => drafts.read(key);
+  Iterable<ChatKey> get draftKeys => drafts.keys;
   Map<String, Object?> _target(ChatKey key) => {
     'role': key.role,
     if (key.thread != null) 'thread': key.thread,
   };
-  String scope = '',
-      name = '',
-      model = '',
-      engine = 'local',
-      roleId = '',
-      partial = '';
+  String scope = '', name = '', model = '', engine = 'local', roleId = '';
   bool signedIn = false,
       localReady = false,
       cloudReady = false,
@@ -876,7 +877,6 @@ class Business extends ChangeNotifier {
   List<ChatRole> roles = const [];
   List<ChatLine> messages = const [];
   Set<String> _capabilities = {};
-  final _drafts = <ChatKey, String>{};
   ({String token, Uint8List bytes, ChatKey key, String engine})? _photo;
   bool pickingImage = false;
   Uint8List? get attachment =>
@@ -948,17 +948,7 @@ class Business extends ChangeNotifier {
   }
 
   String get draft => draftFor(selected);
-  int draftRevision = 0;
-  set draft(String value) {
-    if (roleId.isEmpty || draft == value) return;
-    if (value.isEmpty) {
-      _drafts.remove(selected);
-    } else {
-      _drafts[selected] = value;
-    }
-    draftRevision++;
-    _update();
-  }
+  set draft(String value) => drafts.write(selected, value);
 
   bool supports(String cap) => _capabilities.contains(cap);
   bool get busy => _turn != null;
@@ -995,8 +985,7 @@ class Business extends ChangeNotifier {
     if (call.method != 'delta' || !busy) return;
     final args = call.arguments as Map;
     if (args['scope'] == scope && args['requestId'] == _turn) {
-      partial += args['text'] as String;
-      _update();
+      streaming.append(args['text'] as String);
     }
   }
 
@@ -1038,7 +1027,7 @@ class Business extends ChangeNotifier {
     return value;
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool refreshChat = true}) async {
     final revision = ++_revision;
     try {
       final s = (await _port.invokeMapMethod<String, dynamic>('state', {}))!;
@@ -1056,8 +1045,9 @@ class Business extends ChangeNotifier {
           ),
       ];
       if (next.isEmpty) throw const FormatException();
-      if (next != scope) {
-        _reset();
+      final changedOwner = next != scope;
+      if (changedOwner) {
+        _reset(keepDrafts: true);
         scope = next;
       }
       storageKey = s['storageKey'] as String? ?? '';
@@ -1077,7 +1067,8 @@ class Business extends ChangeNotifier {
       companionRole = s['companionRole'] as String? ?? '';
       profileDetails =
           (s['profileDetails'] as Map?)?.cast<String, String>() ?? const {};
-      inboxRevision++;
+      stateRevision++;
+      if (refreshChat || changedOwner) inboxRevision++;
       signedIn = s['signedIn'] == true;
       name = s['name'] as String;
       model = s['model'] as String;
@@ -1087,10 +1078,10 @@ class Business extends ChangeNotifier {
       voice = s['voice'] == true;
       roles = cards;
       _capabilities = Set<String>.from(s['capabilities'] as List);
-      _drafts.removeWhere(
-        (key, _) =>
-            (!supports('threads') && key.thread != null) ||
-            !cards.any((card) => card.id == key.role),
+      drafts.bind(next);
+      drafts.retain(
+        cards.map((r) => r.id).toSet(),
+        threads: supports('threads'),
       );
       if (_photo != null &&
           (engine != _photo?.engine ||
@@ -1111,10 +1102,12 @@ class Business extends ChangeNotifier {
       }
       error = null;
       _update();
-      if (!busy && roleId.isNotEmpty) await _load();
+      if ((refreshChat || changedOwner) && !busy && roleId.isNotEmpty) {
+        await _load();
+      }
     } catch (e) {
       if (revision != _revision || _closed) return;
-      _reset();
+      _reset(keepDrafts: temporaryReadFailure(e));
       error = businessError(e);
       _update();
     }
@@ -1130,7 +1123,17 @@ class Business extends ChangeNotifier {
     );
   }
 
-  void _reset() {
+  Future<void> refreshChatData() async {
+    if (!ready || _closed) return;
+    inboxRevision++;
+    if (!busy && roleId.isNotEmpty) {
+      await _load();
+    } else {
+      _update();
+    }
+  }
+
+  void _reset({bool keepDrafts = false}) {
     _ble?.dispose();
     _ble = null;
     _videoQueue?.close();
@@ -1149,14 +1152,15 @@ class Business extends ChangeNotifier {
     _transcriber?.close();
     _transcriber = null;
     _nativePicker = false;
-    _localOwner = storageKey = scope = name = model = partial = roleId = '';
+    _localOwner = storageKey = scope = name = model = roleId = '';
+    streaming.clear();
     customReady = false;
     signedIn = localReady = cloudReady = voice = loadingHistory = hasMore =
         false;
     _turn = null;
     _selection++;
     _thread = null;
-    _drafts.clear();
+    drafts.disconnect(temporary: keepDrafts);
     _photo = null;
     pickingImage = false;
     appVersion = '';
@@ -1222,7 +1226,7 @@ class Business extends ChangeNotifier {
     roleId = id;
     _thread = thread;
     _limit = 50;
-    partial = '';
+    streaming.clear();
     error = null;
     messages = [];
     hasMore = false;
@@ -1281,7 +1285,7 @@ class Business extends ChangeNotifier {
     _history++;
     loadingHistory = false;
     error = null;
-    partial = '';
+    streaming.clear();
     if (recording == null) draft = '';
     final previous = messages;
     messages = [
@@ -1345,7 +1349,7 @@ class Business extends ChangeNotifier {
     } finally {
       if (request == _turn) {
         _turn = null;
-        partial = '';
+        streaming.clear();
         _update();
       }
     }
@@ -1444,7 +1448,7 @@ class Business extends ChangeNotifier {
       return;
     }
     _turn = null;
-    partial = '';
+    streaming.clear();
     if (messages.lastOrNull?.role == 'user') {
       if (draft.isEmpty) draft = messages.last.text;
       messages = messages.sublist(0, messages.length - 1);
@@ -1632,11 +1636,7 @@ class Business extends ChangeNotifier {
     if (thread.isEmpty) throw PlatformException(code: 'invalid');
     final target = (role: destination.id, thread: thread);
     if (row.key case final ChatKey source) {
-      final draft = _drafts.remove(source);
-      if (draft != null) {
-        _drafts[target] = draft;
-        draftRevision++;
-      }
+      drafts.move(source, target);
     }
     inboxRevision++;
     await selectRole(destination.id, thread: thread);
@@ -1653,7 +1653,7 @@ class Business extends ChangeNotifier {
     if (!await _call<bool>('clear', _target(key))) {
       throw PlatformException(code: 'failed');
     }
-    _drafts.remove(key);
+    drafts.write(key, '');
     if (_photo?.key == key) removeAttachment();
     inboxRevision++;
     if (key == selected && !busy) {
@@ -1735,8 +1735,9 @@ class Business extends ChangeNotifier {
     Future<List<StoreItem>> offers(List rows) async {
       if (downloaded && !Platform.isAndroid) {
         final copies = await localEntries();
-        if (_closed || scope != identity)
+        if (_closed || scope != identity) {
           throw PlatformException(code: 'account_changed');
+        }
         return [
           for (final row in rows.whereType<Map>()) StoreItem(row),
           for (final copy in copies)
@@ -1758,8 +1759,9 @@ class Business extends ChangeNotifier {
         for (final e in await localEntries())
           if (e.release != null) (e.project, e.release): e,
       };
-      if (_closed || scope != identity)
+      if (_closed || scope != identity) {
         throw PlatformException(code: 'account_changed');
+      }
       return [
         for (final row in rows.whereType<Map>())
           StoreItem(
@@ -1771,7 +1773,7 @@ class Business extends ChangeNotifier {
                       row['packageRelease'],
                       row['packageBuild'],
                     ).project,
-                    row['packageRelease'],
+                    row['packageRelease'] as String?,
                   )]
                 : null,
           ),
@@ -1862,6 +1864,8 @@ class Business extends ChangeNotifier {
     _port.setMethodCallHandler(null);
     _catalog.cancel();
     _closed = true;
+    drafts.dispose();
+    streaming.dispose();
     super.dispose();
   }
 }

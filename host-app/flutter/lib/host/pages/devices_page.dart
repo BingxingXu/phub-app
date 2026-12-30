@@ -4,15 +4,20 @@ import '../services/service_catalog.dart' show avatarServiceId;
 import 'android_device.dart';
 import 'service_detail.dart';
 import '../widgets/host_glass.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/business.dart';
+import '../services/refresh_state.dart';
+import '../services/host_state.dart';
 
 /// A read-only snapshot. Discovery and control require an explicit tap.
 class DevicesPage extends StatefulWidget {
-  const DevicesPage({super.key, required this.business});
+  const DevicesPage({super.key, required this.business, this.resumeRevision});
+  final int? resumeRevision;
 
   final Business business;
 
@@ -26,7 +31,17 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    if (widget.resumeRevision == null) {
+      WidgetsBinding.instance.addObserver(this);
+    }
+  }
+
+  @override
+  void didUpdateWidget(DevicesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.resumeRevision != widget.resumeRevision) {
+      _deviceRevision++;
+    }
   }
 
   @override
@@ -58,9 +73,8 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     });
     void notify(String message) {
       if (!active()) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.tr(message))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(context.tr(message))));
     }
 
     bool reviewing = false;
@@ -69,9 +83,8 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       if (row == null || !active()) return;
       final id = row['serviceId'], version = row['version'];
       if (id is! String ||
-          !RegExp(
-            r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
-          ).hasMatch(id) ||
+          !RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+              .hasMatch(id) ||
           (version != null &&
               (version is! String ||
                   !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)))) {
@@ -153,11 +166,26 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     _serviceRevision++;
   });
 
+  Widget _panels({required TransitionBuilder builder}) {
+    if (widget.resumeRevision == null) {
+      return ListenableBuilder(listenable: widget.business, builder: builder);
+    }
+    return Consumer(
+      builder: (context, ref, _) {
+        ref.watch(
+          businessProvider.select(
+            (b) => (b.stateRevision, b.serviceRevision, scoreState(b.score)),
+          ),
+        );
+        return builder(context, null);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final b = widget.business;
-    return ListenableBuilder(
-      listenable: b,
+    return _panels(
       builder: (context, _) {
         final readable = b.supports('deviceList') || b.supports('serviceList');
         // Local inventory can be available without a configured market.
@@ -182,9 +210,8 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
                 );
                 if (!context.mounted) return;
                 if (message != null) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(message)));
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(SnackBar(content: Text(message)));
                   setState(() => _serviceRevision++);
                 }
               }
@@ -227,9 +254,9 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
                         child: Text(
                           context.tr('这里显示上次记录的状态。刷新列表不会搜索附近的设备。'),
                           style: TextStyle(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
                             fontSize: 13,
                           ),
                         ),
@@ -269,7 +296,10 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
 
-  Future<List<Map>>? _snapshot;
+  final _cache = PanelSnapshot<List<Map>>();
+  Future<({List<Map>? data, Object? error})>? _snapshot;
+  Future<({List<Map>? data, Object? error})> _read() =>
+      _cache.read(() => widget.business.connectedItems(services));
   bool _opening = false;
   String? _error;
   bool get services => widget.services;
@@ -278,16 +308,14 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
   @override
   void initState() {
     super.initState();
-    _snapshot = widget.readable
-        ? widget.business.connectedItems(services)
-        : null;
+    _snapshot = widget.readable ? _read() : null;
   }
 
   @override
   void didUpdateWidget(_Panel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.readable && oldWidget.revision != widget.revision) {
-      _snapshot = widget.business.connectedItems(services);
+      _snapshot = _read();
     }
   }
 
@@ -304,7 +332,7 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
     if (mounted && b.scope == owner) {
       setState(() {
         _opening = false;
-        if (widget.readable) _snapshot = b.connectedItems(services);
+        if (widget.readable) _snapshot = _read();
         _error = previousError == b.error ? null : b.error;
       });
     }
@@ -344,7 +372,7 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
       ),
     );
     if (changed == true && mounted && owner == b.scope) {
-      final next = b.connectedItems(true);
+      final next = _read();
       setState(() {
         _snapshot = next;
       });
@@ -420,22 +448,25 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
         if (available && (!services || !widget.readable))
           const SizedBox(height: 8),
         if (_snapshot != null)
-          FutureBuilder<List<Map>>(
+          FutureBuilder<({List<Map>? data, Object? error})>(
             future: _snapshot,
             builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return Column(
+              final error = snapshot.data?.error;
+              final rows = snapshot.data?.data;
+              Widget? retry;
+              if (error != null) {
+                retry = Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      context.tr(businessError(snapshot.error!)),
+                      context.tr(businessError(error)),
                       style: TextStyle(color: Color(0xff903746)),
                     ),
                     TextButton.icon(
                       icon: Icon(CupertinoIcons.arrow_clockwise),
                       label: Text(context.tr('重试')),
                       onPressed: () {
-                        final next = widget.business.connectedItems(services);
+                        final next = _read();
                         setState(() {
                           _snapshot = next;
                         });
@@ -444,8 +475,8 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
                   ],
                 );
               }
-              final rows = snapshot.data;
-              if (rows == null) return const LinearProgressIndicator();
+              if (rows == null) return retry ?? const LinearProgressIndicator();
+              if (rows.isEmpty && retry != null) return retry;
               if (rows.isEmpty) {
                 return HomeEmpty(
                   services
@@ -464,6 +495,7 @@ class _PanelState extends State<_Panel> with AutomaticKeepAliveClientMixin {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  ?retry,
                   if (!services)
                     _description(complete ? '$count  ·  $status' : count),
                   if (services)
@@ -627,9 +659,8 @@ class _Entry extends StatelessWidget {
         ? null
         : CircleAvatar(
             radius: 19,
-            backgroundColor: Theme.of(
-              context,
-            ).colorScheme.primary.withValues(alpha: .09),
+            backgroundColor: Theme.of(context).colorScheme.primary
+                .withValues(alpha: .09),
             child: Icon(
               CupertinoIcons.bluetooth,
               size: 22,

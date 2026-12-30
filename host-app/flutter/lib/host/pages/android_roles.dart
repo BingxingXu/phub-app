@@ -1,6 +1,7 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
 import '../widgets/avatar_view.dart';
+
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
@@ -136,7 +137,20 @@ class AndroidRolePortrait extends StatelessWidget {
     if (roleId.isEmpty) return fallback;
     return Consumer(
       builder: (context, ref, _) {
-        final photo = ref.watch(_photos((roleId, remote))).asData?.value;
+        final portrait = ref.watch(_photos((roleId, remote)));
+        // A pending disk read is not evidence that the role has no portrait.
+        if (portrait.isLoading) {
+          return SizedBox.square(
+            dimension: size,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              ),
+            ),
+          );
+        }
+        final photo = portrait.asData?.value;
         if (photo == null) return fallback;
         return ClipOval(
           child: Image.memory(

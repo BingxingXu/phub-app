@@ -1,4 +1,5 @@
 import '../../strings.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show SliverConstraints;
@@ -56,6 +57,7 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     _chat = InMemoryChatController();
     _sync();
     b.addListener(_sync);
+    b.streaming.addListener(_sync);
     widget.focus.addListener(_onFocus);
   }
 
@@ -64,8 +66,10 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.business != b) {
       oldWidget.business.removeListener(_sync);
+      oldWidget.business.streaming.removeListener(_sync);
       _sync();
       b.addListener(_sync);
+      b.streaming.addListener(_sync);
     }
     if (oldWidget.focus != widget.focus) {
       oldWidget.focus.removeListener(_onFocus);
@@ -76,6 +80,7 @@ class _ChatTranscriptState extends State<ChatTranscript> {
   @override
   void dispose() {
     b.removeListener(_sync);
+    b.streaming.removeListener(_sync);
     widget.focus.removeListener(_onFocus);
     _chat.dispose();
     _gap.dispose();

@@ -146,6 +146,26 @@ void main() {
   );
 
   testWidgets(
+    'device refresh keeps the previous snapshot on transient failure',
+    (t) async {
+      capabilities = ['deviceList'];
+      await mount(t);
+      await t.pumpAndSettle();
+      listError = 'failed';
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('耳机'), findsOneWidget);
+      expect(find.text('重试'), findsOneWidget);
+      listError = null;
+      devices = [];
+      await t.tap(find.text('重试'));
+      await t.pumpAndSettle();
+      expect(find.text('耳机'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'returning to the app keeps installed services and device rows visible',
     (tester) async {
       capabilities = ['deviceList', 'serviceList'];

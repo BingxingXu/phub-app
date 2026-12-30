@@ -1,5 +1,6 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,9 +27,10 @@ class InboxPage extends ConsumerWidget {
     final ink = colors.onSurface;
     final secondary = colors.onSurfaceVariant;
     final accent = colors.primary;
+    ref.watch(draftChangesProvider);
     final (owner, active, busy, _, _) = ref.watch(
       businessProvider.select(
-        (b) => (b.scope, b.selected, b.busy, b.draftRevision, b.inboxRevision),
+        (b) => (b.scope, b.selected, b.busy, b.roles, b.inboxRevision),
       ),
     );
     final b = ref.read(businessProvider);

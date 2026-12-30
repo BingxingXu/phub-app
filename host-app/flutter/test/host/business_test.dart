@@ -71,6 +71,47 @@ void main() {
   });
 
   test(
+    'a temporary state failure restores drafts only for the verified owner',
+    () async {
+      business.draft = 'keep';
+      final read = native['state']!;
+      native['state'] = (_) => throw PlatformException(code: 'failed');
+      await business.refresh();
+      expect(business.ready, isFalse);
+      expect(business.draft, isEmpty);
+      native['state'] = read;
+      await business.refresh();
+      expect(business.draft, 'keep');
+      native['state'] = (_) => throw PlatformException(code: 'failed');
+      await business.refresh();
+      state['scope'] = 'owner:2';
+      native['state'] = read;
+      await business.refresh();
+      expect(business.draft, isEmpty);
+      state['scope'] = 'owner:1';
+      await business.refresh();
+      expect(business.draft, isEmpty);
+    },
+  );
+
+  test('stream deltas and typing stay local to the conversation', () async {
+    final response = Completer<Map>();
+    native['send'] = (_) => response.future;
+    var updates = 0;
+    business.addListener(() => updates++);
+    business.draft = 'hello';
+    final typing = updates;
+    final turn = business.send('hello');
+    final before = updates;
+    await delta(requests('send').single.arguments['requestId'], 'a');
+    final during = updates;
+    response.complete({'text': 'answer'});
+    await turn;
+    expect(typing, 0);
+    expect(during, before);
+  });
+
+  test(
     'Lexicon import validates before installation and preserves the switch',
     () async {
       state['capabilities'] = [
