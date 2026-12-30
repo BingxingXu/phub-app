@@ -12,6 +12,7 @@
 #include "lynx_native_view.h"
 #include "../media/registration.h"
 #include "../media/quality.h"
+#include "../media/hls_source.h"
 
 namespace phub::lynx_host {
 struct Media {
@@ -52,11 +53,14 @@ class Video final : public lynx::pub::LynxNativeView {
   RECT bounds_{};
   bool ready_=false, wanted_=false, seeking_=false, failed_=false, painted_=false;
   int64_t resume_=0, lastPosition_=-1;
+  float playbackRate_=1;
   std::string playback_, previousMp4_;
   void Forget(bool keepIdentity=false) {
     if (!keepIdentity) playback_.clear();
     previousMp4_.clear();
+    cursor_={};
     resume_=0;
+    playbackRate_=1;
     wanted_=seeking_=painted_=false;
   }
   bool attached_ = false, muted_ = false;
@@ -73,7 +77,7 @@ class Video final : public lynx::pub::LynxNativeView {
   uint64_t candidate_ = 0;
   std::string sourceId_;
   void Offer() {
-    if (license_.Protected()) return;
+    if (license_.Protected() || hls_) return;
     using Op=video::PlaybackOp;
     auto tracks=context_.bridge->OpenTracks(src_,Sources(),tracks_);
     auto current=std::move(tracks.current);
@@ -96,7 +100,10 @@ class Video final : public lynx::pub::LynxNativeView {
         else player_->Pause();
       } else if (op==Op::seek) player_->Seek(static_cast<int64_t>(value));
       else if (op==Op::volume) player_->Volume(static_cast<float>(value));
-      else if (op==Op::speed) player_->Speed(static_cast<float>(value));
+      else if (op==Op::speed) {
+        player_->Speed(static_cast<float>(value));
+        playbackRate_=static_cast<float>(value);
+      }
     });
   }
 #endif
@@ -109,7 +116,22 @@ class Video final : public lynx::pub::LynxNativeView {
 #endif
   }
   using Reply = std::function<void(int,Value&&)>;
+  bool hls_=false, hlsHint_=false;
+  uint64_t estimate_=0, nextAdaptation_=0;
+  std::shared_ptr<hls::Stream> stream_;
+  hls::Cursor cursor_;
   media::QualityMenu menu_;
+  void HLSMenu() {
+    const auto& heights=stream_->Heights();
+    if (heights.empty()) { menu_={}; return; }
+    menu_.options={{"auto","自动"}};
+    for (int height:heights) {
+      auto id=std::to_string(height);
+      menu_.options.emplace_back(id,id+"P");
+    }
+    if (!menu_.Contains(menu_.current)) menu_.current="auto";
+    DisplayMenu();
+  }
   media::QualityRequest quality_;
   media::QualitySource fallback_;
   Reply pending_;
@@ -131,20 +153,22 @@ class Video final : public lynx::pub::LynxNativeView {
     TriggerEvent(name,std::move(detail));
   }
   void DisplayMenu() {
-    if (player_) player_->SetQualityMenu(controls_ && painted_ && !playback_.empty() ? menu_ : media::QualityMenu{},
+    if (player_) player_->SetQualityMenu(controls_ && painted_ && (hls_ || !playback_.empty()) ? menu_ : media::QualityMenu{},
       [this](std::string id){ Select(id,{}); });
   }
   void CompleteQuality(const std::string& error) {
     if (quality_.target.empty()) return;
     const auto id=quality_.target;
+    const bool adapting=estimate_!=0;
+    estimate_=0;
     if (player_) player_->QualityDeadline(false);
     quality_.Cancel();
     auto done=std::move(pending_);
     pending_={};
     if (error.empty()) {
       if (menu_.Contains(id)) menu_.current=id;
-      QualityEvent("qualitychange",id);
-    } else if (error!="cancelled") QualityEvent("qualityerror",id,{},error);
+      if (!adapting) QualityEvent("qualitychange",id);
+    } else if (!adapting && error!="cancelled") QualityEvent("qualityerror",id,{},error);
     Finish(std::move(done),error);
   }
   void CancelQuality() {
@@ -158,16 +182,30 @@ class Video final : public lynx::pub::LynxNativeView {
       player_.reset();
     }
   }
-  void Select(const std::string& id,Reply done) {
+  void Select(const std::string& id,Reply done,uint64_t estimate=0) {
     if (license_.Protected()) return Finish(std::move(done),"unavailable");
     if (quality_.Preparing()) return Finish(std::move(done),"busy");
-    if (!player_ || failed_ || !painted_ || seeking_ || playback_.empty() || !menu_.Contains(id))
+    if (!player_ || failed_ || !painted_ || seeking_ || (!hls_ && playback_.empty()) || !menu_.Contains(id))
       return Finish(std::move(done),"invalid_value");
     CancelQuality();
-    if (id==menu_.current) return Finish(std::move(done));
+    if (!estimate && id==menu_.current) return Finish(std::move(done));
     pending_=std::move(done);
     try {
       auto token=quality_.Begin(id);
+      if (hls_) {
+        context_.bridge->CheckHLS(src_);
+        resume_=player_->Position();
+        cursor_=stream_->Position(resume_>0 ? uint64_t(resume_) : 0);
+        muted_=player_->Muted();
+        fullscreen_=player_->Fullscreen();
+        estimate_=estimate;
+        nextAdaptation_=GetTickCount64()+12000;
+        quality_.Take(token);
+        fallback_={src_,{},{}};
+        player_.reset();
+        Open();
+        return;
+      }
       player_->QualityDeadline(true);
       QualityEvent("qualityrequest",id,token);
     } catch (...) {
@@ -211,7 +249,7 @@ class Video final : public lynx::pub::LynxNativeView {
       media::Require(raw.size()<=80000);
       auto command=nlohmann::json::parse(raw);
       auto action=command.at("action").get<std::string>();
-      if (action=="list") return Finish(std::move(reply),{},playback_.empty() ? media::QualityMenu{}.List() : menu_.List());
+      if (action=="list") return Finish(std::move(reply),{},!hls_ && playback_.empty() ? media::QualityMenu{}.List() : menu_.List());
       if (action=="select") {
         auto id=command.at("id").get<std::string>();
         return Select(id,std::move(reply));
@@ -250,13 +288,26 @@ class Video final : public lynx::pub::LynxNativeView {
       lastPosition_=-1;
       cycle_={};
       ready_=seeking_=failed_=painted_=false;
-      player_ = context_.make(context_.hwnd,bounds_,src_,license_.Protected() ? "" : Sources(),
-                              tracks_,license_.Get(),muted_,[this](const char* event) {
+      auto notify=[this](const char* event) {
         if (failed_ || !player_) return;
         if (!std::strcmp(event,"play")) cycle_.Play();
         if (!std::strcmp(event,"ended")) {
           if (quality_.Preparing()) return player_->PostError();
-          if (!cycle_.End()) return;
+          // ENDLIST can arrive after the last window has already played.
+          if (hls_ && stream_->Finished()) {
+            if (!cursor_.follow || cycle_.ended) return;
+            cycle_.ended=true;
+          } else {
+            if (!cycle_.End()) return;
+            if (hls_ && stream_->Next().follow) {
+              cursor_=stream_->Next();
+              muted_=player_->Muted();
+              fullscreen_=player_->Fullscreen();
+              resume_=0;
+              player_.reset();
+              return Open();
+            }
+          }
         } else if (cycle_.ended && (!std::strcmp(event,"pause") || !std::strcmp(event,"timeupdate"))) return;
         player_->DanmakuEvent(event);
 #ifdef PHUB_MEDIA_PREVIEW
@@ -279,6 +330,11 @@ class Video final : public lynx::pub::LynxNativeView {
             if (current==lastPosition_) return;
             const auto duration=player_->Duration();
             lastPosition_=current;
+            if (hls_ && quality_.target.empty() && wanted_ && menu_.current=="auto" &&
+                current+4000<duration && GetTickCount64()>=nextAdaptation_) {
+              auto estimate=stream_->TakeEstimate();
+              if (estimate) return Select("auto",{},estimate);
+            }
             Value detail(Value::kCreateAsMapTag);
             detail.SetProperty("current",Value(current/1000.0));
             detail.SetProperty("duration",Value(duration/1000.0));
@@ -316,18 +372,36 @@ class Video final : public lynx::pub::LynxNativeView {
         // Media Foundation "loaded" is metadata readiness, not a first frame.
         if (std::strcmp(event, "loaded") == 0) {
           ready_ = true;
+          if (hls_) {
+            if (!cursor_.url.empty()) resume_=int64_t(stream_->Resume());
+            HLSMenu();
+            if (quality_.Preparing() && !menu_.Contains(quality_.target)) return player_->PostError();
+          }
 #ifdef PHUB_MEDIA_PREVIEW
           try { Offer(); }
           catch (...) { Withdraw(); }
 #endif
           try {
+            if (playbackRate_!=1) player_->Speed(playbackRate_);
             seeking_=resume_>0 || (quality_.Preparing() && !wanted_);
             if (seeking_) player_->Seek(resume_);
             else if (wanted_) player_->Play();
           } catch (...) { return player_->PostError(); }
         }
         TriggerEvent(event, Value(Value::kCreateAsMapTag));
-      });
+      };
+      if (hls_) {
+        media::Require(!license_.Protected() && tracks_.empty() && sources_.empty() && menuRaw_.empty());
+        auto id=quality_.Preparing() ? quality_.target : menu_.current;
+        auto input=media::HLSSource::Start(context_.bridge,src_,id.empty() ? "auto" : id,estimate_,cursor_);
+        stream_=std::move(input.stream);
+        player_=std::make_unique<media::Player>(context_.hwnd,bounds_,std::move(input.fetch),std::move(notify),
+                                                media::Fetch{},false,std::move(input.ready),std::move(input.tracks));
+        if (muted_) player_->Mute(true);
+      } else {
+        player_=context_.make(context_.hwnd,bounds_,src_,license_.Protected() ? "" : Sources(),
+                              tracks_,license_.Get(),muted_,std::move(notify));
+      }
       player_->SetDanmaku(danmaku_);
       if (fullscreen_) player_->Fullscreen(true);
       if (quality_.Preparing()) player_->QualityDeadline(true);
@@ -345,6 +419,7 @@ class Video final : public lynx::pub::LynxNativeView {
   void OnAttach() override { attached_ = true; Open(); }
   void OnDetach() override {
     attached_=false;
+    stream_.reset();
     CancelQuality();
     Withdraw();
     Forget(true);
@@ -394,7 +469,9 @@ class Video final : public lynx::pub::LynxNativeView {
       const bool bare=!src.empty() && !sources && !tracks && list.empty() && pair.empty() &&
                       !props.HasProperty("quality-menu") && raw.empty();
       const bool keyChanged=license_.Update(src,bare,std::move(keys));
-      const bool changed=keyChanged || id!=playback_ || src!=declared_.src ||
+      if (props.HasProperty("media-type")) hlsHint_=props.GetProperty("media-type").StdString()=="hls";
+      const bool hls=hlsHint_ || phub::hls::Manifest(src);
+      const bool changed=hls!=hls_ || keyChanged || id!=playback_ || src!=declared_.src ||
                          list!=declared_.sources || pair!=declared_.tracks;
       if (update) {
         try { danmaku_=media::Danmaku::Parse(props.GetProperty("danmaku").StdString()); }
@@ -404,7 +481,12 @@ class Video final : public lynx::pub::LynxNativeView {
         declared_={src,list,pair};
         fullscreen_=player_ && player_->Fullscreen() && (cycle_.ended || (!id.empty() && id==playback_));
         CancelQuality();
-        menu_=media::QualityMenu::Parse(menuRaw_);
+        stream_.reset();
+        cursor_={};
+        estimate_=0;
+        hls_=hls;
+        nextAdaptation_=0;
+        menu_=hls_ ? media::QualityMenu{} : media::QualityMenu::Parse(menuRaw_);
         // A retry after a failed quality change may only restore the
         // original, freshly authorized single-file source on this element.
         const bool restore=failed_ && !previousMp4_.empty() && previousMp4_==src && pair.empty();
@@ -422,7 +504,7 @@ class Video final : public lynx::pub::LynxNativeView {
         tracks_=std::move(pair);
         Open();
       } else {
-        if (menu) {
+        if (menu && !hls_) {
           if (!quality_.Preparing()) CancelQuality();
           auto next=media::QualityMenu::Parse(menuRaw_);
           if (next.Contains(menu_.current)) next.current=menu_.current;

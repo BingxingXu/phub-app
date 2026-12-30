@@ -133,11 +133,11 @@ class MediaBuild(unittest.TestCase):
         self.project("media_authorized_test", "PHUB_MEDIA_FLUTTER_CODEC=1")
         self.project("media_timeline_test", "PHUB_VIDEO_HOOKS=1")
         cases = [{"name": name, "command": [name + ".exe"]} for name in (
-            "media_routes", "media_danmaku", "media_watch", "media_timeline",
+            "media_routes", "media_hls", "media_danmaku", "media_watch", "media_timeline",
             "media_authorized", "network_media_contract", "media_native_smoke", "media_native_decode")]
         output.return_value = json.dumps({"tests": cases})
         verify.verify_test_targets(self.root)
-        for case in cases[-2:]:
+        for case in cases:
             rest = [row for row in cases if row != case]
             disabled = dict(case, properties=[{"name": "DISABLED", "value": True}])
             for rows in (rest, rest + [disabled], rest + [dict(case, command=[])]):
@@ -148,7 +148,7 @@ class MediaBuild(unittest.TestCase):
     def test_skip_and_missing_decode_evidence_are_rejected_even_when_ctest_returns_zero(self):
         report = self.root / "results.xml"
         others = "".join(f'<testcase name="{name}" status="run"/>'
-                         for name in ("media_routes", "media_danmaku", "media_watch",
+                         for name in ("media_routes", "media_hls", "media_danmaku", "media_watch",
                                       "media_timeline", "media_authorized", "network_media_contract"))
         others += ('<testcase name="media_native_smoke" status="run">'
                    '<system-out>Native registration and DPAPI smoke PASS</system-out></testcase>')
@@ -156,7 +156,7 @@ class MediaBuild(unittest.TestCase):
                   '<system-out>Windows native decode PASS</system-out></testcase>')
 
         def check(row):
-            report.write_text(f'<testsuite tests="8">{others}{row}</testsuite>')
+            report.write_text(f'<testsuite tests="9">{others}{row}</testsuite>')
             verify.verify_test_results(report)
 
         check(decode)

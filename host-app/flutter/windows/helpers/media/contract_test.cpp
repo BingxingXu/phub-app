@@ -1,4 +1,5 @@
 #include "quality.h"
+#include "hls_source.h"
 #include "bridge.h"
 #include "clear_key_source.h"
 #include "package_grant.h"
@@ -8,6 +9,7 @@
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <future>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
@@ -23,7 +25,7 @@ std::map<std::string,std::string> vault;
 std::function<Response(const Request&,const Guard&)> server;
 }  // namespace
 namespace phub::media {
-Response Send(const Request& req, const Guard& check) { check(); return server(req,check); }
+Response Send(const Request& req, const Guard& check) { check(); auto handler=server; return handler(req,check); }
 void WithSecretLock(const std::string&,const Guard& work) { work(); }
 std::string ReadSecret(const std::string& key) { return vault[key]; }
 void WriteSecret(const std::string& key,const std::string& data) { vault[key]=data; }
@@ -204,6 +206,91 @@ int main(int argc,char** argv) {
   auto page=std::make_shared<Bridge>(grant);
   CheckProtected(page,src,argc==3 ? argv[2] : nullptr);
   {
+    auto child=std::make_shared<Bridge>(grant);
+    const auto base="https://cdn.example.org/video.m3u8";
+    int calls=0;
+    server=[&](const Request& request,const Guard& check) {
+      ++calls;
+      check();
+      Expect(request.method=="GET" && request.headers.count("Cookie")==0 && request.max_bytes==1024);
+      return Response{200,"#EXTM3U","","",{}};
+    };
+    Expect(child->ReadHLS(base,base,1024)=="#EXTM3U");
+    Reject([&]{child->ReadHLS(base,"https://other.example.org/item.ts",1024);});
+    Reject([&]{child->ReadHLS("https://unapproved.example.org/a",base,1024);});
+    Reject([&]{child->ReadHLS(base,base,32<<20);});
+    server=[](const Request& request,const Guard& check) {
+      check();
+      Expect(request.headers.at("Range")=="bytes=4-6" && request.max_bytes==3);
+      return Response{206,"abc","","bytes 4-6/8",{}};
+    };
+    Expect(child->ReadHLS(base,base,3,4)=="abc");
+    server=[](const Request&,const Guard&) { return Response{206,"abc","","bytes 3-5/8",{}}; };
+    Reject([&]{ child->ReadHLS(base,base,3,4); });
+    server=[](const Request&,const Guard&) { return Response{200,"abc","","",{}}; };
+    Reject([&]{ child->ReadHLS(base,base,3,4); });
+    // Serve local media through the same worker and authorization path as
+    // the native view. No installed app or live CDN is involved.
+    const auto assets=std::filesystem::path(argv[1]).parent_path().parent_path().parent_path().parent_path() /
+        "host-app/flutter/android/app/src/androidTest/assets/video-test";
+    const auto ui=std::this_thread::get_id();
+    server=[&](const Request& req,const Guard& check) {
+      check();
+      Expect(std::this_thread::get_id()!=ui && req.url.host=="cdn.example.org");
+      if (req.url.Path()=="/video.m3u8") return Response{200,
+          "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=360000,RESOLUTION=320x180\nfmp4.m3u8\n"
+          "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\nhigh.m3u8\n","","",{}};
+      if (req.url.Path()=="/pair.m3u8") return Response{200,
+          "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"group\",URI=\"audio.m3u8\",DEFAULT=YES\n"
+          "#EXT-X-STREAM-INF:BANDWIDTH=360000,RESOLUTION=320x180,AUDIO=\"group\"\nvideo-only.m3u8\n","","",{}};
+      if (req.url.Path()=="/audio.m3u8" || req.url.Path()=="/video-only.m3u8") return Response{200,
+          "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nmpegts0.ts\n#EXT-X-ENDLIST\n","","",{}};
+      std::ifstream file(assets / req.url.Path().substr(1),std::ios::binary);
+      Expect(bool(file));
+      return Response{200,std::string(std::istreambuf_iterator<char>(file),{}),"","",{}};
+    };
+    auto manual=HLSSource::Start(child,base,"180");
+    for (int i=0;i<3000 && !manual.ready();++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    Expect(manual.ready() && manual.stream->Heights()==std::vector<int>({360,180}));
+    auto header=manual.fetch(0,32);
+    Expect(header.bytes.substr(4,4)=="ftyp" && header.total>100000);
+    Expect(!manual.tracks().audio && !manual.tracks().ended);
+#if defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
+    auto pair=HLSSource::Start(child,"https://cdn.example.org/pair.m3u8","auto");
+    for (int i=0;i<3000 && !pair.ready();++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    auto audio=pair.tracks().audio;
+    Expect(audio && audio(0,32).bytes.substr(4,4)=="ftyp");
+    pair.ready={};
+    Reject([&]{audio(0,32);});
+#endif
+    auto last=HLSSource::Start(child,base,"180",0,{"https://cdn.example.org/fmp4.m3u8",2,0,0,true});
+    for (int i=0;i<3000 && !last.ready();++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    Expect(last.tracks().ended);
+    manual.ready={};
+    Reject([&]{manual.fetch(0,32);});
+    // Readiness must not block the window thread, even if the server stalls.
+    std::promise<void> requested,release,finished;
+    auto unblock=release.get_future();
+    server=[&](const Request&,const Guard& check) {
+      requested.set_value();
+      unblock.wait();
+      finished.set_value();
+      check();
+      return Response{200,"#EXTM3U","","",{}};
+    };
+    auto source=HLSSource::Start(child,base,"auto");
+    requested.get_future().wait();
+    Expect(!source.ready());
+    child->Revoke();
+    release.set_value();
+    finished.get_future().wait();
+    Reject([&]{source.ready();});
+    Reject([&]{source.fetch(0,32);});
+    Reject([&]{child->ReadHLS(base,base,1024);});
+    Expect(calls==1);
+    server={};
+  }
+  {
     Expect(!Json::parse(disabled->Invoke("getVideoSupport",{})).contains("qualityVersion"));
     Expect(Json::parse(page->Invoke("getVideoSupport",{}))["qualityVersion"]==1);
     const auto menu=Json::parse(R"({"current":"low","options":[{"id":"low","label":"360P"},{"id":"hd","label":"\u9ad8\u6e05"}]})");
@@ -314,17 +401,16 @@ int main(int argc,char** argv) {
     Expect(call(window,"request",{api})["ok"]==false && sent==2);
     server={};
   }
-  auto checkPolicy=[&](const std::string& policy,bool reviewed) {
+  auto checkPolicy=[&](const std::string& policy) {
     auto live=[&]{ return active; };
     Reject([&]{ PackageGrant(policy,"local","",live); });
-    auto bili=PackageGrant(policy,"local",std::string(32,'a'),live);
-    if (reviewed) Expect(bili.app=="bililite" && phub::packages::Media(bili.app)!=nullptr);
-    else Expect(bili.app=="test.synthetic");
-    Restrict(bili,R"({"networkHosts":["api.bilibili.com","passport.bilibili.com","www.bilibili.com","i0.hdslb.com","subtitle.hdslb.com"],
-        "networkGroups":[{"id":"account","origins":["https://api.bilibili.com","https://passport.bilibili.com"]}],
-        "mediaDomains":["*.bilivideo.com"]})");
-    const auto nav="https://api.bilibili.com/x/web-interface/nav";
-    auto preview=std::make_shared<Bridge>(bili);
+    auto sampleGrant=PackageGrant(policy,"local",std::string(32,'a'),live);
+    Expect(sampleGrant.app=="test.synthetic");
+    Restrict(sampleGrant,R"({"networkHosts":["api.portal.example.org","passport.portal.example.org","www.portal.example.org","i0.assets.example.org","subtitle.assets.example.org"],
+        "networkGroups":[{"id":"account","origins":["https://api.portal.example.org","https://passport.portal.example.org"]}],
+        "mediaDomains":["*.stream.example.net"]})");
+    const auto nav="https://api.portal.example.org/api/profile";
+    auto preview=std::make_shared<Bridge>(sampleGrant);
     auto session=call(preview,"createNetworkSession",{nav,R"({"group":"account"})"}).at("sessionId");
     auto read=[&](const std::string& url,Json options) {
       return call(preview,"requestWithOptions",{url,options.dump()});
@@ -339,12 +425,12 @@ int main(int argc,char** argv) {
     Reject([&]{projection::CheckOutput(Json{{"uid","12345678"}},cookies);});
     Reject([&]{projection::CheckOutput(Json{{"title","topsecret"}},cookies);});
     Reject([&]{projection::CheckSecrets(projection::Decode("https://example.com/file?key=%74opsecret"),cookies);});
-    const auto info="https://api.bilibili.com/x/player/wbi/v2?cid=1";
+    const auto info="https://api.portal.example.org/api/tracks?item=1";
     const auto field="data.subtitle.subtitles.subtitle_url";
     Json options={{"sessionId",session},{"responseFields",{"code","data.subtitle.subtitles.lan",field}},
                   {"resourceField",field}};
     server=[](const Request&,const Guard&) {
-      return Response{200,R"({"code":0,"data":{"user":"private","subtitle":{"subtitles":[{"lan":"zh","token":"private","subtitle_url":"//subtitle.hdslb.com/test.json?private"},{"lan":"en","subtitle_url":"https://other.example.org/test"}]}}})","","",{}};
+      return Response{200,R"({"code":0,"data":{"user":"private","subtitle":{"subtitles":[{"lan":"zh","token":"private","subtitle_url":"//subtitle.assets.example.org/test.json?private"},{"lan":"en","subtitle_url":"https://other.example.org/test"}]}}})","","",{}};
     };
     auto metadata=Json::parse(read(info,options).at("body").get<std::string>());
     auto rows=metadata.at("data").at("subtitle").at("subtitles");
@@ -352,7 +438,7 @@ int main(int argc,char** argv) {
     auto resource=rows.at(0).at("subtitle_url");
     auto origin=resource.at("origin").get<std::string>();
     Json ref={{"resourceRef",resource.at("ref")}};
-    Expect(origin=="https://subtitle.hdslb.com/");
+    Expect(origin=="https://subtitle.assets.example.org/");
     auto bad=options;
     bad.erase("resourceField");
     Expect(read(info,bad)["ok"]==false);
@@ -378,25 +464,25 @@ int main(int argc,char** argv) {
       Expect(!req.headers.count("Cookie") && req.method=="GET");
       return Response{200,R"({"code":0})","","",{}};
     };
-    Expect(call(preview,"requestWithOptions",{"https://api.bilibili.com/x/web-interface/popular?pn=1&ps=20","{}"})["ok"]==true);
+    Expect(call(preview,"requestWithOptions",{"https://api.portal.example.org/api/videos?pn=1&ps=20","{}"})["ok"]==true);
     Expect(call(preview,"requestWithOptions",{info,"{}"})["ok"]==false);
-    Expect(!preview->ReadImage("https://i0.hdslb.com/bfs/test.webp").empty());
-    Reject([&]{ preview->ReadImage("https://i1.hdslb.com/bfs/test.webp"); });
-    Reject([&]{ preview->ReadImage("https://i0.hdslb.com/other"); });
+    Expect(!preview->ReadImage("https://i0.assets.example.org/images/test.webp").empty());
+    Reject([&]{ preview->ReadImage("https://i1.assets.example.org/images/test.webp"); });
+    Reject([&]{ preview->ReadImage("https://i0.assets.example.org/other"); });
     auto mp4=[&](std::string url) {
       return preview->OpenMp4(url,Json::array({Json{{"src",url}}}).dump());
     };
-    Expect(bool(mp4("https://cdn.bilivideo.com/movie.mp4")));
-    Reject([&]{ mp4("https://evilbilivideo.com/movie.mp4"); });
+    Expect(bool(mp4("https://cdn.stream.example.net/movie.mp4")));
+    Reject([&]{ mp4("https://evilstream.example.net/movie.mp4"); });
     server=[&](const Request& req,const Guard&) {
       ++reads;
       Expect(!req.headers.count("Cookie") && req.method=="GET");
       return Response{200,R"({"body":[],"extra":1})","","",{}};
     };
-    auto subtitles=call(preview,"requestWithOptions",{"https://subtitle.hdslb.com/test.json","{}"});
+    auto subtitles=call(preview,"requestWithOptions",{"https://subtitle.assets.example.org/test.json","{}"});
     Expect(subtitles["body"]==R"({"body":[]})");
-    Expect(!call(preview,"requestWithOptions",{"https://aisubtitle.hdslb.com/test.json","{}"})["ok"].get<bool>());
-    const auto segment="https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=5&segment_index=1";
+    Expect(!call(preview,"requestWithOptions",{"https://aisubtitle.assets.example.org/test.json","{}"})["ok"].get<bool>());
+    const auto segment="https://api.portal.example.org/api/comments?item=5&page=1";
     const auto binary=R"({"responseType":"base64"})";
     server=[&](const Request& req,const Guard&) {
       ++reads;
@@ -407,7 +493,7 @@ int main(int argc,char** argv) {
     auto packet=call(preview,"requestWithOptions",{segment,binary});
     Expect(packet["body"]=="AP8=" && packet["encoding"]=="base64");
     preview->Close();
-    Reject([&]{ preview->ReadImage("https://i0.hdslb.com/bfs/test.webp"); });
+    Reject([&]{ preview->ReadImage("https://i0.assets.example.org/images/test.webp"); });
     Expect(reads==4);
     server={};
   };
@@ -415,27 +501,31 @@ int main(int argc,char** argv) {
   // no reviewed packages are installed. This fixture grants no runtime access.
   checkPolicy(R"({
     "app":"test.synthetic",
-    "sites":{"api.bilibili.com":"bilibili.com","passport.bilibili.com":"bilibili.com","bilivideo.com":"bilivideo.com"},
-    "groups":{"account":["https://api.bilibili.com","https://passport.bilibili.com"]},
-    "referers":["https://www.bilibili.com"],"mediaSuffixes":["bilivideo.com"],
-    "images":{"https://i0.hdslb.com":"/bfs/","https://i1.hdslb.com":"/bfs/"},
-    "resources":["https://aisubtitle.hdslb.com","https://subtitle.hdslb.com","https://i0.hdslb.com","https://i1.hdslb.com"],
+    "sites":{"api.portal.example.org":"portal.example.org","passport.portal.example.org":"portal.example.org","stream.example.net":"stream.example.net"},
+    "groups":{"account":["https://api.portal.example.org","https://passport.portal.example.org"]},
+    "referers":["https://www.portal.example.org"],"mediaSuffixes":["stream.example.net"],
+    "images":{"https://i0.assets.example.org":"/images/","https://i1.assets.example.org":"/images/"},
+    "resources":["https://aisubtitle.assets.example.org","https://subtitle.assets.example.org","https://i0.assets.example.org","https://i1.assets.example.org"],
     "resourceArray":"body","status":[],
-    "anonymous":{"https://api.bilibili.com":["/x/web-interface/popular","/x/v2/dm/web/seg.so","/x/web-interface/nav"]},
-    "binary":["https://api.bilibili.com/x/v2/dm/web/seg.so"],
-    "responses":{"https://api.bilibili.com/x/player/wbi/v2":"directory","https://api.bilibili.com/x/web-interface/nav":"account"},
+    "anonymous":{"https://api.portal.example.org":["/api/videos","/api/comments","/api/profile"]},
+    "binary":["https://api.portal.example.org/api/comments"],
+    "responses":{"https://api.portal.example.org/api/tracks":"directory","https://api.portal.example.org/api/profile":"account"},
     "projections":{
       "account":{"keys":["code","data","mid"]},
       "directory":{"fields":["code","data.subtitle.subtitles.lan","data.subtitle.subtitles.subtitle_url"],
                    "resourceField":"data.subtitle.subtitles.subtitle_url"}
     }
-  })",false);
+  })");
   std::cout<<"Synthetic policy contract passed\n";
 #ifdef PHUB_TEST_REVIEWED_MEDIA
-  checkPolicy(
+  const char* policies[]={
 #include "contract_policy.inc"
-    ,true);
-  std::cout<<"Reviewed bililite policy contract passed\n";
+  };
+  for (const auto* policy:policies) {
+    auto grant=PackageGrant(policy,"local",std::string(32,'a'),[&]{ return active; });
+    Expect(phub::packages::Media(grant.app)!=nullptr);
+  }
+  std::cout<<"Reviewed media policies passed\n";
 #endif
   auto start=[&](auto bridge) {
     return call(bridge,"createNetworkSession",{login,open}).at("sessionId").template get<std::string>();

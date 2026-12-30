@@ -561,7 +561,7 @@ LYNX_PROP_SETTER("src", setSource, NSString *) {
   NSString *_primary, *_sources, *_tracks, *_playbackID, *_menu, *_danmakuJSON;
   NSString *_pendingKey, *_pendingKid;
   BOOL _keySet, _kidSet, _licensed, _analysis, _analysisChanged;
-  BOOL _changed, _unmuted, _menuChanged, _danmakuChanged;
+  BOOL _hlsHint, _changed, _unmuted, _menuChanged, _danmakuChanged;
   UIButton *_qualityButton;
   NSArray *_options;
   PHDanmakuView *_danmaku;
@@ -667,6 +667,10 @@ LYNX_PROP_SETTER("audio-analysis", setAudioAnalysis, BOOL) {
   _analysis = !requestReset && value;
   _analysisChanged = YES;
 }
+LYNX_PROP_SETTER("media-type", setMediaType, NSString *) {
+  BOOL next=!requestReset && [value isEqual:@"hls"];
+  if (_hlsHint!=next) { _hlsHint=next; _changed=YES; }
+}
 LYNX_PROP_SETTER("media-sources", setSources, NSString *) { _sources = requestReset ? nil : [value copy]; _changed = YES; }
 LYNX_PROP_SETTER("media-tracks", setTracks, NSString *) { _tracks = requestReset ? nil : [value copy]; _changed = YES; }
 LYNX_PROP_SETTER("playback-id", setPlaybackID, NSString *) { _playbackID = requestReset ? nil : [value copy]; _changed = YES; }
@@ -764,6 +768,7 @@ LYNX_PROP_SETTER("muted", setMuted, BOOL) {
     [_video rejectSource];
     return;
   }
+  _video.hlsHint=_hlsHint;
   if (reload) [_video load:_primary sources:_sources tracks:_tracks playbackID:_playbackID cencKey:key cencKid:kid];
   if (reload || menu) [_video updateQualityMenu:_menu];
   if (comments) [_video updateDanmaku:_danmakuJSON];

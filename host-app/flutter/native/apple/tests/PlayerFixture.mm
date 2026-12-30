@@ -8,6 +8,8 @@
 @interface Fixture : PHDirect
 @property(copy) NSString *libraryOwner;
 @property NSData *data;
+@property BOOL rejectHigh;
+@property NSUInteger liveReads, keyReads;
 @property NSData *audio;
 @property NSData *mixed;
 @property NSUInteger audioReads;
@@ -22,6 +24,35 @@
 
 @implementation Fixture
 - (NSString *)downloadOwner { return _libraryOwner; }
+- (dispatch_block_t)readHLS:(NSString *)address limit:(NSUInteger)limit offset:(int64_t)offset reply:(PHBytes)reply {
+  NSURL *url=[NSURL URLWithString:address];
+  assert([url.host isEqual:@"backup.example.com"]);
+  NSData *data=nil;
+  if ([url.path isEqual:@"/live.m3u8"]) {
+    NSUInteger seq=MIN(1,_liveReads/2);
+    ++_liveReads;
+    data=[[NSString stringWithFormat:@"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:%lu\n"
+           @"#EXT-X-MAP:URI=\"low-init.mp4\"\n#EXTINF:2,\nlow%lu.m4s\n%@",
+           seq,seq,_liveReads>3 ? @"#EXT-X-ENDLIST\n" : @""] dataUsingEncoding:NSUTF8StringEncoding];
+  } else if ([url.path isEqual:@"/master.m3u8"]) {
+    data=[@"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180\nlow.m3u8\n"
+          @"#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=640x360\nhigh.m3u8\n"
+          dataUsingEncoding:NSUTF8StringEncoding];
+  } else if (!_rejectHigh || ![url.path isEqual:@"/high.m3u8"]) {
+    data=[NSData dataWithContentsOfFile:[@"build/apple-direct/" stringByAppendingString:url.lastPathComponent]];
+  }
+  if ([url.lastPathComponent hasPrefix:@"key"]) ++_keyReads;
+  NSDictionary *headers=@{};
+  if (offset>=0) {
+    headers=@{@"Content-Range":[NSString stringWithFormat:@"bytes %lld-%lld/%lu",offset,offset+(int64_t)limit-1,data.length]};
+    data=[data subdataWithRange:NSMakeRange(offset,limit)];
+  }
+  assert(data.length<=limit);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    reply(data,[[NSHTTPURLResponse alloc] initWithURL:url statusCode:data ? (offset>=0 ? 206 : 200) : 404 HTTPVersion:@"HTTP/1.1" headerFields:headers]);
+  });
+  return nil;
+}
 - (dispatch_block_t)readSource:(NSDictionary *)source from:(long long)start to:(long long)end reply:(PHBytes)reply {
   NSURL *url = [NSURL URLWithString:source[@"src"]];
   assert([self validateSources:@[source] primary:source[@"src"]]);
@@ -63,11 +94,12 @@
 }
 @end
 
-static void waitFor(BOOL (^condition)(void)) {
+static void waitFor(BOOL (^condition)(void), int line=__builtin_LINE()) {
   NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:8];
   while (!condition() && limit.timeIntervalSinceNow > 0) {
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
   }
+  if (!condition()) fprintf(stderr,"player condition timed out at line %d\n",line);
   assert(condition());
 }
 
@@ -109,6 +141,91 @@ int main(int argc, char **argv) {
       assert(fixture.available);
       return fixture;
     };
+    {
+      Fixture *host=make(@"stream");
+      PHDirectPlayer *live=[[PHDirectPlayer alloc] initWithContext:host];
+      [live load:@"https://backup.example.com/pair.m3u8" sources:nil tracks:nil playbackID:@"pair"];
+      waitFor(^BOOL { return live.player.currentItem.status==AVPlayerItemStatusReadyToPlay; });
+      assert([live.player.currentItem.asset isKindOfClass:AVComposition.class]);
+      assert(live.player.currentItem.asset.tracks.count==2);
+      [live play];
+      waitFor(^BOOL { return CMTimeGetSeconds(live.player.currentTime)>.15; });
+#if PH_MEDIA_HAS_CLEAR_KEY
+      [live load:@"https://backup.example.com/combined.m3u8" sources:nil tracks:nil playbackID:@"encrypted"];
+      waitFor(^BOOL { return live.player.currentItem.status==AVPlayerItemStatusReadyToPlay; });
+      [live seek:CMTimeMake(25,10)];
+      [live play];
+      waitFor(^BOOL { return CMTimeGetSeconds(live.player.currentTime)>2.7; });
+      assert(host.keyReads>=2 && live.player.currentItem.asset.tracks.count==2);
+      puts("AVPlayer HLS ADTS audio / AES-128 rotation / implicit and explicit IV / ranges passed");
+#endif
+      [live load:@"https://backup.example.com/multilive.m3u8" sources:nil tracks:nil playbackID:@"switch"];
+      waitFor(^BOOL { return live.player.currentItem.status==AVPlayerItemStatusReadyToPlay; });
+      [live seek:CMTimeMake(25,10)];
+      waitFor(^BOOL { return CMTimeGetSeconds(live.player.currentTime)>2.4; });
+      for (NSString *target in @[@"180",@"360"]) {
+        __block NSDictionary *result=nil;
+        [live selectQuality:target reply:^(NSDictionary *r){ result=r; }];
+        waitFor(^BOOL { return result!=nil; });
+        assert([result[@"success"] boolValue] && live.player.rate==0);
+        assert(live.player.currentItem.asset.tracks.count==2);
+        assert(live.player.currentItem.presentationSize.height==target.intValue);
+        assert(fabs(CMTimeGetSeconds(live.player.currentTime)-.5)<.15);
+      }
+      puts("AVPlayer live quality switch with independent audio sequences passed");
+      __block NSUInteger ends=0;
+      live.onEnded=^(NSDictionary *event) {
+        assert([event[@"playbackId"] isEqual:@"stream"] && host.liveReads==4);
+        ++ends;
+      };
+      [live load:@"https://backup.example.com/live.m3u8" sources:nil tracks:nil playbackID:@"stream"];
+      [live play];
+      waitFor(^BOOL { return ends>0; });
+      assert(ends==1);
+      [live close];
+      puts("AVPlayer HLS external audio / live refresh / one final ended passed");
+    }
+    {
+      Fixture *hlsHost=make(@"hls");
+      PHDirectPlayer *hls=[[PHDirectPlayer alloc] initWithContext:hlsHost];
+      __block NSArray *choices=nil;
+      __block NSString *current=nil;
+      hls.onQualityMenu=^(NSArray *rows,NSString *selected){ choices=rows; current=selected; };
+      [hls load:@"https://backup.example.com/master.m3u8" sources:nil tracks:nil playbackID:@"episode"];
+      [hls updateQualityMenu:nil];
+      waitFor(^BOOL { return hls.player.currentItem.status==AVPlayerItemStatusReadyToPlay; });
+      assert(([[choices valueForKey:@"id"] isEqual:@[@"auto",@"360",@"180"]]));
+      assert([current isEqual:@"auto"] && CMTimeGetSeconds(hls.player.currentItem.duration)>3.9);
+      [hls seek:CMTimeMake(25,10)];
+      waitFor(^BOOL { return CMTimeGetSeconds(hls.player.currentTime)>2.4; });
+      for (NSString *target in @[@"180",@"360",@"auto",@"180"]) {
+        __block NSDictionary *result=nil;
+        [hls selectQuality:target reply:^(NSDictionary *r) { result=r; }];
+        waitFor(^BOOL { return result!=nil; });
+        assert([result[@"success"] boolValue] && [current isEqual:target]);
+        assert(hls.player.rate==0 && fabs(CMTimeGetSeconds(hls.player.currentTime)-2.5)<.15);
+        if (![target isEqual:@"auto"]) assert(hls.player.currentItem.presentationSize.height==target.intValue);
+      }
+      [hls.player setRate:1.25f];
+      waitFor(^BOOL { return hls.player.rate>1.2; });
+      __block NSDictionary *switched=nil;
+      [hls selectQuality:@"360" reply:^(NSDictionary *r){ switched=r; }];
+      waitFor(^BOOL { return switched!=nil; });
+      assert([switched[@"success"] boolValue] && hls.player.rate>1.2);
+      [hls pause];
+      switched=nil;
+      [hls selectQuality:@"180" reply:^(NSDictionary *r){ switched=r; }];
+      waitFor(^BOOL { return switched!=nil; });
+      assert([switched[@"success"] boolValue]);
+      hlsHost.rejectHigh=YES;
+      __block NSDictionary *failure=nil;
+      [hls selectQuality:@"360" reply:^(NSDictionary *r){ failure=r; }];
+      waitFor(^BOOL { return failure && hls.player.currentItem.status==AVPlayerItemStatusReadyToPlay; });
+      assert(![failure[@"success"] boolValue] && [current isEqual:@"180"]);
+      [hlsHost revoke];
+      assert(!hls.player.currentItem);
+      puts("AVPlayer HLS auto / 180 / 360 / seek / rollback / revoke passed");
+    }
     Fixture *host = make(@"owner1");
     Fixture *other = make(@"owner2");
     [host invoke:@"getVideoSupport" arguments:@[] reply:^(NSDictionary *value) {

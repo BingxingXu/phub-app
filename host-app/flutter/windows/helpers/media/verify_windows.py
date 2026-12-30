@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 WINDOWS = Path(__file__).resolve().parents[2]
 FLUTTER = WINDOWS.parent
-REQUIRED_TESTS = {"media_watch", "media_routes", "media_danmaku", "media_authorized",
+REQUIRED_TESTS = {"media_watch", "media_routes", "media_hls", "media_danmaku", "media_authorized",
                   "media_timeline", "network_media_contract", "media_native_smoke", "media_native_decode"}
 NATIVE_OUTPUT = {"media_native_smoke": "Native registration and DPAPI smoke PASS",
                  "media_native_decode": "Windows native decode PASS"}

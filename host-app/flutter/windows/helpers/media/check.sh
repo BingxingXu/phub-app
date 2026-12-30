@@ -17,6 +17,8 @@ fi
 "$out/media_routes"
 "${CXX:-c++}" "${flags[@]}" tests/media_danmaku.cpp -o "$out/media_danmaku"
 "$out/media_danmaku"
+"${CXX:-c++}" "${flags[@]}" ../native/hls/stream_test.cpp -o "$out/media_hls"
+"$out/media_hls" ../android/app/src/androidTest/assets/video-test "$out"
 watch=(tests/media_watch.cpp helpers/business/roles.cpp)
 if [[ -n "${PHUB_TEST_RIG_LIB:-}" ]]; then
   watch+=(-DPHUB_TEST_RIG=1 -I../../native/rig-runtime "$PHUB_TEST_RIG_LIB")

@@ -1,6 +1,6 @@
-# Apple Lynx 网络与 MP4 直连预览
+# Apple Lynx 网络与媒体直连预览
 
-默认关闭。macOS 每个 helper 持有一个 PHDirect，iOS 每个 PHLynxController 持有一个 PHDirect。宿主传入可信账号、应用、预览身份、已核验的 app.json 和网络白名单。Flutter 不接收源地址、会话 Cookie 或视频数据。原生 Range 管道支持单文件 MP4、主备 MP4 和独立的音视频文件。未实现 HLS 和 DASH 清单。macOS 直连预览支持通过 `sdk.images.load(url)` 申请公开图片，按来源单独授权，支持 JPEG、PNG、WebP，单图最大 1 MiB，最多同时保留 64 个页面句柄。暂不支持图片会话、自定义请求头和解密。iOS 暂未接入图片渲染。macOS 和 iOS 的[本地存储](STORAGE.md)由独立模块处理，网络授权和本地存储权限分开检查。
+默认关闭。macOS 每个 helper 持有一个 PHDirect，iOS 每个 PHLynxController 持有一个 PHDirect。宿主传入可信账号、应用、预览身份、已核验的 app.json 和网络白名单。Flutter 不接收源地址、会话 Cookie 或视频数据。原生 Range 管道支持单文件 MP4、主备 MP4 和独立的音视频文件。HLS 点播和直播由宿主读取已授权的同源清单、分片和 AES-128 密钥，通过不透明的 AVURLAsset 提供可定位的媒体数据。支持范围见 [HostVideo SDK](../../../../sdk/miniapp/README.md#播放中切换清晰度)。不解析 DASH 清单。macOS 直连预览支持通过 `sdk.images.load(url)` 申请公开图片，按来源单独授权，支持 JPEG、PNG、WebP，单图最大 1 MiB，最多同时保留 64 个页面句柄。暂不支持图片会话、自定义请求头和解密。iOS 暂未接入图片渲染。macOS 和 iOS 的[本地存储](STORAGE.md)由独立模块处理，网络授权和本地存储权限分开检查。
 
 普通构建的 Lynx helper 拒绝启动 bililite，原 ICE-X、LibreTV 示例继续走离线接口。开发构建从 OpenJDK 自带的 Mozilla 公共后缀表生成本地文本文件，包含私有后缀规则。生成物不提交。分发前应保留 [MPL 2.0 许可](https://mozilla.org/MPL/2.0/)和对应源文件，记录采用的 JDK 版本并及时更新规则。
 
@@ -9,7 +9,7 @@
 export JAVA_HOME=/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home
 bash native/tests/check-apple.sh
 
-# 需要 ffmpeg，测试时生成本地无声 MP4。
+# 需要 ffmpeg。指定 PHUB_MEDIA_FFMPEG_ROOT 后额外验证 MPEG-TS 切换。
 bash native/apple/tests/check-player.sh
 # 需要 .sdk、Bun 和 miniapps/bililite/node_modules。
 bash native/apple/tests/check-bridge.sh
@@ -55,7 +55,7 @@ iOS 调用方应传入正式发布清单的网络主机列表。账号退出和�
 ## 编译和测试范围
 
 - check-bridge.sh 使用 macOS Lynx SDK 的软件渲染器和 BiliLite 的公开 SDK，检查网络与播放器能力、无前台窗口拒绝授权、未声明主机拒绝及异步回调。无须启动窗口或访问网络。
-- check-player.sh 用本地生成的视频替代传输响应，检查 AVPlayer 主备切换、静音、暂停、跳转、撤权和身份隔离。独立 MP4/M4A 及含初始化信息和索引的分片文件各运行一遍，验证两条轨道启用且共用时间范围、音视频各自失败、换源、迟到授权和取消读取。使用合成数据检查回环地址拦截及 Cookie 回显过滤。
+- check-player.sh 用本地生成的视频替代传输响应，检查 AVPlayer 主备切换、静音、暂停、跳转、撤权和身份隔离。独立 MP4/M4A 及含初始化信息和索引的分片文件各运行一遍，验证两条轨道启用且共用时间范围、音视频各自失败、换源、迟到授权和取消读取。使用合成数据检查回环地址拦截及 Cookie 回显过滤。HLS 测试覆盖直播窗口更新、切档、独立音轨和结束回调。设置 `PHUB_MEDIA_FFMPEG_ROOT` 时还验证 MPEG-TS、ADTS、AES-128 密钥轮换和范围请求。
 - 在 macOS 原生程序检查公共后缀、IP 过滤、Cookie 主机与路径、响应体脱敏、拒绝授权、跨窗口撤销和过期授权回复，复用 shared/fixtures/host/network-media.json。
 - 可将 PHUB_LYNX_IOS_HEADERS 设为含 Lynx、LynxBase 和 LynxServiceAPI 公共头文件子目录的绝对路径，再执行 check-apple.sh。测试以 iPhoneOS arm64 编译这两个分支中的一个。未指定路径时只编译关闭 Lynx 的分支。启用时使用了 [Lynx 4.3.0 发布包](https://github.com/lynx-family/lynx/releases/tag/4.3.0)中的同版本接口，校验和如下。
 
@@ -75,4 +75,4 @@ iOS 调用方应传入正式发布清单的网络主机列表。账号退出和�
 
 启用直连预览的 iOS 和 macOS 页面通过 `getVideoSupport` 返回 `qualityVersion: 1`。HostVideo 使用稳定的 `playbackId`、`qualities` 和 `defaultQuality` 声明 MP4 档位。iOS 顶部按钮和 macOS 播放器操作菜单显示当前档位。关闭原生控件后，仍可通过 SDK 查询和选择档位。
 
-`quality-menu` 仅包含档位 ID、标签和当前 ID。原生侧发出 `qualityrequest` 后，SDK 按需提供选中档位的完整媒体参数。解析与加载各限时 15 秒。新来源通过同一套授权检查后才替换当前媒体，第一帧可解码后发送 `qualitychange`。加载失败时先重新检查旧来源的授权，再尝试回退并发送 `qualityerror`。换片、撤权或关闭页面会作废未完成的请求。此版本仅支持明确列出的 MP4 档位，包括主备源及独立音视频轨。
+`quality-menu` 仅包含档位 ID、标签和当前 ID。原生侧发出 `qualityrequest` 后，SDK 按需提供选中档位的完整媒体参数。解析与加载各限时 15 秒。新来源通过同一套授权检查后才替换当前媒体，第一帧可解码后发送 `qualitychange`。加载失败时先重新检查旧来源的授权，再尝试回退并发送 `qualityerror`。换片、撤权或关闭页面会作废未完成的请求。HLS 的档位直接来自主清单，切档由宿主完成。外置音轨和视频经同一授权读取，使用 AVComposition 同步播放。

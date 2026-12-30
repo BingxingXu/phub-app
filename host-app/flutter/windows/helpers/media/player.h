@@ -11,7 +11,8 @@ class Player {
  public:
   using Event = std::function<void(const char*)>;
   Player(HWND parent, const RECT& bounds, Fetch fetch, Event event, Fetch audio = Fetch(),
-         bool keepParent = false, std::function<bool()> prepared = {});
+         bool keepParent = false, std::function<bool()> prepared = {},
+         std::function<PreparedTracks()> tracks = {});
   ~Player();
   Player(const Player&) = delete;
   Player& operator=(const Player&) = delete;

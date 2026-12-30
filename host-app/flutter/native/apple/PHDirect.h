@@ -38,12 +38,14 @@ typedef void (^PHBytes)(NSData *bytes, NSHTTPURLResponse *response);
 - (void)authorizeSources:(NSArray *)sources primary:(NSString *)primary
                   active:(BOOL (^)(void))active answer:(void (^)(BOOL))answer;
 - (BOOL)validateSources:(NSArray *)sources primary:(NSString *)primary;
+- (dispatch_block_t)readHLS:(NSString *)address limit:(NSUInteger)limit offset:(int64_t)offset reply:(PHBytes)reply;
 - (dispatch_block_t)readSource:(NSDictionary *)source from:(long long)start to:(long long)end reply:(PHBytes)reply;
 @end
 
 @interface PHDirectPlayer : NSObject
 - (instancetype)initWithContext:(PHDirect *)context;
 @property(nonatomic, readonly) AVPlayer *player;
+@property(nonatomic) BOOL hlsHint;
 @property(nonatomic, copy) void (^onFailure)(void);
 @property(nonatomic, copy) void (^onEnded)(NSDictionary *detail);
 @property(nonatomic, copy) void (^onDanmaku)(AVPlayerItem *item, NSArray<NSDictionary *> *rows);

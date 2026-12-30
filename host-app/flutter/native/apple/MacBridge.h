@@ -149,7 +149,7 @@ class PHVideoElement final : public LynxNativeView {
     if (props.HasProperty("muted")) view.player.muted = props.GetProperty("muted").Bool();
     if (props.HasProperty("controls"))
       view.controlsStyle = props.GetProperty("controls").Bool() ? AVPlayerViewControlsStyleDefault : AVPlayerViewControlsStyleNone;
-    bool reload = props.HasProperty("src") || props.HasProperty("media-sources") ||
+    bool reload = props.HasProperty("media-type") || props.HasProperty("src") || props.HasProperty("media-sources") ||
         props.HasProperty("media-tracks") || props.HasProperty("playback-id") ||
         props.HasProperty("cenc-key") || props.HasProperty("cenc-kid");
     if (!reload && !props.HasProperty("quality-menu") && !props.HasProperty("danmaku") &&
@@ -172,6 +172,7 @@ class PHVideoElement final : public LynxNativeView {
     }
     licensed = licensed || keySet || kidSet;
     if (props.HasProperty("audio-analysis")) analysis = props.GetProperty("audio-analysis").Bool();
+    if (props.HasProperty("media-type")) controller.hlsHint = [attribute("media-type") isEqual:@"hls"];
     if (props.HasProperty("media-sources")) sources = attribute("media-sources");
     if (props.HasProperty("media-tracks")) tracks = attribute("media-tracks");
     if (props.HasProperty("playback-id")) playbackID = attribute("playback-id");

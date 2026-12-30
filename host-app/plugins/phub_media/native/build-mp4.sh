@@ -7,7 +7,8 @@ mkdir -p "$2"
 dst=$(cd "$2" && pwd)
 mkdir -p "$dst/build"
 cd "$dst/build"
-case "$3" in
+target=$3
+case "$target" in
     macos)
         set -- --arch=aarch64 --target-os=darwin --cc=clang --extra-cflags=-mmacosx-version-min=12.0 --extra-ldflags=-mmacosx-version-min=12.0 ;;
     ios)
@@ -24,6 +25,11 @@ case "$3" in
             --ar="$tc/llvm-ar" --ranlib="$tc/llvm-ranlib" --nm="$tc/llvm-nm" --strip="$tc/llvm-strip" ;;
     *) echo 'expected macos | ios | android | windows' >&2; exit 2 ;;
 esac
+# Android already uses Media3 for HLS. The other targets transmux each
+# authorized transport segment in memory, with FFmpeg networking disabled.
+if [ "$target" != android ]; then
+    set -- --enable-demuxer=mpegts,aac --enable-parser=h264,aac --enable-decoder=aac --enable-bsf=aac_adtstoasc "$@"
+fi
 "$src/configure" --prefix="$dst" --disable-everything --disable-autodetect --disable-doc \
     --disable-network --disable-programs --disable-shared --enable-pic --enable-static \
     --disable-avfilter --disable-avdevice --disable-swscale --disable-swresample --disable-debug \
