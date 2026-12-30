@@ -17,11 +17,13 @@ internal data class VideoQualityMenu(val options: Map<String, String> = emptyMap
         fun parse(raw: String?): VideoQualityMenu? = runCatching {
             require(raw != null && raw.length <= 16384)
             val data = JSONObject(raw)
+            require(data.keys().asSequence().all { it == "current" || it == "options" })
             val list = data.getJSONArray("options")
             require(list.length() in 1..32)
             val options = linkedMapOf<String, String>()
             repeat(list.length()) {
                 val item = list.getJSONObject(it)
+                require(item.keys().asSequence().all { it == "id" || it == "label" })
                 val id = item.get("id") as String
                 val label = item.get("label") as String
                 require(identifier.matches(id) && id != "auto" && id !in options)
@@ -33,6 +35,23 @@ internal data class VideoQualityMenu(val options: Map<String, String> = emptyMap
             VideoQualityMenu(options, current)
         }.getOrNull()
     }
+}
+
+// Not a data class: authorization must never appear in toString, replies or menu metadata.
+internal class QualityAuthorization(val kid: String, val key: String)
+
+internal fun qualityAuthorization(request: JSONObject, isProtected: Boolean): QualityAuthorization? {
+    if (!isProtected) {
+        require(!request.has("clearKey"))
+        return null
+    }
+    require(request.keys().asSequence().all { it in setOf("action", "token", "src", "clearKey") })
+    val pair = requireNotNull(request.optJSONObject("clearKey"))
+    val kid = requireNotNull(pair.opt("kid") as? String)
+    val key = requireNotNull(pair.opt("key") as? String)
+    val hex = Regex("[0-9a-fA-F]{32}")
+    require(pair.length() == 2 && hex.matches(kid) && hex.matches(key))
+    return QualityAuthorization(kid, key)
 }
 
 /** A reply is valid once, only on the player that asked for it. */

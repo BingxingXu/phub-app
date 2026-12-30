@@ -27,9 +27,13 @@ function isHex128(value: unknown): boolean {
 export function authorizeVideo(input: AuthorizedSource, native: boolean, capabilities?: HostFeatures): 'clearKey' | 'mediaDecrypt' | undefined {
   const {clearKey, cencKey} = input;
   if (clearKey === undefined && cencKey === undefined) return undefined;
+  const menu = input.qualities !== undefined || input.defaultQuality !== undefined || input.resolveQuality !== undefined;
+  if (menu && (!clearKey || capabilities?.clearKeyQuality !== 1 || !input.defaultQuality ||
+      !Array.isArray(input.qualities) || !input.qualities.some(q => q?.id === input.defaultQuality) ||
+      input.qualities.some(q => !q || 'clearKey' in q || q.sources !== undefined || q.splitTracks !== undefined) ||
+      typeof input.resolveQuality !== 'function')) throw new HostCapabilityError('invalid_value', '无效的授权视频参数');
   if (input.type !== 'mp4' || input.sources !== undefined || input.splitTracks !== undefined ||
-      input.qualities !== undefined || input.defaultQuality !== undefined ||
-      input.resolveQuality !== undefined || input.audioAnalysis ||
+      input.audioAnalysis ||
       (clearKey !== undefined && (cencKey !== undefined || !clearKey || typeof clearKey !== 'object' ||
         Array.isArray(clearKey) || !isHex128(clearKey.kid) || !isHex128(clearKey.key))) ||
       (cencKey !== undefined && !isHex128(cencKey))) {
@@ -293,7 +297,9 @@ export type QualitySource = {
   splitTracks?: HostVideoTracks;
 };
 export type HostVideoQuality = import('./host').HostQuality & Partial<QualitySource>;
-export type ResolveQuality = (id: string) => QualitySource | Promise<QualitySource>;
+/** A protected player must resolve a fresh authorized pair, including on return to the initial level. */
+export type ResolvedQuality = QualitySource & Pick<VideoAuthorization, 'clearKey'>;
+export type ResolveQuality = (id: string) => ResolvedQuality | Promise<ResolvedQuality>;
 
 /** Use the same authorization and complete pair both initially and on return to the default. */
 export function qualityChoices(
@@ -332,12 +338,21 @@ export function encodeQualityMenu(
 
 export async function resolveQualitySource(
   id: string, choices: readonly HostVideoQuality[], resolve: ResolveQuality | undefined, capabilities: HostFeatures,
-): Promise<NativeMediaProps & {src: string}> {
+  protectedQuality = false,
+): Promise<NativeMediaProps & {src: string; clearKey?: VideoAuthorization['clearKey']}> {
   const item = choices.find(q => q.id === id);
   if (!item) invalidMedia();
-  const source = item.src === undefined ? await resolve?.(id) : item;
+  const source: Partial<ResolvedQuality> | undefined = protectedQuality || item.src === undefined ? await resolve?.(id) : item;
   if (!source || typeof source.src !== 'string') invalidMedia();
   const src = checkedURL(source.src);
   if (/\.(?:mpd|m3u8)$/i.test(src.split('?')[0])) invalidMedia();
+  if (protectedQuality) {
+    if (capabilities.clearKeyQuality !== 1 || !src.startsWith('https://') || !source.clearKey ||
+        source.sources !== undefined || source.splitTracks !== undefined) invalidMedia();
+    const clearKey = {kid:source.clearKey.kid, key:source.clearKey.key};
+    authorizeVideo({type:'mp4',clearKey}, true, capabilities);
+    return {src,clearKey};
+  }
+  if (source.clearKey !== undefined) invalidMedia();
   return {src, ...encodeNativeMedia({src, type:'mp4', sources:source.sources, splitTracks:source.splitTracks}, capabilities)};
 }

@@ -462,6 +462,7 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
           result["capabilities"]={{"mediaHeaders",1},{"backupSources",1},{"splitTracks",1}};
 #if defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
           result["capabilities"]["clearKey"]=1;
+          result["capabilities"]["clearKeyQuality"]=1;
 #endif
         }
       } else if (method=="getVideoSupport") throw Denied{"unavailable"};

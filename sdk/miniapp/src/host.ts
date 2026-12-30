@@ -28,7 +28,7 @@ export type HostCapabilityConsent = {
   declared: HostCapabilityGrant;
 };
 /** Only version 1 is understood. Absence means unsupported, never implicit consent. */
-const hostFeatures = ['networkGroups','securePersistence','mediaHeaders','backupSources','splitTracks','mediaDecrypt','clearKey'] as const;
+const hostFeatures = ['networkGroups','securePersistence','mediaHeaders','backupSources','splitTracks','mediaDecrypt','clearKey','clearKeyQuality'] as const;
 export type HostFeature = (typeof hostFeatures)[number];
 export type HostFeatures = Partial<Record<HostFeature, 1>>;
 export type HostNetworkSupport = { capabilities: HostFeatures };

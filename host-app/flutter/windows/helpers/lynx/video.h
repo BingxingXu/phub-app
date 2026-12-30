@@ -12,6 +12,7 @@
 #include "lynx_native_view.h"
 #include "../media/registration.h"
 #include "../media/quality.h"
+#include "../media/quality_license.h"
 
 namespace phub::lynx_host {
 struct Media {
@@ -65,6 +66,7 @@ class Video final : public lynx::pub::LynxNativeView {
   // the declared source, not the temporary source chosen by the quality menu.
   media::QualitySource declared_;
   media::ClearKeyBinding license_;
+  media::QualityLicense levels_;
   media::Danmaku::Batch danmaku_;
   media::PlaybackCycle cycle_;
   std::unique_ptr<media::Player> player_;
@@ -150,6 +152,7 @@ class Video final : public lynx::pub::LynxNativeView {
   void CancelQuality() {
     CompleteQuality("cancelled");
     if (!fallback_.src.empty()) {
+      levels_.Rollback();
       src_=std::move(fallback_.src);
       sources_=std::move(fallback_.sources);
       tracks_=std::move(fallback_.tracks);
@@ -159,7 +162,6 @@ class Video final : public lynx::pub::LynxNativeView {
     }
   }
   void Select(const std::string& id,Reply done) {
-    if (license_.Protected()) return Finish(std::move(done),"unavailable");
     if (quality_.Preparing()) return Finish(std::move(done),"busy");
     if (!player_ || failed_ || !painted_ || seeking_ || playback_.empty() || !menu_.Contains(id))
       return Finish(std::move(done),"invalid_value");
@@ -188,11 +190,16 @@ class Video final : public lynx::pub::LynxNativeView {
   void Replace(const nlohmann::json& request) {
     try {
       auto next=media::QualitySource::Resolve(request);
+      auto approval=media::QualityLicense::Resolve(request,license_.Protected());
       // Keep the good player alive until all replacement grants are checked.
-      context_.bridge->OpenTracks(next.src,next.sources,next.tracks);
+      if (approval) {
+        context_.bridge->OpenSingle(next.src);
+        next.sources.clear();
+      } else context_.bridge->OpenTracks(next.src,next.sources,next.tracks);
       resume_=player_->Position();
       muted_=player_->Muted();
       fullscreen_=player_->Fullscreen();
+      levels_.Begin(std::move(approval));
       fallback_={std::move(src_),std::move(sources_),std::move(tracks_)};
       src_=std::move(next.src);
       sources_=std::move(next.sources);
@@ -205,7 +212,6 @@ class Video final : public lynx::pub::LynxNativeView {
       catch (...) { Failure("invalid_value"); }
   }
   void QualityCommand(const Value& args,Reply reply) {
-    if (license_.Protected()) return Finish(std::move(reply),"unavailable");
     try {
       auto raw=args.GetProperty("request").StdString();
       media::Require(raw.size()<=80000);
@@ -224,13 +230,13 @@ class Video final : public lynx::pub::LynxNativeView {
     } catch (...) { Finish(std::move(reply),"invalid_value"); }
   }
   void Error() {
+    if (quality_.Preparing()) return Failure("video_error");
     if (license_.Protected()) {
       CancelQuality();
-      license_.Stop();
+      levels_.Clear(); license_.Stop();
       player_.reset();
       ready_=false;
     }
-    if (quality_.Preparing()) return Failure("video_error");
     CompleteQuality("cancelled");
     if (failed_) return;
     failed_=true;
@@ -251,7 +257,7 @@ class Video final : public lynx::pub::LynxNativeView {
       cycle_={};
       ready_=seeking_=failed_=painted_=false;
       player_ = context_.make(context_.hwnd,bounds_,src_,license_.Protected() ? "" : Sources(),
-                              tracks_,license_.Get(),muted_,[this](const char* event) {
+                              tracks_,levels_.Current(license_),muted_,[this](const char* event) {
         if (failed_ || !player_) return;
         if (!std::strcmp(event,"play")) cycle_.Play();
         if (!std::strcmp(event,"ended")) {
@@ -302,6 +308,7 @@ class Video final : public lynx::pub::LynxNativeView {
         if (std::strcmp(event,"firstframe")==0) {
           painted_=true;
           if (quality_.Preparing() && !seeking_) {
+            levels_.Commit();
             fallback_={};
             CompleteQuality({});
           }
@@ -348,7 +355,7 @@ class Video final : public lynx::pub::LynxNativeView {
     CancelQuality();
     Withdraw();
     Forget(true);
-    license_.Stop();
+    levels_.Clear(); license_.Stop();
     player_.reset();
   }
   void OnDestroy() override { OnDetach(); }
@@ -392,7 +399,7 @@ class Video final : public lynx::pub::LynxNativeView {
       if (id.size()>128 || id.find_first_not_of(' ')==id.npos ||
           std::any_of(id.begin(),id.end(),[](unsigned char ch){return ch<32 || ch==127;})) id.clear();
       const bool bare=!src.empty() && !sources && !tracks && list.empty() && pair.empty() &&
-                      !props.HasProperty("quality-menu") && raw.empty();
+                      (raw.empty() || (!id.empty() && !media::QualityMenu::Parse(raw).options.empty()));
       const bool keyChanged=license_.Update(src,bare,std::move(keys));
       const bool changed=keyChanged || id!=playback_ || src!=declared_.src ||
                          list!=declared_.sources || pair!=declared_.tracks;
@@ -404,6 +411,7 @@ class Video final : public lynx::pub::LynxNativeView {
         declared_={src,list,pair};
         fullscreen_=player_ && player_->Fullscreen() && (cycle_.ended || (!id.empty() && id==playback_));
         CancelQuality();
+        levels_.Clear();
         menu_=media::QualityMenu::Parse(menuRaw_);
         // A retry after a failed quality change may only restore the
         // original, freshly authorized single-file source on this element.
@@ -443,7 +451,7 @@ class Video final : public lynx::pub::LynxNativeView {
         // A stop may arrive before layout has created the native player.
         CancelQuality();
         Forget(true);
-        license_.Stop();
+        levels_.Clear(); license_.Stop();
         Withdraw();
         player_.reset();
         ready_=false;

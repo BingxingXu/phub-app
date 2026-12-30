@@ -26,6 +26,19 @@ struct PHMovieLease {
   ~PHMovieLease() { forget(); }
 };
 using PHMovie = std::shared_ptr<PHMovieLease>;
+
+static PHMovie PHAuthorizedMovie(NSString *key, NSString *kid) {
+  if (![key isKindOfClass:NSString.class] || ![kid isKindOfClass:NSString.class] ||
+      key.length != 32 || kid.length != 32 || ![key canBeConvertedToEncoding:NSASCIIStringEncoding] ||
+      ![kid canBeConvertedToEncoding:NSASCIIStringEncoding]) return {};
+  PHMovie movie(new PHMovieLease(), [](PHMovieLease *lease) {
+    dispatch_async(lease->queue, ^{ delete lease; });
+  });
+  movie->key.assign(key.UTF8String,32);
+  movie->kid.assign(kid.UTF8String,32);
+  if (!phub_media::ClearKeyMovie::Valid(movie->kid,movie->key)) return {};
+  return movie;
+}
 #endif
 
 static long long PHRangeLength(NSData *data, NSHTTPURLResponse *response, long long start,
@@ -300,7 +313,8 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   float _resumeRate;
   AVPlayerItemVideoOutput *_probe;
 #if PH_MEDIA_HAS_CLEAR_KEY
-  PHMovie _movie;
+  PHMovie _movie, _previousMovie;
+  PHTrackLoader *_previousLoader;
 #endif
 }
 - (instancetype)initWithContext:(PHDirect *)context {
@@ -416,16 +430,7 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   [self close];
   if (key || kid) {
 #if PH_MEDIA_HAS_CLEAR_KEY
-    if (json || tracks || ![key isKindOfClass:NSString.class] || ![kid isKindOfClass:NSString.class] ||
-        key.length != 32 || kid.length != 32 || ![key canBeConvertedToEncoding:NSASCIIStringEncoding] ||
-        ![kid canBeConvertedToEncoding:NSASCIIStringEncoding]) { [self fail]; return; }
-    _movie = PHMovie(new PHMovieLease(), [](PHMovieLease *lease) {
-      // Final buffer cleanup may be large, including when stop is synchronous.
-      dispatch_async(lease->queue, ^{ delete lease; });
-    });
-    _movie->key.assign(key.UTF8String,32);
-    _movie->kid.assign(kid.UTF8String,32);
-    if (!phub_media::ClearKeyMovie::Valid(_movie->kid,_movie->key)) { [self fail]; return; }
+    if (json || tracks || !(_movie = PHAuthorizedMovie(key, kid))) { [self fail]; return; }
 #else
     [self fail]; return;
 #endif
@@ -639,11 +644,11 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
 }
 
 - (void)updateQualityMenu:(NSString *)raw {
-#if PH_MEDIA_HAS_CLEAR_KEY
-  if (_movie && raw) { [self fail]; return; }
-#endif
   NSDictionary *menu = PHVideoJSON(raw,16384);
   NSArray *options = _sources ? PHVideoOptions(menu) : nil;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_movie && raw && (!_playbackID.length || !options.count)) { [self fail]; return; }
+#endif
   if (_target && !_previousSources) [self finishQuality:@"cancelled"];
   if (!options && !_options) return;
   _options = options;
@@ -660,6 +665,11 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   _target = nil;
   _token = nil;
   _selection = nil;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  [_previousLoader close];
+  _previousLoader = nil;
+  _previousMovie.reset();
+#endif
   _previousSources = nil;
   if (!code) {
     if ([[_options valueForKey:@"id"] containsObject:target]) _quality = target;
@@ -678,6 +688,16 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
   _sources = previous;
   _split = _previousSplit;
   _index = _previousIndex;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  if (_previousLoader) {
+    [self reset];
+    _movie = std::move(_previousMovie);
+    _loaders = @[_previousLoader];
+    _previousLoader = nil;
+    [self install:[_loaders.firstObject asset]];
+    return YES;
+  }
+#endif
   [self prepare];
   return YES;
 }
@@ -735,6 +755,18 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
 - (void)resolveQuality:(NSDictionary *)request {
   NSString *primary = request[@"src"];
   BOOL split = request[@"mediaTracks"] != nil;
+#if PH_MEDIA_HAS_CLEAR_KEY
+  PHMovie replacement;
+  if (_movie) {
+    NSDictionary *pair = request[@"clearKey"];
+    if (![pair isKindOfClass:NSDictionary.class] || pair.count != 2 || split ||
+        request[@"mediaSources"] || !(_playbackID.length) ||
+        !(replacement = PHAuthorizedMovie(pair[@"key"],pair[@"kid"]))) {
+      [self finishQuality:@"invalid_value"]; return;
+    }
+  } else
+#endif
+  if (request[@"clearKey"]) { [self finishQuality:@"invalid_value"]; return; }
   NSArray *sources = PHVideoSources(primary,request[@"mediaSources"],request[@"mediaTracks"]);
   if (!sources) { [self finishQuality:@"invalid_value"]; return; }
   [self qualityDeadline];
@@ -751,6 +783,15 @@ static void PHQualityReply(PHResponse reply, NSString *code) {
       [strong finishQuality:@"video_error"]; return;
     }
     // Capture the live AVKit timeline only after resolving the new grant.
+#if PH_MEDIA_HAS_CLEAR_KEY
+    if (replacement) {
+      // Keep just the last approved loader alive until a frame confirms the new level.
+      strong->_previousLoader = strong->_loaders.firstObject;
+      strong->_previousMovie = strong->_movie;
+      strong->_loaders = nil;
+      strong->_movie = replacement;
+    }
+#endif
     strong->_previousSources = strong->_sources;
     strong->_previousIndex = strong->_index;
     strong->_previousSplit = strong->_split;

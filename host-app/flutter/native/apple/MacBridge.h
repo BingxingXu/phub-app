@@ -177,7 +177,7 @@ class PHVideoElement final : public LynxNativeView {
     if (props.HasProperty("playback-id")) playbackID = attribute("playback-id");
     if (props.HasProperty("quality-menu")) qualityMenu = attribute("quality-menu");
     if (!primary.length) { [controller close]; return; }
-    if (licensed && (analysis || qualityMenu || (reload && (!key || !kid)))) {
+    if (licensed && (analysis || (qualityMenu && !playbackID.length) || (reload && (!key || !kid)))) {
       [controller rejectSource];
       return;
     }

@@ -71,7 +71,7 @@ int main(int argc,char **argv) {
     [page invoke:@"getVideoSupport" arguments:@[] reply:^(NSDictionary *value) { support = value[@"capabilities"]; }];
     assert(support);
 #if defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
-    assert(argc == 3 && [support[@"clearKey"] isEqual:@1]);
+    assert(argc == 3 && [support[@"clearKey"] isEqual:@1] && [support[@"clearKeyQuality"] isEqual:@1]);
     page.bytes = [NSData dataWithContentsOfFile:@(argv[1])];
     NSData *plain = [NSData dataWithContentsOfFile:@(argv[2])];
     assert(page.bytes.length > 8192 && plain.length > 8192);
@@ -130,6 +130,36 @@ int main(int argc,char **argv) {
     [controller pause];
     [controller seek:CMTimeMake(1000,1000)];
     until(^BOOL { return fabs(CMTimeGetSeconds(controller.player.currentTime) - 1) < .08; });
+    // Complete only a requested level. A failed second switch must restore
+    // the prior approved item without exporting it or changing pause/position.
+    __block NSString *token = nil, *eventName = nil;
+    controller.onQualityEvent = ^(NSString *name, NSDictionary *detail) {
+      assert(!detail[@"src"] && !detail[@"clearKey"]);
+      eventName = name;
+      token = detail[@"token"];
+    };
+    [controller updateQualityMenu:@"{\"current\":\"sd\",\"options\":[{\"id\":\"sd\",\"label\":\"360P\"},{\"id\":\"hd\",\"label\":\"720P\"}]}"];
+    auto change = ^(NSString *level, BOOL valid) {
+      [controller selectQuality:level reply:nil];
+      assert(token.length && [eventName isEqual:@"qualityrequest"]);
+      NSMutableDictionary *response = [@{@"action":@"resolve",@"token":token,@"src":src} mutableCopy];
+      if (valid) response[@"clearKey"] = @{@"key":key,@"kid":kid};
+      NSData *data = [NSJSONSerialization dataWithJSONObject:response options:0 error:nil];
+      [controller quality:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
+                    reply:^(__unused NSDictionary *result) {}];
+      until(^BOOL { return ![eventName isEqual:@"qualityrequest"]; });
+    };
+    change(@"hd", NO);
+    assert([eventName isEqual:@"qualityerror"]);
+    change(@"hd", YES);
+    assert([eventName isEqual:@"qualitychange"] && !controller.player.rate);
+    page.oversize = YES;
+    change(@"sd", YES);
+    assert([eventName isEqual:@"qualityerror"]);
+    page.oversize = NO;
+    until(^BOOL { return controller.player.currentItem.status == AVPlayerItemStatusReadyToPlay &&
+      fabs(CMTimeGetSeconds(controller.player.currentTime) - 1) < .1; });
+    assert(!controller.player.rate && failures == before);
     NSDictionary *state = [PHDirectPlayer downloads:page action:@"read" key:@""];
     assert(!state[@"candidate"] && !state[@"authorizedSourceId"]);
     [page revoke];

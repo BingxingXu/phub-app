@@ -1,4 +1,5 @@
 #include "quality.h"
+#include "quality_license.h"
 #include "bridge.h"
 #include "clear_key_source.h"
 #include "package_grant.h"
@@ -48,12 +49,33 @@ void CheckProtected(const std::shared_ptr<Bridge>& page,const std::string& src,c
   bad->key=std::string(32,'z');
   Reject([&]{binding.Update(src,true,bad);});
 #if defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
+  Expect(caps.contains("clearKeyQuality") && caps.at("clearKeyQuality")==1);
   Expect(caps.at("clearKey")==1 && binding.Update(src,true,keys));
   Expect(!binding.Update(src,true,keys) && !binding.Update(src,true,{}));
   binding.Stop();
   Expect(binding.Protected());
   Reject([&]{binding.Get();});
   Expect(binding.Update(src,true,keys));
+  QualityLicense levels;
+  Json response={{"src",src},{"clearKey",{{"kid",keys->kid},{"key",keys->key}}}};
+  Reject([&]{levels.Resolve(response,false);});
+  Reject([&]{levels.Resolve({{"src",src}},true);});
+  response["mediaTracks"]="{}";
+  Reject([&]{levels.Resolve(response,true);});
+  response.erase("mediaTracks");
+  auto hd=levels.Resolve(response,true);
+  Expect(hd && hd!=keys);
+  levels.Begin(hd);
+  Expect(levels.Current(binding)==hd);
+  levels.Rollback();
+  Expect(levels.Current(binding)==keys);
+  levels.Begin(hd);
+  levels.Commit();
+  levels.Begin(levels.Resolve(response,true));
+  levels.Rollback();
+  Expect(levels.Current(binding)==hd);
+  levels.Clear();
+  Expect(levels.Current(binding)==keys);
   auto split=page->OpenSingle(src);
   split.audio=split.video;
   Reject([&]{ClearKeySource::Start(split,keys);});
@@ -133,7 +155,7 @@ void CheckProtected(const std::shared_ptr<Bridge>& page,const std::string& src,c
   }
 #else
   (void)fixture;
-  Expect(!caps.contains("clearKey"));
+  Expect(!caps.contains("clearKey") && !caps.contains("clearKeyQuality"));
   Reject([&]{binding.Update(src,true,keys);});
   Expect(binding.Protected() && !binding.Update(src,true,{}));
   Reject([&]{binding.Get();});

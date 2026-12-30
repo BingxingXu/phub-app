@@ -445,6 +445,7 @@ static BOOL validRequestHeaders(NSDictionary *headers, NSSet *hosts) {
   NSMutableDictionary *features = [@{@"mediaHeaders":@1,@"backupSources":@1,@"splitTracks":@1} mutableCopy];
 #if PH_MEDIA_HAS_CLEAR_KEY
   features[@"clearKey"] = @1;
+  features[@"clearKeyQuality"] = @1;
 #endif
   if (groups) {
     features[@"networkGroups"] = @1;

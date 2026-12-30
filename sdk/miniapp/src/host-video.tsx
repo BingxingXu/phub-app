@@ -78,7 +78,8 @@ export function HostVideo({ id, src, playbackId, sources, splitTracks, qualities
   // Snapshot the two fields before negotiation, even if the caller reuses a mutable object.
   const pair = clearKey && typeof clearKey === 'object' && !Array.isArray(clearKey)
     ? {kid:clearKey.kid, key:clearKey.key} : clearKey;
-  const source = JSON.stringify({id, src, playbackId, type, poster, sources, splitTracks, qualities, defaultQuality, dynamic:resolveQuality !== undefined});
+  const metadata = protectedSource ? qualities?.map(q => ({id:q?.id,label:q?.label})) : qualities;
+  const source = JSON.stringify({id, src, playbackId, type, poster, sources, splitTracks, qualities:metadata, defaultQuality, dynamic:resolveQuality !== undefined});
   // Opaque identity only. Never put keys into serialized metadata or React element keys.
   const key = useMemo(() => ({}), [source, cencKey, clearKey !== undefined, pair?.kid, pair?.key, protectedSource && audioAnalysis]);
   const [state, setState] = useState<PlayerState | null>(null);
@@ -164,7 +165,7 @@ export function HostVideo({ id, src, playbackId, sources, splitTracks, qualities
         if (state.key !== latestKey.current || !state.choices) return;
         let reply: Record<string, unknown>;
         try {
-          const source = await resolveQualitySource(quality, state.choices, resolveQuality, state.capabilities ?? {});
+          const source = await resolveQualitySource(quality, state.choices, resolveQuality, state.capabilities ?? {}, state.authorization === 'clearKey');
           reply = {action:'resolve', token, ...source};
         } catch (error) {
           reply = {action:'reject', token, code:error instanceof HostCapabilityError ? error.code : 'network_error'};
