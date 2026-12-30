@@ -38,7 +38,7 @@ Lynx 和 Godot 的任务帧有 64 KiB 上限，单包最多 32 个文件。进�
 
 此页面只由调用方的有效请求打开。分析与编辑要求由调用方传入，宿主不提供业务预设。
 
-Flutter 的 [构建钩子](../../flutter/hook/build.dart) 通过 Cargo 构建 phub_rig_runtime 动态库。请先安装目标平台的 Rust 标准库，并使用 Rust 1.97.1 或更高版本。本机默认版本较低时，可在运行 Flutter 命令前设置 `export RUSTUP_TOOLCHAIN=1.97.1`。
+Flutter 的 [构建钩子](../../flutter/hook/build.dart) 通过 Cargo 构建 phub_rig_runtime 动态库。本地和 CI 通过 [rust-toolchain.toml](../../../rust-toolchain.toml) 固定使用 Rust 1.101.0，Cargo.toml 中的最低兼容版本仍为 1.97.1。在仓库中运行 `rustup toolchain install`，再用 `rustup target add <目标三元组>` 安装所需的标准库。
 
 [Dart 接口](../../flutter/lib/host/services/rig_image.dart) 在工作 isolate 中通过 dart:ffi 直接调用 `phub_rig_image`。调用者持有两个互不重叠的缓冲区。输入为 UTF-8 JSON，最大 8 MiB，字段为 version（1）、operation（analyze 或 edit）、model、prompt 和 png（Base64）。成功时返回写入的字节数，输入无效或容量不足时返回 -1。此同步函数只构造请求，不接受凭据、路径或服务器 URL。
 
@@ -51,7 +51,7 @@ Flutter 的 [构建钩子](../../flutter/hook/build.dart) 通过 Cargo 构建 ph
 - Android 使用 [JNI](jni.cpp)。在已配置 NDK 27、Android Rust 目标和依赖缓存的 Linux 机器上设置 `ANDROID_NDK_HOME`，运行 `bash android.sh`。Android Gradle 的 `phubRigRoot` 指向输出的 `out/jniLibs` 绝对路径。
 - macOS 的 [MacRig.swift](../../flutter/macos/Runner/MacRig.swift) 对每次发送启动一个 [PHubRig 子进程](mac-chat.mm)，取消时终止进程并撤销网络请求。本地使用 llama.cpp。模型文件可通过原生下载器或系统文件选择器安装并核验大小和 SHA-256，也可在验收包中预装。
 - macOS 轻量包传入 `PHUB_CLIENT_PLIST` 或启用 `PHUB_VIDEO_PREP=YES` 后，打包脚本会在没有完整 `PHubRig` 时编译并签名 `PHubRigCloud`。它只处理云端或自定义 API 对话，拒绝本地文件、测速、游戏动作和计分请求。模型安装与本地推理仍需要完整的 `PHUB_RIG=1` 构建。
-- 轻量包优先复用 `PHUB_RIG_LIB` 或 `PHUB_VIDEO_RIG_LIB` 指定的 arm64 静态库。未指定时用本机 Cargo 按锁文件构建，Rust 版本须满足 Cargo.toml。在本目录运行 `RUSTUP_TOOLCHAIN=1.97.1 bash tests/macos/check.sh --cloud-only` 验证沙盒内的文字和图片流以及本地请求拦截，无需模型权重。
+- 轻量包优先复用 `PHUB_RIG_LIB` 或 `PHUB_VIDEO_RIG_LIB` 指定的 arm64 静态库。未指定时用本机 Cargo 按锁文件构建，Rust 版本须满足 Cargo.toml。在本目录运行 `bash tests/macos/check.sh --cloud-only` 验证沙盒内的文字和图片流以及本地请求拦截，无需模型权重。
 - [独立验收入口](tests/probe/mac.mm)仅用于 `PHUB_RIG_PROBE=1` 构建的 PHubLynxRig。调试计分工具、验收通道与麦克风脚本不参与普通聊天。
 
 ## 云端聊天

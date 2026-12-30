@@ -6,7 +6,7 @@ Flutter 统一通过 `phub/ios-runtime/v1` 打开原生任务。先调用 `catal
 
 ## 构建
 
-锁定的 liquid_glass_widgets 插件要求 iOS 15。安装 Rust 1.97.1 及 aarch64-apple-ios 目标后，在 Flutter 目录依次执行 `flutter pub get`、`bash ../native/phaser-runtime/tools/ios.sh` 和 `python3 native/phaser/fixture.py --embed`。Phaser 的设备库需要重建，确保 QuickJS 内部符号不会与 Lynx 的 PrimJS 冲突。还需要 bun、iPhoneOS SDK 和 Rig 静态库。以下命令在本目录执行。Rust 工具链需满足 rig-runtime/Cargo.toml。
+锁定的 liquid_glass_widgets 插件要求 iOS 15。安装 Rust 1.101.0 及 aarch64-apple-ios 目标后，在 Flutter 目录依次执行 `flutter pub get`、`bash ../native/phaser-runtime/tools/ios.sh` 和 `python3 native/phaser/fixture.py --embed`。Phaser 的设备库需要重建，确保 QuickJS 内部符号不会与 Lynx 的 PrimJS 冲突。还需要 bun、iPhoneOS SDK 和 Rig 静态库。以下命令在本目录执行。Rust 工具链需满足 rig-runtime/Cargo.toml。
 
 ```sh
 rustup target add aarch64-apple-ios

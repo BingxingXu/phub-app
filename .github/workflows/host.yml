@@ -111,17 +111,20 @@ jobs:
         with:
           path: host-app/flutter/android/.gradle/phub-godot/jniLibs/arm64-v8a
           key: ${{ steps.godot.outputs.cache-primary-key }}
+      - name: Install pinned Rust for Rig and Phaser
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android
+          rustc -Vv
       - uses: actions/cache@v4
         id: rig
         with:
           path: host-app/native/rig-runtime/out/jniLibs/arm64-v8a/libphub_rig.so
-          key: rig-v1-android-ndk27-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+          key: rig-v2-android-ndk27-${{ hashFiles('rust-toolchain.toml', 'host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
       - name: Build Rig
         if: steps.rig.outputs.cache-hit != 'true'
         working-directory: host-app/native/rig-runtime
         run: |
-          rustup update stable --no-self-update
-          rustup target add aarch64-linux-android
           cargo fetch --locked
           bash android.sh
       - uses: actions/cache@v4
@@ -134,7 +137,6 @@ jobs:
       - name: Build reviewed Phaser runtime
         working-directory: host-app/native/phaser-runtime
         run: |
-          rustup target add aarch64-linux-android
           export ANDROID_NDK="$ANDROID_NDK_HOME"
           bash tools/android.sh
       - name: Prepare Android host
@@ -238,13 +240,14 @@ jobs:
         id: rig
         with:
           path: host-app/native/rig-runtime/out/macos/libphub_rig_runtime.a
-          key: rig-v1-macos-arm64-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+          key: rig-v2-macos-arm64-${{ hashFiles('rust-toolchain.toml', 'host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
       - name: Build isolated MiniService runtime
         working-directory: host-app/native
         run: |
-          rustup update stable --no-self-update
           target=aarch64-apple-darwin
+          rustup toolchain install --no-self-update
           rustup target add "$target"
+          rustc -Vv
           if [[ "${{ steps.rig.outputs.cache-hit }}" != true ]]; then
             (cd rig-runtime && cargo build --locked --release --target "$target" && mkdir -p "out/macos" && cp target/"$target"/release/libphub_rig_runtime.a "out/macos/")
           fi
@@ -356,10 +359,11 @@ jobs:
       - name: Identify the Rust toolchain for both MSVC libraries
         id: rust
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install --no-self-update
           if ($LASTEXITCODE) { throw 'Rust installation failed' }
-          $version = rustc +stable -Vv
+          $version = rustc -Vv
           if ($LASTEXITCODE) { throw 'Cannot identify rustc' }
+          $version
           $commit = ($version | Select-String '^commit-hash: ([0-9a-f]{40})$').Matches[0].Groups[1].Value
           if (!$commit) { throw 'Missing rustc commit' }
           "commit=$commit" >> $env:GITHUB_OUTPUT
@@ -367,19 +371,19 @@ jobs:
         id: rig
         with:
           path: host-app/native/rig-runtime/out/windows/phub_rig_runtime.lib
-          key: rig-v2-msvc-x64-${{ steps.rust.outputs.commit }}-${{ hashFiles('host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
+          key: rig-v2-msvc-x64-${{ steps.rust.outputs.commit }}-${{ hashFiles('rust-toolchain.toml', 'host-app/native/rig-runtime/Cargo.*', 'host-app/native/rig-runtime/src/**', 'host-app/native/rig-runtime/android.sh', 'host-app/native/rig-runtime/jni.cpp', 'host-app/native/rig-runtime/rig.h', '.github/workflows/host.yml') }}
       - name: Build Rig for MSVC
         if: steps.rig.outputs.cache-hit != 'true'
         working-directory: host-app/native/rig-runtime
         run: |
-          cargo +stable build --locked --release --target x86_64-pc-windows-msvc
+          cargo build --locked --release --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { throw 'Rig build failed' }
           New-Item -ItemType Directory -Force out/windows
           Copy-Item target/x86_64-pc-windows-msvc/release/phub_rig_runtime.lib out/windows/
       - name: Build MiniService runtime
         working-directory: host-app/native/service-runtime/video
         run: |
-          cargo +stable build --locked --release --target x86_64-pc-windows-msvc
+          cargo build --locked --release --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { throw 'MiniService build failed' }
           "PHUB_VIDEO_HOOKS_LIB=$((Resolve-Path target/x86_64-pc-windows-msvc/release/phub_video_hooks.lib).Path.Replace('\','/'))" >> $env:GITHUB_ENV
       - name: Fetch pinned generic Lynx SDK
