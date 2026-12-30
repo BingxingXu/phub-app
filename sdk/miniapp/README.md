@@ -149,7 +149,7 @@ const player = <HostVideo id="screen" type="mp4" src={sources[0].src}
   clearKey={{kid: license.kid, key: license.key}} />
 ```
 
-来源仍须符合声明的 HTTPS 域名范围并获用户授权。只支持单一裸 `src`，可带 `playbackId`。不与 `sources`、双流、清晰度菜单、音频分析或旧 `cencKey` 混用。旧能力 `mediaDecrypt` 和新版 `clearKey` 分开协商，传入单个 key 无法满足新版要求。浏览器、未启用的宿主和参数不全的请求均返回错误。不会改由普通播放器打开同一地址。撤权、停止或换源后需重新授权。首版需在内存准备完整媒体，输入及输出各限 64 MiB。详见[构建、支持范围与验收](../../host-app/plugins/phub_media/native/README.md)。
+来源仍须符合声明的 HTTPS 域名范围并获用户授权。只支持单一裸 `src`，可带 `playbackId`。不与 `sources`、双流、音频分析或旧 `cencKey` 混用。旧能力 `mediaDecrypt` 和新版 `clearKey` 分开协商，传入单个 key 无法满足新版要求。浏览器、未启用的宿主和参数不全的请求均返回错误。不会改由普通播放器打开同一地址。撤权、停止或换源后需重新授权。首版需在内存准备完整媒体，输入及输出各限 64 MiB。详见[构建、支持范围与验收](../../host-app/plugins/phub_media/native/README.md)。
 
 `network.request` 的受控请求头最多 24 个，每值最多 4096 个可打印 ASCII 字符，名称和值合计最多 16384 字节。名称大小写不敏感，拒绝重复和名单外字段。常规请求可用 Accept、Accept-Language、User-Agent、X-Requested-With、Referer、Content-Type、Content-Encoding 和宿主审核的应用元数据字段。禁止手写 Cookie、Authorization、Host、Range 等字段。媒体取流继续使用独立的请求头和域名授权，不能借用 API 请求的头。
 
@@ -223,8 +223,9 @@ async function selectHD() {
 }
 ```
 
-- 初始项声明与顶层相同的 `src`，`defaultQuality` 表示初始项。保持 `id`、`playbackId` 和组件实例稳定。不要在回调中重写默认源。最多 32 项，ID 为 1 至 64 个英文字符、数字、下划线或短横线，不能重复或使用保留值 `auto`。标签为 1 至 32 个 UTF-16 码元。
-- 每个选项可以提供 `{src}`、`{src, sources}` 或 `{src, splitTracks}`。没有地址的项在每次选中时调用 `resolveQuality(id)`，返回同样的对象或 Promise。小程序只列出当前账号有权播放的档位，负责获取临时地址。沿用上文的授权与主备、分轨规则，按画质分别声明请求头和会话。
+- ClearKey 多档 MP4 需要 `qualityVersion === 1`、`capabilities.clearKey === 1` 和 `capabilities.clearKeyQuality === 1`。提供稳定的 `playbackId` 和 `defaultQuality`，顶层传入初始档的 `src` 和 `clearKey`。菜单项只传 `{id, label}`。每次切档（包括切回初始档）由 `resolveQuality(id)` 返回目标档的 `{src, clearKey}`，禁止混入普通源。旧宿主仅传初始源和授权，省略菜单。
+- 普通源的初始项声明与顶层相同的 `src`，`defaultQuality` 表示初始项。保持 `id`、`playbackId` 和组件实例稳定。不要在回调中重写默认源。最多 32 项，ID 为 1 至 64 个英文字符、数字、下划线或短横线，不能重复或使用保留值 `auto`。标签为 1 至 32 个 UTF-16 码元。
+- 普通源的每个选项可以提供 `{src}`、`{src, sources}` 或 `{src, splitTracks}`。没有地址的项在每次选中时调用 `resolveQuality(id)`，返回同样的对象或 Promise。小程序只列出当前账号有权播放的档位，负责获取临时地址。沿用上文的授权与主备、分轨规则，按画质分别声明请求头和会话。
 - 取址期间旧画质继续播放。新选择使上一次取址失效。取址和新源首帧各有 15 秒超时。新源准备期间再次切换返回 `busy`。显式换源和 Apple、Windows 的 HLS 手动选档在新源首帧确认后通知。Android 的 HLS 在设置选轨策略时通知。播放进度、播放或暂停状态、倍速和全屏保持不变。
 - 取址失败保留当前源。新源解码失败时尝试重新授权检查并恢复原源。授权撤销停止播放。切换失败走 `onQualityError`，播放器无法继续时另走 `onError`。不要记录签名地址、请求头、会话句柄或原始异常。
 

@@ -770,7 +770,7 @@ LYNX_PROP_SETTER("muted", setMuted, BOOL) {
     };
   }
   if (!_primary.length) { [_video close]; return; }
-  if (_licensed && (_analysis || _menu || (reload && (!key || !kid)))) {
+  if (_licensed && (_analysis || (_menu && !_playbackID.length) || (reload && (!key || !kid)))) {
     [_video rejectSource];
     return;
   }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:window_manager/window_manager.dart' as wm;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../runner.dart';
@@ -253,9 +254,44 @@ ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
 }
 
 class HostApp extends StatelessWidget {
-  const HostApp({super.key, this.sessions, this.nativeMac = false});
+  const HostApp({
+    super.key,
+    this.sessions,
+    this.nativeMac = false,
+    this.window,
+  });
+  final wm.Window? window;
   final List<Session>? sessions;
   final bool nativeMac;
+
+  Widget _frame(BuildContext context, Widget child) {
+    final host = window;
+    if (host == null) return child;
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        ColoredBox(
+          color: theme.scaffoldBackgroundColor,
+          child: SizedBox(
+            height: wm.kWindowCaptionHeight,
+            width: double.infinity,
+            child: nativeMac
+                ? wm.DragToMoveArea(
+                    window: host,
+                    child: const SizedBox.expand(),
+                  )
+                : wm.WindowCaption(
+                    window: host,
+                    brightness: theme.brightness,
+                    backgroundColor: Colors.transparent,
+                  ),
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ProviderScope(
     child: HostThemes(
@@ -275,7 +311,7 @@ class HostApp extends StatelessWidget {
 
             builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
               value: hostOverlay(Theme.of(context).brightness),
-              child: child!,
+              child: _frame(context, child!),
             ),
             title: 'PHub',
             supportedLocales: const [Locale('zh'), Locale('en')],

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/window_manager.dart' as wm;
 
 import 'host/widgets/runtime_overlay.dart';
 import 'desktop.dart';
@@ -24,6 +25,17 @@ void runtimeOverlayMain() => runApp(
   ),
 );
 
+wm.Window? _hostWindow() {
+  if (!Platform.isMacOS && !Platform.isWindows && !Platform.isLinux) {
+    return null;
+  }
+  final window = wm.WindowManager.instance.getCurrent();
+  window?.titleBarStyle = wm.TitleBarStyle.hidden;
+  // Hiding the title bar also hides the native traffic lights.
+  if (Platform.isMacOS) window?.isWindowControlButtonsVisible = true;
+  return window;
+}
+
 Future<void> main() async {
   await initializeHost();
   if (Platform.isAndroid) {
@@ -44,7 +56,12 @@ Future<void> main() async {
     );
   }
   if (Platform.isIOS || Platform.isWindows) {
-    runApp(HostApp(sessions: Platform.isIOS ? await iosSessions() : null));
+    runApp(
+      HostApp(
+        sessions: Platform.isIOS ? await iosSessions() : null,
+        window: _hostWindow(),
+      ),
+    );
     return;
   }
   const games = bool.fromEnvironment('PHUB_GAMES');
@@ -71,7 +88,13 @@ Future<void> main() async {
   }
   final mode = Platform.environment['PHUB_SMOKE'];
   if (mode == null) {
-    runApp(HostApp(sessions: sessions, nativeMac: Platform.isMacOS));
+    runApp(
+      HostApp(
+        sessions: sessions,
+        nativeMac: Platform.isMacOS,
+        window: _hostWindow(),
+      ),
+    );
     return;
   }
   runApp(Desktop(sessions));
