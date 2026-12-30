@@ -35,4 +35,10 @@ fi
     --disable-avfilter --disable-avdevice --disable-swscale --disable-swresample --disable-debug \
     --disable-iconv --disable-asm --enable-small --enable-muxer=mp4 --enable-demuxer=mov \
     --disable-videotoolbox --disable-audiotoolbox --disable-securetransport --disable-protocols "$@"
-make -j "${JOBS:-4}" install-libs install-headers
+set -- -j "${JOBS:-4}" install-libs install-headers
+if [ "$target" = windows ]; then
+    # The MOV muxer already builds cbs_apv.o. Register it in the format
+    # table: an empty cbs_type_table crashes MSVC 19.44 (C1001).
+    set -- --eval='libavformat/cbs.o: CPPFLAGS += -DCBS_APV=1' "$@"
+fi
+make "$@"
