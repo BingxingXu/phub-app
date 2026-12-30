@@ -200,7 +200,7 @@ void CheckCloud() {
   assert(guest.systemVoice.empty());
   const std::string sampleKey(32,'a');
   guest.voiceSamples[sampleKey] = "录音";
-  guest.systemVoice = "ZIP_FAST:" + sampleKey;
+  guest.systemVoice = "NEUTTS:" + sampleKey;
   const auto savedVoice = Guest::Read(guest.Write(),false);
   assert(savedVoice.systemVoice == guest.systemVoice && savedVoice.voiceSamples == guest.voiceSamples);
   guest.voiceSamples.clear();
@@ -367,7 +367,7 @@ int main() {
   }
   guest.roleVoices[a] = "TINY_MALE";
   assert(Guest::Read(guest.Write(),false).Narration(a) == "TINY_MALE");
-  assert(!guest.ValidNarration("ZIP_FAST:missing") && !guest.ValidNarration("CHAT:sample"));
+  assert(!guest.ValidNarration("NEUTTS:missing") && !guest.ValidNarration("CHAT:sample"));
   assert(guest.Narration(b).empty());
   guest.Append({a, {}}, drafts, 0, "第一句", "答复甲", 100);
   guest.Append({b, {}}, drafts, 0, "第二句", "答复乙", 100);

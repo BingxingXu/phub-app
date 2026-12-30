@@ -6,10 +6,12 @@ iOS、macOS 和 Windows 共用 speech.h。内置 LtVox 直接使用 Android 的�
 
 默认构建无需安装额外语音 SDK。宿主只报告已链接引擎支持的模型。模型下载不含动态库。不要把 Android 的 AAR 或 .so 链接到其他平台。
 
-- AISHELL-3、MeloTTS 和 ZipVoice 使用 [Sherpa-ONNX 2.0.3 C API](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/sherpa-onnx/c-api/c-api.h)。SDK 需包含 CPU TTS、ZipVoice、规则处理及匹配的 ONNX Runtime。
+- AISHELL-3 使用 [Sherpa-ONNX 2.0.3 C API](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/sherpa-onnx/c-api/c-api.h)。SDK 需包含 CPU TTS、规则处理及匹配的 ONNX Runtime。
 - Windows 设置 CMake 变量 PHUB_SHERPA_ROOT。该目录需有 include/sherpa-onnx/c-api/c-api.h、lib/sherpa-onnx-c-api.lib、bin/sherpa-onnx-c-api.dll 和 bin/onnxruntime.dll。使用将其他依赖静态链接到 C API 的版本。
 - Apple 在对应 Runner target 保留继承设置，向 HEADER_SEARCH_PATHS 添加 SDK 的 include 目录，向 GCC_PREPROCESSOR_DEFINITIONS 添加 PHUB_SHERPA=1。为设备架构链接对应的静态 C API、ONNX Runtime 和依赖。工程已引用共享源文件、资源和模块映射。
 - Tiny Mix 额外依赖 ONNX Runtime C++ API、Flite 预测表与 PCRE2 10.45。用 android/tinymix/prepare.py --portable 准备固定版本的头文件和表，跳过 Android AAR。使用与该 API 兼容的运行库。Windows 打开 PHUB_TINYMIX，SDK 的 include 提供 pcre2.h，lib 提供 onnxruntime.lib 和 pcre2-8-static.lib。Apple 添加 PHUB_TINYMIX=1 和 PCRE2_STATIC，包含 android/build/tinymix 及 PCRE2 头文件路径，链接 8 位 PCRE2 静态库。许可随资源分发。
+
+- NeuTTS Mini 1 复用可选语音包管理。启用 Sherpa 后，Windows 设置 PHUB_NEUTTS_ROOT，准备 include/neutts.h、lib/neutts.lib、bin/neutts.dll、licenses 和 tts/neutts。Apple 另加 PHUB_NEUTTS=1，包含同一头文件、链接对应架构的运行库，复制 tts/neutts 和许可到应用资源。tts/neutts 应包含官方 lin.mtv 和 neutts-data 目录，版本和文件来源见 android/neutts/prepare.sh。运行库与模型受 NeuTTS Open License 1.1 约束，分发前须检查许可兼容性与商用限制。
 
 ## 本地视频声音分析
 
@@ -29,8 +31,8 @@ iOS、macOS 和 Windows 共用 speech.h。内置 LtVox 直接使用 Android 的�
 
 ## 安装与账号
 
-模型目录按包版本隔离，Tiny Mix 两个声音共享模型，ZipVoice 两种步数共享模型。下载使用宿主代理设置，保留部分文件，支持取消和断点续传。安装前和首次加载时检查固定大小和 SHA-256。原生侧将用户选择的本地 WAV 或 MP3 转换为单声道 24 kHz PCM16。只接受 16 MiB 以内、时长 1 至 15 秒的非静音样本。参考录音与逐字稿按账号保存在本机，Apple 排除备份，Windows 使用 DPAPI。删除当前音色后恢复该模式内置参考录音。
+模型目录按包版本隔离，Tiny Mix 两个声音共享模型，NeuTTS Mini 1 从 [PHub 官网](https://phub.mydeepdesign.com/#neutts)下载语音合成与克隆权重和许可，原作者为 [Neuphonic](https://huggingface.co/neuphonic/neutts-mini-1)。下载使用宿主代理设置，保留部分文件，支持取消和断点续传。安装前和首次加载时检查固定大小和 SHA-256。原生侧将用户选择的本地 WAV 或 MP3 转换为单声道 24 kHz PCM16。只接受 16 MiB 以内、时长 1 至 15 秒的非静音样本。参考录音与逐字稿按账号保存在本机，Apple 排除备份，Windows 使用 DPAPI。删除当前音色后恢复该模式内置参考录音。
 
 ## 维护
 
-Android 的 HostMeloDownload.kt 是清单来源。在 Flutter 工程运行 python3 native/voice/manifest.py --check 比较 18 个文件的版本、路径、大小和摘要。审查 Android 变更后去掉 --check 生成 packs.inc。native/tests/check-ltvox.sh 是需编译的独立回归入口。额外模型还需分别在目标平台验证中断续传、损坏文件拒绝、试听停止、切换账号、样本删除和回放。本轮仅做源码检查。
+Android 的 HostVoiceDownload.kt 是清单来源。在 Flutter 工程运行 python3 native/voice/manifest.py --check 比较 11 个文件的版本、路径、大小和摘要。审查 Android 变更后去掉 --check 生成 packs.inc。native/tests/check-ltvox.sh 是需编译的独立回归入口。额外模型还需分别在目标平台验证中断续传、损坏文件拒绝、试听停止、切换账号、样本删除和回放。本轮仅做源码检查。

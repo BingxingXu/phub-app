@@ -32,7 +32,7 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
     @Volatile private var speechCall: HostChatCall? = null
     private val cloud = if (style == VoiceStyle.CLOUD && choice.phub == null) HostCloudVoice(context) else null
     private val directory by lazy { style.pack.directory(context) }
-    private val config by lazy { style.generationConfig(context, choice.sample, choice.reference) }
+    private var neu: NeuTts? = null
     private val synthesis = Executors.newSingleThreadExecutor()
     private val playback = Executors.newSingleThreadExecutor()
     private val buffers = Semaphore(2)
@@ -70,6 +70,10 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
                 TinyMix.acquire(app)
                 tinyLoaded = true
             }
+            return null
+        }
+        if (style == VoiceStyle.NEUTTS) {
+            if (neu == null) neu = NeuTts(app, choice)
             return null
         }
         model?.let { return it }
@@ -123,7 +127,8 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
                         } finally { speechCall = null }
                     }
                     tinyLoaded -> TinyMix.synthesize(text, style.tinySpeaker)
-                    tts != null -> style.synthesize(tts, text, config)
+                    style == VoiceStyle.NEUTTS -> checkNotNull(neu).synthesize(text)
+                    tts != null -> style.synthesize(tts, text)
                     else -> LtVox.synthesize(text)
                 }
                 android.util.Log.d("HostVoice", "${style.modelName} audioMs=${audio.samples.size * 1000L / audio.sampleRate} synthesisMs=${SystemClock.elapsedRealtime() - start}")
@@ -203,10 +208,48 @@ internal class HostOfflinePlayer(context: Context, val choice: VoiceChoice) {
                 TinyMix.release()
                 tinyLoaded = false
             }
+            neu?.close()
+            neu = null
             model?.release()
             model = null
             playback.shutdown()
         }
         synthesis.shutdown()
+    }
+}
+
+internal class NeuTts(context: Context, choice: VoiceChoice) : java.io.Closeable {
+    companion object {
+        val supported get() = android.os.Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
+    }
+
+    private external fun open(root: ByteArray, transcript: ByteArray, audio: ByteArray, path: ByteArray): Long
+    private external fun render(handle: Long, text: ByteArray): FloatArray?
+    private external fun close(handle: Long)
+    private var handle: Long
+
+    init {
+        check(supported)
+        System.loadLibrary("phub_neutts")
+        val sample = choice.reference?.read(context) ?: choice.sample?.let { VoiceSamples.read(context, it) }
+        val temporary = sample?.let { java.io.File.createTempFile("neu-", ".mtv", context.cacheDir) }
+        try {
+            handle = open(neuTtsPack.directory(context).path.toByteArray(),
+                sample?.first.orEmpty().toByteArray(), sample?.second ?: byteArrayOf(),
+                temporary?.path.orEmpty().toByteArray())
+            check(handle != 0L)
+        } finally {
+            temporary?.delete()
+        }
+    }
+
+    fun synthesize(text: String): SpeechAudio {
+        check(handle != 0L)
+        return SpeechAudio(checkNotNull(render(handle, text.toByteArray())), 24000)
+    }
+
+    override fun close() {
+        if (handle != 0L) close(handle)
+        handle = 0L
     }
 }

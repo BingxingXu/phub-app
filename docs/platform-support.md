@@ -35,7 +35,7 @@ iOS 任务按钮返回 Flutter 应用页，切换和关闭均校验原生任务�
 | 扫码打开 | 相机、相册、发布和开发预览 | ICE-X、LibreTV 和选配《静音七秒》，限匹配签名运行包的入口 | 同左，限设备目录已有模板 | 同左，需启用 Lynx 并提供 OpenCV 4 |
 | 本地图片聊天 | Qwen 配套视觉投影 | 选配 libmtmd，需模型和投影文件 | 选配静态 Qwen 与 mtmd，文字可选系统模型或 Qwen | 静态 mtmd，需模型和投影文件。历史图片使用 DPAPI |
 | 内置语音 | LtVox U16 | 共享 Android 引擎与已校验的 16 kHz 模型，待编译 | 同左 | 同左，WinMM 播放 |
-| 扩展语音 | Tiny Mix、AISHELL-3、MeloTTS、ZipVoice、系统网络语音 | [可选本地模型和样本导入](../host-app/flutter/native/voice/README.md)，系统声音按设备枚举 | 同左 | 同左，样本由 DPAPI 保护 |
+| 扩展语音 | Tiny Mix、AISHELL-3、NeuTTS Mini 1、系统网络语音 | [可选本地模型和样本导入](../host-app/flutter/native/voice/README.md)，系统声音按设备枚举 | 同左 | 同左，样本由 DPAPI 保护 |
 | 助手单条回放 | Pad 本地语音、单条停止和恢复通过 | AVSpeechSynthesizer 回放与手动停止通过 | 共享 Apple 实现，编译检查 | SAPI 事件回调已交叉编译，未实机验证 |
 | 账号、角色、市场与下载 | Flutter 页面，认证、存储和下载保留在 Android | 钥匙串、角色、内置目录与受限远端下载，云端登录未实测 | 可选邮箱登录与钥匙串、分账号角色、公开目录和匹配内置版本的 Lynx 离线副本 | 可选邮箱登录与 DPAPI、分账号角色、内置应用和公开目录、匹配内置版本的 Lynx 下载 |
 | ICE-X 事件陪玩 | 跟随对话模型 | 跟随对话模型 | 跟随对话模型 | 仅集成 Lynx 的宿主。单次建议、选动作和限步代操作仍使用本机推理。 |

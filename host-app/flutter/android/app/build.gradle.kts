@@ -121,7 +121,7 @@ if (phaserNative || phaserReviewedRelease) {
 val commonAssets = tasks.register<Sync>("prepareCommonAssets") {
     from("src/main/assets") {
         exclude("audio-tagging/**", "vf.lynx.bundle", "media-session.lynx.bundle", "portraits/**")
-        exclude("skg/**")
+        exclude("skg/**", "tts/.gitkeep")
         exclude("**/device-service.json", "**/device-defines.json")
         // A Git-ignored file under assets would otherwise still ship in the APK.
         val localInput = Regex("""(?i)(?:\.env(?:\..*)?|.+\.env|.+\.(?:p12|pfx|jks|keystore|key|pem|symbols|idsig)|key\.properties|local\.properties|output-metadata\.json|mapping\.txt|app\..+\.map\.json)""")
@@ -341,6 +341,8 @@ android {
         // Optional signed-in rules for servers predating resource grants. No
         // policy in a standalone build means no unscoped network requests.
         if (legacyPolicy.isFile) getByName("main").resources.srcDir(layout.buildDirectory.dir("generated/legacyResources"))
+        getByName("main").assets.srcDir("../build/neutts/assets")
+        getByName("main").jniLibs.srcDir("../build/neutts/jniLibs")
         getByName("main").assets.srcDir("../avatar/build/assets")
         providers.gradleProperty("phubGodotAssets").orNull?.let {
             getByName("main").assets.srcDir(file(it))

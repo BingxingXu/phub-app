@@ -171,8 +171,7 @@ enum VoiceModels {
   static let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("PHub/Voices-v1")
   static let entries = [("TINY_FEMALE","Tiny Mix","中英双语女声"),("TINY_MALE","Tiny Mix","中英双语男声"),
-                        ("MALE","AISHELL-3","中文男声"),("CHAT","MeloTTS","中英双语女声"),
-                        ("ZIP_FAST","ZipVoice","快速 · 4 步"),("ZIP_QUALITY","ZipVoice","标准 · 8 步")]
+                        ("MALE","AISHELL-3","中文男声"),("NEUTTS","NeuTTS Mini 1","Lin 女声")]
 
   static func rows() -> [[String: Any]] {
     entries.compactMap { id, title, label in
@@ -180,7 +179,7 @@ enum VoiceModels {
       guard state.enabled != 0 else { return nil }
       let status = state.downloading != 0 ? "下载与校验中 · \(state.percent)%" :
         state.failed != 0 ? "下载或验证失败，请重试" : "约 \(state.mib) MiB，建议使用无线网络"
-      return ["id":id, "role":true, "title":title, "label":label, "status":status, "sample":id.hasPrefix("ZIP_"),
+      return ["id":id, "role":true, "title":title, "label":label, "status":status, "sample":id == "NEUTTS",
               "installed":state.installed != 0, "downloading":state.downloading != 0]
     }
   }
@@ -282,7 +281,7 @@ extension ChatVoice {
   func importVoice(_ args: [String:Any], store: MacConversations, pick: MacAccount.PickPhoto,
                    current: @escaping () -> Bool, reply: @escaping (Result<[String:Any],ChatVoiceError>) -> Void) throws {
     guard let selected = store.preferences.systemVoice, let mode = selected.components(separatedBy:":").first,
-          mode.hasPrefix("ZIP_"), phub_voice_state(VoiceModels.root.path,mode).installed != 0,
+          mode == "NEUTTS", phub_voice_state(VoiceModels.root.path,mode).installed != 0,
           let name = (args["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),
           (1...24).contains(name.utf16.count),
           let text = (args["transcript"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),

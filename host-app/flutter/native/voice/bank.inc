@@ -6,6 +6,10 @@
 #include "../../android/tinymix/engine.h"
 #endif
 #endif
+#ifdef PHUB_NEUTTS
+#include "neu_engine.h"
+#include <random>
+#endif
 #include "weight_pins.h"
 #include <atomic>
 #include <filesystem>
@@ -62,8 +66,9 @@ Pack* Resolve(const std::string& mode) {
   if (mode == "VIDEO_ASR") return &senseVoice;
   if (mode == "VIDEO_AUDIO") return &audioTagger;
   if (mode == "MALE") return &male;
-  if (mode == "CHAT") return &melo;
-  if (mode == "ZIP_FAST" || mode == "ZIP_QUALITY") return &zipVoice;
+#ifdef PHUB_NEUTTS
+  if (mode == "NEUTTS") return &neuTts;
+#endif
   return nullptr;
 }
 #endif
@@ -197,7 +202,6 @@ void Install(Pack& pack, const fs::path& root, PhubFetchVoice fetch, bool flat) 
     if (!fs::exists(backup)) return;
     Require(fs::is_directory(fs::symlink_status(backup)));
     for (const auto& part : pack.parts) fs::remove(backup / part.name);
-    if (&pack == &melo) fs::remove(backup / "plus.txt");
     fs::remove(backup);
   };
   clean();
@@ -368,59 +372,29 @@ struct CachedVoice {
       return;
     }
 #endif
+#ifdef PHUB_NEUTTS
+    if (&pack == &neuTts) {
+      loaded = &pack;
+      return;
+    }
+#endif
     SherpaOnnxOfflineTtsConfig config{};
     config.max_num_sentences = 1;
     config.silence_scale = .2f;
-    config.model.num_threads = &pack == &zipVoice ? 4 : 3;
+    config.model.num_threads = 3;
     config.model.provider = "cpu";
     const auto path = dir.u8string() + "/";
     Require(path.find(',') == std::string::npos);
     const auto tokens = path+"tokens.txt";
-    const auto encoder = path+"text_encoder.onnx", decoder = path+"fm_decoder.onnx";
-    const auto vocoder = path+"vocos_24khz.onnx";
-    const auto network = path + (&pack == &male ? "vits-aishell3.int8.onnx" : "model.onnx");
-    std::string lexicon = path+"lexicon.txt", rules;
-    if (&pack == &zipVoice) {
-      lexicon += "," + path+"lexicon-en-us.txt";
-      auto& zip = config.model.zipvoice;
-      zip.tokens = tokens.c_str();
-      zip.encoder = encoder.c_str();
-      zip.decoder = decoder.c_str();
-      zip.vocoder = vocoder.c_str();
-      zip.lexicon = lexicon.c_str();
-      zip.feat_scale = .1f;
-      zip.t_shift = .5f;
-      zip.target_rms = .1f;
-      zip.guidance_scale = 3.f;
-    } else {
-      if (&pack == &melo) {
-        auto extras = Read(assets,"melo.txt",338,"b5a588ae3f2ab23dcd99647aea8bfa61d3f38f951cb2a894594de57157eb761d");
-        std::istringstream terms(std::string(extras.begin(),extras.end()));
-        std::set<std::string> words;
-        std::string line;
-        while (std::getline(terms,line)) words.insert(line.substr(0,line.find(' ')));
-        std::ifstream input(dir/"lexicon.txt",std::ios::binary);
-        Require(input.good());
-        const auto plus = dir/"plus.txt";
-        Require(!fs::exists(fs::symlink_status(plus)) || Regular(plus));
-        std::ofstream out(plus,std::ios::binary | std::ios::trunc);
-        while (std::getline(input,line))
-          if (!words.count(line.substr(0,line.find(' ')))) out << line << '\n';
-        out.write(reinterpret_cast<const char*>(extras.data()),static_cast<std::streamsize>(extras.size()));
-        out.close();
-        Require(input.eof() && out.good());
-        lexicon = plus.u8string();
-        rules = path+"phone.fst,"+path+"date.fst,"+path+"number.fst,"+path+"new_heteronym.fst";
-        config.rule_fsts = rules.c_str();
-      }
-      auto& vits = config.model.vits;
-      vits.tokens = tokens.c_str();
-      vits.model = network.c_str();
-      vits.lexicon = lexicon.c_str();
-      vits.noise_scale = &pack == &male ? .667f : .6f;
-      vits.noise_scale_w = &pack == &male ? .8f : 1.f;
-      vits.length_scale = 1.f;
-    }
+    const auto network = path + "vits-aishell3.int8.onnx";
+    const auto lexicon = path + "lexicon.txt";
+    auto& vits = config.model.vits;
+    vits.tokens = tokens.c_str();
+    vits.model = network.c_str();
+    vits.lexicon = lexicon.c_str();
+    vits.noise_scale = .667f;
+    vits.noise_scale_w = .8f;
+    vits.length_scale = 1.f;
     model.reset(SherpaOnnxCreateOfflineTts(&config));
     Require(model != nullptr);
     loaded = &pack;
@@ -436,7 +410,7 @@ int Deliver(const float* samples, int count, int rate, PhubVoiceOutput output, v
   }
   return !output(context,pcm.data(),count,rate);
 }
-std::string Normalized(const std::string& text, bool zip) {
+std::string Normalized(const std::string& text) {
   static const std::regex terms("wi-fi|wifi|bluetooth|python|json",std::regex::icase);
   std::string line;
   size_t start = 0;
@@ -448,7 +422,7 @@ std::string Normalized(const std::string& text, bool zip) {
     auto word = it->str();
     word.erase(std::remove(word.begin(),word.end(),'-'),word.end());
     for (auto& c : word) if (c >= 'A' && c <= 'Z') c += 'a'-'A';
-    line += text.substr(start,i-start) + (zip && word == "json" ? "j s o n" : word);
+    line += text.substr(start,i-start) + word;
     start = after;
   }
   return line + text.substr(start);
@@ -475,31 +449,32 @@ int phub_voice_render(const char* root, const char* assets, const char* mode, co
       return Deliver(audio.data(),static_cast<int>(audio.size()),24000,output,context);
     }
 #endif
+#ifdef PHUB_NEUTTS
+    if (pack == &neuTts) {
+      std::vector<float> samples;
+      std::string temporary;
+      if (reference || bytes) {
+        Require(reference && transcript && *transcript && bytes >= 48000 && bytes <= 720000 && bytes % 2 == 0);
+        for (size_t i=0; i<bytes; i+=2)
+          samples.push_back(static_cast<int16_t>(reference[i] | reference[i+1]<<8)/32768.f);
+        std::random_device rng;
+        auto path = fs::u8path(root) / ("neu-" + std::to_string(rng()) + "-" + std::to_string(rng()) + ".mtv");
+        Require(!fs::exists(fs::symlink_status(path)));
+        temporary = path.u8string();
+      }
+      NeuEngine engine;
+      Require(engine.open((fs::u8path(root)/pack->folder).u8string(),
+          (fs::u8path(assets)/"neutts").u8string(), transcript ? transcript : "", samples, temporary));
+      auto audio = engine.render(text);
+      Require(!audio.empty() && audio.size() <= 24000*120);
+      return Deliver(audio.data(),static_cast<int>(audio.size()),24000,output,context);
+    }
+#endif
     SherpaOnnxGenerationConfig generation{};
     generation.speed = 1.f;
     generation.silence_scale = .2f;
-    generation.sid = pack == &male ? 10 : 0;
-    std::vector<float> samples;
-    Data builtin;
-    if (pack == &zipVoice) {
-      if (!reference && !bytes) {
-        builtin = Read(assets,"zipvoice-ref.pcm",150160,"f6f461e77ec507475b8e81ee6fab17f0fb356ba9916e8cee9e1393f0f41d26b1");
-        reference = builtin.data();
-        bytes = builtin.size();
-        transcript = "今天有点累吧？早点休息，明天见。";
-      }
-      Require(reference && transcript && *transcript && bytes >= 48000 && bytes <= 720000 && bytes % 2 == 0);
-      for (size_t i=0; i<bytes; i+=2)
-        samples.push_back(static_cast<int16_t>(reference[i] | reference[i+1]<<8)/32768.f);
-      generation.silence_scale = 1.f;
-      generation.reference_audio = samples.data();
-      generation.reference_audio_len = static_cast<int32_t>(samples.size());
-      generation.reference_sample_rate = 24000;
-      generation.reference_text = transcript;
-      generation.num_steps = std::string(mode) == "ZIP_FAST" ? 4 : 8;
-      generation.extra = R"({"min_words_in_sentence":"10","max_words_in_sentence":"40"})";
-    }
-    const auto normalized = Normalized(text,pack == &zipVoice);
+    generation.sid = 10;
+    const auto normalized = Normalized(text);
     struct State { PhubVoiceOutput output; void* context; } state{output,context};
     auto progress = [](const float*,int32_t,float,void* opaque) -> int32_t {
       const auto& s = *static_cast<State*>(opaque);

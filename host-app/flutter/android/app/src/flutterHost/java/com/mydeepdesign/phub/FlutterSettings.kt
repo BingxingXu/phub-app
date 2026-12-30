@@ -394,7 +394,7 @@ internal class FlutterSettings(
                 }
             }
             "import" -> {
-                require(saved.pack == zipVoicePack)
+                require(saved.pack == neuTtsPack)
                 val sample = VoiceSamples.importAudio(activity, requireNotNull(uri), args.string("name"), args.string("transcript"))
                 choose(VoiceChoice(saved.mode, sample))
             }
@@ -424,11 +424,11 @@ internal class FlutterSettings(
             "cloud" to cloudAvailable, "selected" to selected, "label" to label, "sample" to active.sample?.id,
             "online" to online, "playing" to playing, "error" to voiceError,
             "samples" to VoiceSamples.list(activity).map { mapOf("id" to it.id, "name" to it.name) },
-            "voices" to VoiceStyle.entries.map { mode ->
+            "voices" to VoiceStyle.entries.filter { it != VoiceStyle.NEUTTS || NeuTts.supported }.map { mode ->
                 val download = mode.pack.state.value
                 mapOf("id" to mode.name, "title" to mode.modelName, "label" to mode.label,
                     "installed" to mode.pack.installed(activity), "status" to download.label,
-                    "downloading" to download.active, "sample" to (mode.pack == zipVoicePack))
+                    "downloading" to download.active, "sample" to (mode.pack == neuTtsPack))
             }) + voices.snapshot(System.currentTimeMillis())
     }
 }

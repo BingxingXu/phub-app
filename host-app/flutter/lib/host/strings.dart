@@ -46,9 +46,8 @@ String voiceName(
   String? sample,
 ]) => switch (voice['id']) {
   'LTVOX' => "LtVox-${context.tr('内置女声')}",
-  'MALE' => 'MeloTTS-AISHELL',
-  'ZIP_FAST' || 'ZIP_QUALITY' =>
-    "ZipVoice${context.tr('{0}步', [voice['id'] == 'ZIP_FAST' ? 4 : 8])}-${sample ?? context.tr('女声')}",
+  'MALE' => 'AISHELL-3',
+  'NEUTTS' => "NeuTTS Mini 1-${sample ?? context.tr('女声')}",
   _ => "${voice['title']}-${voice['label']}",
 };
 
@@ -625,7 +624,6 @@ const _english = <String, String>{
   '当前声音': 'Current voice',
   '本地语音': 'Local speech',
   '下载': 'Download',
-  'ZipVoice 音色': 'ZipVoice voices',
   '内置女声': 'Built-in female voice',
   '删除音色': 'Delete voice',
   '仅删除本机音色「{0}」。': 'Remove “{0}” from this device only.',

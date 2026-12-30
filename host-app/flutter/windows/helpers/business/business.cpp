@@ -298,7 +298,7 @@ struct Speaker {
   }
   std::string Mode() const { return currentVoice.substr(0,currentVoice.find(':')); }
   bool Native() const { return currentVoice == "LTVOX" || currentVoice == "MALE" ||
-      currentVoice == "CHAT" || currentVoice == "TINY_FEMALE" || currentVoice == "TINY_MALE" || currentVoice.rfind("ZIP_",0) == 0; }
+      currentVoice == "TINY_FEMALE" || currentVoice == "TINY_MALE" || Mode() == "NEUTTS"; }
   void Download(const std::string& id,bool cancel) {
     auto root = local::VoiceDirectory();
     auto state = phub_voice_state(root.c_str(),id.c_str());
@@ -417,7 +417,7 @@ struct Speaker {
   void Choose(const std::string& id, bool required = false) {
     if (!required && currentVoice == id) return;
     auto mode = id.substr(0,id.find(':'));
-    if (mode == "TINY_FEMALE" || mode == "TINY_MALE" || mode == "MALE" || mode == "CHAT" || mode == "ZIP_FAST" || mode == "ZIP_QUALITY") {
+    if (mode == "TINY_FEMALE" || mode == "TINY_MALE" || mode == "MALE" || mode == "NEUTTS") {
       auto state = phub_voice_state(local::VoiceDirectory().c_str(),mode.c_str());
       if (required && !state.installed) throw Failure{"unavailable"};
       Stop();
@@ -456,8 +456,7 @@ struct Speaker {
     auto mode = Mode();
     struct Model { const char* id; const char* title; const char* label; bool sample; };
     const Model models[] = {{"TINY_FEMALE","Tiny Mix","中英双语女声",false},{"TINY_MALE","Tiny Mix","中英双语男声",false},
-      {"MALE","AISHELL-3","中文男声",false},{"CHAT","MeloTTS","中英双语女声",false},
-      {"ZIP_FAST","ZipVoice","快速 · 4 步",true},{"ZIP_QUALITY","ZipVoice","标准 · 8 步",true}};
+      {"MALE","AISHELL-3","中文男声",false},{"NEUTTS","NeuTTS Mini 1","Lin 女声",true}};
     for (const auto& model : models) {
       auto state = phub_voice_state(local::VoiceDirectory().c_str(),model.id);
       if (!state.enabled) continue;
@@ -509,7 +508,7 @@ struct Speaker {
   ~Speaker() {
     phub_weight_cancel();
     if (render) render->cancelled = true;
-    for (auto id : {"TINY_FEMALE","MALE","CHAT","ZIP_FAST","VIDEO_AUDIO","VIDEO_ASR"}) phub_voice_cancel(id);
+    for (auto id : {"TINY_FEMALE","MALE","NEUTTS","VIDEO_AUDIO","VIDEO_ASR"}) phub_voice_cancel(id);
     tasks.clear();
     if (voice) voice->Release(); }
 
@@ -2614,7 +2613,7 @@ struct WindowsBusiness::Impl {
         } else if (action == "import") {
           if (!Foreground() || job || picking) throw Failure{"busy"};
           const auto mode = speaker.Mode();
-          if (mode != "ZIP_FAST" && mode != "ZIP_QUALITY") throw Failure{"invalid"};
+          if (mode != "NEUTTS") throw Failure{"invalid"};
           const auto name = Text(args,"name"), transcript = Text(args,"transcript");
           auto wideText = local::Wide(transcript);
           auto wideName = local::Wide(name);
@@ -2651,7 +2650,7 @@ struct WindowsBusiness::Impl {
           local::UpdateGuest(account.owner,[&](local::Guest& state) {
             if (!state.voiceSamples.erase(key)) throw Failure{"invalid"};
             for (auto it = state.roleVoices.begin(); it != state.roleVoices.end();) {
-              if (it->second == "ZIP_FAST:" + key || it->second == "ZIP_QUALITY:" + key)
+              if (it->second == "NEUTTS:" + key)
                 it = state.roleVoices.erase(it);
               else ++it;
             }
@@ -2666,7 +2665,7 @@ struct WindowsBusiness::Impl {
           if (id == "default") id.clear();
           auto ref = args.find(Value("sample"));
           if (ref != args.end() && ref->second.index() != 0) {
-            if (id != "ZIP_FAST" && id != "ZIP_QUALITY") throw Failure{"invalid"};
+            if (id != "NEUTTS") throw Failure{"invalid"};
             auto key = Text(args,"sample");
             if (!guest.voiceSamples.count(key)) throw Failure{"invalid"};
             id += ":" + key;

@@ -457,8 +457,12 @@ extension _ModelSettings on _SettingsState {
                 ) ==
                 v)
               ListTile(
-                title: Text(v['id'] == 'MALE' ? 'MeloTTS-AISHELL' : v['title']),
-                subtitle: Text(v['status']),
+                title: Text(v['title']),
+                subtitle: Text(
+                  v['id'] == 'NEUTTS'
+                      ? "Neuphonic · PHub · NeuTTS Open License 1.1\n${v['status']}"
+                      : v['status'],
+                ),
                 trailing: TextButton(
                   onPressed: () => run(
                     v['downloading'] == true ? 'cancel' : 'download',

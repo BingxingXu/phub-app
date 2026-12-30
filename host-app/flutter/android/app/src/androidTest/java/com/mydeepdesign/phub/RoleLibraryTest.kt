@@ -83,7 +83,7 @@ class RoleLibraryTest {
             assertTrue(library.hasUpdate(update))
             prefs.edit().also { library.saveMarket(it,update,avatar) }.commit()
             assertFalse(library.hasUpdate(update))
-            assertEquals(VoiceStyle.CHAT, VoiceChoice.role(context,owner,role.id)?.mode)
+            assertEquals(VoiceStyle.NEUTTS, VoiceChoice.role(context,owner,role.id)?.mode)
             val saved = library.cards().single()
             assertEquals("custom",saved.name)
             assertEquals("hello",saved.greeting)

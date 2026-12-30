@@ -21,7 +21,7 @@ class AgentSpeechTest {
     }
 
     @Test fun skippingSpeechDoesNotAdvanceOrDiscardNextLine() {
-        verifySkip(VoiceStyle.CHAT)
+        verifySkip(VoiceStyle.NEUTTS)
     }
 
     @Test fun bundledSpeechSupportsSkipping() {

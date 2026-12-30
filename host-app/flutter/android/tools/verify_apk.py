@@ -13,7 +13,10 @@ from zipfile import ZipFile
 REQUIRED = {
     "assets/licenses/ltvox/LICENSE", "assets/licenses/ltvox/NOTICE",
     "assets/licenses/ltvox/licenses/PYPINYIN.txt", "assets/licenses/ltvox/licenses/CMUdict.txt",
-    "assets/tts/melo.txt", "assets/tts/zipvoice-ref.pcm",
+    "assets/tts/neutts/lin.mtv", "assets/tts/neutts/neutts-data/zh_g2p.bin",
+    "assets/licenses/neutts/LICENSE", "assets/licenses/neutts/THIRD_PARTY_NOTICES.md",
+    *(f"assets/tts/neutts/neutts-data/{lang}/acronyms.txt" for lang in
+      ("base", "english", "french", "german", "korean", "portuguese", "spanish")),
 
 }
 
@@ -177,7 +180,8 @@ def check(path, release, community=False, distribution=None):
         if any(name.lower().endswith(".moc3") or "slimemodel" in name.lower() for name in names):
             raise ValueError("Avatar models must be provisioned separately")
         if abi == "arm64-v8a":
-            required.update({"lib/arm64-v8a/libphub_clear_key.so", "lib/arm64-v8a/libphub_avatar.so", "lib/arm64-v8a/libayatsuri_capi.so",
+            required.update({"lib/arm64-v8a/libneutts.so", "lib/arm64-v8a/libphub_neutts.so",
+                             "lib/arm64-v8a/libphub_clear_key.so", "lib/arm64-v8a/libphub_avatar.so", "lib/arm64-v8a/libayatsuri_capi.so",
                              "assets/licenses/ayatsuri/LICENSE", "assets/licenses/ayatsuri/LICENSE-MIT",
                              "assets/licenses/ayatsuri/THIRD-PARTY.md"})
             required.update({"lib/arm64-v8a/libphub_llm.so", "assets/licenses/llama.cpp.txt"})

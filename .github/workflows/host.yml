@@ -85,7 +85,7 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'ndk;28.2.13676358' 'cmake;3.22.1'
       # The Maven AAR ships 4 KiB ELF segments. The release source set
       # prefers the rebuilt Godot and matching NDK runtime in this directory.
       - uses: actions/cache/restore@v4

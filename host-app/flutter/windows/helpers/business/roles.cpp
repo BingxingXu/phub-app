@@ -153,10 +153,10 @@ std::string Guest::Narration(const std::string& id) const {
 }
 bool Guest::ValidNarration(const std::string& key) const {
   if (key.empty() || key == "LTVOX" || key == "TINY_FEMALE" || key == "TINY_MALE" ||
-      key == "MALE" || key == "CHAT") return true;
+      key == "MALE") return true;
   const auto colon = key.find(':');
   const auto mode = key.substr(0,colon);
-  return (mode == "ZIP_FAST" || mode == "ZIP_QUALITY") &&
+  return mode == "NEUTTS" &&
          (colon == std::string::npos || voiceSamples.count(key.substr(colon+1)));
 }
 
