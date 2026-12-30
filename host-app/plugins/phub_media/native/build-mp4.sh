@@ -10,7 +10,10 @@ cd "$dst/build"
 target=$3
 case "$target" in
     macos)
-        set -- --arch=aarch64 --target-os=darwin --cc=clang --extra-cflags=-mmacosx-version-min=12.0 --extra-ldflags=-mmacosx-version-min=12.0 ;;
+        # The macOS package targets Apple Silicon even on an Intel CI runner.
+        set -- --arch=aarch64 --target-os=darwin --enable-cross-compile --cc=clang \
+            --extra-cflags="-arch arm64 -mmacosx-version-min=12.0" \
+            --extra-ldflags="-arch arm64 -mmacosx-version-min=12.0" ;;
     ios)
         set -- --arch=aarch64 --target-os=darwin --enable-cross-compile --cc="$(xcrun --sdk iphoneos -f clang)" \
             --sysroot="$(xcrun --sdk iphoneos --show-sdk-path)" --extra-cflags="-arch arm64 -miphoneos-version-min=15.0" \

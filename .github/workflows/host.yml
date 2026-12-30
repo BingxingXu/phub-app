@@ -274,6 +274,14 @@ jobs:
             echo "827dcf088f785ac987737ecbff35bce8c37315d4011c25073d01f04f37cfc79d  $zip" | shasum -a 256 -c -
             unzip -qo "$zip" -d .sdk
           fi
+      - name: Prepare and verify arm64 Apple media libraries
+        working-directory: host-app/flutter
+        run: |
+          sdk="$PWD/build/mp4-$PLATFORM"
+          bash ../plugins/phub_media/native/prepare.sh "$PLATFORM" "$sdk"
+          for lib in avformat avcodec avutil; do
+            xcrun lipo "$sdk/lib/lib$lib.a" -verify_arch arm64
+          done
       - name: Package standalone host
         working-directory: host-app/flutter
         run: |
@@ -281,7 +289,11 @@ jobs:
           python3 -B native/distribution/review.py generate
           python3 android/tinymix/prepare.py --portable
           if [[ $PLATFORM == ios ]]; then
-            flutter build ios --no-codesign --release --no-pub
+            # Flutter can hide Xcode script failures behind a provisioning hint.
+            if ! flutter build ios --no-codesign --release --no-pub -v > "$RUNNER_TEMP/ios.log" 2>&1; then
+              grep -Ei 'error:|failed|no such file|undefined symbols|not found|cannot |fatal:' "$RUNNER_TEMP/ios.log" | cut -c1-400 | tail -80 || true
+              exit 1
+            fi
             mkdir Payload
             ditto build/ios/iphoneos/Runner.app Payload/Runner.app
             test -s Payload/Runner.app/Runner
