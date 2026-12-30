@@ -91,6 +91,13 @@ bool FlutterWindow::OnCreate() {
     const Value accent(static_cast<int64_t>(color | 0xff000000u));
     result->Success(Value(Map{{Value("light"), accent}, {Value("dark"), accent}}));
   });
+  runtimes_.onStudio = [this, messenger](const std::string& payload) {
+    if (!flutter_controller_) return;
+    ShowWindow(GetHandle(), SW_RESTORE);
+    SetForegroundWindow(GetHandle());
+    flutter::MethodChannel<Value> studio(messenger, "phub/image-studio/v1", &flutter::StandardMethodCodec::GetInstance());
+    studio.InvokeMethod("open", std::make_unique<Value>(payload));
+  };
   business_ = std::make_unique<phub::WindowsBusiness>(messenger, GetHandle(), runtimes_);
   channel_ = std::make_unique<flutter::MethodChannel<Value>>(
       messenger, "phub/host/v1", &flutter::StandardMethodCodec::GetInstance());
@@ -226,6 +233,7 @@ void FlutterWindow::Detach() {
   if (events_) events_->SetStreamHandler(nullptr);
   events_.reset();
   if (channel_) channel_->SetMethodCallHandler(nullptr);
+  runtimes_.onStudio = nullptr;
   theme_.reset();
   channel_.reset();
   SetChildContent(nullptr);

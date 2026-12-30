@@ -33,6 +33,9 @@ static NSDictionary *gameError(NSString *code) {
 @property(nonatomic, weak) UIAlertController *prompt;
 @property(nonatomic, copy) void (^pending)(NSString *);
 @property(nonatomic) BOOL closed;
+@property(nonatomic,strong) NSNumber *rigConsent;
+@property(nonatomic,strong) NSNumber *agentConsent;
+@property(nonatomic,copy) NSString *agentApp;
 - (void)invoke:(NSString *)method args:(NSArray *)args reply:(PHGameAnswer)reply;
 @end
 
@@ -80,6 +83,7 @@ static NSDictionary *gameError(NSString *code) {
   [self answer:nil];
 }
 - (void)close {
+  if (!_closed && self.page.onRigClose) self.page.onRigClose();
   _closed = YES;
   [self pause];
   [_storage close];
@@ -92,6 +96,7 @@ static NSDictionary *gameError(NSString *code) {
                         game:(NSString *)appID release:(NSString *)releaseID {
   if (!(self = [super init])) return nil;
   _page = page;
+  _agentApp = appID.copy;
   if (PHInstalledName(appID) || PHProfile(appID)[@"storage"]) {
     _storageApp = appID.copy;
     _storageOwner = owner.copy;
@@ -172,6 +177,48 @@ static NSDictionary *gameError(NSString *code) {
 - (void)invoke:(NSString *)method args:(NSArray *)args reply:(PHGameAnswer)reply {
   if (_closed) return reply(gameError(@"closed"));
   for (id value in args) if (![value isKindOfClass:NSString.class]) return reply(gameError(@"invalid_value"));
+  BOOL rig = [method isEqual:@"rig"];
+  if (rig || [method isEqual:@"openImageStudio"]) {
+    PHLynxController *page = self.page;
+    if (args.count != 1 || [args[0] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 65536 ||
+        (!(rig && [args[0] hasPrefix:@"v3:"]) && (!self.visible || !page.onStudio)))
+      return reply(gameError(@"unavailable"));
+    if (rig && [args[0] isEqual:@"authorizeAgent"]) {
+      if (_agentConsent) return reply(@{@"ok":@YES,@"granted":_agentConsent});
+      if (!page.onRig || self.pending || page.presentedViewController) return reply(gameError(@"busy"));
+      __weak PHPageAccess *weak = self;
+      return [self ask:@"允许此应用在本次使用 AI 工具？" detail:@"应用可保存自己的 Skill 和文件，向模型发送任务、工具结果和所选素材，接收回答和图片。可能调用应用工具、已开启的搜索及生图服务并多次扣费。关闭应用后授权失效。" options:@[@"允许本次"] reply:^(NSString *value) {
+        weak.agentConsent = @(value != nil);
+        reply(@{@"ok":@YES,@"granted":@(value != nil)});
+      }];
+    }
+    if (rig && [args[0] hasPrefix:@"v3:"]) {
+      if (!_agentConsent.boolValue || !page.onRig) return reply(gameError(@"denied"));
+      if (!self.visible) {
+        // Only service an existing task when the page loses focus.
+        id request = [NSJSONSerialization JSONObjectWithData:[[args[0] substringFromIndex:3] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        id op = [request isKindOfClass:NSDictionary.class] ? request[@"op"] : nil;
+        if (![@[@"poll", @"cancel", @"resolve"] containsObject:op]) return reply(gameError(@"background"));
+      }
+      page.onRig(_agentApp,[args[0] substringFromIndex:3],^(NSString *json) {
+        id data = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        reply([data isKindOfClass:NSDictionary.class] ? data : gameError(@"runtime"));
+      });
+      return;
+    }
+    if (rig && [args[0] isEqual:@"authorize"]) {
+      if (_rigConsent) return reply(@{@"ok":@YES,@"granted":_rigConsent});
+      if (self.pending || self.page.presentedViewController) return reply(gameError(@"unavailable"));
+      __weak PHPageAccess *weak = self;
+      return [self ask:@"允许本次使用 AI 助手？" detail:@"主动运行时，任务、Skill 规则和所选照片会发送给模型，可能多次调用并扣费。照片和结果只在宿主展示。" options:@[@"允许本次"] reply:^(NSString *value) {
+        weak.rigConsent = @(value != nil);
+        reply(@{@"ok":@YES,@"granted":@(value != nil)});
+      }];
+    }
+    if (rig && !_rigConsent.boolValue) return reply(gameError(@"permission_denied"));
+    page.onStudio([(rig ? @"2" : @"1") stringByAppendingString:args[0]], ^(BOOL done){ reply(@{@"ok":@YES,@"completed":@(done)}); });
+    return;
+  }
   if ([method isEqual:@"recentProgress"]) {
     if (args.count != 1 || !PHValidRecentProgress(args[0])) return reply(gameError(@"invalid_argument"));
     PHLynxController *page = self.page;
@@ -413,6 +460,8 @@ LYNX_PROP_SETTER("src", setSource, NSString *) {
 + (NSString *)name { return @"MiniAppHost"; }
 + (NSDictionary *)methodLookup {
   return @{
+    @"rig":@"rig:reply:",
+    @"openImageStudio":@"openImageStudio:reply:",
     @"recentProgress":@"recentProgress:reply:",
     @"agentPlay":@"agentPlay:reply:",
     @"agentCompanion":@"agentCompanion:data:reply:",
@@ -462,6 +511,12 @@ LYNX_PROP_SETTER("src", setSource, NSString *) {
     if (!self.game) return send(gameError(@"unavailable"));
     [self.game invoke:method args:args reply:send];
   });
+}
+- (void)rig:(NSString *)value reply:(LynxCallbackBlock)cb {
+  [self pageCall:@"rig" values:@[value ?: @""] callback:cb];
+}
+- (void)openImageStudio:(NSString *)value reply:(LynxCallbackBlock)cb {
+  [self pageCall:@"openImageStudio" values:@[value ?: @""] callback:cb];
 }
 - (void)recentProgress:(NSString *)value reply:(LynxCallbackBlock)cb {
   [self pageCall:@"recentProgress" values:@[value ?: @""] callback:cb];

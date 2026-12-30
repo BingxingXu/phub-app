@@ -2,6 +2,50 @@
 
 [共享库](src/lib.rs)使用 Rig 0.47.2 和同步 C ABI。每次调用对应一轮，原生端负责模型、工具授权、取消和保存。运行 `cargo test --locked -j1` 验证取消、音频代次和传输失败行为。构建依赖见 [Cargo.toml](Cargo.toml)。
 
+## 通用 Skill 回合
+
+[skill.rs](src/skill.rs) 使用 Rig AgentBuilder 和 DynamicTool。C、JNI 等同步宿主向 `phub_rig_run` 传入下列 UTF-8 JSON 即可进入这个模式。其他模式不自动加载 Skill。
+
+```json
+{"mode":"skill","skill":"demo","prompt":"检查当前样本"}
+```
+
+调用方指定 ID 和任务。运行时按下表向同一会话的可信宿主发起 exchange。文件源可以是本次挂载的资源包、应用存储或宿主维护的目录。目录提供者应将 ID 映射到已授权的根目录，禁止符号链接逃逸。运行时不会自行扫描设备。Skill 不提供密钥、模型地址或可执行代码。
+
+| 请求 | 宿主应答 |
+|---|---|
+| `{"op":"skill_read","skill":"demo","path":"SKILL.md"}` | `{"text":"---\nname: demo\n---\nRead references/guide.md."}` |
+| `{"op":"tools_list","skill":"demo"}` | `{"tools":[{"name":"measure","description":"Measure sample","inputSchema":{"type":"object"}}]}` |
+| `{"op":"model","body":{…}}` | 宿主选择实际模型、添加鉴权，返回 Chat Completions 结果，包括模型产生的 tool_calls |
+| `{"op":"skill_read","skill":"demo","path":"references/guide.md"}` | 模型调用 skill_reference 时按需提供同一个包的 Markdown |
+| `{"op":"tool","skill":"demo","name":"measure","args":{}}` | 宿主复核当前权限和具体参数，执行后返回 `{"result":42}` |
+
+Rig 将工具结果加入下一轮模型输入，结束时返回 `{"text":"…"}`。Skill 与用户问题按 user 消息传入。只识别顶层单个未加引号的 name 字段，须与 ID 相等。ID 和工具名限 1 到 64 个英文字母、数字、短横线或下划线。每个文件最多 64 KiB，引用只支持 references 下按上述字符命名的 Markdown。最多 16 个宿主工具，另保留 skill_reference。每次运行最多向宿主派发 8 次工具调用，Rig 的 max_turns 为 5。单条 exchange 上限 512 KiB。注册方必须校验每个工具的实际输入，工具描述及 schema 不承担授权。
+
+[异步适配器](src/skill_session.rs) 供不能同步返回 I/O 的前端使用。[Dart](../../flutter/lib/host/services/rig_skill.dart) 的 runRigSkill 直接经 dart:ffi 调用 phub_skill_start、phub_skill_step、phub_skill_free。每个句柄独占一个 Rig 回合，首次 step 传空输入，后续传上次事件的应答，收到 done 或中途退出均须释放句柄。网络等待发生在宿主侧，工作线程不保存 Dart 指针。测试覆盖并发文件源、授权工具、拒绝越界和提前释放。
+
+### 小程序和游戏
+
+新接入使用 [Rig Agent v3](AGENT.md)。四端 Lynx、Android Godot 和 Dart 共用独立的 RigService，按账号和应用保存 Skill。调用方可拿到事件、正文和资产 ID，也能注册自己的工具。接入、权限、取消、限制和验收记录见链接。
+
+### 旧版工作室协议
+
+[Lynx SDK](../../../sdk/miniapp/src/rig-skill.ts) 支持进入应用时 authorizeRig()，授权后可用 runRigSkill(skill, prompt) 发起文本任务，或增加第三个参数 imageEdit 开启选图和编辑。skill 的数据形状为 `{id,files:{"SKILL.md":text,"references/guide.md":ref}}`。可选的 rigSkills() 通过既有原生 storage 接口读写、列出、删除或运行按账号和应用保存的包。写入仅由调用方执行，模型没有修改 Skill 的权限。[Android Godot](../../../sdk/godot/phub.gd) 使用 authorize_rig、run_rig_skill、rig_status。
+
+Lynx 和 Godot 的任务帧有 64 KiB 上限，单包最多 32 个文件。进入宿主页后需主动点击运行。选择照片后宿主才注册 inspect_image，模型实际调用才读取该照片，同次请求重复调用复用观察结果。只有文字任务时不开放读图。生图仍为手动操作。Android 和 iOS 返回完成状态，macOS 和 Windows 返回打开状态，模型正文和图片留在宿主。现有页面 MCP 和其他业务 Agent 不会自动获得新权限。
+
+## 图片工作室
+
+此页面只由调用方的有效请求打开。分析与编辑要求由调用方传入，宿主不提供业务预设。
+
+Flutter 的 [构建钩子](../../flutter/hook/build.dart) 通过 Cargo 构建 phub_rig_runtime 动态库。请先安装目标平台的 Rust 标准库，并使用 Rust 1.97.1 或更高版本。本机默认版本较低时，可在运行 Flutter 命令前设置 `export RUSTUP_TOOLCHAIN=1.97.1`。
+
+[Dart 接口](../../flutter/lib/host/services/rig_image.dart) 在工作 isolate 中通过 dart:ffi 直接调用 `phub_rig_image`。调用者持有两个互不重叠的缓冲区。输入为 UTF-8 JSON，最大 8 MiB，字段为 version（1）、operation（analyze 或 edit）、model、prompt 和 png（Base64）。成功时返回写入的字节数，输入无效或容量不足时返回 -1。此同步函数只构造请求，不接受凭据、路径或服务器 URL。
+
+- analyze 生成包含图文的消息，发送到 chat/completions。
+- edit 使用 Rig 的 ImageGenerationRequestBuilder 保留参考图，Dart 将 image 还原为 PNG 文件字段，和其他字段一起通过 multipart 发送到 images/edits。
+- 新版 Rig 调用在进入应用时授权，不带 Skill 的旧版图片接口仍在发送前确认。Android 已登录的小程序通过宿主携带凭据发送，其他情况使用本次输入的 HTTPS 兼容接口。工作室旧协议只回传状态。Agent v3 另提供按资产 ID 读取和预览的接口。
+
 ## 宿主集成
 
 - Android 使用 [JNI](jni.cpp)。在已配置 NDK 27、Android Rust 目标和依赖缓存的 Linux 机器上设置 `ANDROID_NDK_HOME`，运行 `bash android.sh`。Android Gradle 的 `phubRigRoot` 指向输出的 `out/jniLibs` 绝对路径。

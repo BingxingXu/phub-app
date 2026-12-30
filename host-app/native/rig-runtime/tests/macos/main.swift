@@ -1,5 +1,15 @@
 import Cocoa
 
+// Dismissing a rejected HTTP response must preserve its original status.
+for status in [401, 413, 429, 504] {
+    precondition(BusinessError.rigFailure(status: status, network: .cancelled, exceeded: false) == "http_\(status)")
+}
+precondition(BusinessError.rigFailure(status: nil, network: .timedOut, exceeded: false) == "timeout")
+precondition(BusinessError.rigFailure(status: 200, network: .cancelled, exceeded: true) == "too_large")
+precondition(BusinessError.rigFailure(status: 200, network: .cancelled, exceeded: false) == "cancelled")
+precondition(BusinessError.rigFailure(status: nil, network: .notConnectedToInternet, exceeded: false) == "network_error")
+print("PASS Rig transport status and network failure classification")
+
 // The fixture links the same Swift transport as Runner, without Flutter or
 // account storage. It requires an embedded, hash-verified local model.
 if CommandLine.arguments.contains("--cloud-only") {

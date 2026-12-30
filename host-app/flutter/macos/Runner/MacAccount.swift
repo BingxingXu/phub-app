@@ -11,6 +11,20 @@ import PHubSpeech
 struct BusinessError: Error {
   let code: String
   init(_ code: String) { self.code = code }
+
+  // Only stable codes may cross the Rig channel. Never include a URL,
+  // response body, account detail or localized network error.
+  static func rigFailure(status: Int?, network: URLError.Code?, exceeded: Bool) -> String {
+    if exceeded { return "too_large" }
+    // Rejecting a non-200 response also causes URLSession to report cancelled.
+    if let status, status != 200 { return "http_\(status)" }
+    switch network {
+    case .timedOut: return "timeout"
+    case .cancelled: return "cancelled"
+    case .some: return "network_error"
+    case .none: return "model_failed"
+    }
+  }
 }
 
 struct MacAccountSession: Codable {

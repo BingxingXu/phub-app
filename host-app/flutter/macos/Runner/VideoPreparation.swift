@@ -723,3 +723,138 @@ final class CompanionIndex: RigJob, @unchecked Sendable {
   }
 }
 #endif
+
+#if canImport(FlutterMacOS) || canImport(Flutter)
+#if os(macOS)
+import FlutterMacOS
+#else
+import Flutter
+#endif
+
+// The request is made in the host process. Only the resulting bytes and
+// delimited SSE events cross the private Flutter channel.
+private final class RigAgentJob: RigJob, @unchecked Sendable {
+  private var httpStatus: Int?
+  private var exceeded = false
+  private(set) var failureCode = "model_failed"
+  override func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+  ) {
+    httpStatus = (response as? HTTPURLResponse)?.statusCode
+    super.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: completionHandler)
+  }
+  override func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    failureCode = BusinessError.rigFailure(
+      status: httpStatus, network: (error as? URLError)?.code, exceeded: exceeded)
+    super.urlSession(session, task: task, didCompleteWithError: error)
+  }
+  override var responseLimit: Int { 18 << 20 }
+  var emit: ((String) -> Void)?
+  private var offset = 0
+  override func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    if response.count + data.count > responseLimit { exceeded = true }
+    super.urlSession(session, dataTask: dataTask, didReceive: data)
+    guard accepted, let emit else { return }
+    while let end = response[offset...].firstIndex(of: 10) {
+      let line = String(decoding: response[offset..<end], as: UTF8.self)
+      offset = end + 1
+      if line.hasPrefix("data:") { emit(line.trimmingCharacters(in: .newlines) + "\n\n") }
+    }
+  }
+}
+
+final class RigAgentChannel {
+  private let wire: FlutterMethodChannel
+  private let identity: () -> String?
+  private weak var auth: MacAccount?
+  private var scopes = [String:[String:String]]()
+  private var jobs = [String:(String, RigJob)]()
+  private let closed = "{\"ok\":false,\"error\":\"closed\"}"
+
+  init(_ messenger: FlutterBinaryMessenger, _ auth: MacAccount?, _ identity: @escaping () -> String?) {
+    wire = FlutterMethodChannel(name: "phub/rig/v1", binaryMessenger: messenger)
+    self.auth = auth
+    self.identity = identity
+    wire.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(FlutterMethodNotImplemented) }
+      self.handle(call, result)
+    }
+  }
+  func request(_ raw: String, app: String, instance: String, reply: @escaping (String) -> Void) {
+    guard let owner = identity(), !app.isEmpty, raw.utf8.count <= 65536 else { return reply(closed) }
+    let args = ["owner":owner, "app":app, "instance":instance]
+    guard scopes[instance] == nil || scopes[instance] == args else { return reply(closed) }
+    scopes[instance] = args
+    wire.invokeMethod("request", arguments: args.merging(["raw":raw]) { a,_ in a }) { [weak self] value in
+      guard let self, self.scopes[instance] == args, self.identity() == owner, let text = value as? String
+      else { return reply("{\"ok\":false,\"error\":\"runtime\"}") }
+      reply(text)
+    }
+  }
+  func close(_ instance: String) {
+    guard let scope = scopes.removeValue(forKey: instance) else { return }
+    for (task, pair) in jobs where pair.0 == instance { jobs.removeValue(forKey:task)?.1.cancel() }
+    wire.invokeMethod("close", arguments: scope)
+  }
+  func reset() { for instance in Array(scopes.keys) { close(instance) } }
+  private func handle(_ call: FlutterMethodCall, _ reply: @escaping FlutterResult) {
+    func error(_ code: String) { reply(FlutterError(code:code, message:nil, details:nil)) }
+    guard let args = call.arguments as? [String:Any], let task = args["task"] as? String,
+          let instance = args["instance"] as? String, let owner = args["owner"] as? String,
+          scopes[instance]?["owner"] == owner, identity() == owner else { return error("closed") }
+    if call.method == "cancel" {
+      if jobs[task]?.0 == instance { jobs.removeValue(forKey:task)?.1.cancel() }
+      return reply(nil)
+    }
+    guard jobs[task] == nil else { return error("busy") }
+    func finish(_ job: RigJob, _ value: Any?, failure: String = "model_failed") {
+      guard jobs[task]?.1 === job, identity() == owner else { return error("cancelled") }
+      jobs.removeValue(forKey:task)
+      if let value { reply(value) } else { error(failure) }
+    }
+    if call.method == "search", let query = args["query"] as? String {
+      let job = RigSearch(owner)
+      jobs[task] = (instance, job)
+      DispatchQueue.global().async {
+        let value = job.lookup("chat", "/search " + query)
+        DispatchQueue.main.async { finish(job, value) }
+      }
+      return
+    }
+    guard call.method == "post", let auth, let op = args["op"] as? String,
+          let path = ["chat":"chat/completions","stream":"chat/completions","generate":"images/generations","edit":"images/edits"][op],
+          let body = args["body"] as? FlutterStandardTypedData, let mime = args["mime"] as? String
+    else { return error("invalid_request") }
+    let job = RigAgentJob()
+    jobs[task] = (instance, job)
+    if op == "stream" {
+      job.emit = { [weak self, weak job] data in
+        DispatchQueue.main.async {
+          guard let self, let job, self.jobs[task]?.1 === job, self.identity() == owner else { return }
+          self.wire.invokeMethod("chunk", arguments: ["task":task,"data":data])
+        }
+      }
+    }
+    auth.chatAccess(model:"gpt-6-luna") { [self] result in
+      guard jobs[task]?.1 === job, identity() == owner else { return error("cancelled") }
+      guard case let .success(access) = result else { return finish(job, nil, failure: "credentials_unavailable") }
+      let base = access.base.lastPathComponent == "v1" ? access.base : access.base.appendingPathComponent("v1")
+      let timeout: TimeInterval = path.hasPrefix("images/") ? 1200 : 300
+      var request = URLRequest(url:base.appendingPathComponent(path),timeoutInterval:timeout)
+      request.httpMethod = "POST"
+      request.setValue("Bearer " + access.key,forHTTPHeaderField:"Authorization")
+      request.setValue(mime,forHTTPHeaderField:"Content-Type")
+      request.httpBody = body.data
+      let api = request
+      DispatchQueue.global().async {
+        let data = try? job.perform(api,timeout:timeout)
+        DispatchQueue.main.async {
+          finish(job, data.map { FlutterStandardTypedData(bytes: op == "stream" ? Data() : $0) },
+                 failure: job.failureCode)
+        }
+      }
+    }
+  }
+}
+#endif

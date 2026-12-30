@@ -1,5 +1,6 @@
 #include "../helpers/packages.h"
 #include "runtime_manager.h"
+#include "../helpers/image_studio_win.h"
 #include "../helpers/recent_progress_win.h"
 
 #include <windows.h>
@@ -166,12 +167,16 @@ BOOL CALLBACK FindWindowForPid(HWND hwnd, LPARAM data) {
 }
 
 // No inherited session credentials, proxy overrides or loader search paths.
-std::wstring Environment(HANDLE writer, HANDLE reader, HANDLE transfer, HANDLE service, HANDLE update, HANDLE progress) {
+std::wstring Environment(HANDLE writer, HANDLE reader, HANDLE transfer, HANDLE service, HANDLE update, HANDLE progress, HANDLE studio) {
   std::wstring block;
-  for (const auto* name : {L"APPDATA", L"LOCALAPPDATA", L"PHUB_OWNER_PIPE", L"PHUB_PROGRESS", L"PHUB_READY", L"PHUB_SERVICE", L"PHUB_UPDATE", L"PHUB_VIDEO", L"ProgramData", L"SystemRoot",
+  for (const auto* name : {L"APPDATA", L"LOCALAPPDATA", L"PHUB_OWNER_PIPE", L"PHUB_PROGRESS", L"PHUB_READY", L"PHUB_SERVICE", L"PHUB_STUDIO", L"PHUB_UPDATE", L"PHUB_VIDEO", L"ProgramData", L"SystemRoot",
                             L"TEMP", L"TMP", L"USERPROFILE", L"WINDIR"}) {
     if (wcscmp(name, L"PHUB_OWNER_PIPE") == 0) {
       if (reader) block.append(L"PHUB_OWNER_PIPE=").append(std::to_wstring(reinterpret_cast<uintptr_t>(reader))).push_back(0);
+      continue;
+    }
+    if (wcscmp(name, L"PHUB_STUDIO") == 0) {
+      if (studio) block.append(L"PHUB_STUDIO=").append(std::to_wstring(reinterpret_cast<uintptr_t>(studio))).push_back(0);
       continue;
     }
     if (wcscmp(name, L"PHUB_PROGRESS") == 0) {
@@ -211,6 +216,8 @@ struct RuntimeManager::Task {
   Channel channel = Channel::service;
   Handle executable, job, process, signal;
   video::Transfer transfer;
+  std::shared_ptr<StudioSlot> studioSlot = std::make_shared<StudioSlot>();
+  bool agentOpen = false;
   phub::ProgressSlot progressSlot;
   std::string progress, visitHandle;
 #ifdef PHUB_GODOT_BRIDGE
@@ -355,7 +362,8 @@ struct RuntimeManager::Task {
     }
     Handle script;
     Handle progressMap;
-    HANDLE handles[4]{};
+    Handle studioMap;
+    HANDLE handles[5]{};
     size_t count = 0;
     if (channel == Channel::frames || channel == Channel::storage || channel == Channel::session ||
         channel == Channel::media || channel == Channel::owner || channel == Channel::web) {
@@ -363,6 +371,12 @@ struct RuntimeManager::Task {
       progressMap.value = CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, 8, nullptr);
       if (progressMap.value && progressSlot.Attach(progressMap.value)) handles[count++] = progressMap.value;
       else progressMap.Reset();
+    }
+    if (!std::strcmp(app.runtime, "lynx") && !snapshot.entry.empty() && !snapshot.session.empty()) {
+      SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+      studioMap.value = CreateFileMappingW(INVALID_HANDLE_VALUE,&security,PAGE_READWRITE,0,StudioSlot::capacity,nullptr);
+      if (studioMap.value && studioSlot->Attach(studioMap.value)) handles[count++] = studioMap.value;
+      else studioMap.Reset();
     }
     if (inherited) handles[count++] = inherited;
     if (HANDLE extra = videoMap ? videoMap : startup.StartupInfo.hStdOutput) handles[count++] = extra;
@@ -385,7 +399,7 @@ struct RuntimeManager::Task {
       startup.StartupInfo.cb = sizeof(startup);
       flags |= EXTENDED_STARTUPINFO_PRESENT;
     }
-    auto environment = Environment(writer.value, reader.value, videoMap, service.value, script.value, progressMap.value);
+    auto environment = Environment(writer.value, reader.value, videoMap, service.value, script.value, progressMap.value, studioMap.value);
     PROCESS_INFORMATION child{};
     const BOOL created = CreateProcessW(path.c_str(), args.data(), nullptr, nullptr, count != 0,
         flags, environment.data(), working.c_str(), &startup.StartupInfo, &child);
@@ -485,18 +499,27 @@ void RuntimeManager::ChangeOwner(const std::string& owner) {
   if (owner == owner_) return;
   // Dropping the last job handle terminates each old process, including its children.
   demo_.reset();
+  if (onRigClose) {
+    for (auto& t:imports_) if (t->agentOpen) onRigClose(t->snapshot.session);
+    for (auto& t:tasks_) if (t->agentOpen) onRigClose(t->snapshot.session);
+  }
   imports_.clear();
   tasks_.clear();
   owner_ = owner;
 }
 
-bool RuntimeManager::OpenLocal(const std::vector<uint8_t>& bytes) {
+bool RuntimeManager::OpenLocal(const std::vector<uint8_t>& bytes,const std::string& id) {
   if (!PHUB_LOCAL_LYNX_PIN[0] || bytes.size() < 12) return false;
   for (auto it = imports_.begin(); it != imports_.end();) {
-    if (WaitForSingleObject((*it)->process.value,0) == WAIT_OBJECT_0) it = imports_.erase(it);
+    if (WaitForSingleObject((*it)->process.value,0) == WAIT_OBJECT_0) {
+      if ((*it)->agentOpen && onRigClose) onRigClose((*it)->snapshot.session);
+      it = imports_.erase(it);
+    }
     else ++it;
   }
   auto task = std::make_unique<Task>();
+  task->snapshot.entry=id;
+  task->snapshot.session="import-"+std::to_string(++generation_);
   if (!task->Start(importedPackage,Root(),{},{},&bytes)) return false;
   imports_.push_back(std::move(task));
   return true;
@@ -602,7 +625,10 @@ const Snapshot* RuntimeManager::Open(const std::string& id, const std::string& s
     if (!task->Start(app, root, owner_, selection, nullptr, update)) return nullptr;
     ActivateMedia(*task);
     if (old == tasks_.end()) tasks_.push_back(std::move(task));
-    else *old = std::move(task);
+    else {
+      if ((*old)->agentOpen && onRigClose) onRigClose((*old)->snapshot.session);
+      *old = std::move(task);
+    }
     return &state;
   }
   return nullptr;
@@ -622,8 +648,40 @@ bool RuntimeManager::Control(const std::string& session, int64_t generation, boo
 }
 
 bool RuntimeManager::Poll() {
+  // Account validation can replace both task lists. Dispatch after traversal.
+  std::vector<std::function<void()>> requests;
+  auto studio = [this, &requests](Task& task) {
+    if (!task.process.value || WaitForSingleObject(task.process.value,0)!=WAIT_TIMEOUT || task.snapshot.state=="closing") {
+      if (task.agentOpen && onRigClose) onRigClose(task.snapshot.session);
+      task.agentOpen=false;
+      return;
+    }
+    auto payload = task.studioSlot->Take();
+    if (payload.empty()) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (payload.front()=='3') {
+      auto split=payload.find(' ');
+      if (split<2 || split>11 || payload.size()-split-1>65536) return;
+      const auto prefix=payload.substr(1,split);
+      std::weak_ptr<StudioSlot> slot=task.studioSlot;
+      auto reply=[slot,prefix](std::string value) {
+        if (value.size()>96000) value=R"({"ok":false,"error":"too_large"})";
+        if (auto peer=slot.lock()) peer->Respond(prefix+value);
+      };
+      const bool foreground = pid && pid == GetProcessId(task.process.value);
+      if (!onRig || (!foreground && !task.agentOpen)) return reply(R"({"ok":false,"error":"background"})");
+      task.agentOpen=true;
+      requests.emplace_back([this,slot,app=task.snapshot.entry,session=task.snapshot.session,
+                             raw=payload.substr(split+1),foreground,reply=std::move(reply)] {
+        if (!slot.expired() && onRig) onRig(app,session,raw,foreground,reply);
+      });
+    } else if (onStudio && pid && pid == GetProcessId(task.process.value)) onStudio(payload);
+  };
+  for (auto& task : imports_) studio(*task);
   bool changed = false;
   for (auto& task : tasks_) {
+    studio(*task);
     const bool moved = task->Poll();
     if (onPet && task->snapshot.state == "ready") {
       if (HWND window = task->WindowHandle()) {
@@ -651,10 +709,14 @@ bool RuntimeManager::Poll() {
       changed = true;
     }
   }
+  for (auto& request : requests) request();
   return changed;
 }
 
 bool RuntimeManager::Active() const {
+  for (const auto& task : imports_) {
+    if (task->process.value && WaitForSingleObject(task->process.value,0)==WAIT_TIMEOUT) return true;
+  }
   return std::any_of(tasks_.begin(), tasks_.end(), [](const auto& t) { return t->process.value; });
 }
 }  // namespace phub

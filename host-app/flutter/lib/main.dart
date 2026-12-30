@@ -1,5 +1,12 @@
 import 'dart:io';
 
+import 'host/services/rig_image.dart';
+import 'host/services/rig_bridge.dart';
+
+import 'package:flutter/services.dart';
+
+import 'host/pages/image_studio.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart' as wm;
 
@@ -25,6 +32,35 @@ void runtimeOverlayMain() => runApp(
   ),
 );
 
+@pragma('vm:entry-point')
+Future<void> rigServiceMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const bridge = MethodChannel('phub/rig/v1');
+  final path = await bridge.invokeMethod<String>('root');
+  await installRigBridge(directory: path!);
+  await bridge.invokeMethod<void>('ready');
+}
+
+@pragma('vm:entry-point')
+Future<void> imageStudioMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const channel = StudioTransport.channel;
+  final data = await channel.invokeMapMethod<String, dynamic>('request');
+  if (data == null) return;
+  runApp(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(colorSchemeSeed: const Color(0xff864432)),
+      home: ImageStudio(
+        request: StudioRequest.parse(data['request']),
+        source: data['source'],
+        cloud: data['cloud'] == true,
+        onClose: (done) => channel.invokeMethod('close', done),
+      ),
+    ),
+  );
+}
+
 wm.Window? _hostWindow() {
   if (!Platform.isMacOS && !Platform.isWindows && !Platform.isLinux) {
     return null;
@@ -42,6 +78,8 @@ Future<void> main() async {
     runApp(const HostApp());
     return;
   }
+  await installRigBridge();
+  installStudioHandler();
   if (Platform.isIOS || Platform.isMacOS) {
     final resources = Platform.isIOS
         ? Directory('${File(Platform.resolvedExecutable).parent.path}/PHubApps')

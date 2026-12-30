@@ -3,6 +3,9 @@
 // Local imports carry bounded declarations. The native page requests consent.
 NS_ASSUME_NONNULL_BEGIN
 @interface PHLynxController : UIViewController
+@property(nonatomic, copy, nullable) void (^onRig)(NSString *app, NSString *raw, void (^answer)(NSString *));
+@property(nonatomic, copy, nullable) void (^onRigClose)(void);
+@property(nonatomic, copy, nullable) void (^onStudio)(NSString *request, void (^answer)(BOOL));
 @property(nonatomic, copy, nullable) BOOL (^onProgress)(NSString *frame);
 @property(nonatomic, copy, nullable) void (^onFirstFrame)(void);
 @property(nonatomic, copy, nullable) void (^onCoach)(NSString * _Nonnull frame);

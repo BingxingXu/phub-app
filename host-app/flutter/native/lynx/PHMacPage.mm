@@ -29,6 +29,9 @@ NSDictionary *unavailable(NSString *code) {
   PHLynxStorage *_store;
   BOOL _declared, _closed;
   NSAlert *_sheet;
+  NSNumber *_rigConsent, *_agentConsent;
+  PHGameAnswer _agentReply;
+  NSString *_nonce;
   NSUInteger _epoch;
 }
 - (NSURL *)hostContents {
@@ -196,8 +199,78 @@ NSDictionary *unavailable(NSString *code) {
     answer(result == NSAlertSecondButtonReturn && epoch == self->_epoch && self.visible);
   }];
 }
+- (void)receiveRig:(NSString *)frame {
+  if (_closed || !_agentReply || ![frame hasPrefix:[_nonce stringByAppendingString:@" "]]) return;
+  PHGameAnswer callback = _agentReply;
+  _agentReply = nil;
+  NSData *data = [[NSData alloc] initWithBase64EncodedString:[frame substringFromIndex:_nonce.length + 1] options:0];
+  id result = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  callback([result isKindOfClass:NSDictionary.class] ? result : unavailable(@"runtime"));
+}
 - (void)invoke:(NSString *)method arguments:(NSArray *)args reply:(PHGameAnswer)reply {
   if (_closed) return reply(unavailable(@"closed"));
+  BOOL rig = [method isEqual:@"rig"];
+  if (rig && args.count == 1 && [args[0] isKindOfClass:NSString.class] &&
+      ([args[0] isEqual:@"authorizeAgent"] || [args[0] hasPrefix:@"v3:"])) {
+    if (!self.sendRig) return reply(unavailable(@"unavailable"));
+    if ([args[0] isEqual:@"authorizeAgent"] && (!self.visible || !_window.keyWindow)) return reply(unavailable(@"background"));
+    if ([args[0] isEqual:@"authorizeAgent"]) {
+      if (_agentConsent) return reply(@{@"ok":@YES,@"granted":_agentConsent});
+      if (_sheet || _window.attachedSheet) return reply(unavailable(@"busy"));
+      NSAlert *consent = [NSAlert new];
+      _sheet = consent;
+      consent.messageText = @"允许此应用在本次使用 AI 工具？";
+      consent.informativeText = @"应用可保存自己的 Skill 和文件，向模型发送任务、工具结果和所选素材，接收回答和图片。可能调用应用工具、已开启的搜索及生图服务并多次扣费。关闭应用后授权失效。";
+      [consent addButtonWithTitle:@"取消"];
+      [consent addButtonWithTitle:@"允许本次"];
+      NSUInteger epoch = _epoch;
+      NSModalResponse choice = [consent runModal];
+      _sheet = nil;
+      _agentConsent = @(choice == NSAlertSecondButtonReturn && epoch == _epoch && self.visible);
+      return reply(@{@"ok":@YES,@"granted":_agentConsent});
+    }
+    if (!_agentConsent.boolValue) return reply(unavailable(@"denied"));
+    if (_agentReply) return reply(unavailable(@"busy"));
+    NSData *payload = [[args[0] substringFromIndex:3] dataUsingEncoding:NSUTF8StringEncoding];
+    if (!payload.length || payload.length > 65536) return reply(unavailable(@"invalid_request"));
+    if (!self.visible || !_window.keyWindow) {
+      // Only service an existing task when the page loses focus.
+      id request = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nil];
+      id op = [request isKindOfClass:NSDictionary.class] ? request[@"op"] : nil;
+      if (![@[@"poll", @"cancel", @"resolve"] containsObject:op]) return reply(unavailable(@"background"));
+    }
+    _nonce = NSUUID.UUID.UUIDString;
+    _agentReply = [reply copy];
+    NSString *requestID = _nonce;
+    __weak PHMacPage * weak = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 14 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      PHMacPage * page = weak;
+      if (page && page->_agentReply && [page->_nonce isEqual:requestID]) {
+        PHGameAnswer callback = page->_agentReply;
+        page->_agentReply = nil;
+        callback(unavailable(@"timeout"));
+      }
+    });
+    self.sendRig([NSString stringWithFormat:@"%@ %@",_nonce,[payload base64EncodedStringWithOptions:0]]);
+    return;
+  }
+  if (rig || [method isEqual:@"openImageStudio"]) {
+    if (args.count != 1 || !self.visible || !_window.keyWindow || !self.sendStudio)
+      return reply(unavailable(@"unavailable"));
+    if (rig && [args[0] isEqual:@"authorize"]) {
+      if (_rigConsent) return reply(@{@"ok":@YES,@"granted":_rigConsent});
+      if (_sheet || _window.attachedSheet) return reply(unavailable(@"unavailable"));
+      return [self confirm:@"允许本次使用 AI 助手？" message:@"主动运行时，任务、Skill 规则和所选照片会发送给模型，可能多次调用并扣费。照片和结果只在宿主展示。" button:@"允许本次" answer:^(BOOL allowed) {
+        self->_rigConsent = @(allowed);
+        reply(@{@"ok":@YES,@"granted":@(allowed)});
+      }];
+    }
+    if (rig && !_rigConsent.boolValue) return reply(unavailable(@"permission_denied"));
+    NSData *bytes = [[(rig ? @"2" : @"1") stringByAppendingString:args[0]] dataUsingEncoding:NSUTF8StringEncoding];
+    if (!bytes.length || bytes.length > 65537) return reply(unavailable(@"invalid_argument"));
+    self.sendStudio([bytes base64EncodedStringWithOptions:0]);
+    return reply(@{@"ok":@YES,@"opened":@YES});
+  }
   if ([method isEqual:@"recentProgress"]) {
     if (args.count != 1 || !PHValidRecentProgress(args[0])) return reply(unavailable(@"invalid_argument"));
     if (!self.visible || !_window.keyWindow || !self.sendProgress) return reply(unavailable(@"closed"));
@@ -263,7 +336,8 @@ NSDictionary *unavailable(NSString *code) {
     [_table revoke];
 #endif
     [_game revoke];
-    if (_sheet) [_window endSheet:_sheet.window returnCode:NSAlertFirstButtonReturn];
+    if (_sheet && NSApp.modalWindow == _sheet.window) [NSApp abortModal];
+    else if (_sheet) [_window endSheet:_sheet.window returnCode:NSAlertFirstButtonReturn];
   }
   [_store setForeground:visible && self.visible];
 }
@@ -273,6 +347,7 @@ NSDictionary *unavailable(NSString *code) {
   _store = nil;
 }
 - (void)close {
+  _agentReply = nil;
   _closed = YES;
   [self revoke];
 #if PHUB_TABLES

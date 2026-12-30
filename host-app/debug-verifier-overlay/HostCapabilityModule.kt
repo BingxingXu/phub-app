@@ -334,7 +334,7 @@ internal class HostCapabilitySession(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
 
-        runOnMain { appAuth.close() }
+        runOnMain { rigBridge?.close(); rigBridge=null; appAuth.close() }
         synchronized(resources) { resources.clear() }
         if (groupDelegate.isInitialized()) runOnMain { groups.close() }
         main.post { pageTools.cancel(); origins.close(); watch?.close(); miniSpeech.close(); controller?.close(); oneAction?.cancel(); main.removeCallbacks(disposeIntro); disposeIntro.run(); gameAudio.command("off"); gameCompanion?.stop(); audioCapture?.close() }
@@ -885,6 +885,27 @@ internal class HostCapabilitySession(
         check(!closed.get() && mediaForeground)
         return haptics.perform(action,duration,amplitude)
     }
+    private var rigBridge: RigAgentBridge? = null
+    internal fun rig(raw: String, cb: LynxCallback) = runOnMain {
+        if(!closed.get() && (raw=="authorizeAgent" || raw.startsWith("v3:"))){
+            val page=activity as? HostMiniappActivity ?: return@runOnMain HostCapabilityJson.error(cb,"closed","Rig")
+            val engine=rigBridge ?: RigAgentBridge(page,appId).also { rigBridge=it }
+            engine.request(raw){ value -> if(!closed.get())runCatching { cb.invoke(value) } }
+            return@runOnMain
+        }
+        val page = activity as? HostMiniappActivity
+        if (closed.get() || page == null || !page.studio.rig(this, raw, appName.orEmpty()) { done ->
+            if (!closed.get()) HostCapabilityJson.success(cb, JSONObject().put(if (raw == "authorize") "granted" else "completed", done))
+        }) HostCapabilityJson.error(cb, "unavailable", "Rig 暂不可用")
+    }
+
+    internal fun openImageStudio(raw: String, cb: LynxCallback) = runOnMain {
+        val page = activity as? HostMiniappActivity
+        if (closed.get() || page == null || !page.openStudio(raw, appName.orEmpty()) { done ->
+            if (!closed.get()) HostCapabilityJson.success(cb, JSONObject().put("completed", done))
+        }) HostCapabilityJson.error(cb, "unavailable", "图片工作室暂不可用")
+    }
+
     private val miniSpeech = HostMiniSpeech(activity) { gameCompanion?.stopVoice() }
     internal fun tts(action: String, raw: String, cb: LynxCallback) = runOnMain {
         fun fail(code: String) = HostCapabilityJson.error(cb, code, "TTS: $code")
@@ -2311,6 +2332,18 @@ class HostCapabilityModule(context: Context, param: Any?) : LynxModule(context, 
         } catch (error: Throwable) {
             HostCapabilityJson.error(callback, "internal", "宿主能力调用失败")
         }
+    }
+
+    @LynxMethod
+    fun rig(raw: String?, callback: LynxCallback) {
+        val active = session ?: return HostCapabilityJson.error(callback, "closed", "Rig 已关闭")
+        active.rig(raw.orEmpty(), callback)
+    }
+
+    @LynxMethod
+    fun openImageStudio(request: String?, callback: LynxCallback) {
+        val active = session ?: return HostCapabilityJson.error(callback, "closed", "图片工作室不可用")
+        active.openImageStudio(request.orEmpty(), callback)
     }
 
     @LynxMethod

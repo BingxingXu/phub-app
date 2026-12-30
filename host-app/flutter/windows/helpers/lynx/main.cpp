@@ -1,11 +1,14 @@
 #include <windows.h>
 #include "../pet_menu.h"
+#include "../image_studio_win.h"
 #include "../recent_progress_win.h"
 #include <dwmapi.h>
 #include <shobjidl.h>
 #include <shellapi.h>
 
 #include <atomic>
+#include <future>
+#include <mutex>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -126,6 +129,13 @@ constexpr Method session{"agentSession", 3, denied};
 constexpr Method play{"agentPlay", 2, denied};
 constexpr Method companion{"agentCompanion", 3, denied};
 #endif
+phub::StudioSlot studioSlot;
+std::atomic<int> rigConsent{0}, agentConsent{0};
+std::future<void> agentWait;
+std::mutex agentLock;
+std::atomic<unsigned> agentSequence{0};
+constexpr Method rigTask{"rig", 2, denied};
+constexpr Method openStudio{"openImageStudio", 2, denied};
 phub::ProgressSlot progressSlot;
 constexpr Method recentProgress{"recentProgress", 2, denied};
 constexpr Method gameIntro{"gameIntro", 2, "off", intro};
@@ -167,14 +177,6 @@ constexpr Method request{"request", 2, denied};
 constexpr Method options{"requestWithOptions", 3, denied};
 constexpr Method cancel{"cancelRequest", 2, denied};
 
-#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
-constexpr Method prepareCover{"prepareImage", 3, denied};
-constexpr Method releaseCover{"releaseImage", 2, denied};
-std::shared_ptr<CoverImages> covers;
-// Each operation returns on the originating JS thread. Keep network I/O off
-// the view and JS threads, and retain workers only until completion.
-std::mutex requestLock;
-std::vector<std::future<void>> requests;
 void DeliverMedia(napi_env env, napi_value callback, void*, void* data) {
   std::unique_ptr<std::string> frame(static_cast<std::string*>(data));
   if (!env || !callback || !frame || !window.load()) return;
@@ -186,6 +188,49 @@ void DeliverMedia(napi_env env, napi_value callback, void*, void* data) {
     napi_call_function(env,receiver,callback,1,&arg,nullptr);
   napi_close_handle_scope(env,scope);
 }
+// One outstanding IPC exchange per JS client. The ID discards replies
+// arriving after a timeout. No window or JS thread blocks on Flutter.
+bool SubmitRig(napi_env env,napi_value callback,const std::string& json) {
+  std::lock_guard<std::mutex> guard(agentLock);
+  if (agentWait.valid() && agentWait.wait_for(std::chrono::milliseconds(2))!=std::future_status::ready) return false;
+  napi_threadsafe_function fn{};
+  napi_value name{};
+  if (napi_create_string_utf8(env,"PHubRig",NAPI_AUTO_LENGTH,&name)!=napi_ok ||
+      napi_create_threadsafe_function(env,callback,nullptr,name,1,1,nullptr,nullptr,nullptr,DeliverMedia,&fn)!=napi_ok) return false;
+  const auto prefix=std::to_string(++agentSequence)+" ";
+  const auto packet="3"+prefix+json;
+  if (!studioSlot.Send(packet.data(),packet.size())) {
+    napi_release_threadsafe_function(fn,napi_tsfn_abort);
+    return false;
+  }
+  try {
+    agentWait=std::async(std::launch::async,[fn,prefix] {
+      auto result=std::make_unique<std::string>(R"({"ok":false,"error":"timeout"})");
+      const auto deadline=GetTickCount64()+14000;
+      while (window.load() && GetTickCount64()<deadline) {
+        auto frame=studioSlot.ReadReply();
+        if (frame.compare(0,prefix.size(),prefix)==0) { *result=frame.substr(prefix.size()); break; }
+        Sleep(5);
+      }
+      auto status=napi_call_threadsafe_function(fn,result.get(),napi_tsfn_nonblocking);
+      if (status==napi_ok) result.release();
+      if (status!=napi_closing) napi_release_threadsafe_function(fn,napi_tsfn_release);
+    });
+    return true;
+  } catch (...) {
+    napi_release_threadsafe_function(fn,napi_tsfn_abort);
+    return false;
+  }
+}
+
+#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
+constexpr Method prepareCover{"prepareImage", 3, denied};
+constexpr Method releaseCover{"releaseImage", 2, denied};
+std::shared_ptr<CoverImages> covers;
+// Each operation returns on the originating JS thread. Keep network I/O off
+// the view and JS threads, and retain workers only until completion.
+std::mutex requestLock;
+std::vector<std::future<void>> requests;
 bool MediaRequest(napi_env env, const Method& method, napi_value* args) {
   std::vector<std::string> values;
   for (size_t i=0;i+1<method.argc;++i) {
@@ -229,6 +274,46 @@ napi_value Dispatch(napi_env env, napi_callback_info info) {
       napi_get_cb_info(env, info, &count, args, &receiver, nullptr) != napi_ok ||
       count != method.argc) return nullptr;
   std::string result = method.reply;
+  if constexpr (&method == &openStudio || &method == &rigTask) {
+    size_t size = 0, used = 0;
+    const HWND target = window.load();
+    if (target &&
+        napi_get_value_string_utf8(env,args[0],nullptr,0,&size) == napi_ok && size && size <= 65539) {
+      std::vector<char> bytes(size+1);
+      if (napi_get_value_string_utf8(env,args[0],bytes.data(),bytes.size(),&used) == napi_ok &&
+          used == size) {
+        constexpr bool rig = &method == &rigTask;
+        const std::string raw(bytes.data(),size);
+        // The parent also verifies the foreground PID and permits only pending
+        // task traffic while the child is in the background.
+        if ((target != GetForegroundWindow() || IsIconic(target)) &&
+            !(rig && raw.compare(0,3,"v3:")==0 && agentConsent==1)) {
+          result=R"({"ok":false,"error":"background"})";
+        } else if (rig && raw == "authorizeAgent") {
+          int expected = 0;
+          if (agentConsent.compare_exchange_strong(expected,-1)) {
+            int choice=MessageBoxW(target,L"应用可保存自己的 Skill 和文件，向模型发送任务、工具结果和所选素材，接收回答和图片。可能调用应用工具、已开启的搜索及生图服务并多次扣费。关闭应用后授权失效。",
+                L"允许此应用在本次使用 AI 工具？",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);
+            agentConsent = choice == IDYES && window.load() == target ? 1 : 2;
+          }
+          result=agentConsent==1 ? R"({"ok":true,"granted":true})" : R"({"ok":true,"granted":false})";
+        } else if (rig && raw.compare(0,3,"v3:")==0) {
+          if (agentConsent==1 && SubmitRig(env,args[1],raw.substr(3))) return nullptr;
+        } else if (rig && raw == "authorize") {
+          int expected = 0;
+          if (rigConsent.compare_exchange_strong(expected,-1)) {
+            const int accepted = MessageBoxW(target,L"主动运行时，任务、Skill 规则和所选照片会发送给模型，可能多次调用并扣费。照片和结果只在宿主展示。",L"允许本次使用 AI 助手？",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);
+            rigConsent = accepted == IDYES && window.load() == target ? 1 : 2;
+          }
+          if (rigConsent == 1) result = R"({"ok":true,"granted":true})";
+          if (rigConsent == 2) result = R"({"ok":true,"granted":false})";
+        } else if (!rig || rigConsent == 1) {
+          const auto frame = (rig ? "2" : "1") + raw;
+          if (studioSlot.Send(frame.data(),frame.size())) result = R"({"ok":true,"opened":true})";
+        }
+      }
+    }
+  }
   if constexpr (&method == &recentProgress) {
     char bytes[23]{};
     size_t size = 0, used = 0;
@@ -351,7 +436,7 @@ napi_value Module(napi_env env, napi_value exports, const char*, void*) {
     return nullptr;
   }
 #endif
-  if (!bind(recentProgress, Dispatch<recentProgress>) ||
+  if (!bind(rigTask, Dispatch<rigTask>) || !bind(openStudio, Dispatch<openStudio>) || !bind(recentProgress, Dispatch<recentProgress>) ||
       !bind(gameIntro, Dispatch<gameIntro>) || !bind(color, Dispatch<color>) ||
       !bind(read, Dispatch<read>) || !bind(page, Dispatch<page>) ||
       !bind(permission, Dispatch<permission>) || !bind(authorize, Dispatch<authorize>) ||
@@ -606,6 +691,7 @@ int Run(HINSTANCE instance) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
+  studioSlot.AttachInherited();
   progressSlot.AttachInherited();
 #ifdef PHUB_IMPORTED
   if (args && *args) return 64;

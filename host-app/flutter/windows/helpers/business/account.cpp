@@ -850,6 +850,60 @@ void CustomModel::Save(const std::string& owner, std::string url, std::string na
   *this = std::move(next);
 }
 
+// Account resolution and inference run only on a business worker. Never pass
+// an endpoint, cookie or key through a Lynx mapping or Flutter's codec.
+std::vector<uint8_t> RigPost(Account account,const std::string& op,const std::string& mime,
+                             std::vector<uint8_t> body,const std::atomic<bool>& cancelled,
+                             const std::function<void(std::string)>& emit) {
+  const bool image=op=="generate" || op=="edit";
+  if ((!image && op!="chat" && op!="stream") || mime.size()>200 || mime.find_first_of("\r\n")!=mime.npos ||
+      body.empty() || body.size()>(52u<<20)) throw Failure{"invalid"};
+  if (cancelled || !account.SignedIn() || RestoreAccount().owner!=account.owner) throw Failure{"unauthorized"};
+  const auto data=Authorized(account,L"/functions/v1/newapi-credentials",L"POST",Json::object(),nullptr,nullptr,0,true);
+  auto base=data.at("baseUrl").get<std::string>();
+  while(!base.empty() && base.back()=='/') base.pop_back();
+  if (base.size()<3 || base.compare(base.size()-3,3,"/v1")) base+="/v1";
+  base+=op=="generate"?"/images/generations":op=="edit"?"/images/edits":"/chat/completions";
+  CustomModel endpoint{base,"rig",data.at("apiKey").get<std::string>(),""};
+  auto path=CustomPath(endpoint);
+  Connection server(Wide(base),nullptr,image?1200000:300000);
+  Internet request(WinHttpOpenRequest(server.connection.get(),L"POST",path.c_str(),nullptr,nullptr,nullptr,
+                                      WINHTTP_FLAG_SECURE),WinHttpCloseHandle);
+  DWORD disabled=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION;
+  Network(request && WinHttpSetOption(request.get(),WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)));
+  const auto headers=Wide("Content-Type: "+mime+"\r\nAuthorization: Bearer "+endpoint.key+"\r\n");
+  auto size=static_cast<DWORD>(body.size());
+  if (cancelled || RestoreAccount().owner!=account.owner) throw Failure{"cancelled"};
+  Network(WinHttpSendRequest(request.get(),headers.c_str(),static_cast<DWORD>(headers.size()),body.data(),size,size,0)
+          && WinHttpReceiveResponse(request.get(),nullptr));
+  DWORD status=0,length=sizeof(status);
+  Network(WinHttpQueryHeaders(request.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&length,nullptr)!=FALSE);
+  if (status!=200) throw Failure{status==429?"rate_limited":"model_failed"};
+  std::vector<uint8_t> result;
+  std::string pending;
+  size_t total=0;
+  for (;;) {
+    char block[16384];
+    DWORD count=0;
+    if (cancelled) throw Failure{"cancelled"};
+    Network(WinHttpReadData(request.get(),block,sizeof(block),&count)!=FALSE);
+    if (!count) break;
+    total+=count;
+    if (total>(18u<<20)) throw Failure{"too_large"};
+    if(op!="stream") { result.insert(result.end(),block,block+count); continue; }
+    pending.append(block,count);
+    size_t end;
+    while((end=pending.find('\n'))!=pending.npos) {
+      auto line=pending.substr(0,end);
+      pending.erase(0,end+1);
+      if (!line.empty() && line.back()=='\r') line.pop_back();
+      if (line.compare(0,5,"data:")==0) emit(line+"\n\n");
+    }
+    if (pending.size()>(512u<<10)) throw Failure{"too_large"};
+  }
+  return result;
+}
+
 std::string CustomModel::Video(const std::string& raw,const std::atomic<bool>& cancelled) const {
   auto path=CustomPath(*this);
   auto body=Json::parse(raw);

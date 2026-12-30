@@ -25,7 +25,10 @@ using namespace lynx::pub;
   if (![metaInfo isKindOfClass:NSDictionary.class]) exit(2);
   NSDictionary *manifest = PHInstalledManifest(metaInfo[@"manifest"]);
   NSString *owner = metaInfo[@"owner"];
-  NSData *data = [input readDataToEndOfFile];
+  NSUInteger bundleSize = [metaInfo[@"bytes"] unsignedIntegerValue];
+  if (bundleSize < 12 || bundleSize > (128 << 20)) exit(2);
+  NSData *data = [input readDataOfLength:bundleSize];
+  if (data.length != bundleSize) exit(2);
   NSString *appID = PHInstalledID(data);
   if (!manifest || ![owner isKindOfClass:NSString.class] || owner.length != 64 ||
       ![appID isEqual:metaInfo[@"id"]]) exit(2);
@@ -49,6 +52,12 @@ using namespace lynx::pub;
   [_window makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
   macPage = [[PHMacPage alloc] initWithWindow:_window appID:appID owner:owner release:nil manifest:manifest];
+  macPage.sendRig = ^(NSString *frame) {
+    report(("rpc " + std::string(frame.UTF8String)).c_str());
+  };
+  macPage.sendStudio = ^(NSString *frame) {
+    report(("studio " + std::string(frame.UTF8String)).c_str());
+  };
   direct = makeManifestContext(manifest,appID,owner,_window);
   LynxView::Builder builder;
   builder.RegisterNativeModule("MiniAppHost",createHost,nullptr);
@@ -63,6 +72,19 @@ using namespace lynx::pub;
   meta->SetUrl("phub-local://app/main.lynx.bundle");
   meta->SetBinaryData(std::vector<uint8_t>(start,start+data.length));
   _view->LoadTemplate(meta);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    char line[131072];
+    while (fgets(line, sizeof(line), stdin)) {
+      if (!strchr(line, '\n')) break;
+      if (!strncmp(line, "rpc ", 4)) {
+        line[strcspn(line, "\n")] = 0;
+        NSString *frame = [NSString stringWithUTF8String:line+4];
+        dispatch_async(dispatch_get_main_queue(), ^{ [macPage receiveRig:frame]; });
+        continue;
+      }
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+  });
 }
 - (void)windowWillClose:(NSNotification *)note {
   [direct close];

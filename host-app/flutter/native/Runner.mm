@@ -80,6 +80,12 @@
   [NSApp activateIgnoringOtherApps:YES];
 
   if (!demo) macPage = [[PHMacPage alloc] initWithWindow:_window appID:self.appID owner:self.ownerScope release:releaseID];
+  macPage.sendRig = ^(NSString *frame) {
+    report(("rpc " + std::string(frame.UTF8String)).c_str());
+  };
+  macPage.sendStudio = ^(NSString *frame) {
+    report(("studio " + std::string(frame.UTF8String)).c_str());
+  };
   macPage.sendProgress = ^(NSString *frame) {
     report(("progress " + std::string(frame.UTF8String)).c_str());
   };
@@ -133,9 +139,16 @@
 
   // A closed Flutter pipe ends this child, including when the host crashes.
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    char line[8201];
+    char line[131072];
     while (fgets(line, sizeof(line), stdin)) {
       if (!strchr(line, '\n')) break;
+      if (!strncmp(line, "rpc ", 4)) {
+        line[strcspn(line, "\n")] = 0;
+        NSString *frame = [NSString stringWithUTF8String:line+4];
+        dispatch_async(dispatch_get_main_queue(), ^{ [macPage receiveRig:frame]; });
+        continue;
+      }
+      if (strlen(line)>8200) break;
       if (game && !strncmp(line, "companion-engine ", 17)) {
         line[strcspn(line, "\n")] = 0;
         NSString *engine = [NSString stringWithUTF8String:line+17];

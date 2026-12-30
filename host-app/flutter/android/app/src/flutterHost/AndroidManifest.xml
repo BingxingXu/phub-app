@@ -7,6 +7,9 @@
             android:theme="@style/PHubHostTheme"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
+        <activity android:name=".ImageStudioActivity" android:exported="false"
+            android:theme="@style/PHubHostTheme" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
         <meta-data android:name="flutterEmbedding" android:value="2" />
     </application>
 </manifest>

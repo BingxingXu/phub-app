@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart' as wm;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../runner.dart';
+import 'pages/image_studio.dart';
 import 'palette.dart';
 import 'shell.dart';
 import 'strings.dart';
@@ -301,6 +302,7 @@ class HostApp extends StatelessWidget {
             businessProvider.select((b) => (b.appearance, b.language)),
           );
           return MaterialApp(
+            navigatorKey: studioNavigator,
             themeMode: switch (appearance) {
               'light' => ThemeMode.light,
               'dark' => ThemeMode.dark,

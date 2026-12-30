@@ -121,7 +121,8 @@ if (phaserNative || phaserReviewedRelease) {
 val commonAssets = tasks.register<Sync>("prepareCommonAssets") {
     from("src/main/assets") {
         exclude("audio-tagging/**", "vf.lynx.bundle", "media-session.lynx.bundle", "portraits/**")
-        exclude("skg/**", "tts/.gitkeep")
+        exclude("skg/**")
+        exclude("tts/.gitkeep")
         exclude("**/device-service.json", "**/device-defines.json")
         // A Git-ignored file under assets would otherwise still ship in the APK.
         val localInput = Regex("""(?i)(?:\.env(?:\..*)?|.+\.env|.+\.(?:p12|pfx|jks|keystore|key|pem|symbols|idsig)|key\.properties|local\.properties|output-metadata\.json|mapping\.txt|app\..+\.map\.json)""")

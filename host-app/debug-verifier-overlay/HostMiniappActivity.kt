@@ -74,6 +74,9 @@ import javax.xml.transform.Transformer
 
 /** Opens native chrome immediately; Lynx only receives a verified, authorized release. */
 open class HostMiniappActivity : ComponentActivity() {
+    internal val studio = ImageStudioLauncher(this)
+    internal fun openStudio(raw: String, name: String, done: (Boolean) -> Unit) = studio.open(raw, name, done)
+
     // Request permission before creating a ledger. Android pauses the activity for the
     // system prompt, so starting the match first would immediately suspend it.
     private var micReady: ((Boolean)->Unit)? = null

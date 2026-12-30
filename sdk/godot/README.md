@@ -102,3 +102,23 @@ cd android
 - `HostGameShell.kt` 统一挂载视口、角色立绘、顶部胶囊和系统栏，`HostGameMenu` 负责版本、技术详情和权限页之间的切换。打开子面板时继续暂停，关闭最后一层才恢复。Lynx 仍由原有权限会话管理授权。
 - `HostMiniappActivity.kt` 从已校验的清单传入展示信息。Lynx 包可以自行绘制左侧按钮与实时比分，避免添加第二个同功能控件。WebView 与 Godot 在 `MiniGameActivity.kt` 共用左侧按钮和反馈、暂停与重载逻辑。WebView 继续尊重 game.json 的 showStatusBar，并保留 48 dp 顶部安全区。
 - `HostGameCompanion.kt` 中的 GameViewport 统一处理竖屏消息预留区与横屏浮层。Godot 在引擎启动后再次同步沉浸模式，避免引擎初始化时重新显示系统栏。
+
+## Rig Agent 真机验收
+
+[接入说明](../../host-app/native/rig-runtime/AGENT.md)介绍了进入时授权、按 ID 存取 Skill 和注册应用工具的流程。使用 `Phub.rig_request` 发送 v3 命令，使用 `Phub.rig_wait` 处理任务进度和回调，工具参数必须在游戏内再次校验。
+
+[独立验收场景](rig_acceptance.gd)只供开发调试。常规测试及打包不会自动访问模型。先在已登录的隔离客户端上确认设备空闲，再执行以下步骤。
+
+1. 运行 `bash export-rig.sh /absolute/path/to/Godot /tmp/rig-assets`，得到 `godot/rig-probe.pck`。只将这个临时资源根传给调试 APK。使用 Godot 4.4.1。
+2. Android 工程在已有社区调试配置中增加 `-PphubGodotAssets=/tmp/rig-assets`，构建同一变体的 `:app:assembleCommunityDebug` 和 `:app:assembleCommunityDebugAndroidTest`。在同一台设备安装两个 APK。
+3. 将下方的 PACKAGE_NAME 换成已安装的隔离调试包名。测试仅启动已打包的受信任场景，等待退出。JUnit 结果只能证明启动和退出，需要同时检查画面及阶段日志。
+
+```sh
+adb shell am instrument -w -e rigProbe 1 \
+  -e class com.mydeepdesign.phub.RigGodotDeviceTest \
+  PACKAGE_NAME.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+4. 同意当次授权后，确认界面显示 `Skill / MCP / cancel passed`。这一步检查上传、中文引用回读以及等待 MCP 初始化回调时的取消，不会请求模型。
+5. 点击 Run 才会调用付费模型及生图工具。检查 palette 和 generate_image 的开始、结束事件，确认收到流式文本、图片字节并显示预览。仅检查自己启动的场景日志，例如 `adb logcat -s godot:I | grep RigProbe`。取消操作无法撤回上游已接收的请求。
+6. 用宿主关闭按钮退出，检查引擎进程结束和屏幕方向恢复。删除此次不再使用的本地及构建机临时 APK。

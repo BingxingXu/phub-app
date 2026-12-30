@@ -26,6 +26,8 @@ import org.godotengine.godot.plugin.*
 import org.json.JSONObject
 
 class GodotGameActivity : MiniGameActivity(), GodotHost {
+    private var rigBridge: RigAgentBridge? = null
+    private val studio = ImageStudioLauncher(this)
     private val main = Handler(Looper.getMainLooper())
     private val died = IBinder.DeathRecipient { main.post { finish() } }
     private var bound = false
@@ -270,6 +272,9 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
             add(SignalInfo("public_state_v2"))
             add(SignalInfo("recent_progress_v1"))
             add(SignalInfo("public_actions_v1"))
+            add(SignalInfo("image_studio_v1"))
+            add(SignalInfo("rig_v1"))
+            add(SignalInfo("rig_v3"))
             add(SignalInfo("window_info_v1"))
             add(SignalInfo("companion_areas_v1"))
             if (BuildConfig.DEBUG) add(SignalInfo("agent_context_pull_v1_ready"))
@@ -364,6 +369,38 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
                 .put("safe",relative(safe)).put("companion",relative(playerRect)).toString())
         }
 
+        @UsedByGodot fun rig_request(requestId: String, raw: String) {
+            runOnUiThread {
+                if(bridge !== this || !authorized || requestId.length>64)return@runOnUiThread
+                val engine=rigBridge ?: RigAgentBridge(this@GodotGameActivity,gameKey).also { rigBridge=it }
+                engine.request(raw){ value ->
+                    if(bridge===this)emitSignal("host_event",JSONObject().put("type","rig_v3").put("id",requestId).put("reply",value).toString())
+                }
+            }
+        }
+        @UsedByGodot fun rig(raw: String) {
+            runOnUiThread {
+                if (bridge !== this || !authorized) return@runOnUiThread
+                val started = studio.rig(this, raw, gameTitle) { ok ->
+                    val status = if (raw == "authorize") {
+                        if (ok) "granted" else "denied"
+                    } else if (ok) "completed" else "cancelled"
+                    if (bridge === this) send("rig_v1", id = status)
+                }
+                if (!started) send("rig_v1", id = "unavailable")
+            }
+        }
+
+        @UsedByGodot fun open_image_studio(raw: String) {
+            runOnUiThread {
+                if (bridge !== this || !authorized) return@runOnUiThread
+                val started = studio.open(raw, gameTitle, { completed ->
+                    if (bridge === this) send("image_studio_v1", id = if (completed) "completed" else "cancelled")
+                })
+                if (!started) send("image_studio_v1", id = "unavailable")
+            }
+        }
+
         @UsedByGodot fun publish(raw: String) {
             if (raw.length > 16384) return
             val state = runCatching { JSONObject(raw) }.getOrNull() ?: return
@@ -387,6 +424,7 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
     }
 
     override fun onDestroy() {
+        rigBridge?.close()
         // Leave user saves intact. The verified download cache owns the persistent pack.
         main.removeCallbacksAndMessages(null)
         endpoint?.let { runCatching { it.binder.unlinkToDeath(died, 0) } }
