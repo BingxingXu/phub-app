@@ -46,6 +46,7 @@ class _AppInstallDialogState extends State<AppInstallDialog> {
   void initState() {
     super.initState();
     owner = business.scope;
+    local = item?.copy;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (current) {
         run(
@@ -91,6 +92,8 @@ class _AppInstallDialogState extends State<AppInstallDialog> {
               Navigator.pop(context);
               return;
             }
+          } else if (item!.package != null) {
+            local = item!.copy ?? await business.downloadPackage(item!);
           } else if (!await business.changeItem(false, item!.id)) {
             throw PlatformException(code: 'failed');
           }

@@ -131,6 +131,9 @@ NSDictionary *unavailable(NSString *code) {
   return !_closed && NSApp.active && _window.visible && !_window.miniaturized;
 }
 - (instancetype)initWithWindow:(NSWindow *)window appID:(NSString *)appID owner:(NSString *)owner release:(NSString *)releaseID {
+  return [self initWithWindow:window appID:appID owner:owner release:releaseID manifest:nil];
+}
+- (instancetype)initWithWindow:(NSWindow *)window appID:(NSString *)appID owner:(NSString *)owner release:(NSString *)releaseID manifest:(NSDictionary *)manifest {
   if (!(self = [super init])) return nil;
   _window = window;
   _owner = [owner copy];
@@ -140,6 +143,7 @@ NSDictionary *unavailable(NSString *code) {
   NSData *data = [NSData dataWithContentsOfURL:[resources URLByAppendingPathComponent:
       [appID stringByAppendingPathComponent:@"app.json"]]];
   id app = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  if (PHInstalledName(appID)) app = manifest;
   _declared = [app isKindOfClass:NSDictionary.class] && app[@"storage"] == (__bridge id)kCFBooleanTrue;
   if (PHProfile(appID)[@"companion"] && owner.length) {
     // Contents/Helpers/PHub Lynx.app -> Contents. The game cannot select executable paths.

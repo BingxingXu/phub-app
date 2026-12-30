@@ -177,7 +177,7 @@ def check(path, release, community=False, distribution=None):
         if any(name.lower().endswith(".moc3") or "slimemodel" in name.lower() for name in names):
             raise ValueError("Avatar models must be provisioned separately")
         if abi == "arm64-v8a":
-            required.update({"lib/arm64-v8a/libphub_avatar.so", "lib/arm64-v8a/libayatsuri_capi.so",
+            required.update({"lib/arm64-v8a/libphub_clear_key.so", "lib/arm64-v8a/libphub_avatar.so", "lib/arm64-v8a/libayatsuri_capi.so",
                              "assets/licenses/ayatsuri/LICENSE", "assets/licenses/ayatsuri/LICENSE-MIT",
                              "assets/licenses/ayatsuri/THIRD-PARTY.md"})
             required.update({"lib/arm64-v8a/libphub_llm.so", "assets/licenses/llama.cpp.txt"})

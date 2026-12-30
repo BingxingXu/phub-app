@@ -6,6 +6,8 @@
     __has_include("../../../plugins/phub_media/native/clear_key.hpp") && \
     __has_include(<libavformat/avformat.h>) && __has_include(<libavcodec/avcodec.h>) && __has_include(<libavutil/avutil.h>)
 #define PH_MEDIA_HAS_CLEAR_KEY 1
+#elif defined(PHUB_MEDIA_CLEARKEY) && PHUB_MEDIA_CLEARKEY
+#error "Missing ClearKey adapter or FFmpeg headers"
 #else
 #define PH_MEDIA_HAS_CLEAR_KEY 0
 #endif

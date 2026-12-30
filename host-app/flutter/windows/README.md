@@ -2,7 +2,9 @@
 
 Flutter 使用与 Android 一致的 `phub/host/v1` 和 `phub/host/events/v1`。宿主管理每个内置应用的进程、窗口和会话代次。Windows 业务服务在 [helpers/business](helpers/business/README.md)，支持游客空间及配置服务后的账号登录。各运行器只接收固定资源和必要的原生管道句柄，模板拿不到账号令牌。
 
-从父仓库的 `tools/distribution/desktop.json` 读取审核清单，可用同目录的 `windows.json` 追加 Windows 专用条目。独立宿主仓库默认使用空清单。配置阶段由 Python 3 生成构建目录下的 `reviewed/`，拒绝重复标识、未知字段、能力与就绪协议不匹配的条目。更新模板后需单独审核摘要。运行器只接受已编译的应用标识，启动时不能指定任意资源路径。
+公开市场普通 Lynx 包与本地导入包通过 PHubLocal 运行，无需预装清单。宿主校验脚本摘要和声明，按账号与来源隔离存储。Windows 通过本次窗口确认授予声明的 HTTPS 来源，关闭时撤销。网络、图片和视频走公共媒体库。构建需要 OpenJDK（JAVA_HOME）与 Lynx SDK，ClearKey 的依赖见[媒体构建说明](helpers/media/README.md)。
+
+旧版内置内容从父仓库的 `tools/distribution/desktop.json` 读取审核清单，可用同目录的 `windows.json` 追加 Windows 专用条目。独立宿主仓库默认使用空清单。配置阶段由 Python 3 生成构建目录下的 `reviewed/`，拒绝重复标识、未知字段、能力与就绪协议不匹配的条目。更新模板后需单独审核摘要。内置运行器只接受已编译的应用标识，启动时不能指定任意资源路径。
 
 | 能力 | 独立进程 | 构建与就绪条件 |
 | --- | --- | --- |

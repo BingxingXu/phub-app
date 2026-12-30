@@ -158,7 +158,7 @@ NSComparisonResult compareKeys(NSString *left, NSString *right) {
   if ((self = [super init])) {
     _foreground = YES;
     if ([root isKindOfClass:NSURL.class] && root.isFileURL &&
-        [appID isKindOfClass:NSString.class] && [PHProfile(appID)[@"storage"] boolValue] &&
+        [appID isKindOfClass:NSString.class] && (PHInstalledName(appID) || [PHProfile(appID)[@"storage"] boolValue]) &&
         [owner isKindOfClass:NSString.class] && owner.length == 64) {
       NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
       if ([owner rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound) {

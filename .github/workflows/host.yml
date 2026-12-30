@@ -292,7 +292,7 @@ jobs:
             app="build/macos/Build/Products/Release/PHub Desktop.app"
             test -s "$app/Contents/MacOS/PHub Desktop"
             bash ../native/rig-runtime/agent-dylib.sh ../native/rig-runtime/out/macos/libphub_rig_runtime.a "$app/Contents/Frameworks/libPHubRig.dylib"
-            bash native/local/embed.sh "$app"
+            test -x "$app/Contents/Helpers/PHub Local.app/Contents/MacOS/PHubLocal"
             codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
             ditto -c -k --keepParent "$app" PHub-macos-arm64.zip
           fi
@@ -332,6 +332,24 @@ jobs:
           git -C $src checkout --detach $rev
           if ((git -C $src rev-parse HEAD) -ne $rev) { throw 'llama.cpp revision mismatch' }
           "LLAMA_SRC=$src" >> $env:GITHUB_ENV
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: msys2/setup-msys2@v2
+        with:
+          install: make diffutils tar xz curl
+          update: false
+      - name: Locate MSYS2
+        shell: msys2 {0}
+        run: echo "PHUB_MSYS_ROOT=$(cygpath -m /)" >> "$GITHUB_ENV"
+      - name: Prepare static MP4 libraries with MSVC
+        shell: pwsh
+        run: |
+          $sdk = "$env:RUNNER_TEMP/mp4-sdk"
+          & ./host-app/plugins/phub_media/native/prepare-windows.cmd $sdk
+          if ($LASTEXITCODE) { throw 'MP4 SDK preparation failed' }
+          "PHUB_FFMPEG_ROOT=$($sdk.Replace('\','/'))" >> $env:GITHUB_ENV
       - name: Check native decoding before the full Windows build
         if: inputs.windows_only
         working-directory: host-app/flutter/windows

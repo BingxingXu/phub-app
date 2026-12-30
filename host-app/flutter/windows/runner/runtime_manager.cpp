@@ -311,7 +311,7 @@ struct RuntimeManager::Task {
 #endif
     if (channel == Channel::service) {
       const bool local = &app == &importedPackage;
-      if (!binding || binding->size() > (local ? (128u << 20) : 2098176u)) return false;
+      if (!binding || binding->size() > (local ? (130u << 20) : 2098176u)) return false;
       const DWORD capacity = local ? static_cast<DWORD>(binding->size()+4) : 2098180u;
       // Only the verified child inherits a read-only view. Neither script
       // bytes nor an account identifier enter the environment or argv.

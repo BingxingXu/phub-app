@@ -211,6 +211,10 @@ void Restrict(Approved& grant, const std::string& manifest) {
     if (grant.images.count(origin)) images.emplace(origin,grant.images.at(origin));
     if (grant.network.count(origin) && grant.anonymous.count(origin)) anonymous.insert(origin);
   }
+  for (auto it=grant.text_api.begin();it!=grant.text_api.end();) {
+    if (anonymous.count(*it)) ++it;
+    else it=grant.text_api.erase(it);
+  }
   grant.images=std::move(images);
   grant.anonymous=std::move(anonymous);
   for (const auto& domain : grant.media_suffixes) {
@@ -466,15 +470,21 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
     Active();
     Require(args.size()<=2 && !args.empty() && args[0].size()<=8192);
     if (args.size()==2) Require(args[1].size() <= 1024*1024);
-    if (method=="createNetworkSession") result["sessionId"]=Create(args[0],args.at(1));
+    if (method=="authorizeService") {
+      auto origin=Parse(args.at(0)).Origin();
+      Require(args.size()==1 && grant_.text_api.count(origin),"host_not_allowed");
+      result["origin"]=origin;
+    }
+    else if (method=="createNetworkSession") result["sessionId"]=Create(args[0],args.at(1));
     else if (method=="clearNetworkSession") Clear(args[0]);
     else if (method=="cancelRequest") {
       std::lock_guard<std::mutex> lock(lock_);
       auto it=cancelled_.find(args[0]);
       if (it!=cancelled_.end()) *it->second=true;
     }
-    else if (method=="requestWithOptions") {
-      auto options = RequestOptions(args.at(1));
+    else if (method=="requestWithOptions" || method=="request") {
+      Require(args.size()==(method=="request" ? 1u : 2u));
+      auto options = method=="request" ? Json::object() : RequestOptions(args.at(1));
       Keys(options,{"sessionId","method","headers","responseType","body","timeout","requestId","responseFields","resourceField","resourceRef"});
       Request req{Parse(args[0]), options.value("method","GET"), options.value("body",""),
                   RequestHeaders(options.value("headers",Json::object()),grant_.network)};
@@ -513,10 +523,19 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
           cancelled_.erase(id);
         }
       };
+      // Resource references and projected group responses keep their narrower contracts.
+      const bool textApi=type=="text" && !options.contains("sessionId") && !owner &&
+                         grant_.text_api.count(req.url.Origin());
       Response reply;
       try {
         if (options.contains("sessionId")) {
           reply=RequestGroup(std::move(req), options.at("sessionId"),type=="status",args.at(1),pending);
+        } else if (textApi) {
+          // WinHTTP disables ambient credentials, cookies and automatic redirects.
+          // Never replay caller headers or a POST body to a second destination.
+          reply=Send(req,[&]{ Active(); pending(); });
+          Require(reply.status<300 || reply.status>=400,"host_not_allowed");
+          reply.cookies.clear();
         } else {
           Require((type=="text" || binary) && req.method=="GET" && grant_.anonymous.count(req.url.Origin()) &&
                   (grant_.reads.count(req.url.Origin()+req.url.Path()) || grant_.resources.count(req.url.Origin())),"host_not_allowed");
@@ -541,7 +560,7 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
       result["status"]=reply.status;
       result["body"]=reply.body;
       if (binary) result["encoding"]="base64";
-      result["contentType"]=binary ? "application/octet-stream" : "application/json";
+      result["contentType"]=binary ? "application/octet-stream" : textApi ? reply.contentType : "application/json";
     } else throw Denied{"unavailable"};
     Active();
     return result.dump();
@@ -551,10 +570,11 @@ std::string Bridge::Invoke(const std::string& method, const std::vector<std::str
 }
 std::string Bridge::ReadImage(const std::string& src) {
   Active();
-  Require(src.size()<=2048);
+  Require(src.size()<=4096);
   auto url=Parse(src);
   Require(grant_.images.count(url.Origin()) && url.target.rfind(grant_.images.at(url.Origin()),0)==0 &&
-          url.target.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@/_.-")==url.target.npos,
+          (grant_.text_api.count(url.Origin()) ||
+           url.target.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@/_.-")==url.target.npos),
           "host_not_allowed");
   Request request{url,"GET","",{},1024*1024};
   auto response=Send(request,[&]{ Active(); });

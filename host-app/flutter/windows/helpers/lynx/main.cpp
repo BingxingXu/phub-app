@@ -31,12 +31,16 @@
 #endif
 #ifdef PHUB_WINDOWS_MEDIA
 #include "video.h"
-#ifdef PHUB_MEDIA_PREVIEW
+#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
 #include <future>
 #include <algorithm>
 #include "../web_store.h"
 #include "../media/package_grant.h"
+#ifdef PHUB_IMPORTED
+#include "installed.h"
+#else
 #include "package_manifest.h"
+#endif
 #include "covers.h"
 #endif
 #endif
@@ -67,9 +71,13 @@ constexpr bool kSession = true;
 #else
 constexpr bool kSession = false;
 #endif
-#ifdef PHUB_MEDIA_PREVIEW
+#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
 constexpr bool kMedia = true;
+#ifdef PHUB_IMPORTED
+InstalledPackage installed;
+#else
 std::string mediaOwner, mediaEpoch;
+#endif
 #else
 constexpr bool kMedia = false;
 #endif
@@ -90,7 +98,7 @@ Pilot pilot;
 TemplateStorage settings;
 #endif
 #ifdef PHUB_WINDOWS_MEDIA
-// Only the pinned media process receives a one-window network grant.
+// Each process owns a single window and its revocable network grant.
 phub::lynx_host::Media media;
 #endif
 void Notify(Signal value) {
@@ -157,7 +165,7 @@ constexpr Method request{"request", 2, denied};
 constexpr Method options{"requestWithOptions", 3, denied};
 constexpr Method cancel{"cancelRequest", 2, denied};
 
-#ifdef PHUB_MEDIA_PREVIEW
+#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
 constexpr Method prepareCover{"prepareImage", 3, denied};
 constexpr Method releaseCover{"releaseImage", 2, denied};
 std::shared_ptr<CoverImages> covers;
@@ -230,8 +238,8 @@ napi_value Dispatch(napi_env env, napi_callback_info info) {
         phub::RecentProgress::Read({bytes, size}, value) && progressSlot.Send(value))
       result = R"({"ok":true})";
   }
-#ifdef PHUB_MEDIA_PREVIEW
-  if constexpr (&method == &prepareCover || &method == &releaseCover || &method == &create || &method == &options || &method == &clear) {
+#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
+  if constexpr (&method == &prepareCover || &method == &releaseCover || &method == &request || &method == &authorize || &method == &create || &method == &options || &method == &clear) {
     if (MediaRequest(env,method,args)) return nullptr;
   }
   if constexpr (&method == &cancel) {
@@ -317,7 +325,7 @@ napi_value Module(napi_env env, napi_value exports, const char*, void*) {
     return napi_create_function(env, method.name, NAPI_AUTO_LENGTH, callback, nullptr, &fn) == napi_ok &&
            napi_set_named_property(env, exports, method.name, fn) == napi_ok;
   };
-#ifdef PHUB_MEDIA_PREVIEW
+#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
   if (!bind(prepareCover,Dispatch<prepareCover>) || !bind(releaseCover,Dispatch<releaseCover>)) {
     Notify(failed);
     return nullptr;
@@ -447,8 +455,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       KillTimer(hwnd, kStartup);
 #ifdef PHUB_WINDOWS_MEDIA
       if (media.bridge) media.bridge->Close();
+#if defined(PHUB_MEDIA_PREVIEW) || defined(PHUB_IMPORTED)
 #ifdef PHUB_MEDIA_PREVIEW
       media.downloads.Close();
+#endif
       {
         std::lock_guard<std::mutex> guard(requestLock);
         requests.clear();
@@ -464,11 +474,16 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int Run(HINSTANCE instance) {
+#ifdef PHUB_IMPORTED
+  auto* data=installed.bundle.data();
+  auto size=installed.bundle.size();
+#else
   HRSRC resource = FindResourceW(instance, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
   if (!resource) return 2;
   DWORD size = SizeofResource(instance, resource);
   auto* data = static_cast<const uint8_t*>(LockResource(LoadResource(instance, resource)));
   if (!data || size == 0 || size > 16 * 1024 * 1024) return 2;
+#endif
 #if defined(PHUB_LYNX_UPDATES)
   std::string update;
   if (!phub::approval::LoadUpdate(app.id,{reinterpret_cast<const char*>(data),size},update)) return 2;
@@ -535,7 +550,7 @@ int Run(HINSTANCE instance) {
   if (!SetTimer(hwnd, Pilot::timer, 50, nullptr)) return 2;
 #endif
   RECT rect{};
-  if (!GetClientRect(hwnd, &rect) || !SetTimer(hwnd, kStartup, 20000, nullptr)) return 2;
+  if (!GetClientRect(hwnd, &rect)) return 2;
   LynxView::Builder builder;
 #ifdef PHUB_WINDOWS_MEDIA
 #ifdef PHUB_MEDIA_PREVIEW
@@ -549,6 +564,11 @@ int Run(HINSTANCE instance) {
       [hwnd]{ return window.load()==hwnd; });
   if (grant.app != app.id) return 2;
   media.Bind(hwnd,selected->manifest,std::move(grant));
+#elif defined(PHUB_IMPORTED)
+  covers=std::make_shared<CoverImages>();
+  builder.SetGenericResourceFetcher(covers);
+  auto grant=installed.Confirm(hwnd,[hwnd]{ return window.load()==hwnd; });
+  media.Bind(hwnd,installed.manifest.dump(),std::move(grant));
 #else
   media.Bind(hwnd);
 #endif
@@ -559,6 +579,7 @@ int Run(HINSTANCE instance) {
 #else
   builder.RegisterNativeModule("MiniAppHost", Module, nullptr);
 #endif
+  if (!SetTimer(hwnd,kStartup,20000,nullptr)) return 2;
   view = builder.SetParent(hwnd)
       .SetScreenSize(float(rect.right), float(rect.bottom), GetDpiForWindow(hwnd) / 96.f)
       .SetFrame(0, 0, float(rect.right), float(rect.bottom))
@@ -584,7 +605,12 @@ int Run(HINSTANCE instance) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
   progressSlot.AttachInherited();
-#ifdef PHUB_LYNX_STORAGE
+#ifdef PHUB_IMPORTED
+  if (args && *args) return 64;
+  try { installed.Read(instance); } catch (...) { return 2; }
+  app={installed.id.c_str(),"PHub",L"PHub",L"PHub.Lynx.Local"};
+  settings.Bind({app,"","",{},{}});
+#elif defined(PHUB_LYNX_STORAGE)
   const auto& profiles = kMedia ? packages::mediaProfiles : packages::storageProfiles;
   const auto index = packages::StorageIndex(profiles, args);
   if (index == profiles.size()) return 64;
@@ -609,7 +635,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int) {
   SetCurrentProcessExplicitAppUserModelID(app.model);
   int result = 2;
   try {
-#ifdef PHUB_MEDIA_PREVIEW
+#ifdef PHUB_IMPORTED
+    if (!installed.manifest.value("storage",false) ||
+        settings.Init(std::wstring(installed.owner.begin(),installed.owner.end()))) result=Run(instance);
+#elif defined(PHUB_MEDIA_PREVIEW)
     std::wstring owner;
     if (phub::web::ReadOwner(owner,&mediaEpoch) && mediaEpoch.size()==32 && settings.Init(owner) && media.downloads.Start(owner)) {
       mediaOwner.assign(owner.begin(),owner.end());

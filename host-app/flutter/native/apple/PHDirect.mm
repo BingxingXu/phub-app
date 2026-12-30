@@ -288,7 +288,7 @@ static BOOL validRequestHeaders(NSDictionary *headers, NSSet *hosts) {
 
 - (NSString *)downloadOwner { return self.available && _mediaDomains.count ? _identity[0] : nil; }
 - (BOOL)available {
-  return PHUB_APPLE_DIRECT_PREVIEW && _groups && !_closed && _consent && _suffixes.count && _hosts.count &&
+  return PHUB_APPLE_DIRECT_PREVIEW && _groups && !_closed && _consent && _suffixes.count && (_hosts.count || _mediaDomains.count) &&
          text(_identity[0]) && text(_identity[1]);
 }
 - (void)reset {

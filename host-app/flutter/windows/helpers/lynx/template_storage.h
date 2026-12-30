@@ -47,7 +47,11 @@ class TemplateStorage {
   }
   packages::StoragePolicy policy{};
   bool Allowed(const std::string& key, const std::string& value) const {
+#ifdef PHUB_IMPORTED
+    return !key.empty() && value.size()<=65536;
+#else
     return StorageValueAllowed(policy, key, value, Address);
+#endif
   }
   static bool Key(const std::string& key) {
     return !key.empty() && Wide(key).size() <= 128 &&
@@ -71,7 +75,9 @@ class TemplateStorage {
  public:
   void Bind(const packages::StoragePolicy& entry) { policy = entry; }
   bool Init(std::wstring owner = L"") {
-#ifdef PHUB_MEDIA_PREVIEW
+#ifdef PHUB_IMPORTED
+    if (!policy.app.id || !web::ValidOwner(owner)) return false;
+#elif defined(PHUB_MEDIA_PREVIEW)
     if (!policy.app.id || !web::ValidOwner(owner)) return false;
     granted = true; // Flutter confirms local search history with the window grant.
 #else

@@ -15,6 +15,9 @@ assets="$PWD/app/src/main/assets"
 python3 ../../prepare-sherpa.py "$PWD/app" "$assets"
 python3 tinymix/prepare.py
 bash avatar/prepare.sh
+ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973" bash ../../plugins/phub_media/native/prepare.sh android .gradle/phub-mp4
+mkdir -p "$assets/licenses"
+cp .gradle/phub-mp4/FFmpeg-LGPL-2.1.txt "$assets/licenses/"
 if [[ ${PHUB_REUSE_LLAMA:-} == true ]]; then
   test -s app/src/main/jniLibs/arm64-v8a/libphub_llm.so
   test -s app/src/main/assets/licenses/llama.cpp.txt

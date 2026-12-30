@@ -12,6 +12,7 @@
 - (void)receiveCoach:(NSString *)frame;
 - (NSURL *)hostContents;
 - (instancetype)initWithWindow:(NSWindow *)window appID:(NSString *)appID owner:(NSString *)owner release:(NSString *)releaseID;
+- (instancetype)initWithWindow:(NSWindow *)window appID:(NSString *)appID owner:(NSString *)owner release:(NSString *)releaseID manifest:(NSDictionary *)manifest;
 - (void)invoke:(NSString *)method arguments:(NSArray *)args reply:(PHGameAnswer)reply;
 - (void)foreground:(BOOL)visible;
 - (void)revoke;

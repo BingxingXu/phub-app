@@ -1,11 +1,11 @@
-#import <Cocoa/Cocoa.h>
+#include "../MacModule.h"
 #include "lynx_env.h"
 #include "lynx_view.h"
 #include <vector>
 
 using namespace lynx::pub;
 
-// A separate process receives a single template, with no account or file handles.
+// The parent sends the bundle, its pinned declaration and a scoped storage identifier.
 @interface LocalApp : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @end
 @implementation LocalApp {
@@ -13,8 +13,25 @@ using namespace lynx::pub;
   std::unique_ptr<LynxView> _view;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-  NSData *data = [NSFileHandle.fileHandleWithStandardInput readDataToEndOfFile];
-  if (!data.length || data.length > 128 * 1024 * 1024) exit(2);
+  NSFileHandle *input = NSFileHandle.fileHandleWithStandardInput;
+  NSData *length = [input readDataOfLength:4];
+  uint32_t count = 0;
+  if (length.length != sizeof(count)) exit(2);
+  [length getBytes:&count length:sizeof(count)];
+  count = CFSwapInt32BigToHost(count);
+  if (!count || count > (2 << 20)) exit(2);
+  NSData *header = [input readDataOfLength:count];
+  NSDictionary *metaInfo = [NSJSONSerialization JSONObjectWithData:header options:0 error:nil];
+  if (![metaInfo isKindOfClass:NSDictionary.class]) exit(2);
+  NSDictionary *manifest = PHInstalledManifest(metaInfo[@"manifest"]);
+  NSString *owner = metaInfo[@"owner"];
+  NSData *data = [input readDataToEndOfFile];
+  NSString *appID = PHInstalledID(data);
+  if (!manifest || ![owner isKindOfClass:NSString.class] || owner.length != 64 ||
+      ![appID isEqual:metaInfo[@"id"]]) exit(2);
+  NSString *project = metaInfo[@"project"];
+  if (project.length) appID = [@"market-" stringByAppendingString:project];
+  if (!PHInstalledName(appID)) exit(2);
   NSString *icu = [NSBundle.mainBundle pathForResource:@"icudtl" ofType:@"dat"];
   if (!icu) exit(2);
   auto &env = LynxEnv::GetInstance();
@@ -31,7 +48,12 @@ using namespace lynx::pub;
   [_window center];
   [_window makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
+  macPage = [[PHMacPage alloc] initWithWindow:_window appID:appID owner:owner release:nil manifest:manifest];
+  direct = makeManifestContext(manifest,appID,owner,_window);
   LynxView::Builder builder;
+  builder.RegisterNativeModule("MiniAppHost",createHost,nullptr);
+  builder.SetGenericResourceFetcher(pageImages);
+  if (direct.available) builder.RegisterNativeView<PHVideoElement>("video",(__bridge void *)_window.contentView);
   _view = builder.SetScreenSize(size.width,size.height,_window.backingScaleFactor)
       .SetEnableJSRuntime(true).SetFrame(0,0,size.width,size.height)
       .SetParent((__bridge NativeWindow)_window.contentView).Build();
@@ -42,6 +64,13 @@ using namespace lynx::pub;
   meta->SetBinaryData(std::vector<uint8_t>(start,start+data.length));
   _view->LoadTemplate(meta);
 }
+- (void)windowWillClose:(NSNotification *)note {
+  [direct close];
+  [macPage close];
+  _view.reset();
+}
+- (void)applicationDidResignActive:(NSNotification *)note { [macPage foreground:NO]; }
+- (void)applicationDidBecomeActive:(NSNotification *)note { [macPage foreground:YES]; }
 - (void)windowDidResize:(NSNotification *)note {
   NSSize size = _window.contentView.bounds.size;
   if (_view) _view->SetFrame(0,0,size.width,size.height);

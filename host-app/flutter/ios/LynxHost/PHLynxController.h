@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-// Local imports supply bytes only, never a path, origin or native permission.
+// Local imports carry bounded declarations. The native page requests consent.
 NS_ASSUME_NONNULL_BEGIN
 @interface PHLynxController : UIViewController
 @property(nonatomic, copy, nullable) BOOL (^onProgress)(NSString *frame);
@@ -12,7 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)receiveBackground:(NSString * _Nonnull)text NS_SWIFT_NAME(receiveBackground(_:));
 - (void)receiveCoach:(NSString *)frame NS_SWIFT_NAME(receiveCoach(_:));
 + (BOOL)hasLynx;
-+ (nullable instancetype)localBundle:(NSData *)data NS_SWIFT_NAME(local(bundle:));
++ (nullable instancetype)localBundle:(NSData *)data declaration:(NSString *)json owner:(NSString *)owner project:(NSString *)project
+    NS_SWIFT_NAME(local(bundle:declaration:owner:project:));
 + (BOOL)hasServiceDemo NS_SWIFT_NAME(hasServiceDemo());
 + (PHLynxController * _Nullable)serviceDemoWithBinding:(NSData * _Nullable)binding NS_SWIFT_NAME(serviceDemo(binding:));
 + (NSDictionary * _Nonnull)mediaFeatures NS_SWIFT_NAME(mediaFeatures());

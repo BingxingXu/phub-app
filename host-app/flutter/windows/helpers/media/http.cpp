@@ -165,6 +165,8 @@ Response Send(const Request& r, const Guard& check) {
   Success(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                nullptr, &code, &size, nullptr));
   response.status = static_cast<int>(code);
+  response.contentType = Query(request.get(), WINHTTP_QUERY_CONTENT_TYPE, index);
+  index = 0;
   if (code >= 300 && code < 400) {
     response.location = Query(request.get(), WINHTTP_QUERY_LOCATION, index);
     return response;

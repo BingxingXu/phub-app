@@ -6,7 +6,7 @@ std::shared_ptr<Bridge> Register(Registry registry, const std::string& manifest,
   Restrict(approved,manifest);
   auto bridge=std::make_shared<Bridge>(std::move(approved));
   for (const auto* method : {"getNetworkSupport","getVideoSupport","createNetworkSession",
-                             "requestWithOptions","clearNetworkSession","cancelRequest"}) {
+                             "request","authorizeService","requestWithOptions","clearNetworkSession","cancelRequest"}) {
     registry.method(method,[bridge,method](const auto& args) { return bridge->Invoke(method,args); });
   }
   registry.video("media-sources",[bridge](HWND canvas, const RECT& rect, const std::string& src,

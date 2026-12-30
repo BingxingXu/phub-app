@@ -220,11 +220,10 @@ class PHVideoElement final : public LynxNativeView {
   }
 };
 
-static PHDirect *makeContext(NSString *root, NSString *appID, NSString *scope, NSWindow *window) {
-  if (![PHProfile(appID)[@"direct"] boolValue]) return nil;
-  NSDictionary *manifest = PHReviewedManifest(root,appID);
-  NSArray *hosts = manifest[@"networkHosts"];
-  if (![hosts isKindOfClass:NSArray.class] || !hosts.count || hosts.count > 64) return nil;
+static PHDirect *makeManifestContext(NSDictionary *manifest, NSString *appID, NSString *scope, NSWindow *window) {
+  NSArray *hosts = manifest[@"networkHosts"] ?: @[];
+  if (![hosts isKindOfClass:NSArray.class] || hosts.count > 64 ||
+      (!hosts.count && ![manifest[@"mediaDomains"] isKindOfClass:NSArray.class])) return nil;
   __weak NSWindow *weak = window;
   PHDirect *context = [[PHDirect alloc] initWithOwner:scope ?: NSUUID.UUID.UUIDString appID:appID preview:YES
       manifest:manifest hosts:[NSSet setWithArray:hosts] consent:^(NSArray *origins,BOOL persist,void (^answer)(BOOL)) {
@@ -246,4 +245,9 @@ static PHDirect *makeContext(NSString *root, NSString *appID, NSString *scope, N
   // another user's on-disk state or advertise persistence in guest preview.
   [context restrictToMemory];
   return context;
+}
+
+static PHDirect *makeContext(NSString *root, NSString *appID, NSString *scope, NSWindow *window) {
+  if (![PHProfile(appID)[@"direct"] boolValue]) return nil;
+  return makeManifestContext(PHReviewedManifest(root,appID),appID,scope,window);
 }

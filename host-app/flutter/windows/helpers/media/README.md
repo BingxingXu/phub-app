@@ -11,7 +11,9 @@
 该用例通过 Player 的 Range 读取接口加载本地样本，要求原生渲染器报告首帧、播放时间前进并自然结束。
 窗口用例独立于八项无界面测试。Wine 和虚拟音频输出可检查消息和时钟，不能验证实体声卡或原生 Windows 显卡驱动。
 
-此目录实现 Windows Lynx Helper 可链接的 C++17 库。默认的 Flutter/Phaser 应用不链接该库。主工程可通过 `-DPHUB_BUILD_WINDOWS_MEDIA=ON` 编译它。独立 CMake 工程无需 Flutter 或 Phaser。
+默认构建通过 PHubLocal 链接原生媒体库。安装包的 networkHosts 经过用户同意后可发送匿名 GET 和 POST，支持受控请求头与原始文本响应。登录组、投影与资源引用沿用独立策略。普通包无需提供 resources/windows.json。
+
+### 旧版预装媒体模板
 
 [Windows Lynx 窗口](../lynx/README.md) 默认没有网络权限。集成工程同时开启 PHUB_WINDOWS_LYNX、PHUB_BUILD_WINDOWS_MEDIA 和 PHUB_WINDOWS_MEDIA_PREVIEW 后，可选配独立的 PHubMedia.exe。构建时核对模板和清单摘要，宿主启动时核对程序和依赖。原生媒体组件可以在 Mac 交叉编译，尚需 Windows 真机验收。
 
@@ -34,7 +36,7 @@ Flutter 确认后，宿主按审核 ID 启动独立进程，通过继承管道�
 
 ## 已授权的单源 CENC 播放
 
-`PHUB_MEDIA_CLEARKEY` 默认关闭，关闭时不公布能力并拒绝密钥属性。开启需将 `PHUB_FFMPEG_ROOT` 指向本机已审核的 FFmpeg 8 或更新版开发包。Windows 应使用 x64 静态库，附加链接依赖可通过 `PHUB_FFMPEG_LIBS` 指定。仅已核准窗口返回 `capabilities.clearKey=1`。播放自有授权内容需同时传入 `src` 和各 32 位十六进制的 `cenc-kid`、`cenc-key`。可指定 `playback-id`，禁止提供备用源、分离轨道或画质菜单。
+`PHUB_MEDIA_CLEARKEY` 默认开启。MSVC 构建需要 MSYS2、make、tar、xz、curl 和 diffutils，PHUB_MSYS_ROOT 默认为 C:\\msys64。首次构建自动准备固定摘要的 FFmpeg 8.1.1。也可以将 `PHUB_FFMPEG_ROOT` 指向本机已审核的 FFmpeg 8 或更新版开发包。Windows 应使用 x64 静态库，附加链接依赖可通过 `PHUB_FFMPEG_LIBS` 指定。仅已授权窗口返回 `capabilities.clearKey=1`。播放自有授权内容需同时传入 `src` 和各 32 位十六进制的 `cenc-kid`、`cenc-key`。可指定 `playback-id`，禁止提供备用源、分离轨道或画质菜单。
 
 后台线程通过原有授权 Range 读取不超过 64 MiB 的单个 MP4，在内存中用共享适配器准备完毕后交给 Media Foundation。此播放器不生成下载、分析或外部控制句柄。停止、换源、撤权和窗口分离都会使旧游标失效。授权失败不会重试为普通来源。
 

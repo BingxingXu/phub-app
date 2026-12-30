@@ -1,4 +1,5 @@
 #include <counter_config.h>
+#include <nlohmann/json.hpp>
 #include "../../../native/shared/recent_progress.h"
 #include "../packages.h"
 #include "business.h"
@@ -1177,7 +1178,11 @@ struct WindowsBusiness::Impl {
           offers.emplace(item.key, item);
           if (!item.icon.empty()) row.emplace(Value("iconUrl"), Value(item.icon));
           row.emplace(Value("target"), Value(item.target));
-        } else row.emplace(Value("reason"), Value("线上版本未匹配本机已验证的运行包"));
+        } else if (!item.packageUrl.empty()) {
+          row.emplace(Value("packageUrl"),Value(item.packageUrl));
+          row.emplace(Value("packageRelease"),Value(item.release));
+          row.emplace(Value("packageBuild"),Value(item.build));
+        } else row.emplace(Value("reason"),Value("应用清单地址无效"));
         task->rows.emplace_back(std::move(row));
       }
       for (const auto& copy : task->copies) {
@@ -2264,7 +2269,15 @@ struct WindowsBusiness::Impl {
       throw Failure{method == "replayVoice" ? "unauthorized" : "account_changed"};
     if (method == "localApps.open") {
       const auto& data = Argument<std::vector<uint8_t>>(args,"bundle");
-      if (!Foreground() || !runtimes.OpenLocal(data)) throw Failure{"unavailable"};
+      const auto& declaration = Text(args,"manifest");
+      if (declaration.size() > (256u<<10) || data.size()<12 || data.size()>(128u<<20))
+        throw Failure{"invalid"};
+      auto header = nlohmann::json{{"owner",account.SignedIn() ? account.owner : "windows-guest-v1"},{"id",Text(args,"id")},
+                                   {"project",args.count(Value("project")) ? Text(args,"project") : ""},
+                                   {"manifest",declaration}}.dump() + "\n";
+      std::vector<uint8_t> frame(header.begin(),header.end());
+      frame.insert(frame.end(),data.begin(),data.end());
+      if (!Foreground() || !runtimes.OpenLocal(frame)) throw Failure{"unavailable"};
       return reply->Success(Value(true));
     }
     if (method == "serviceDemo") {

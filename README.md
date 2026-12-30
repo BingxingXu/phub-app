@@ -22,6 +22,8 @@ bun run build
 
 编辑 [src/index.tsx](sdk/miniapp/src/index.tsx) 后重新构建。在装有 Lynx 运行器的 PHub 中打开 **应用 → 已下载 → ＋**，选择构建生成的 `main.lynx.bundle`，也可以选择 Workbench 导出的原生 ZIP。安装后点击应用打开，长按可移除。顶部的**应用市场**用于浏览线上项目。
 
+公开市场的独立 Lynx 小程序和本地 ZIP 可以在 iOS、macOS、Windows 共用原生网络、存储、图片及视频接口。包内 app.json 声明 networkHosts、mediaDomains 和 storage，宿主按来源和账号隔离授权。旧导入记录未固定声明摘要，需重新导入带声明的 ZIP 才能使用这些权限。
+
 本地导入读取编译产物，源码 ZIP、游戏资源包和 MiniService 包不能用这个入口打开。导入记录按账号隔离，本地模板不会继承同名市场项目的网络或设备授权。需要宿主接口的应用请先查阅[各端支持范围](docs/platform-support.md)。
 
 ## 构建宿主

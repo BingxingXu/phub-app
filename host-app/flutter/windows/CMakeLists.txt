@@ -82,12 +82,12 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
 # Online media runs inside Lynx. Only finalized local files and numeric
 # transfer status are available to the runner's native offline player.
-option(PHUB_BUILD_WINDOWS_MEDIA "Build the separately gated native media library" OFF)
+option(PHUB_BUILD_WINDOWS_MEDIA "Build the common Lynx media library" ON)
 if(PHUB_BUILD_WINDOWS_MEDIA)
   add_subdirectory(helpers/media)
 endif()
 
-option(PHUB_WINDOWS_LYNX "Build independent Lynx helper(s)" OFF)
+option(PHUB_WINDOWS_LYNX "Build independent Lynx helper(s)" ON)
 if("$ENV{PHUB_LOCAL_LYNX}" STREQUAL "1")
   set(PHUB_WINDOWS_LYNX ON)
 endif()

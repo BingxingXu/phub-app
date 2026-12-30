@@ -58,6 +58,36 @@ void main() {
   );
 
   test(
+    'binds declarations to the installation and keeps market copies separate',
+    () async {
+      final file = package({
+        'main.lynx.bundle': bytes,
+        'app.json': utf8.encode('{"networkHosts":["api.example.com"]}'),
+      });
+      final entry = await library.install(file, () => true);
+      final copy = await library.install(
+        file,
+        () => true,
+        offer: PublicPackage(
+          'https://example.com/distribution/v1/apps/project/manifest',
+          'release',
+          'build',
+        ),
+      );
+      expect(entry.id, isNot(copy.id));
+      final args = await library.launch(entry);
+      expect(jsonDecode(args['manifest'] as String)['networkHosts'], [
+        'api.example.com',
+      ]);
+      File('${args["path"]}/app.json').writeAsStringSync('{}');
+      await expectLater(library.launch(entry), throwsFormatException);
+      expect((await library.launch(copy))['bundle'], bytes);
+      await library.remove(copy);
+      expect((await library.list()).single.id, entry.id);
+    },
+  );
+
+  test(
     'rejects traversal, colliding names and changed account before publication',
     () async {
       for (final name in [

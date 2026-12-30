@@ -426,7 +426,9 @@ final class DeviceBusiness {
           (12...(128 << 20)).contains(data.count),
           args["id"] as? String == "local-" + SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() else { return fail("invalid") }
         guard foreground, let presenter, presenter.presentedViewController == nil,
-              let page = PHLynxController.local(bundle: data) else { return fail("unavailable") }
+              let declaration = args["manifest"] as? String,
+              let page = PHLynxController.local(bundle: data, declaration: declaration,
+                owner: MacConversations.hash(Self.account(auth)), project: args["project"] as? String ?? "") else { return fail("unavailable") }
         page.title = args["title"] as? String
         page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
           primaryAction: UIAction { [weak page] _ in page?.dismiss(animated: true) })

@@ -26,8 +26,7 @@ struct Media {
   bool started = false;
   void Bind(HWND parent, std::string manifest = "{}", media::Approved grant = media::Approved()) {
     hwnd = parent;
-    // The two offline packages have no network entitlement. Never accept a
-    // manifest, identity, or consent flag from JS or the command line.
+    // Only the native owner supplies verified declarations and window consent.
     bridge = media::Register({
       [this](const auto& key, auto fn) { methods.emplace(key, std::move(fn)); },
       [this](const auto& key, auto fn) {

@@ -86,7 +86,7 @@ int main() {
       }
     };
     auto bridge=Register(registry,"{}",Approved{});
-    Require(methods.size()==6 && bool(video));
+    Require(methods.size()==8 && methods.count("request") && methods.count("authorizeService") && bool(video));
     Require(methods.at("getNetworkSupport")({}).find("\"capabilities\":{}")!=std::string::npos);
     Require(methods.at("getVideoSupport")({}).find("unavailable")!=std::string::npos);
     const auto id=NewHandle();

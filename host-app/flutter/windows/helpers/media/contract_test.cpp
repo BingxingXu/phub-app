@@ -286,6 +286,34 @@ int main(int argc,char** argv) {
   auto call=[](auto bridge,std::string method,std::vector<std::string> args) {
     return Json::parse(bridge->Invoke(method,args));
   };
+  {
+    auto installed=grant;
+    installed.anonymous=installed.text_api={api,login};
+    Restrict(installed,R"({"networkHosts":["api.example.com"]})");
+    auto window=std::make_shared<Bridge>(installed);
+    int sent=0;
+    server=[&](const Request& request,const Guard& check) {
+      check();
+      ++sent;
+      Expect(!request.headers.count("Cookie") && !request.headers.count("cookie"));
+      if (request.method=="POST") {
+        Expect(request.body=="{}" && request.headers.at("content-type")=="application/json");
+        return Response{200,"  {\"id\":1234567890123456789}","","",{"private=1"},"application/json"};
+      }
+      return Response{200,"<main>ok</main>","","",{},"text/html"};
+    };
+    auto post=R"({"method":"POST","headers":{"Content-Type":"application/json"},"body":"{}"})";
+    Expect(call(window,"authorizeService",{api})["origin"]==api);
+    Expect(call(window,"request",{api})["body"]=="<main>ok</main>");
+    auto res=call(window,"requestWithOptions",{api+"/create",post});
+    Expect(res["body"]=="  {\"id\":1234567890123456789}" && !res.contains("cookies"));
+    Expect(call(window,"requestWithOptions",{login,post})["ok"]==false);
+    Expect(call(window,"requestWithOptions",{api,R"({"headers":{"Cookie":"bad"}})"})["ok"]==false);
+    Expect(call(window,"requestWithOptions",{api,R"({"method":"POST","responseType":"base64"})"})["ok"]==false);
+    window->Revoke();
+    Expect(call(window,"request",{api})["ok"]==false && sent==2);
+    server={};
+  }
   auto checkPolicy=[&](const std::string& policy,bool reviewed) {
     auto live=[&]{ return active; };
     Reject([&]{ PackageGrant(policy,"local","",live); });

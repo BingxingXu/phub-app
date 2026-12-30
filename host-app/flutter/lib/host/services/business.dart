@@ -78,8 +78,15 @@ class ChatLine {
 }
 
 class StoreItem {
-  StoreItem(Map row)
-    : ownerOnly = row['private'] == true,
+  StoreItem(Map row, {this.copy})
+    : package = row['packageUrl'] is String
+          ? PublicPackage(
+              row['packageUrl'],
+              row['packageRelease'],
+              row['packageBuild'],
+            )
+          : null,
+      ownerOnly = row['private'] == true,
       iconUrl = row['iconUrl'] as String?,
       kind = row['kind'] as String?,
       id = row['id'] as String,
@@ -87,10 +94,12 @@ class StoreItem {
       remote = row['remote'] == true,
       title = row['title'] as String,
       description = row['description'] as String? ?? '',
-      available = row['available'] == true,
-      installed = row['installed'] == true,
+      available = row['available'] == true || row['packageUrl'] is String,
+      installed = copy != null || row['installed'] == true,
       bytes = row['bytes'] as int? ?? 0,
-      reason = row['reason'] as String?;
+      reason = row['packageUrl'] is String ? null : row['reason'] as String?;
+  final LocalEntry? copy;
+  final PublicPackage? package;
   final String? iconUrl, kind;
   final String id, target, title, description;
   final bool available, installed, remote, ownerOnly;
@@ -1703,11 +1712,72 @@ class Business extends ChangeNotifier {
     _update();
   }
 
+  Future<LocalEntry> downloadPackage(StoreItem item) async {
+    final identity = scope;
+    final owner = _localOwner;
+    bool current() => !_closed && identity == scope && owner == _localOwner;
+    if (_importing || !current()) throw PlatformException(code: 'busy');
+    _importing = true;
+    try {
+      final library = await LocalApps.forOwner(owner);
+      return await library.download(item.package!, item.title, current);
+    } finally {
+      _importing = false;
+    }
+  }
+
   Future<List<StoreItem>> items(
     bool downloaded,
     String query, {
     String? selection,
   }) async {
+    final identity = scope;
+    Future<List<StoreItem>> offers(List rows) async {
+      if (downloaded && !Platform.isAndroid) {
+        final copies = await localEntries();
+        if (_closed || scope != identity)
+          throw PlatformException(code: 'account_changed');
+        return [
+          for (final row in rows.whereType<Map>()) StoreItem(row),
+          for (final copy in copies)
+            if (copy.project != null)
+              StoreItem({
+                'id': copy.id,
+                'title': copy.title,
+                'bytes': copy.bytes,
+                'available': true,
+                'installed': true,
+                'remote': true,
+              }, copy: copy),
+        ];
+      }
+      if (!rows.any((r) => r is Map && r['packageUrl'] is String)) {
+        return rows.map((r) => StoreItem(r as Map)).toList();
+      }
+      final copies = {
+        for (final e in await localEntries())
+          if (e.release != null) (e.project, e.release): e,
+      };
+      if (_closed || scope != identity)
+        throw PlatformException(code: 'account_changed');
+      return [
+        for (final row in rows.whereType<Map>())
+          StoreItem(
+            row,
+            copy: row['packageUrl'] is String
+                ? copies[(
+                    PublicPackage(
+                      row['packageUrl'],
+                      row['packageRelease'],
+                      row['packageBuild'],
+                    ).project,
+                    row['packageRelease'],
+                  )]
+                : null,
+          ),
+      ];
+    }
+
     final data = _call<List>(downloaded ? 'downloads' : 'market', {
       'query': query,
       'selection': ?selection,
@@ -1716,7 +1786,7 @@ class Business extends ChangeNotifier {
         selection != null ||
         !signedIn ||
         !supports('privateMarket')) {
-      return (await data).map((e) => StoreItem(e as Map)).toList();
+      return offers(await data);
     }
     Future<List> ownerItems() async {
       try {
@@ -1736,7 +1806,7 @@ class Business extends ChangeNotifier {
     return [
       for (final row in personal.whereType<Map>())
         if (row['private'] == true) StoreItem(row),
-      ...standard.map((e) => StoreItem(e as Map)),
+      ...await offers(standard),
     ];
   }
 

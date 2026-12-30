@@ -32,8 +32,16 @@ endif()
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../tinymix" tinymix)
 
-if(PHUB_MEDIA_FFMPEG_ROOT AND ANDROID_ABI STREQUAL "arm64-v8a")
+if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(media "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../plugins/phub_media/native")
+    if(NOT PHUB_MEDIA_FFMPEG_ROOT)
+        set(PHUB_MEDIA_FFMPEG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.gradle/phub-mp4")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env "ANDROID_NDK_HOME=${CMAKE_ANDROID_NDK}"
+            bash "${media}/prepare.sh" android "${PHUB_MEDIA_FFMPEG_ROOT}" RESULT_VARIABLE result)
+        if(NOT result EQUAL 0)
+            message(FATAL_ERROR "Could not prepare Android FFmpeg static libraries")
+        endif()
+    endif()
     add_library(phub_clear_key SHARED "${media}/android.cpp")
     target_compile_features(phub_clear_key PRIVATE cxx_std_17)
     target_include_directories(phub_clear_key PRIVATE "${PHUB_MEDIA_FFMPEG_ROOT}/include")

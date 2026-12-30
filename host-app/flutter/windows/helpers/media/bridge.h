@@ -14,6 +14,8 @@ struct Approved {
   bool preview = false;
   Origins network, media, cookie_media;
   // Opt-in anonymous reads and CDN subdomains for a verified package only.
+  // Exact HTTPS origins approved by the user for this window. Never inferred from cookie groups.
+  Origins text_api;
   Origins anonymous, media_suffixes, resources, reads, binary, exchanges;
   std::string resource_array;
   std::map<std::string,std::string> images, projections;

@@ -20,6 +20,7 @@ struct MarketOffer {
   std::string approval{}, digest{};
   int bytes = 0;
   std::string cover{};
+  std::string packageUrl{};
 };
 struct OwnerRequest {
   bool opening = false;

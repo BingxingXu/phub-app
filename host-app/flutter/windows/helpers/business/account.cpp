@@ -728,6 +728,8 @@ std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::strin
       const auto target = packages::MarketTarget(app,row.title);
       const bool bound = packages::MarketProject(target) != "";
       if (item.contains("manifestUrl") && item.at("manifestUrl").is_string()) row.manifest = item.at("manifestUrl").get<std::string>();
+      if (row.manifest == root + "/distribution/v1/apps/" + app + "/manifest" ||
+          row.manifest == root + "/distribution/v2/apps/" + app + "/manifest") row.packageUrl=row.manifest;
       if (supported.count(target) && (bound || checks < 4) &&
           (row.manifest == root + "/distribution/v1/apps/" + app + "/manifest" ||
            row.manifest == root + "/distribution/v2/apps/" + app + "/manifest")) {

@@ -28,17 +28,8 @@ fi
 if [[ ${PHUB_APPLE_DIRECT_PREVIEW:-0} == 1 ]]; then
   direct=1
   rig+=(-DPHUB_MAC_PINNED_HTTP=1 -lcurl)
-  if [[ ${PHUB_MEDIA_CLEARKEY:-0} == 1 ]]; then
-    media_root="${PHUB_MEDIA_FFMPEG_ROOT:-}"
-    if [[ -n "$media_root" && -s "$media_root/include/libavformat/avformat.h" &&
-          -s "$media_root/lib/libavformat.a" && -s "$media_root/lib/libavcodec.a" &&
-          -s "$media_root/lib/libavutil.a" && -s ../plugins/phub_media/native/clear_key.hpp ]]; then
-      rig+=(-DPHUB_MEDIA_CLEARKEY=1 -isystem "$media_root/include" "$media_root/lib/libavformat.a"
-            "$media_root/lib/libavcodec.a" "$media_root/lib/libavutil.a")
-    else
-      echo 'ClearKey disabled. Supply the matching static FFmpeg 8 build in PHUB_MEDIA_FFMPEG_ROOT.' >&2
-    fi
-  fi
+  source native/apple/mp4.sh
+  rig+=(${movie_flags[@]+"${movie_flags[@]}"})
   python3 native/apple/suffixes.py "${JAVA_HOME:?Point JAVA_HOME at an OpenJDK distribution}/lib/security/public_suffix_list.dat" build/public_suffix.txt
 fi
 # clang runs outside Xcode and would otherwise require the build machine's macOS SDK.

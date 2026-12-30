@@ -256,6 +256,14 @@ final class MacBusiness {
       guard let data = (args["bundle"] as? FlutterStandardTypedData)?.data,
           (12...(128 << 20)).contains(data.count),
           args["id"] as? String == "local-" + SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() else { throw BusinessError("invalid") }
+      guard let manifest = args["manifest"] as? String, manifest.utf8.count <= 262144,
+            let id = args["id"] as? String else { throw BusinessError("invalid") }
+      let header = try JSONSerialization.data(withJSONObject: [
+        "manifest": manifest, "owner": MacConversations.hash(account), "id": id,
+        "project": args["project"] as? String ?? ""
+      ])
+      var count = UInt32(header.count).bigEndian
+      let prefix = withUnsafeBytes(of: &count) { Data($0) } + header
       let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHub Local.app/Contents/MacOS/PHubLocal")
       guard foreground, FileManager.default.isExecutableFile(atPath: executable.path) else { throw BusinessError("unavailable") }
       let process = Process(), input = Pipe(), token = UUID()
@@ -268,6 +276,7 @@ final class MacBusiness {
       importedProcesses[token] = process
       DispatchQueue.global().async {
         defer { try? input.fileHandleForWriting.close() }
+        try? input.fileHandleForWriting.write(contentsOf: prefix)
         try? input.fileHandleForWriting.write(contentsOf: data)
       }
       reply(true)

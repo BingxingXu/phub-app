@@ -92,7 +92,7 @@ static NSDictionary *gameError(NSString *code) {
                         game:(NSString *)appID release:(NSString *)releaseID {
   if (!(self = [super init])) return nil;
   _page = page;
-  if (PHProfile(appID)[@"storage"]) {
+  if (PHInstalledName(appID) || PHProfile(appID)[@"storage"]) {
     _storageApp = appID.copy;
     _storageOwner = owner.copy;
     _io = dispatch_queue_create("phub.ios.lynx-storage", DISPATCH_QUEUE_SERIAL);
@@ -193,7 +193,7 @@ static NSDictionary *gameError(NSString *code) {
     NSUInteger epoch = _epoch;
     if ([method isEqual:@"showPermissions"]) {
       BOOL granted = _storage != nil;
-      NSString *title = PHProfile(_storageApp)[@"title"];
+      NSString *title = PHProfile(_storageApp)[@"title"] ?: self.page.title ?: @"应用";
       [self ask:[NSString stringWithFormat:granted ? @"撤销 %@ 的本地存储权限？" : @"允许 %@ 在本机保存设置？",title]
           detail:@"仅当前账号和应用可以访问。撤权后保留已保存的数据。"
           options:@[granted ? @"撤销" : @"本次允许"] reply:^(NSString *choice) {
@@ -817,11 +817,14 @@ LYNX_UI_METHOD(seek) {
 #endif
 }
 + (BOOL)hasLynx { return PH_HAS_LYNX; }
-+ (instancetype)localBundle:(NSData *)data {
-  if (!PH_HAS_LYNX || !data.length) return nil;
-  PHLynxController *page = [[self alloc] initWithNibName:nil bundle:nil];
-  page->_data = [data copy];
-  return page;
++ (instancetype)localBundle:(NSData *)data declaration:(NSString *)json owner:(NSString *)owner project:(NSString *)project {
+  NSDictionary *manifest = PHInstalledManifest(json);
+  NSString *identity = PHInstalledID(data);
+  if (!identity || !manifest || owner.length != 64) return nil;
+  if (project.length) identity = [@"market-" stringByAppendingString:project];
+  if (!PHInstalledName(identity)) return nil;
+  return [[self alloc] initWithTemplate:data manifest:manifest account:owner appID:identity
+      hosts:[NSSet setWithArray:manifest[@"networkHosts"] ?: @[]] preview:YES];
 }
 + (BOOL)hasServiceDemo {
 #if PH_HAS_LYNX && DEBUG && PHUB_SERVICE_DEMO
@@ -856,7 +859,13 @@ LYNX_UI_METHOD(seek) {
   _data = [data copy];
   NSDictionary *profile = PHProfile(appID);
   BOOL media = [profile[@"direct"] boolValue];
-  if (profile) {
+  if (PHInstalledName(appID)) {
+    if (!preview || ([appID hasPrefix:@"local-"] && ![PHInstalledID(data) isEqual:appID]) || profile ||
+        ![hosts isEqualToSet:[NSSet setWithArray:manifest[@"networkHosts"] ?: @[]]]) return nil;
+    media = hosts.count > 0 || ([manifest[@"mediaDomains"] isKindOfClass:NSArray.class] && [manifest[@"mediaDomains"] count]);
+    if (manifest[@"storage"] == (__bridge id)kCFBooleanTrue)
+      _game = [[PHPageAccess alloc] initWithPage:self owner:account game:appID release:appID];
+  } else if (profile) {
     NSString *releaseID = profile[@"bundle"];
     if (!PHMatchesDigest(_data,releaseID)) {
       NSData *replacement = PHUnpackApprovedScript(_data,profile);
@@ -922,7 +931,7 @@ LYNX_UI_METHOD(seek) {
   LynxConfig *config = [[LynxConfig alloc] initWithProvider:nil];
   NSMutableDictionary *params = [NSMutableDictionary dictionary];
   if (!_direct) {
-    // Imported templates cannot inherit a bundled application's bridge.
+    // A view without a bound page cannot use a native bridge.
     LynxView *local = [[LynxView alloc] initWithBuilderBlock:^(LynxViewBuilder *builder) {
       builder.config = config;
     }];

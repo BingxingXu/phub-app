@@ -14,11 +14,15 @@ case "$3" in
         set -- --arch=aarch64 --target-os=darwin --enable-cross-compile --cc="$(xcrun --sdk iphoneos -f clang)" \
             --sysroot="$(xcrun --sdk iphoneos --show-sdk-path)" --extra-cflags="-arch arm64 -miphoneos-version-min=15.0" \
             --extra-ldflags="-arch arm64 -miphoneos-version-min=15.0" ;;
+    windows)
+        set -- --arch=x86_64 --target-os=win64 --toolchain=msvc --disable-stripping ;;
     android)
-        tc="${ANDROID_NDK_HOME:?Set NDK root}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        host=linux-x86_64
+        if [ "$(uname -s)" = Darwin ]; then host=darwin-x86_64; fi
+        tc="${ANDROID_NDK_HOME:?Set NDK root}/toolchains/llvm/prebuilt/$host/bin"
         set -- --arch=aarch64 --target-os=android --enable-cross-compile --cc="$tc/aarch64-linux-android24-clang" \
             --ar="$tc/llvm-ar" --ranlib="$tc/llvm-ranlib" --nm="$tc/llvm-nm" --strip="$tc/llvm-strip" ;;
-    *) echo 'expected macos | ios | android' >&2; exit 2 ;;
+    *) echo 'expected macos | ios | android | windows' >&2; exit 2 ;;
 esac
 "$src/configure" --prefix="$dst" --disable-everything --disable-autodetect --disable-doc \
     --disable-network --disable-programs --disable-shared --enable-pic --enable-static \

@@ -127,7 +127,9 @@ class _StorePageState extends State<StorePage> {
         return;
       }
       if (removing) {
-        if (!await widget.business.changeItem(true, item.id)) {
+        if (item.copy case final entry?) {
+          await widget.business.changeLocalApp(entry, remove: true);
+        } else if (!await widget.business.changeItem(true, item.id)) {
           throw StateError('not complete');
         }
         if (!current) return;

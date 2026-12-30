@@ -22,18 +22,34 @@ void _check(bool valid) {
 
 /// Imported entries never share handles or registration with the market.
 class LocalEntry extends HostEntry {
-  LocalEntry(this.owner, this.digest, String title, int bytes)
-    : super.decode({
-        'entryId': 'local-$digest',
-        'downloadId': 'local-$digest',
-        'runtime': 'lynx',
-        'iconKey': 'app',
-        'title': title,
-        'description': '本地应用',
-        'available': true,
-        'bytes': bytes,
-      });
+  LocalEntry(
+    this.owner,
+    this.digest,
+    String title,
+    int bytes, {
+    this.release,
+    this.project,
+  }) : super.decode({
+         'entryId': project == null ? 'local-$digest' : 'market-$project',
+         'downloadId': project == null ? 'local-$digest' : 'market-$project',
+         'runtime': 'lynx',
+         'iconKey': 'app',
+         'title': title,
+         'description': release == null ? '本地应用' : '线上市场',
+         'available': true,
+         'bytes': bytes,
+       });
   final String owner, digest;
+  final String? release, project;
+}
+
+Future<Uint8List> _zipRelease(Archive archive) =>
+    Isolate.run(() => ZipEncoder().encodeBytes(archive));
+
+class PublicPackage {
+  PublicPackage(this.manifest, this.release, this.build);
+  final String manifest, release, build;
+  String get project => sha256.convert(utf8.encode(manifest)).toString();
 }
 
 class LocalApps {
@@ -95,18 +111,19 @@ class LocalApps {
     final cache = await getTemporaryDirectory();
     final dir = file.parent;
     if (dir.parent.path != cache.path ||
-        !RegExp(
-          r'^phub-import-[0-9a-f-]{36}$',
-        ).hasMatch(dir.uri.pathSegments.where((s) => s.isNotEmpty).last)) {
+        !RegExp(r'^phub-import-[0-9a-f-]{36}$')
+            .hasMatch(dir.uri.pathSegments.where((s) => s.isNotEmpty).last)) {
       return;
     }
     if (await file.exists()) await file.delete();
     if (await dir.exists() && await dir.list().isEmpty) await dir.delete();
   }
 
-  Directory _folder(String digest) {
+  Directory _folder(String digest, [String? project]) {
     _check(_digest.hasMatch(digest));
-    return Directory('${root.path}${Platform.pathSeparator}$digest');
+    _check(project == null || _digest.hasMatch(project));
+    final key = project == null ? digest : 'market-$project';
+    return Directory('${root.path}${Platform.pathSeparator}$key');
   }
 
   Future<List<LocalEntry>> list() async {
@@ -114,19 +131,33 @@ class LocalApps {
     final entries = <LocalEntry>[];
     await for (final file in root.list(followLinks: false)) {
       if (file is! File || !file.path.endsWith('.json')) continue;
-      final hash = file.uri.pathSegments.last.split('.').first;
+      final key = file.uri.pathSegments.last.split('.').first;
+      final project = key.startsWith('market-') ? key.substring(7) : null;
+      final hash = project ?? key;
       if (!_digest.hasMatch(hash) ||
-          file.path != '${_folder(hash).path}.json') {
+          file.path != '${_folder(hash, project).path}.json') {
         continue;
       }
       try {
         if (await file.length() > 2048 ||
-            !await File('${_folder(hash).path}/$_main').exists()) {
+            !await File('${_folder(hash, project).path}/$_main').exists()) {
           continue;
         }
         final row = jsonDecode(await file.readAsString());
         if (row is Map && row['title'] is String && row['bytes'] is int) {
-          entries.add(LocalEntry(owner, hash, row['title'], row['bytes']));
+          final digest = project == null ? hash : row['digest'];
+          if (digest is! String || !_digest.hasMatch(digest)) continue;
+          if (project != null && row['release'] is! String) continue;
+          entries.add(
+            LocalEntry(
+              owner,
+              digest,
+              row['title'],
+              row['bytes'],
+              project: project,
+              release: project == null ? null : row['release'],
+            ),
+          );
         }
       } on FileSystemException {
         continue;
@@ -138,19 +169,204 @@ class LocalApps {
     return entries;
   }
 
-  Future<LocalEntry> install(File source, bool Function() current) async {
+  // The native directory validates the origin and listing IDs. Never accept
+  // a URL from a Lynx page, follow redirects, or attach account cookies.
+  Future<LocalEntry> download(
+    PublicPackage offer,
+    String title,
+    bool Function() current,
+  ) async {
+    await root.create(recursive: true);
+    final stage = await root.createTemp('.download-');
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    void active() {
+      if (!current()) throw PlatformException(code: 'account_changed');
+    }
+
+    Future<Uint8List> read(Uri uri, int limit) async {
+      active();
+      final request = await client.getUrl(uri);
+      request.followRedirects = false;
+      final result = await request.close().timeout(const Duration(seconds: 30));
+      _check(result.statusCode == 200 && result.contentLength <= limit);
+      final data = BytesBuilder(copy: false);
+      await for (final block in result.timeout(const Duration(seconds: 30))) {
+        active();
+        _check(data.length + block.length <= limit);
+        data.add(block);
+      }
+      return data.takeBytes();
+    }
+
+    try {
+      final uri = Uri.parse(offer.manifest);
+      _check(
+        uri.scheme == 'https' &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty &&
+            !uri.hasQuery &&
+            !uri.hasFragment &&
+            uri.pathSegments.length >= 5,
+      );
+      final path = uri.pathSegments;
+      final app = path[path.length - 2];
+      final version = path[path.length - 4];
+      _check(
+        path.last == 'manifest' &&
+            path[path.length - 3] == 'apps' &&
+            path[path.length - 5] == 'distribution' &&
+            (version == 'v1' || version == 'v2'),
+      );
+      final doc = jsonDecode(utf8.decode(await read(uri, 1 << 20))) as Map;
+      _check(
+        doc['public'] == true &&
+            doc['schemaVersion'] == (version == 'v1' ? 1 : 2) &&
+            doc['appId'] == app &&
+            doc['releaseId'] == offer.release &&
+            doc['buildId'] == offer.build &&
+            doc['entrypoint'] == _main &&
+            (doc['artifactType'] ?? 'miniapp') == 'miniapp' &&
+            doc['miniGame'] == null &&
+            doc['vfProtocol'] == null &&
+            (doc['serviceDependencies'] as List? ?? []).isEmpty,
+      );
+      final files = doc['files'] as List;
+      _check(files.isNotEmpty && files.length <= 256);
+      final prefix = uri.replace(
+        pathSegments: [
+          ...path.take(path.length - 4),
+          'v1',
+          'apps',
+          app,
+          'assets',
+          offer.release,
+          '',
+        ],
+      );
+      final seen = <String>{};
+      var total = 0;
+      final archive = Archive();
+      Map config = {};
+      for (final file in files) {
+        final name = file['path'] as String;
+        final size = file['bytes'] as int;
+        final parts = name.split('/');
+        _check(
+          parts.every(
+                (s) =>
+                    s.isNotEmpty && s != '.' && s != '..' && !s.contains('\\'),
+              ) &&
+              seen.add(name.toLowerCase()) &&
+              size >= 0 &&
+              size <= _maxBytes - total,
+        );
+        total += size;
+        final url = Uri.parse(file['url'] as String);
+        _check(
+          url.origin == prefix.origin &&
+              url.userInfo.isEmpty &&
+              !url.hasQuery &&
+              !url.hasFragment &&
+              url.path.startsWith(prefix.path) &&
+              url.pathSegments.skip(prefix.pathSegments.length - 1).join('/') ==
+                  name,
+        );
+        if (name == 'app.json') _check(size <= 262144);
+        final bytes = await read(url, size);
+        _check(
+          bytes.length == size &&
+              sha256.convert(bytes).toString() == file['sha256'],
+        );
+        if (name == 'app.json') {
+          config = jsonDecode(utf8.decode(bytes)) as Map;
+        } else {
+          archive.addFile(ArchiveFile.bytes(name, bytes));
+        }
+      }
+      _check(seen.contains(_main));
+      final caps = doc['capabilities'] as Map;
+      final ceiling = (caps['networkHosts'] as List? ?? [])
+          .cast<String>()
+          .toSet();
+      final declared =
+          (config['networkHosts'] as List?)?.cast<String>() ?? ceiling;
+      final permitted = caps['networkUnrestricted'] == true
+          ? declared.toSet()
+          : ceiling.intersection(declared.toSet());
+      // Media and API hosts are independent subsets of the market ceiling.
+      // A wildcard in app.json must not widen an exact published origin.
+      final media = <String>{};
+      for (final domain
+          in (config['mediaDomains'] as List? ?? permitted).cast<String>()) {
+        if (caps['networkUnrestricted'] == true || ceiling.contains(domain)) {
+          media.add(domain);
+        } else if (domain.startsWith('*.')) {
+          media.addAll(
+            ceiling.where((host) => host.endsWith(domain.substring(1))),
+          );
+        }
+      }
+      final manifest = {
+        'storage': caps['storage'] == true && config['storage'] != false,
+        'networkHosts': permitted.toList(),
+        'mediaDomains': media.toList(),
+        'networkGroups': [
+          for (final group
+              in (config['networkGroups'] as List? ?? []).whereType<Map>())
+            if (group['origins'] is List &&
+                (group['origins'] as List).every(
+                  (origin) =>
+                      origin is String &&
+                      permitted.contains(Uri.tryParse(origin)?.host),
+                ))
+              group,
+        ],
+      };
+      archive.addFile(
+        ArchiveFile.bytes('app.json', utf8.encode(jsonEncode(manifest))),
+      );
+      final source = File('${stage.path}/package.zip');
+      await source.writeAsBytes(await _zipRelease(archive));
+      active();
+      return await install(source, current, offer: offer, title: title);
+    } finally {
+      client.close(force: true);
+      await stage.delete(recursive: true);
+    }
+  }
+
+  Future<LocalEntry> install(
+    File source,
+    bool Function() current, {
+    PublicPackage? offer,
+    String? title,
+  }) async {
     await root.create(recursive: true);
     final stage = await root.createTemp('.import-');
     var keepBackup = false;
     try {
       final info = await Isolate.run(() => _unpack(source, stage));
       if (!current()) throw PlatformException(code: 'account_changed');
-      final target = _folder(info.hash);
+      final target = _folder(info.hash, offer?.project);
       final record = File('${target.path}.json');
       final previous = Directory('${stage.path}/previous');
       final next = File('${stage.path}/metadata');
+      final config = File('${stage.path}/files/app.json');
+      String? declarationHash;
+      if (await config.exists()) {
+        _check(await config.length() <= 262144);
+        declarationHash = sha256.convert(await config.readAsBytes()).toString();
+      }
+      if (!current()) throw PlatformException(code: 'account_changed');
       next.writeAsStringSync(
-        jsonEncode({'title': info.name, 'bytes': info.size}),
+        jsonEncode({
+          'title': title ?? info.name,
+          'bytes': info.size,
+          'digest': info.hash,
+          'release': ?offer?.release,
+          'manifest': ?declarationHash,
+        }),
         flush: true,
       );
       // Publish only complete packages. Keep the previous copy until the new
@@ -168,7 +384,14 @@ class LocalApps {
         keepBackup = false;
         rethrow;
       }
-      return LocalEntry(owner, info.hash, info.name, info.size);
+      return LocalEntry(
+        owner,
+        info.hash,
+        title ?? info.name,
+        info.size,
+        release: offer?.release,
+        project: offer?.project,
+      );
     } finally {
       if (!keepBackup) await stage.delete(recursive: true);
     }
@@ -176,10 +399,11 @@ class LocalApps {
 
   Future<Map<String, Object>> launch(LocalEntry entry) async {
     _check(entry.owner == owner);
-    final dir = _folder(entry.digest);
+    final dir = _folder(entry.digest, entry.project);
     final file = File('${dir.path}/$_main');
     final args = <String, Object>{
-      'id': entry.id,
+      'id': 'local-${entry.digest}',
+      'project': ?entry.project,
       'title': entry.title,
       'path': dir.path,
     };
@@ -189,13 +413,33 @@ class LocalApps {
       final bytes = await file.readAsBytes();
       _check(sha256.convert(bytes).toString() == entry.digest);
       args['bundle'] = bytes;
+      final record = File('${dir.path}.json');
+      _check(await record.length() <= 2048);
+      final meta = jsonDecode(await record.readAsString());
+      if (entry.project != null) {
+        _check(
+          meta['release'] == entry.release && meta['digest'] == entry.digest,
+        );
+      }
+      final pin = meta['manifest'];
+      // Old imports without a pinned declaration remain offline.
+      var declaration = '{}';
+      if (pin != null) {
+        final config = File('${dir.path}/app.json');
+        _check(await config.length() <= 262144);
+        final raw = await config.readAsBytes();
+        _check(sha256.convert(raw).toString() == pin);
+        declaration = utf8.decode(raw);
+        _check(jsonDecode(declaration) is Map);
+      }
+      args['manifest'] = declaration;
     }
     return args;
   }
 
   Future<void> remove(LocalEntry entry) async {
     _check(entry.owner == owner);
-    final dir = _folder(entry.digest);
+    final dir = _folder(entry.digest, entry.project);
     if (await dir.exists()) await dir.delete(recursive: true);
     await File('${dir.path}.json').delete();
   }
@@ -224,7 +468,15 @@ class LocalApps {
     } else if (name == 'app.json' && bytes.length <= 256 * 1024) {
       try {
         final config = jsonDecode(utf8.decode(bytes));
-        if (config is Map && config['name'] is String) title = config['name'];
+        if (config is Map) {
+          final label =
+              config['name'] ??
+              config['title'] ??
+              (config['window'] is Map
+                  ? config['window']['navigationBarTitleText']
+                  : null);
+          if (label is String) title = label;
+        }
       } on FormatException {
         // Display metadata is optional.
       }

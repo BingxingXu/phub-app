@@ -141,6 +141,14 @@ final class PublicMarket {
         "id": key, "title": String(name.prefix(128)), "description": "线上市场 · " + description,
         "installed": false, "available": false, "remote": true, "reason": "当前运行器暂未支持该应用",
       ]
+      // The directory binds the release. Flutter validates the complete public
+      // manifest and hashes on download, then reuses the offline installer.
+      if item["manifestUrl"] as? String == manifest.absoluteString {
+        row["packageUrl"] = manifest.absoluteString
+        row["packageRelease"] = release
+        row["packageBuild"] = build
+        row["iconUrl"] = Self.icon(item, origin: origin, app: id)
+      }
       // Project IDs are unique and bounded by the reviewed catalog. Keep
       // the small request budget for legacy display-name candidates only.
       if let target = ReviewedApp.marketTarget(project: id, title: name),
@@ -194,6 +202,7 @@ final class PublicMarket {
         if let offer = checks.confirmed[key] {
           self.offers[scope + "/" + key] = offer
           var verified = item
+          verified.removeValue(forKey: "packageUrl")
           verified["iconUrl"] = offer.icon
           if let grant = offer.approval {
             verified["installed"] = item["_installedDigest"] as? String == grant.digest

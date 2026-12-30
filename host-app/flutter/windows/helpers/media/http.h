@@ -8,6 +8,7 @@ struct Response {
   int status;
   std::string body, location, range;
   std::vector<std::string> cookies;
+  std::string contentType{};
 };
 struct Request {
   Url url;

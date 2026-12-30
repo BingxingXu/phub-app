@@ -1,7 +1,9 @@
 #include "../../../plugins/phub_media/apple/Sherpa.xcconfig"
 // The checked-in target consumes the device archive built by the PHub host.
 SUPPORTED_PLATFORMS = iphoneos
-// Explicit opt-in, device-only static FFmpeg 8 build supplied by the host.
+// Device-only, prepared in the Native runtimes phase before compilation.
+PHUB_MEDIA_CLEARKEY = 1
+PHUB_MEDIA_FFMPEG_ROOT = $(SRCROOT)/../build/mp4-ios
 PHUB_MOVIE_HEADERS_1 = "$(PHUB_MEDIA_FFMPEG_ROOT)/include"
 PHUB_MOVIE_FLAGS_1 = PHUB_MEDIA_CLEARKEY=1
 PHUB_MOVIE_LIBS_1 = "$(PHUB_MEDIA_FFMPEG_ROOT)/lib/libavformat.a" "$(PHUB_MEDIA_FFMPEG_ROOT)/lib/libavcodec.a" "$(PHUB_MEDIA_FFMPEG_ROOT)/lib/libavutil.a"
