@@ -37,6 +37,34 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
       page.receiveBackground(text)
     }
   }
+  var openStudio: ((String, @escaping (Bool) -> Void) -> Void)?
+  var rigAgent: RigAgentChannel?
+  func configureStudio(_ page: PHLynxController) {
+    let instance = UUID().uuidString
+    page.onRig = { [weak self] app, raw, reply in
+      self?.rigAgent?.request(raw,app:app,instance:instance,reply:reply)
+    }
+    page.onRigClose = { [weak self] in self?.rigAgent?.close(instance) }
+    page.onStudio = { [weak self, weak page] raw, answer in
+      guard let self, let page, let open = self.openStudio, let home = self.home,
+            page.viewIfLoaded?.window != nil, page.presentedViewController == nil else { return answer(false) }
+      if self.topViewController === page, let id = self.cards.first(where: { $0.value === page })?.key {
+        self.showHome()
+        open(raw) { [weak self, weak page] done in
+          guard let self, let page, self.cards[id] === page, self.topViewController === home else { return }
+          self.showCard(page)
+          answer(done)
+        }
+      } else if let navigation = page.navigationController, navigation.presentingViewController === home {
+        navigation.dismiss(animated: false) {
+          open(raw) { [weak home] done in
+            guard let home, home.presentedViewController == nil else { return }
+            home.present(navigation, animated: false) { answer(done) }
+          }
+        }
+      } else { answer(false) }
+    }
+  }
   var configureCoach: ((String, PHLynxController) -> Void)?
   var visited: ((String, String, String?) -> Void)?
   var progressChanged: ((String, String, String) -> Bool)?
@@ -252,6 +280,7 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
                                           Set(manifest["networkHosts"] as? [String] ?? []) : [], preview: true) else { return nil }
       if ReviewedApp.isTable(id) { configureCoach?(id,lynx) }
       if let resume, !lynx.selectResume(resume) { return nil }
+      configureStudio(lynx)
       lynx.onProgress = progressHandler(id, lynx)
       lynx.onFirstFrame = { [weak self, weak lynx] in self?.renderedFrame(id, lynx) }
       controller = lynx

@@ -1,8 +1,13 @@
 //! One call per agent turn. The host owns credentials, tools, I/O and cancellation.
 mod audio;
+mod image;
+pub use image::phub_rig_image;
 mod coach;
 pub use coach::phub_rig_coach;
 mod search;
+mod skill;
+mod skill_session;
+pub use skill_session::{phub_skill_free, phub_skill_start, phub_skill_step};
 mod video;
 mod video_meta;
 #[cfg(not(target_os = "android"))]
@@ -119,6 +124,9 @@ async fn run(input: Value) -> Result<Value, &'static str> {
     #[cfg(not(target_os = "android"))]
     if mode == "videoPreparation" {
         return video_page::prepare(input).await;
+    }
+    if mode == "skill" {
+        return skill::run(input).await;
     }
     if mode == "search" {
         return Ok(search::run(&input));

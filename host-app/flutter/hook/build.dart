@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 
@@ -63,15 +64,60 @@ void main(List<String> args) => build(args, (input, output) async {
     throw StateError('TinyASR needs Rust for $target. ${result.stderr}');
   }
   output.dependencies.addAll(
-    Directory.fromUri(
-      src,
-    ).listSync(recursive: true).whereType<File>().map((f) => f.uri),
+    Directory.fromUri(src)
+        .listSync(recursive: true)
+        .whereType<File>()
+        .map((f) => f.uri),
   );
   output.assets.code.add(
     CodeAsset(
       package: input.packageName,
       name: 'host/services/tiny_asr.dart',
       file: lib,
+      linkMode: DynamicLoadingBundled(),
+    ),
+  );
+
+  // Build one ABI for Dart callers. The runtime does not need a JVM or a JS engine.
+  final rig = input.packageRoot.resolve('../native/rig-runtime/');
+  final cargoDir = input.outputDirectory.resolve('cargo/');
+  final rust = await Process.run('cargo', [
+    'rustc',
+    '--locked',
+    '--lib',
+    '--crate-type=cdylib',
+    '--target',
+    target,
+    '--target-dir',
+    cargoDir.toFilePath(),
+    '--release',
+    '--',
+    if (os == OS.android) ...[
+      '-Clinker=${androidCompiler()}',
+      '-Clink-arg=--target=${target.replaceFirst("armv7-", "armv7a-")}${c.android.targetNdkApi}',
+      '-Clink-arg=-Wl,-z,max-page-size=16384',
+    ],
+    '-Cstrip=debuginfo',
+    if (os == OS.iOS) '-Clink-arg=-Wl,-install_name,@rpath/phub_rig_runtime.framework/phub_rig_runtime',
+  ], workingDirectory: rig.toFilePath());
+  if (rust.exitCode != 0) throw StateError('Rig for $target. ${rust.stderr}');
+  output.dependencies.addAll([
+    rig.resolve('Cargo.lock'),
+    rig.resolve('Cargo.toml'),
+    ...Directory.fromUri(rig.resolve('src/'))
+        .listSync(recursive: true)
+        .whereType<File>()
+        .map((f) => f.uri),
+  ]);
+  const profile = 'release';
+  final name = os.dylibFileName('phub_rig_runtime');
+  final file = await File.fromUri(cargoDir.resolve('$target/$profile/$name'))
+      .copy(input.outputDirectory.resolve(name).toFilePath());
+  output.assets.code.add(
+    CodeAsset(
+      package: input.packageName,
+      name: 'host/services/rig_image.dart',
+      file: file.uri,
       linkMode: DynamicLoadingBundled(),
     ),
   );

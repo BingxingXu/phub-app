@@ -4,6 +4,8 @@ signal window_resized(info: Dictionary)
 signal paused
 signal resumed
 signal action(id: String)
+signal rig_status(status: String)
+signal image_studio_closed(status: String)
 signal agent_result(id: int, status: String)
 
 var _window := {}
@@ -30,6 +32,119 @@ func _ready():
 	get_viewport().size_changed.connect(_notify_window)
 	if _has_window_bridge():
 		_host.observe_window(false)
+
+# The host owns the picker and displays the result. No local URI or image is returned.
+func open_image_studio(analysis: String, edit: String) -> bool:
+	if not _host or not _host.has_signal("image_studio_v1"):
+		return false
+	for text in [analysis, edit]:
+		if text.strip_edges().is_empty() or text.to_utf16_buffer().size() > 4000:
+			return false
+	_host.open_image_studio(JSON.stringify({"version":1, "analysis":analysis, "edit":edit}))
+	return true
+
+# Rig v3. Authorize once at entry. Keep the returned task ID for cancellation.
+class RigPending:
+	signal resolved(value: Dictionary)
+
+var _rig_pending := {}
+var _rig_sequence := 0
+
+func _rig_finish(id: String, value: Dictionary):
+	var pending = _rig_pending.get(id)
+	if pending:
+		_rig_pending.erase(id)
+		pending.resolved.emit(value)
+
+func rig_request(request: Dictionary) -> Dictionary:
+	if not _host or not _host.has_signal("rig_v3"):
+		return {"ok":false,"error":"unsupported"}
+	var grant: bool = request.get("op") == "authorize"
+	var raw := "authorizeAgent" if grant else "v3:" + JSON.stringify(request)
+	if raw.to_utf8_buffer().size() > 65539:
+		return {"ok":false,"error":"too_large"}
+	_rig_sequence += 1
+	var id := str(_rig_sequence)
+	var pending := RigPending.new()
+	_rig_pending[id] = pending
+	get_tree().create_timer(120.0 if grant else 15.0, true, false, true).timeout.connect(
+		_rig_finish.bind(id, {"ok":false,"error":"timeout"}))
+	_host.rig_request(id,raw)
+	return await pending.resolved
+
+func rig_upload(bytes: PackedByteArray, skill_id := "") -> Dictionary:
+	if bytes.is_empty():
+		return {"ok":false,"error":"empty"}
+	var upload := "gd_" + str(Time.get_ticks_usec())
+	for start in range(0,bytes.size(),24576):
+		var end: int = mini(start+24576,bytes.size())
+		var result := await rig_request({"op":"upload","upload":upload,"id":skill_id,
+			"kind":"image" if skill_id.is_empty() else "skill","offset":start,
+			"data":Marshalls.raw_to_base64(bytes.slice(start,end)),"end":end == bytes.size()})
+		if not result.get("ok",false):
+			await rig_request({"op":"discard","upload":upload})
+			return result
+		if end == bytes.size():
+			return result
+	return {"ok":false,"error":"incomplete"}
+
+func rig_read(id: String, path := "") -> Dictionary:
+	var data := PackedByteArray()
+	while true:
+		var reply := await rig_request({"op":"asset" if path.is_empty() else "read","id":id,"path":path,"offset":data.size()})
+		if not reply.get("ok",false):
+			return reply
+		var chunk := Marshalls.base64_to_raw(reply.data)
+		if chunk.is_empty() and not reply.end:
+			return {"ok":false,"error":"invalid_data"}
+		data.append_array(chunk)
+		if reply.end:
+			return {"ok":true,"bytes":data} if path.is_empty() else {"ok":true,"text":data.get_string_from_utf8()}
+	return {"ok":false,"error":"incomplete"}
+
+func _rig_respond(task: String, event: Dictionary, handler: Callable):
+	var reply := {"op":"resolve","task":task,"call":event.call}
+	if handler.is_valid():
+		reply.result = await handler.call(event.args)
+		if reply.result == null:
+			reply.result = {}
+	else:
+		reply.failed = true
+	await rig_request(reply)
+
+# The callback map contains only local Callables. Schemas and allowed names
+# travel separately in the run request. Pass "mcp" for the JSON-RPC transport.
+func rig_wait(task: String, callbacks := {}, progress := Callable()) -> Dictionary:
+	while is_inside_tree():
+		var batch := await rig_request({"op":"poll","task":task})
+		if not batch.get("ok",false):
+			return batch
+		for event in batch.events:
+			if progress.is_valid():
+				progress.call(event)
+			match event.type:
+				"call": _rig_respond(task,event,callbacks.get(event.name,Callable()))
+				"error": return {"ok":false,"error":event.code}
+				"done": return {"ok":true,"text":event.text,"artifacts":event.artifacts}
+		await get_tree().create_timer(0.16,true,false,true).timeout
+	return {"ok":false,"error":"closed"}
+
+func authorize_rig() -> bool:
+	if not _host or not _host.has_signal("rig_v1"):
+		return false
+	_host.rig("authorize")
+	return true
+
+func run_rig_skill(id: String, files: Dictionary, prompt: String, edit: String = "") -> bool:
+	if not _host or not _host.has_signal("rig_v1"):
+		return false
+	if id.is_empty() or not files.has("SKILL.md") or prompt.strip_edges().is_empty():
+		return false
+	var raw := JSON.stringify({"version":2,"skill":{"id":id,"files":files},"analysis":prompt,"edit":edit})
+	if raw.to_utf8_buffer().size() > 65536:
+		return false
+	_host.rig(raw)
+	return true
 
 func _has_window_bridge() -> bool:
 	return _host != null and _host.has_signal("window_info_v1")
@@ -272,6 +387,16 @@ func _receive(raw: String):
 	if not data is Dictionary:
 		return
 	match data.get("type"):
+		"rig_v3":
+			var reply = JSON.parse_string(data.get("reply",""))
+			if reply is Dictionary:
+				_rig_finish.call_deferred(str(data.id),reply)
+		"rig_v1":
+			if data.get("id") in ["granted","denied","completed","cancelled","unavailable"]:
+				rig_status.emit(data.id)
+		"image_studio_v1":
+			if data.get("id") in ["completed", "cancelled", "unavailable"]:
+				image_studio_closed.emit(data.id)
 		"window_info_v1":
 			if _has_window_bridge():
 				_window = data

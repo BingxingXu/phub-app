@@ -8,6 +8,24 @@ struct MacRuntimeError: Error {
 // Process creation and reaping run off the main queue. The session index,
 // state transitions and nonblocking pipe handlers are main-queue confined.
 final class RuntimeManager {
+  var onRig: ((String, String, String, @escaping (String) -> Void) -> Void)?
+  var onRigClose: ((String) -> Void)?
+  func rigFrame(_ frame: String, app: String, instance: String, write: @escaping (String) -> Void) {
+    let parts = frame.split(separator:" ",maxSplits:1)
+    guard parts.count == 2, UUID(uuidString:String(parts[0])) != nil, parts[1].count <= 87384,
+          let bytes = Data(base64Encoded:String(parts[1])), bytes.count <= 65536,
+          let raw = String(data:bytes,encoding:.utf8) else { return }
+    onRig?(raw,app,instance) { value in
+      let reply = value.utf8.count <= 96000 ? value : "{\"ok\":false,\"error\":\"too_large\"}"
+      write("rpc " + parts[0] + " " + Data(reply.utf8).base64EncodedString())
+    }
+  }
+  var onStudio: ((String) -> Void)?
+  func studioFrame(_ frame: String) {
+    guard frame.utf8.count <= 87384, let bytes = Data(base64Encoded: frame),
+          let request = String(data: bytes, encoding: .utf8) else { return }
+    onStudio?(request)
+  }
   var onPet: ((String) -> Void)?
   var gameWeight: (() -> String?)?
   func refreshGameWeight() {
@@ -460,6 +478,7 @@ final class RuntimeManager {
   }
 
   private func detach(_ s: Session) {
+    onRigClose?(s.key)
     for nonce in Array(s.videoReplies.keys) { s.finishVideo(nonce, nil) }
     s.finishPermissions(nil)
     guard s.entry.role == .table, !s.detached, s.pid > 0 else { return }
@@ -484,7 +503,7 @@ final class RuntimeManager {
 
   private func write(_ line: String, to s: Session) {
     guard s.state.live, s.pid > 0 else { return }
-    guard s.pending.count + line.utf8.count + 1 <= 65536 else { return stop(s, failure: "runtime_failed") }
+    guard s.pending.count + line.utf8.count + 1 <= (line.hasPrefix("rpc ") ? 131072 : 65536) else { return stop(s, failure: "runtime_failed") }
     s.pending.append(contentsOf: line.utf8)
     s.pending.append(10)
     if !s.waiting { drain(s) }
@@ -540,7 +559,7 @@ final class RuntimeManager {
           s.rejected = false
           if !s.state.live { return }
         } else if !s.rejected {
-          if (32...126).contains(byte), s.line.count < (s.entry.role == .media ? 32832 : 8203) { s.line.append(byte) }
+          if (32...126).contains(byte), s.line.count < (s.line.starts(with: "PHUB rpc ".utf8) ? 87500 : s.line.starts(with: "PHUB studio ".utf8) ? 87396 : s.entry.role == .media ? 32832 : 8203) { s.line.append(byte) }
           else { s.rejected = true }
         }
       }
@@ -552,6 +571,21 @@ final class RuntimeManager {
     if event == "error" || event.hasPrefix("error ") { return stop(s, failure: "runtime_failed") }
     if ["pet show", "pet hide", "pet reset"].contains(event) {
       if s.state == .ready && s.process.isRunning { onPet?(String(event.dropFirst(4))) }
+      return
+    }
+    if event.hasPrefix("rpc ") {
+      if s.entry.helper == "Lynx", s.state.live, s.process.isRunning {
+        rigFrame(String(event.dropFirst(4)),app:s.id,instance:s.key) { [weak self,weak s] line in
+          guard let self,let s,self.latest[s.id] === s else { return }
+          self.write(line,to:s)
+        }
+      }
+      return
+    }
+    if event.hasPrefix("studio ") {
+      if s.entry.helper == "Lynx", s.state == .ready, s.process.isRunning {
+        studioFrame(String(event.dropFirst(7)))
+      }
       return
     }
     if event.hasPrefix("progress ") {

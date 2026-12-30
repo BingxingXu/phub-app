@@ -24,6 +24,8 @@
 #include <mmsystem.h>
 #include <sapi.h>
 #include <flutter/method_channel.h>
+#include <flutter/method_result_functions.h>
+#include <map>
 #include <flutter/standard_method_codec.h>
 #if defined(_MSC_VER) && __has_include(<winrt/Windows.ApplicationModel.DataTransfer.h>) && __has_include(<shobjidl_core.h>)
 #define PHUB_SYSTEM_SHARE 1
@@ -668,6 +670,132 @@ struct WindowsBusiness::Impl {
   bool restored = false;
   ULONGLONG retryAfter = 0;
   flutter::MethodChannel<Value> channel;
+  flutter::MethodChannel<Value> agent;
+  struct AgentCall {
+    std::string task, instance, owner, op, query, mime;
+    std::vector<uint8_t> body;
+    std::atomic<bool> cancelled{false};
+    std::mutex mutex;
+    std::vector<std::string> chunks;
+    bool done=false;
+    Value answer;
+    const char* failure=nullptr;
+    Reply reply;
+  };
+  std::vector<std::shared_ptr<AgentCall>> agents;
+  std::map<std::string,std::string> launches;
+  void EndAgent(const std::string& session) {
+    auto it=launches.find(session);
+    if (it==launches.end()) return;
+    for (auto& work:agents) if(work->instance==session) work->cancelled=true;
+    Map args{{Value("owner"),Value(account.SignedIn()?account.owner:"windows-guest-v1")},
+             {Value("app"),Value(it->second)},{Value("instance"),Value(session)}};
+    launches.erase(it);
+    DrainAgents();
+    agent.InvokeMethod("close",std::make_unique<Value>(args));
+  }
+  void BindAgent() {
+    runtimes.onRigClose=[this](const std::string& id){EndAgent(id);};
+    runtimes.onRig=[this](std::string app,std::string session,std::string raw,bool foreground,RuntimeManager::RigReply reply){
+      const auto failure=R"({"ok":false,"error":"runtime"})";
+      if (app.empty() || session.empty() || !CheckAccount()) return reply(failure);
+      if (!foreground) {
+        const auto request = nlohmann::json::parse(raw, nullptr, false);
+        if (!request.is_object() || !request.contains("op") ||
+            (request["op"] != "poll" && request["op"] != "resolve" && request["op"] != "cancel"))
+          return reply(R"({"ok":false,"error":"background"})");
+      }
+      launches[session]=app;
+      Map args{{Value("owner"),Value(account.SignedIn()?account.owner:"windows-guest-v1")},
+               {Value("instance"),Value(session)},{Value("app"),Value(app)},{Value("raw"),Value(raw)}};
+      auto result=std::make_unique<flutter::MethodResultFunctions<Value>>(
+        [reply,failure](const Value* value){
+          auto answer=value?std::get_if<std::string>(value):nullptr;
+          reply(answer?*answer:failure);
+        },
+        [reply,failure](const std::string&,const std::string&,const Value*){reply(failure);},
+        [reply,failure](){reply(failure);});
+      agent.InvokeMethod("request",std::make_unique<Value>(args),std::move(result));
+    };
+    agent.SetMethodCallHandler([this](const auto& call,Reply result){
+      try {
+        const auto& args=std::get<Map>(*call.arguments());
+        const auto& id=Text(args,"task");
+        const auto& session=Text(args,"instance");
+        if(call.method_name()=="cancel"){
+          for(auto& work:agents) if(work->task==id && work->instance==session) work->cancelled=true;
+          DrainAgents();
+          return result->Success();
+        }
+        if(!CheckAccount() || !launches.count(session) || !account.SignedIn() || Text(args,"owner")!=account.owner)
+          return result->Error("unauthorized");
+        if(agents.size()>=16) return result->Error("busy");
+        auto work=std::make_shared<AgentCall>();
+        work->instance=session; work->owner=account.owner; work->task=id;
+        if(call.method_name()=="search") {
+          work->op="search"; work->query=Text(args,"query");
+        } else if(call.method_name()=="post") {
+          work->op=Text(args,"op"); work->mime=Text(args,"mime");
+          work->body=Argument<std::vector<uint8_t>>(args,"body");
+        } else return result->NotImplemented();
+        agents.push_back(work);
+        work->reply=std::move(result);
+        try {
+          // The worker retains no Flutter/window owner. Only the platform
+          // thread drains results; cancellation never blocks window shutdown.
+          std::thread([work,credentials=account,hwnd=window,signal=wake] {
+            Value answer;
+            const char* error=nullptr;
+            try {
+              if(work->op=="search") answer=Value(local::RigSearch{}.Lookup(work->owner,"chat","/search "+work->query,work->cancelled));
+              else answer=Value(local::RigPost(credentials,work->op,work->mime,std::move(work->body),work->cancelled,
+                [&](std::string data) {
+                  std::lock_guard<std::mutex> guard(work->mutex);
+                  if(work->cancelled) throw Failure{"cancelled"};
+                  work->chunks.emplace_back(std::move(data));
+                  if(work->chunks.size()==1) PostMessageW(hwnd,signal,0,0);
+                }));
+            } catch(const Failure& e){error=e.code;} catch(...){error="model_failed";}
+            std::lock_guard<std::mutex> guard(work->mutex);
+            work->done=true; work->answer=std::move(answer); work->failure=error;
+            if(!work->cancelled) PostMessageW(hwnd,signal,0,0);
+          }).detach();
+        } catch(...) {
+          agents.pop_back();
+          work->reply->Error("unavailable");
+        }
+      }catch(...){ if(result) result->Error("invalid_request"); }
+      DrainAgents();
+    });
+  }
+  void DrainAgents() {
+    for(auto it=agents.begin();it!=agents.end();) {
+      auto work=*it;
+      std::vector<std::string> chunks;
+      bool done;
+      {
+        std::lock_guard<std::mutex> guard(work->mutex);
+        chunks.swap(work->chunks);
+        done=work->done;
+      }
+      if(work->cancelled || work->owner!=account.owner || !launches.count(work->instance)){
+        work->cancelled=true;
+        work->reply->Error("cancelled");
+        work->reply.reset();
+        it=agents.erase(it);
+        continue;
+      }
+      for(auto& chunk:chunks) {
+        Map packet{{Value("task"),Value(work->task)},{Value("data"),Value(chunk)}};
+        agent.InvokeMethod("chunk",std::make_unique<Value>(packet));
+      }
+      if(!done){++it;continue;}
+      if(work->failure) work->reply->Error(work->failure);
+      else work->reply->Success(work->answer);
+      work->reply.reset();
+      it=agents.erase(it);
+    }
+  }
   Speaker speaker;
 #ifdef PHUB_BLE
   std::unique_ptr<local::BleSession> ble;
@@ -1201,7 +1329,9 @@ struct WindowsBusiness::Impl {
   }
 
   Impl(flutter::BinaryMessenger* messenger, HWND hwnd, RuntimeManager& manager)
-      : window(hwnd), runtimes(manager), channel(messenger, "phub/business/v1", &flutter::StandardMethodCodec::GetInstance()) {
+      : window(hwnd), runtimes(manager), channel(messenger, "phub/business/v1", &flutter::StandardMethodCodec::GetInstance()),
+        agent(messenger,"phub/rig/v1",&flutter::StandardMethodCodec::GetInstance()) {
+    BindAgent();
     auto self = reinterpret_cast<UINT_PTR>(this);
     available = wake && SetWindowSubclass(window, WindowProc, self, 0);
     runtimes.onVisit = [this](const std::string& owner, const std::string& id, const std::string& frame) {
@@ -1244,6 +1374,10 @@ struct WindowsBusiness::Impl {
   }
 
   ~Impl() {
+    runtimes.onRig=nullptr;
+    runtimes.onRigClose=nullptr;
+    agent.SetMethodCallHandler(nullptr);
+    for(auto& work:agents) { work->cancelled=true; work->reply->Error("cancelled"); work->reply.reset(); }
     CancelBenchmark();
     refreshCancelled = true;
     if (catalogRefresh.valid()) catalogRefresh.wait();
@@ -1306,6 +1440,7 @@ struct WindowsBusiness::Impl {
       return 0;
     }
     if (msg == self->wake) {
+      self->DrainAgents();
       self->FinishMarket();
       self->Drain();
       return 0;
@@ -1375,6 +1510,7 @@ struct WindowsBusiness::Impl {
 #ifdef PHUB_VIDEO_LIBRARY
       videos.Close();
 #endif
+      while(!launches.empty()) EndAgent(std::string(launches.begin()->first));
       runtimes.ChangeOwner(next.owner);
       attachment.reset();
       scope = std::move(nextScope);
@@ -2277,7 +2413,9 @@ struct WindowsBusiness::Impl {
                                    {"manifest",declaration}}.dump() + "\n";
       std::vector<uint8_t> frame(header.begin(),header.end());
       frame.insert(frame.end(),data.begin(),data.end());
-      if (!Foreground() || !runtimes.OpenLocal(frame)) throw Failure{"unavailable"};
+      const auto project=args.count(Value("project"))?Text(args,"project"):std::string();
+      const auto app=project.empty()?Text(args,"id"):"market-"+project;
+      if (!Foreground() || !runtimes.OpenLocal(frame,app)) throw Failure{"unavailable"};
       return reply->Success(Value(true));
     }
     if (method == "serviceDemo") {

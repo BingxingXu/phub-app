@@ -29,6 +29,7 @@ final class MacBusiness {
   private let runtime = AppDelegate.runtimes
   private let auth = MacAccount()
   private let rig = MacRig()
+  private let rigAgent: RigAgentChannel
   private let benchmark = ModelBenchmark()
   private var live: MacCoachChannel?
   private let scanner = HostScanner()
@@ -87,6 +88,16 @@ final class MacBusiness {
                    NSWorkspace.sessionDidResignActiveNotification], center: NSWorkspace.shared.notificationCenter)
     channel = FlutterMethodChannel(name: "phub/business/v1", binaryMessenger: messenger)
     tasks = FlutterMethodChannel(name: "phub/macos-runtime/v1", binaryMessenger: messenger)
+    let accountClient = auth
+    rigAgent = RigAgentChannel(messenger,auth) { [weak accountClient] in
+      guard let accountClient else { return nil }
+      let key = accountClient.session.map { MacConversations.hash((accountClient.release?.absoluteString ?? "") + "|" + $0.id) } ?? "guest"
+      return MacConversations.hash(key)
+    }
+    runtime.onRig = { [weak self] raw, app, instance, reply in
+      self?.rigAgent.request(raw,app:app,instance:instance,reply:reply)
+    }
+    runtime.onRigClose = { [weak self] instance in self?.rigAgent.close(instance) }
     live = MacCoachChannel(account: auth, identity: { [weak self] in self?.scope }) { [weak self] pid, frame in
       self?.runtime.sendCoach(pid: pid, payload: frame)
     }
@@ -159,6 +170,7 @@ final class MacBusiness {
     localDemo = nil
     #endif
     videos.close()
+    rigAgent.reset()
     runtime.revokeAll()
     stopImports()
     scope = UUID().uuidString
@@ -259,23 +271,64 @@ final class MacBusiness {
       guard let manifest = args["manifest"] as? String, manifest.utf8.count <= 262144,
             let id = args["id"] as? String else { throw BusinessError("invalid") }
       let header = try JSONSerialization.data(withJSONObject: [
-        "manifest": manifest, "owner": MacConversations.hash(account), "id": id,
+        "bytes": data.count, "manifest": manifest, "owner": MacConversations.hash(account), "id": id,
         "project": args["project"] as? String ?? ""
       ])
       var count = UInt32(header.count).bigEndian
+      let project = args["project"] as? String ?? ""
+      let appID = project.isEmpty ? id : "market-" + project
       let prefix = withUnsafeBytes(of: &count) { Data($0) } + header
       let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHub Local.app/Contents/MacOS/PHubLocal")
       guard foreground, FileManager.default.isExecutableFile(atPath: executable.path) else { throw BusinessError("unavailable") }
       let process = Process(), input = Pipe(), token = UUID()
       process.executableURL = executable
+      let output = Pipe()
+      process.standardOutput = output
       process.standardInput = input
+      guard fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1) != -1 else { throw BusinessError("unavailable") }
       process.terminationHandler = { [weak self] _ in
-        DispatchQueue.main.async { self?.importedProcesses.removeValue(forKey: token) }
+        DispatchQueue.main.async {
+          self?.rigAgent.close(token.uuidString)
+          self?.importedProcesses.removeValue(forKey: token)
+          try? input.fileHandleForWriting.close()
+        }
       }
       try process.run()
+      DispatchQueue.global().async { [weak self] in
+        var line = Data()
+        var block = [UInt8](repeating:0,count:4096)
+        let pipe = output.fileHandleForReading
+        while true {
+          let n = block.withUnsafeMutableBytes { Darwin.read(pipe.fileDescriptor,$0.baseAddress!,4096) }
+          if n < 0 && errno == EINTR { continue }
+          guard n > 0 else { break }
+          for byte in block.prefix(n) {
+            if byte == 10 {
+              if line.count <= 87500, line.starts(with:"PHUB rpc ".utf8) {
+                let frame = String(decoding:line.dropFirst(9),as:UTF8.self)
+                DispatchQueue.main.async { [weak self] in
+                  guard let self, self.importedProcesses[token]?.isRunning == true, current() else { return }
+                  self.runtime.rigFrame(frame,app:appID,instance:token.uuidString) { value in
+                    DispatchQueue.global().async {
+                      try? input.fileHandleForWriting.write(contentsOf:Data((value + "\n").utf8))
+                    }
+                  }
+                }
+              }
+              if line.count <= 87396, line.starts(with: "PHUB studio ".utf8) {
+                let value = String(decoding: line.dropFirst(12), as: UTF8.self)
+                DispatchQueue.main.async { [weak self] in
+                  guard let self, self.importedProcesses[token]?.isRunning == true else { return }
+                  self.runtime.studioFrame(value)
+                }
+              }
+              line.removeAll(keepingCapacity: true)
+            } else if line.count <= 87500 { line.append(byte) }
+          }
+        }
+      }
       importedProcesses[token] = process
       DispatchQueue.global().async {
-        defer { try? input.fileHandleForWriting.close() }
         try? input.fileHandleForWriting.write(contentsOf: prefix)
         try? input.fileHandleForWriting.write(contentsOf: data)
       }

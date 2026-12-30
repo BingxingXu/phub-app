@@ -83,6 +83,49 @@ internal class HostNewApi(
         error("unreachable")
     }
     class ModelUnauthorized : Exception()
+    class StudioRejected(val status: Int) : Exception()
+
+    // The model payload is encoded by Rig. Never retry a potentially billable operation.
+    fun studio(token: String, task: HostChatCall, op: String, mime: String, body: ByteArray, chunk: ((String) -> Unit)? = null): ByteArray {
+        val route = when {
+            op == "edit" && mime.startsWith("multipart/form-data; boundary=") -> "images/edits"
+            op == "generate" && mime == "application/json" -> "images/generations"
+            op in setOf("analyze","chat","stream") && mime.startsWith("application/json") -> "chat/completions"
+            else -> error("invalid image operation")
+        }
+        require(mime.length <= 200 && body.size in 1..8*1024*1024 && !task.isCancelled)
+        val access = credentials(token, task)
+        val request = Request.Builder().url(access.base.newBuilder().addPathSegments(route).build())
+            .header("Authorization","Bearer ${access.key}").post(body.toRequestBody(mime.toMediaType())).build()
+        // Generation may be silent for minutes. Keep the whole call inside Dart's deadline.
+        val client = inference.newBuilder()
+        if (op == "edit" || op == "generate") {
+            client.readTimeout(15, TimeUnit.MINUTES).callTimeout(16, TimeUnit.MINUTES)
+        } else {
+            client.readTimeout(570, TimeUnit.SECONDS).callTimeout(585, TimeUnit.SECONDS)
+        }
+        val call = client.build().hostCall(request)
+        task.attach(call)
+        try {
+            return call.execute().use { response ->
+                if (!response.isSuccessful) throw StudioRejected(response.code)
+                val source = requireNotNull(response.body).source()
+                if(op=="stream" && chunk!=null){
+                    var total=0L
+                    while(!task.isCancelled && !source.exhausted()){
+                        val line=source.readUtf8LineStrict(512L*1024)
+                        total+=line.length
+                        check(total<=4L*1024*1024)
+                        if(line.startsWith("data:"))chunk(line+"\n\n")
+                        if(line.trim()=="data: [DONE]")break
+                    }
+                    return@use ByteArray(0)
+                }
+                check(!source.request(18L * 1024 * 1024 + 1))
+                source.readByteArray()
+            }
+        } finally { task.detach(call) }
+    }
 
     fun cloudModels(token: String, voice: Boolean, call: HostChatCall? = null): List<Pair<String,String>> {
         val type = if (voice) "eq.tts" else "in.(chat,vision)"

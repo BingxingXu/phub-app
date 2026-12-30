@@ -14,6 +14,32 @@ class StateHost extends LegacyHost:
 class ActionHost extends StateHost:
 	signal public_actions_v1
 
+class StudioHost extends LegacyHost:
+	signal image_studio_v1
+	signal rig_v1
+	func rig(raw: String):
+		request = {"op":"authorize"} if raw=="authorize" else JSON.parse_string(raw)
+	var request := {}
+	func open_image_studio(raw: String):
+		request = JSON.parse_string(raw)
+
+class RigHost extends LegacyHost:
+	signal rig_v3
+	var response := ""
+	func rig_request(id:String,raw:String):
+		var reply := {"ok":true,"granted":true}
+		if raw != "authorizeAgent":
+			var packet = JSON.parse_string(raw.substr(3))
+			match packet.op:
+				"run": reply.task = "test"
+				"read":
+					reply.data = Marshalls.raw_to_base64("中文".to_utf8_buffer())
+					reply.end = true
+				"resolve": response = packet.result
+				"poll":
+					reply.events = [{"type":"call","name":"test","call":"a","args":{"x":"hello"}}] if response.is_empty() else [{"type":"done","text":response,"artifacts":[]}]
+		host_event.emit(JSON.stringify({"type":"rig_v3","id":id,"reply":JSON.stringify(reply)}))
+
 class WindowHost extends LegacyHost:
 	signal window_info_v1
 	signal companion_areas_v1
@@ -72,6 +98,30 @@ func _run():
 	var viewport := root.get_visible_rect()
 	check(sdk.get_system_info().safe_area == viewport,"legacy safe area")
 	check(not sdk.set_companion_areas([viewport]), "legacy placement unavailable")
+	check(not sdk.open_image_studio("a","b"), "no studio on older hosts")
+	var live := RigHost.new()
+	root.add_child(live)
+	sdk._host = live
+	live.host_event.connect(sdk._receive)
+	check((await sdk.rig_request({"op":"authorize"})).granted,"authorize Rig agent")
+	check((await sdk.rig_read("id","SKILL.md")).text == "中文","read by id")
+	var result = await sdk.rig_request({"op":"run"})
+	var answer = await sdk.rig_wait(result.task,{"test":func(args): return args.x})
+	check(answer.text == "hello","tool result returned")
+	live.queue_free()
+	var studio := StudioHost.new()
+	root.add_child(studio)
+	sdk._host = studio
+	check(not sdk.open_image_studio("","b"), "reject empty analysis")
+	check(sdk.open_image_studio("a","b") and studio.request.edit == "b", "forwards instructions")
+	check(sdk.authorize_rig() and studio.request.op == "authorize", "request consent")
+	check(not sdk.run_rig_skill("demo", {}, "prompt"), "reject missing document")
+	check(sdk.run_rig_skill("demo", {"SKILL.md":"rules"}, "task") and studio.request.skill.id == "demo", "send skill")
+	var studio_statuses := []
+	sdk.image_studio_closed.connect(func(value): studio_statuses.append(value))
+	for status in ["completed", "cancelled", "unavailable", "invalid"]:
+		sdk._receive(JSON.stringify({"type":"image_studio_v1","id":status}))
+	check(studio_statuses == ["completed","cancelled","unavailable"], "forward only recognized studio results")
 	var window := WindowHost.new()
 	root.add_child(window)
 	sdk._host = window

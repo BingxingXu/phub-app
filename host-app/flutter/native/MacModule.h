@@ -54,6 +54,8 @@ static constexpr Method storageInfo{"storageInfo", 1, noAccess};
 static constexpr Method storageRemove{"storageRemove", 2, noAccess};
 static constexpr Method storageClear{"storageClear", 1, noAccess};
 static constexpr Method agentSession{"agentSession", 3, noAccess};
+static constexpr Method rigTask{"rig", 2, noAccess};
+static constexpr Method imageStudio{"openImageStudio", 2, noAccess};
 static constexpr Method recentProgress{"recentProgress", 2, noAccess};
 static constexpr Method agentPlay{"agentPlay", 2, noAccess};
 static constexpr Method agentCompanion{"agentCompanion", 3, noAccess};
@@ -122,6 +124,8 @@ static napi_value createHost(napi_env env, napi_value exports, const char *, voi
       !bind(storage, directCall<storage,true>) || !bind(storageSet, directCall<storageSet,true>) ||
       !bind(storageInfo, directCall<storageInfo,true>) || !bind(storageRemove, directCall<storageRemove,true>) ||
       !bind(storageClear, directCall<storageClear,true>) || !bind(agentPlay, directCall<agentPlay,true>) ||
+      !bind(rigTask, directCall<rigTask,true>) ||
+      !bind(imageStudio, directCall<imageStudio,true>) ||
       !bind(recentProgress, directCall<recentProgress,true>) ||
       !bind(agentSession, directCall<agentSession,true>) ||
       !bind(agentCompanion, directCall<agentCompanion,true>) ||

@@ -4,8 +4,11 @@
 /// Owned by one helper. Scope and app ID come from the signed host.
 @interface PHMacPage : NSObject
 @property(nonatomic,copy) void (^emit)(NSString *name, NSString *value);
+@property(nonatomic,copy) void (^sendStudio)(NSString *frame);
 @property(nonatomic,copy) void (^sendProgress)(NSString *frame);
 @property(nonatomic,copy) void (^sendCoach)(NSString *frame);
+@property(nonatomic,copy) void (^sendRig)(NSString *frame);
+- (void)receiveRig:(NSString *)frame;
 - (void)resumeSelection:(NSString *)selection;
 - (void)receiveWeight:(NSString *)key;
 - (void)receiveBackground:(NSString *)text;

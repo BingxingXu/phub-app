@@ -57,6 +57,10 @@ class RigSearch {
                      const std::atomic<bool>& cancelled) noexcept;
 };
 
+std::vector<uint8_t> RigPost(Account account,const std::string& op,const std::string& mime,
+                             std::vector<uint8_t> body,const std::atomic<bool>& cancelled,
+                             const std::function<void(std::string)>& emit);
+
 struct CustomModel {
   std::string address, model, key, revision;
   static CustomModel Load(const std::string& owner);

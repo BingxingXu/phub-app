@@ -18,6 +18,13 @@ class MainFlutterWindow: NSWindow {
     contentMinSize = NSSize(width: 670, height: 490)
     center()
     RegisterGeneratedPlugins(registry: controller)
+    let studio = FlutterMethodChannel(name: "phub/image-studio/v1", binaryMessenger: controller.engine.binaryMessenger)
+    AppDelegate.runtimes.onStudio = { [weak self] raw in
+      guard let self else { return }
+      self.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+      studio.invokeMethod("open", arguments: raw)
+    }
     theme = FlutterMethodChannel(name: "phub/theme", binaryMessenger: controller.engine.binaryMessenger)
     theme?.setMethodCallHandler { call, result in
       guard call.method == "read" else { return result(FlutterMethodNotImplemented) }

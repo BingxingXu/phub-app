@@ -32,6 +32,10 @@ class RuntimeManager {
   std::function<std::string(const std::string&, const std::string&, const std::string&)> onVisit;
   std::function<void(const std::string&, const std::string&, const std::string&)> onProgress;
   std::function<bool(const std::string&, const std::string&)> resumeGame;
+  using RigReply = std::function<void(std::string)>;
+  std::function<void(std::string,std::string,std::string,bool,RigReply)> onRig;
+  std::function<void(const std::string&)> onRigClose;
+  std::function<void(const std::string&)> onStudio;
   std::function<void(unsigned)> onPet;
   void ChangeOwner(const std::string& owner);
   std::vector<Entry> Catalog() const;
@@ -43,7 +47,7 @@ class RuntimeManager {
   bool Poll();
   bool Active() const;
   bool DemoAvailable() const;
-  bool OpenLocal(const std::vector<uint8_t>& bytes);
+  bool OpenLocal(const std::vector<uint8_t>& bytes,const std::string& id);
   bool OpenDemo(const std::vector<uint8_t>& binding);
   void CloseDemo();
 

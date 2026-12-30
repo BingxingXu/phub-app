@@ -45,12 +45,17 @@ class SceneDelegate: FlutterSceneDelegate {
       let account = FlutterMethodChannel(name: "phub/business/v1", binaryMessenger: host.binaryMessenger)
       runtimeChannel = runtime
       businessChannel = account
+      let studio = FlutterMethodChannel(name: "phub/image-studio/v1", binaryMessenger: host.binaryMessenger)
+      nativeRoot.openStudio = { raw, answer in
+        studio.invokeMethod("open", arguments: raw) { answer($0 as? Bool ?? false) }
+      }
       nativeRoot.attachOverlay = { [weak self] page, id, session, actions, command in
         guard let overlay = PageOverlay(page, session: session, actions: actions, avatar: {
           self?.business.runtimeAvatar(id)
         }, command: command) else { return nil }
         return { overlay.detach() }
       }
+      nativeRoot.rigAgent = business.rigChannel(host.binaryMessenger)
       business.presenter = host
       business.runtime = nativeRoot
       business.stateChanged = { [weak account] in account?.invokeMethod("stateChanged", arguments: nil) }

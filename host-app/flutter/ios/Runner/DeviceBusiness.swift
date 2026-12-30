@@ -58,6 +58,11 @@ final class DeviceBusiness {
   }
 
   private var store: MacConversations
+  func rigChannel(_ messenger: FlutterBinaryMessenger) -> RigAgentChannel {
+    RigAgentChannel(messenger,auth) { [weak self] in
+      self.map { MacConversations.hash(Self.account($0.auth)) }
+    }
+  }
   private let auth: MacAccount?
   var delta: (([String: Any]) -> Void)?
   var stateChanged: (() -> Void)?
@@ -143,6 +148,7 @@ final class DeviceBusiness {
       self.catalogVersion = UUID()
       self.scanner.accountChanged(self.auth?.session?.id)
       self.importedPage?.dismiss(animated: false)
+      self.runtime?.rigAgent?.reset()
       self.scope = UUID().uuidString
       let owner = Self.account(self.auth)
       self.store = MacConversations(account: owner)
@@ -429,6 +435,7 @@ final class DeviceBusiness {
               let declaration = args["manifest"] as? String,
               let page = PHLynxController.local(bundle: data, declaration: declaration,
                 owner: MacConversations.hash(Self.account(auth)), project: args["project"] as? String ?? "") else { return fail("unavailable") }
+        runtime?.configureStudio(page)
         page.title = args["title"] as? String
         page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done,
           primaryAction: UIAction { [weak page] _ in page?.dismiss(animated: true) })

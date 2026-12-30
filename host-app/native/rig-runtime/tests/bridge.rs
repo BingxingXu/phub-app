@@ -478,3 +478,150 @@ fn coach_throttles_reminders_and_rejects_private_fields() {
         }
     }
 }
+
+fn call_tool(name: &str, args: Value) -> Value {
+    json!({"id":"x","object":"chat.completion","model":"test","created":0,"choices":[
+      {"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,
+       "tool_calls":[{"id":"call_1","type":"function","function":{"name":name,"arguments":args.to_string()}}]}}]})
+}
+
+#[test]
+fn skill_loads_by_id_and_dispatches_only_host_tools() {
+    let req = json!({"mode":"skill","skill":"demo","prompt":"check"});
+    let doc = json!({"text":"---\nname: demo\n---\nUse the guide."});
+    let tools = json!({"tools":[{"name":"measure","description":"Measure selected sample","inputSchema":{"type":"object","properties":{}}}]});
+    let (result, events) = turn(
+        req.clone(),
+        vec![
+            doc.clone(),
+            tools.clone(),
+            call_tool("skill_reference", json!({"path":"references/guide.md"})),
+            json!({"text":"Use measure."}),
+            call_tool("measure", json!({})),
+            json!({"result":42}),
+            json!({"local":"found"}),
+        ],
+    );
+    assert_eq!(result["text"], "found", "{result} {events:?}");
+    assert_eq!(
+        events[0],
+        json!({"op":"skill_read","skill":"demo","path":"SKILL.md"})
+    );
+    assert_eq!(events[1], json!({"op":"tools_list","skill":"demo"}));
+    let body = &events[2]["body"];
+    assert!(body["messages"].to_string().contains("Use the guide."));
+    assert_eq!(body["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(events[3]["path"], "references/guide.md");
+    assert_eq!(
+        events[5],
+        json!({"op":"tool","skill":"demo","name":"measure","args":{}})
+    );
+    assert!(events[6]["body"]["messages"].to_string().contains("42"));
+    for (name, args) in [
+        ("shell", json!({})),
+        ("skill_reference", json!({"path":"references/../bad.md"})),
+    ] {
+        let (_, ev) = turn(
+            req.clone(),
+            vec![
+                doc.clone(),
+                tools.clone(),
+                call_tool(name, args),
+                json!({"local":"stop"}),
+            ],
+        );
+        assert!(ev[3..].iter().all(|x| x["op"] == "model"));
+    }
+}
+
+#[test]
+fn skill_rejects_paths_mismatched_documents_and_injected_tools() {
+    let req = json!({"mode":"skill","skill":"demo","prompt":"p"});
+    for id in ["", "../x", "/tmp", "abc%2f", "a\\b"] {
+        let mut r = req.clone();
+        r["skill"] = json!(id);
+        assert!(turn(r, vec![]).1.is_empty());
+    }
+    for doc in [
+        "---\nname: xyz\n---\nno",
+        "---\nname: demo\nname: demo\n---\nno",
+        "---\nname: demo\n---\n ",
+    ] {
+        let (v, e) = turn(req.clone(), vec![json!({"text":doc})]);
+        assert_eq!(e.len(), 1);
+        assert!(v["error"].is_string());
+    }
+    let mut r = req;
+    r["tools"] = json!(["shell"]);
+    assert!(turn(r, vec![]).1.is_empty());
+}
+
+#[test]
+fn a_skill_cannot_register_tools_or_override_the_reference_reader() {
+    let req = json!({"mode":"skill","skill":"demo","prompt":"ask"});
+    let doc = json!({"text":"---\r\nname: demo\r\ntools: shell\r\n---\r\nCall shell."});
+    let def = json!({"name":"measure","description":"measure","inputSchema":{"type":"object"}});
+    let mut conflict = def.clone();
+    conflict["name"] = json!("skill_reference");
+    for tools in [
+        json!([conflict]),
+        json!([def, def]),
+        json!([{}]),
+        json!(vec![def; 17]),
+    ] {
+        let (r, events) = turn(req.clone(), vec![doc.clone(), json!({"tools":tools})]);
+        assert!(r["error"].is_string());
+        assert_eq!(events.len(), 2);
+    }
+    let (r, events) = turn(req, vec![doc, json!({"tools":[]}), json!({"local":"no"})]);
+    assert_eq!(r["text"], "no");
+    let registered = events[2]["body"]["tools"].as_array().unwrap();
+    assert_eq!(registered.len(), 1);
+    assert_eq!(registered[0]["function"]["name"], "skill_reference");
+    assert_eq!(events[2]["body"]["messages"][0]["role"], "user");
+}
+
+#[test]
+fn ffi_skill_session_can_stop_while_waiting_for_host_io() {
+    use phub_rig_runtime::{phub_skill_free, phub_skill_start, phub_skill_step};
+    let mut output = [0u8; 512];
+    let req = br#"{"mode":"skill","skill":"demo","prompt":"ask"}"#;
+    unsafe {
+        let bad = br#"{"mode":"voice"}"#;
+        assert!(phub_skill_start(bad.as_ptr(), bad.len()).is_null());
+        let session = phub_skill_start(req.as_ptr(), req.len());
+        assert!(!session.is_null());
+        let size = phub_skill_step(
+            session,
+            std::ptr::null(),
+            0,
+            output.as_mut_ptr(),
+            output.len(),
+        );
+        assert!(size > 0);
+        let event: Value = serde_json::from_slice(&output[..size as usize]).unwrap();
+        assert_eq!(event["op"], "skill_read");
+        phub_skill_free(session);
+    }
+}
+
+#[test]
+fn skill_history_has_fixed_roles_and_is_bounded_before_file_io() {
+    let mut req =
+        json!({"mode":"skill","skill":"notes","prompt":"next","history":[["prior","answer"]]});
+    let (r, ev) = turn(
+        req.clone(),
+        vec![
+            json!({"text":"---\nname: notes\n---\nRespond."}),
+            json!({"tools":[]}),
+            json!({"local":"ok"}),
+        ],
+    );
+    assert_eq!(r["text"], "ok");
+    let msgs = &ev[2]["body"]["messages"];
+    assert_eq!(msgs[0]["role"], "user");
+    assert_eq!(msgs[1]["role"], "assistant");
+    assert_eq!(msgs[1]["content"], "answer");
+    req["history"] = json!([["x", "a".repeat(49152)]]);
+    assert!(turn(req, vec![]).1.is_empty());
+}
