@@ -28,6 +28,7 @@ def prepare(data, directory):
     # The Android Gradle project validates publishable keys, IDs and the Canvas review public key.
     return client, [
         "-Ptarget-platform=android-arm64", "-PphaserReviewedRelease", "-PphubAlignedGodot",
+        f"-PphubRigRoot={ANDROID.parents[1] / 'native/rig-runtime/out/jniLibs'}",
         "-PphubRetiredDeviceId=" + data["retiredDeviceId"],
         f"-PphubDistributionDir={directory}",
         f"-PphubDeviceProfiles={directory / 'device-profiles.sha256'}",

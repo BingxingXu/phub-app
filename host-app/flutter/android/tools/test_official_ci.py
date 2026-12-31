@@ -17,6 +17,8 @@ class OfficialCI(unittest.TestCase):
             self.assertEqual(client, data["client"])
             self.assertIn("-PphaserReviewedRelease", flags)
             self.assertIn("-PphubAlignedGodot", flags)
+            rig_root = Path(__file__).resolve().parents[3] / "native/rig-runtime/out/jniLibs"
+            self.assertIn(f"-PphubRigRoot={rig_root}", flags)
             self.assertIn(f"-PphubDistributionDir={tmp}", flags)
             for name in FILES:
                 self.assertEqual((directory / name).read_bytes(), b"value\r\n")
