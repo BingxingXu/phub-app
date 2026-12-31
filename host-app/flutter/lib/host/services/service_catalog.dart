@@ -281,6 +281,33 @@ void _validate(_Json m, _Json resolved, String root) {
   );
 }
 
+/// A confirmation applies once, even if the transport fails after committing.
+class ServiceApproval {
+  String? _ticket;
+  Stopwatch? _age;
+  int generation = 0;
+
+  void revoke() {
+    generation++;
+    _ticket = null;
+    _age = null;
+  }
+
+  void offer(String ticket) {
+    revoke();
+    if (ticket.isEmpty) throw PlatformException(code: 'service_invalid');
+    _ticket = ticket;
+    _age = Stopwatch()..start();
+  }
+
+  bool consume(Object? ticket) {
+    final valid =
+        ticket is String && ticket == _ticket && _age!.elapsed.inSeconds < 120;
+    revoke();
+    return valid;
+  }
+}
+
 class ServiceCatalog {
   ServiceCatalog(
     this.transport, {
@@ -316,15 +343,16 @@ class ServiceCatalog {
     String grant,
     String key,
     _Json manifest,
-    Stopwatch age,
     String title,
     String? description,
     String? publisher,
   })?
   _offer;
 
+  final _approval = ServiceApproval();
   LocalServiceSession? _active;
   void cancel() {
+    _approval.revoke();
     devices.clear();
     _active?.close();
     _active = null;
@@ -526,12 +554,12 @@ class ServiceCatalog {
       final ticket = base64UrlEncode(
         List.generate(24, (_) => random.nextInt(256)),
       );
+      _approval.offer(ticket);
       _offer = (
         ticket: ticket,
         grant: grant,
         key: key,
         manifest: m,
-        age: Stopwatch()..start(),
         title: row['title'] as String,
         description: row['description'] as String?,
         publisher: row['publisher'] as String?,
@@ -575,11 +603,7 @@ class ServiceCatalog {
     }
 
     if (action == 'install') {
-      _check(
-        offer != null &&
-            offer.ticket == id &&
-            offer.age.elapsed.inSeconds < 120,
-      );
+      _check(_approval.consume(id) && offer != null && offer.ticket == id);
       final m = offer!.manifest;
       _policy(m['policy']);
       final payload = <String, String>{};

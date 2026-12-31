@@ -1,7 +1,6 @@
 package com.mydeepdesign.phub
 
 import android.os.Build
-import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +21,7 @@ internal class FlutterDeviceCatalog(
     private val client by lazy { hostClientConfig.releaseOrigin?.let(::HostApiClient) }
     private val installer get() = HostServiceBroker.get(activity).installer
     private data class Prepared(
-        val ticket: String, val expires: Long, val item: HostServiceCatalogEntry,
+        val ticket: String, val item: HostServiceCatalogEntry,
         val resolve: HostServiceResolve, val manifest: ServiceManifest, val session: HostSession, val range: String,
     )
     private var offer: Prepared? = null
@@ -38,13 +37,9 @@ internal class FlutterDeviceCatalog(
     private fun <T> authorized(block: (HostApiClient, HostSession) -> T): T {
         val api = client ?: throw BusinessFailure("unavailable")
         val login = auth ?: throw BusinessFailure("unauthorized")
-        val session = login.requireSession()
-        if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
-        return try { block(api, session) } catch (failure: HostApiException) {
-            if (failure.status != 401) throw failure
-            val updated = login.refreshAfterUnauthorized(session.accessToken)
-            if (updated.userId != owner.signedIn) throw BusinessFailure("account_changed")
-            block(api, updated)
+        return login.authorized(checkOwner) { session ->
+            if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
+            block(api, session)
         }
     }
 
@@ -70,7 +65,7 @@ internal class FlutterDeviceCatalog(
         require(manifest.serviceId == item.serviceId && resolved.serviceId == item.serviceId &&
             manifest.releaseId == resolved.releaseId && manifest.version == resolved.version &&
             manifest.buildId == resolved.buildId && manifest.apiVersion == 1 && resolved.apiVersion == 1)
-        Prepared(UUID.randomUUID().toString(), SystemClock.elapsedRealtime()+120_000L, item, resolved, manifest, session, range)
+        Prepared(UUID.randomUUID().toString(), item, resolved, manifest, session, range)
     }
 
     suspend fun call(action: String, id: String?, version: String?): Map<String,Any?> {
@@ -123,7 +118,7 @@ internal class FlutterDeviceCatalog(
                         "notify" to caps.notifyUuids, "device" to ready.manifest.deviceProfileFile.isNotEmpty())
                 }
                 "install" -> {
-                    val ready = offer?.takeIf { it.ticket == id && it.expires > SystemClock.elapsedRealtime() }
+                    val ready = offer?.takeIf { it.ticket == id }
                         ?: throw BusinessFailure("unavailable")
                     offer = null
                     return withContext(Dispatchers.IO) {

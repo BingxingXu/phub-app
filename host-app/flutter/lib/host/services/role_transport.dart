@@ -7,6 +7,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:http/http.dart' as http;
 
@@ -138,6 +139,8 @@ class RoleTransport {
           ),
         );
       final reply = await _client.send(req);
+      if (kDebugMode && cloud)
+        debugPrint('PHub chat provider HTTP ${reply.statusCode}');
       if (reply.statusCode != 200) {
         await reply.stream.listen(null).cancel();
         final status = reply.statusCode;

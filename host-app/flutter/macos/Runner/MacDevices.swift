@@ -192,7 +192,7 @@ struct MacServiceInstallation {
   func list(running: Bool) -> [[String: Any]] {
     guard let pkg = installed else { return [] }
     return [["id": counter.id,
-      "title": counter.title, "description": "v\(counter.version) · API \(counter.apiVersion) · " + (running ? "运行中" : "已停止"),
+      "title": counter.title,
       "connected": pkg.enabled, "version": counter.version, "apiVersion": counter.apiVersion, "running": running]]
   }
 }

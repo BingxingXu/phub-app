@@ -189,7 +189,6 @@ inline flutter::EncodableValue ServiceList(const std::string& owner, const Score
     auto pkg = ScorePackage(owner, profile.slug);
     if (pkg.state) result.emplace_back(flutter::EncodableMap{
       {Value("id"), Value(profile.id)}, {Value("title"), Value(profile.title)},
-      {Value("description"), Value(std::string("v") + profile.version + " · API " + std::to_string(profile.apiVersion) + (running ? " · 运行中" : " · 已停止"))},
       {Value("version"), Value(profile.version)}, {Value("apiVersion"), Value(profile.apiVersion)},
       {Value("connected"), Value(pkg.state == 2)}, {Value("running"), Value(running)}});
   }

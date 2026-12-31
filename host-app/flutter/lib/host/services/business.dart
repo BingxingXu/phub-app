@@ -19,6 +19,7 @@ import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
 import 'local_apps.dart';
 import 'role_chat.dart';
+import 'rig_skill.dart' show RigFailure;
 import 'role_directory.dart';
 import 'speech_api.dart';
 import 'tiny_asr.dart';
@@ -124,37 +125,45 @@ class StoreItem {
   final String? reason;
 }
 
-String businessError(Object e) =>
-    switch (e is PlatformException ? e.code : '') {
-      'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
-      'local_context' => '本地模型上下文过长，请缩短消息或角色提示词。',
-      'local_inference' => '本地模型生成失败，请检查模型后重试。',
-      'vision_missing' => '当前本地模型缺少视觉组件，请安装组件或切换模型。',
-      'microphone' => '请允许使用麦克风后再按住说话。',
-      'record_short' => '说话时间太短，请重试。',
-      'model_missing' => '请先在「我的」中安装模型或切换到可用模型。',
-      'unavailable' => '此设备暂不支持这项功能。',
-      'foreground_required' => '请将 PHub 切回前台后重试。',
-      'score_local_only' => '请切换到小皮并使用本地模型查询服务状态。',
-      'score_grant_required' => '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。',
-      'account_changed' => '账号已变更，请重新打开。',
-      'unauthorized' => '请先登录或重新授权。',
-      'speech_config' => '请填写 HTTPS 地址、模型和所需的音色 ID。',
-      'speech_key' => '请填写 API 密钥，更换地址时必须重新输入。',
-      'speech_storage' => '无法访问设备的安全存储。',
-      'speech_auth' => '语音服务拒绝了密钥，请检查权限。',
-      'speech_limit' => '语音服务额度不足或请求过于频繁。',
-      'speech_file' => '请选择不超过 25 MB 的音频文件。',
-      'speech_failed' => '语音服务请求或播放失败，请检查地址、模型和网络。',
-      'invalid_role_file' => '请选择包含角色名称和提示词的 JSON 文件。',
-      'invalid_service_file' => '请选择含有效服务 ID 的服务清单 JSON 文件。',
-      'invalid_local_app' => '请选择有效的 Lynx 应用包（.bundle 或 .zip）。',
-      'invalid' => '请检查输入或下载内容。',
-      'offline' => '网络不可用，请检查连接后重试。',
-      'busy' => '当前任务正在运行，请先停止。',
-      'cancelled' => '已取消',
-      _ => '操作未完成，请重试。',
-    };
+String businessError(Object e) => switch (e is PlatformException
+    ? e.code
+    : e is RigFailure
+    ? e.code
+    : '') {
+  'payment_required' => '当前模型额度不足，请检查账户或切换模型。',
+  'rate_limited' => '模型请求过于频繁，请稍后重试。',
+  'provider_unavailable' => '模型服务暂不可用，请切换模型或稍后重试。',
+  'custom_http' => '模型服务拒绝了请求，请检查模型设置。',
+  'incomplete_reply' => '模型未返回完整回复，请稍后重试。',
+  'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
+  'local_context' => '本地模型上下文过长，请缩短消息或角色提示词。',
+  'local_inference' => '本地模型生成失败，请检查模型后重试。',
+  'vision_missing' => '当前本地模型缺少视觉组件，请安装组件或切换模型。',
+  'microphone' => '请允许使用麦克风后再按住说话。',
+  'record_short' => '说话时间太短，请重试。',
+  'model_missing' => '请先在「我的」中安装模型或切换到可用模型。',
+  'unavailable' => '此设备暂不支持这项功能。',
+  'foreground_required' => '请将 PHub 切回前台后重试。',
+  'score_local_only' => '请切换到小皮并使用本地模型查询服务状态。',
+  'score_grant_required' => '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。',
+  'account_changed' => '账号已变更，请重新打开。',
+  'unauthorized' => '请先登录或重新授权。',
+  'speech_config' => '请填写 HTTPS 地址、模型和所需的音色 ID。',
+  'speech_key' => '请填写 API 密钥，更换地址时必须重新输入。',
+  'speech_storage' => '无法访问设备的安全存储。',
+  'speech_auth' => '语音服务拒绝了密钥，请检查权限。',
+  'speech_limit' => '语音服务额度不足或请求过于频繁。',
+  'speech_file' => '请选择不超过 25 MB 的音频文件。',
+  'speech_failed' => '语音服务请求或播放失败，请检查地址、模型和网络。',
+  'invalid_role_file' => '请选择包含角色名称和提示词的 JSON 文件。',
+  'invalid_service_file' => '请选择含有效服务 ID 的服务清单 JSON 文件。',
+  'invalid_local_app' => '请选择有效的 Lynx 应用包（.bundle 或 .zip）。',
+  'invalid' => '请检查输入或下载内容。',
+  'offline' => '网络不可用，请检查连接后重试。',
+  'busy' => '当前任务正在运行，请先停止。',
+  'cancelled' => '已取消',
+  _ => '操作未完成，请重试。',
+};
 
 /// Never reuse a previous owner’s
 /// handles, in-memory messages or pending operations across an identity change.
@@ -644,6 +653,7 @@ class Business extends ChangeNotifier {
     return row;
   }
 
+  final _deviceInstall = ServiceApproval();
   bool get usesServiceInventory =>
       supports('builtInServices') || supports('serviceCatalog');
 
@@ -684,7 +694,14 @@ class Business extends ChangeNotifier {
           'connected': supports('videoPreparation'),
         },
       ],
-      for (final item in scoreRows.cast<Map>()) {...item, 'builtIn': true},
+      for (final item in scoreRows.cast<Map>())
+        {
+          ...item,
+          'builtIn': true,
+          if (item['running'] is bool)
+            'description':
+                "v${item['version']} · API ${item['apiVersion']} · ${item['running'] ? '运行中' : '已停止'}",
+        },
       ...result['items'] as List,
     ];
     return result;
@@ -801,6 +818,29 @@ class Business extends ChangeNotifier {
     String method,
     Map<String, Object?> args,
   ) async {
+    if (method == 'hostManagement' &&
+        args['page'] == 'serviceCatalog' &&
+        supports('androidPlugins')) {
+      final action = args['action'];
+      if (action == 'cancel') {
+        _deviceInstall.revoke();
+      } else if (!signedIn) {
+        throw PlatformException(code: 'unauthorized');
+      } else if (action == 'install') {
+        if (!_deviceInstall.consume(args['id']))
+          throw PlatformException(code: 'service_invalid');
+      } else {
+        _deviceInstall.revoke();
+      }
+      final generation = _deviceInstall.generation;
+      final result = Map<String, dynamic>.from(await _call<Map>(method, args));
+      if (generation != _deviceInstall.generation)
+        throw PlatformException(code: 'cancelled');
+      if (action == 'resolve' || action == 'resolveMarket') {
+        _deviceInstall.offer(result['ticket'] as String);
+      }
+      return result;
+    }
     if (method == 'hostManagement' &&
         usesServiceInventory &&
         !args.containsKey('scope')) {
@@ -1384,6 +1424,7 @@ class Business extends ChangeNotifier {
     if (_replaying != null) unawaited(stopVoice());
     _clearAgent();
     if (busy) unawaited(_stop(_turn!));
+    _deviceInstall.revoke();
     _catalog.cancel();
     speech = SpeechPreferences('');
     playback.stop();

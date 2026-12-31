@@ -92,6 +92,64 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test(
+    'service install consumes one owner-bound approval even on failure',
+    () async {
+      state['capabilities'] = ['androidPlugins', 'flutterPages'];
+      state['signedIn'] = true;
+      await business.refresh();
+      var installed = 0;
+      const device = MethodChannel('phub/device/v1');
+      addTearDown(() => messenger.setMockMethodCallHandler(device, null));
+      messenger.setMockMethodCallHandler(device, (call) async {
+        final args = call.arguments as Map;
+        if (args['action'] == 'resolve') return {'ticket': 'grant-1'};
+        if (args['action'] == 'install') {
+          installed++;
+          throw PlatformException(code: 'failed');
+        }
+        return {};
+      });
+      Future<Map> invoke(String action, String id) => business.androidCall(
+        'hostManagement',
+        {'page': 'serviceCatalog', 'action': action, 'id': id},
+      );
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      await invoke('resolve', 'service');
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      await invoke('resolve', 'service');
+      await invoke('cancel', 'service');
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(installed, 1);
+    },
+  );
+
+  test('cloud errors distinguish rate limits, credit and availability', () {
+    final messages = {
+      for (final code in [
+        'payment_required',
+        'rate_limited',
+        'provider_unavailable',
+        'unknown',
+      ])
+        businessError(PlatformException(code: code)),
+    };
+    expect(messages, hasLength(4));
+  });
+
   test('market filters the verified catalog and never trusts a private installation', () async {
     native['market'] = (_) => [
       for (final build in ['A', 'B'])
