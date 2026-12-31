@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:phub_media/phub_media.dart';
 
 import '../services/business.dart';
+import '../services/role_transport.dart' show RoleTransport;
 import 'profile_route.dart';
 import '../services/speech_api.dart';
 import 'speech_api_page.dart';

@@ -866,24 +866,27 @@ extension MacAccount {
       }
       catalogRequest("newapi-credentials", body: [:], signed: true) { result in
         done(result.flatMap { row in
-          guard let address = row["baseUrl"] as? String, let base = URL(string: address),
-                let secret = row["apiKey"] as? String,
-                base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,
-                base.query == nil, base.fragment == nil, (1...8192).contains(secret.utf8.count),
-                secret.utf8.allSatisfy({ (33...126).contains($0) })
+          guard let plan = try? BundledRig.host("cloudCredentials", row),
+                let address = plan["base"] as? String, let base = URL(string: address),
+                let ttl = plan["ttlSeconds"] as? Int, let secret = row["apiKey"] as? String
           else { return .failure(BusinessError("unavailable")) }
-          self.modelCredentials = (user, base, secret, ProcessInfo.processInfo.systemUptime + 300)
+          self.modelCredentials = (user, base, secret, ProcessInfo.processInfo.systemUptime + Double(ttl))
           return .success(ChatAccess(base: base, key: secret, model: selected))
         })
       }
     }
-    if let selected = model ?? chatModels.first?["id"], !selected.isEmpty { return resolve(selected) }
+    func choice() -> String? {
+      let input: [String:Any] = ["model":model ?? "", "ids":self.chatModels.compactMap { $0["id"] }]
+      return (try? BundledRig.host("chatChoice", input))?["model"] as? String
+    }
+    guard let selected = choice() else { return done(.failure(BusinessError("invalid"))) }
+    if !selected.isEmpty { return resolve(selected) }
     catalogRequest("models", signed: true) { result in
       switch result {
       case .failure(let error): done(.failure(error))
       case .success(let row):
         self.chatModels = row["models"] as? [[String: String]] ?? []
-        guard let first = self.chatModels.first?["id"] else { return done(.failure(BusinessError("unavailable"))) }
+        guard let first = choice(), !first.isEmpty else { return done(.failure(BusinessError("unavailable"))) }
         resolve(first)
       }
     }
@@ -893,16 +896,17 @@ extension MacAccount {
                      select: (String?) throws -> Void, completion: @escaping PageReply) throws {
     guard session != nil, configured else { throw BusinessError("unauthorized") }
     func snapshot(_ name: String, _ id: String?) -> [String: Any] {
-      var result: [String: Any] = ["cloud": true, "cloudModels": chatModels, "engine": name]
+      var result: [String: Any] = ["cloud": true, "cloudModels": chatModels, "cloudRefresh": chatModels.isEmpty, "engine": name]
       result["selected"] = id
       return result
     }
     switch args["action"] as? String {
     case "read": completion(.success(snapshot(engine, selected)))
     case "cloud":
-      guard let id = args["id"] as? String, id.isEmpty || chatModels.contains(where: { $0["id"] == id })
-      else { throw BusinessError("invalid") }
-      let choice = id.isEmpty ? nil : id
+      guard let id = args["id"] as? String else { throw BusinessError("invalid") }
+      let plan = try BundledRig.host("chatChoice", ["save":true, "model":id, "ids":chatModels.compactMap { $0["id"] }])
+      guard plan["deny"] == nil else { throw BusinessError("invalid") }
+      let choice = plan["selection"] as? String
       try select(choice)
       completion(.success(snapshot("cloud", choice)))
     case "cloudList":
@@ -929,7 +933,9 @@ extension MacAccount {
     guard let base = modelAPI ? auth : release, var parts = URLComponents(url: base.appendingPathComponent(route),
       resolvingAgainstBaseURL: false) else { return completion(.failure(BusinessError("unavailable"))) }
     if path == "models" {
-      parts.query = "select=model_id,display_name,type,tags,enabled&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc"
+      guard let query = (try? BundledRig.host("chatCatalog", [:]))?["query"] as? String
+        else { return completion(.failure(BusinessError("unavailable"))) }
+      parts.query = query
     }
     if !query.isEmpty { parts.queryItems = query }
     guard let url = parts.url else { return completion(.failure(BusinessError("invalid"))) }

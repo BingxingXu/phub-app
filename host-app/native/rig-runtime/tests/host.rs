@@ -595,3 +595,70 @@ fn local_video_journal_requires_original_media_and_complete_sample_blocks() {
         assert!(!sample(&stale));
     }
 }
+
+#[test]
+fn cloud_choice_is_shared_by_picker_and_dispatch_and_never_replaces_an_explicit_id() {
+    let catalog = core(
+        "chatModels",
+        json!({"rows":[
+          {"type":"chat","model_id":"late","sort_order":30,"tags":["recommended"]},
+          {"type":"chat","model_id":"normal","sort_order":1},
+          {"type":"vision","model_id":"first","sort_order":5,"tags":["recommended"]},
+          {"type":"tts","model_id":"voice","sort_order":0}
+        ]}),
+    );
+    assert_eq!(catalog["default"], "first");
+    let ids = json!(["first", "late", "normal"]);
+    let choose = |selected: &str, save: bool| {
+        core(
+            "chatChoice",
+            json!({"ids":ids,"model":selected,"save":save}),
+        )
+    };
+    assert_eq!(choose("", false)["model"], "first");
+    assert_eq!(choose("", true)["selection"], Value::Null);
+    assert_eq!(choose("late", true)["selection"], "late");
+    assert_eq!(choose("gone", true)["deny"], "invalid");
+    assert_eq!(choose("gone", false)["model"], "gone");
+    assert_eq!(
+        core("chatChoice", json!({"ids":[],"model":""}))["model"],
+        ""
+    );
+    let req = json!({"role":"role","engine":"cloud","requested":"cloud","signedIn":true,"ids":ids,"model":""});
+    assert_eq!(core("modelAccess", req.clone())["model"], "first");
+    let mut changed = req;
+    changed["ids"] = json!(["new"]);
+    assert_eq!(core("modelAccess", changed)["model"], "new");
+}
+
+#[test]
+fn credentials_have_one_base_and_no_key_in_the_response() {
+    for (base, valid) in [
+        ("https://example.org/api", true),
+        ("https://example.org/api/v1/", true),
+        ("https://user@example.org/", false),
+        ("http://example.org", false),
+        ("https://example.org/?key=q", false),
+        ("https://example.org/#part", false),
+        ("https://example.org:0", false),
+    ] {
+        let result = core(
+            "cloudCredentials",
+            json!({"baseUrl":base,"apiKey":"example-secret"}),
+        );
+        assert_eq!(result["ok"], valid);
+        if valid {
+            assert_eq!(result["base"], "https://example.org/api/v1");
+        }
+        assert!(!result.to_string().contains("example-secret"));
+    }
+    for key in ["", "a b", "\r\nsecret"] {
+        assert_eq!(
+            core(
+                "cloudCredentials",
+                json!({"baseUrl":"https://example.org","apiKey":key})
+            )["ok"],
+            false
+        );
+    }
+}

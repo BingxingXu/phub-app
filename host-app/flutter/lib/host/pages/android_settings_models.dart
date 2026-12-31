@@ -133,6 +133,7 @@ extension _ModelSettings on _SettingsState {
         ? b.speech.active(SpeechKind.tts) == null && data['mode'] == 'PHUB'
         : data['engine'] == 'cloud';
     final items = rows('cloudModels');
+    final recommended = voice ? null : RoleTransport.defaultLabel(items);
     final background = data.containsKey('cloudRefresh');
     return group(context.tr('PHub 云端'), [
       if (data['cloud'] != true)
@@ -145,7 +146,9 @@ extension _ModelSettings on _SettingsState {
         ),
         if (!voice)
           choice(
-            context.tr('自动选择'),
+            recommended == null
+                ? context.tr('自动选择')
+                : context.tr('跟随推荐（{0}）', [recommended]),
             selected && data['selected'] == null,
             working ? null : () => run('cloud', args: {'id': ''}),
           ),

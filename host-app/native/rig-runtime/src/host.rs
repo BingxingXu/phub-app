@@ -432,6 +432,9 @@ fn session_step(v: &Value) -> Result<Value> {
 
 pub fn run(v: &Value) -> Result<Value> {
     match string(&v["op"])? {
+        "chatCatalog" => Ok(super::provider::catalog_query()),
+        "chatChoice" => super::provider::choice_plan(v),
+        "cloudCredentials" => super::provider::credentials(v),
         "chatModels" => super::provider::models(v),
         "modelAccess" => super::provider::access(v),
         "roleSave" => {

@@ -545,6 +545,10 @@ const _english = <String, String>{
   'PHub 云端': 'PHub Cloud',
   '选择云端模型后，将对话上下文发往 PHub。': 'Cloud models send chat context to PHub.',
   '自动选择': 'Automatic',
+  '跟随推荐（{0}）': 'Follow recommendation ({0})',
+  '模型响应超时，请稍后重试或切换模型。': 'The model timed out. Try again later or switch models.',
+  '模型没有返回可显示的内容，请重试或切换模型。': 'The model returned no visible content. Try again or switch models.',
+  '模型地址或凭据无效，请检查模型设置。': 'Check the model endpoint and credentials.',
   '当前模型：{0}': 'Current model: {0}',
   '试听和自动朗读会将朗读文本发送至 PHub，并消耗积分。':
       'Previews and automatic narration send the text to PHub and use credits.',

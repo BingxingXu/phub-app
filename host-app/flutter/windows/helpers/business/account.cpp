@@ -898,10 +898,10 @@ std::string CustomModel::Send(const std::string& system,const std::string& input
 }
 
 static Json ModelCatalog(Account& account) {
-  auto rows = Authorized(account, L"/rest/v1/ai_models?select=model_id,display_name,type,tags,enabled"
-      L"&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc",
+  auto query=HostCore("chatCatalog",Json::object()).at("query").get<std::string>();
+  auto rows = Authorized(account, Wide("/rest/v1/ai_models?"+query).c_str(),
       L"GET", nullptr, nullptr, nullptr, 0, true);
-  return HostCore("chatModels", {{"rows",std::move(rows)}}).at("models");
+  return HostCore("chatModels", {{"rows",std::move(rows)}});
 }
 
 CustomModel CloudAccess(Account& account, const std::string& model, const std::string& role,
@@ -910,7 +910,7 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
     throw Failure{"unauthorized"};
   if (role != kBuiltin && !CardId(role)) throw Failure{"unauthorized"};
   struct Cached {
-    std::string session, address, key, fallback;
+    std::string session, address, key;
     ULONGLONG expires = 0;
   };
   static std::mutex lock;
@@ -921,17 +921,17 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
     cached = {};
     const auto data = Authorized(account, L"/functions/v1/newapi-credentials", L"POST",
                                  Json::object(), nullptr, nullptr, 0, true);
-    auto base = data.at("baseUrl").get<std::string>();
-    while (!base.empty() && base.back() == '/') base.pop_back();
-    if (base.size() < 3 || base.compare(base.size() - 3, 3, "/v1")) base += "/v1";
-    cached = {account.access, base + "/chat/completions", data.at("apiKey").get<std::string>(), "", GetTickCount64() + 300000};
+    const auto plan=HostCore("cloudCredentials",data);
+    cached = {account.access, plan.at("base").get<std::string>()+"/chat/completions",
+              data.at("apiKey").get<std::string>(), GetTickCount64()+plan.at("ttlSeconds").get<ULONGLONG>()*1000};
   }
-  if (model.empty() && cached.fallback.empty()) {
-    auto rows = ModelCatalog(account);
-    if (rows.empty()) throw Failure{"unavailable"};
-    cached.fallback = rows.front().at("id").get<std::string>();
+  auto selected=model;
+  if (selected.empty()) {
+    auto catalog=ModelCatalog(account);
+    if (!catalog.at("default").is_string()) throw Failure{"unavailable"};
+    selected=catalog.at("default").get<std::string>();
   }
-  CustomModel endpoint{cached.address, model.empty() ? cached.fallback : model, cached.key, ""};
+  CustomModel endpoint{cached.address, selected, cached.key, ""};
   CustomPath(endpoint);
   if (cancelled || RestoreAccount().owner != account.owner) throw Failure{"cancelled"};
   return endpoint;
@@ -1089,7 +1089,7 @@ void AccountPage::Run(Account& account) {
   }
   if (!account.SignedIn()) throw Failure{"unauthorized"};
   if (page == "profile.model") {
-    const auto rows = ModelCatalog(account);
+    const auto rows = ModelCatalog(account).at("models");
     for (const auto& row : rows)
       models.emplace_back(row.at("id").get<std::string>(), row.at("label").get<std::string>());
     return;

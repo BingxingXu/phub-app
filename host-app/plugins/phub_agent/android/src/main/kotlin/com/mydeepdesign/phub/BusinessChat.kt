@@ -396,7 +396,12 @@ internal class BusinessChat(
                     }
                 }
                 verify()
+                val catalog = owner.signedIn?.takeIf { engine() == "cloud" && selected.isNullOrBlank() }?.let { user ->
+                    CloudCatalog.decode(preferences.getString(CloudCatalog.key(user,false),null))
+                        .takeIf { it.fresh(System.currentTimeMillis()) }
+                }
                 val plan = HostCore.call("modelAccess", org.json.JSONObject()
+                    .put("ids",catalog?.let { org.json.JSONArray(it.models.map { m -> m.first }) })
                     .put("requested", args["engine"]).put("engine", engine())
                     .put("role", role(args).id).put("signedIn", cloud)
                     .put("model", selected)

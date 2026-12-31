@@ -828,7 +828,7 @@ struct WindowsBusiness::Impl {
     for (const auto& model : models)
       rows.emplace_back(Map{{Value("id"), Value(model.first)}, {Value("label"), Value(model.second)}});
     Map result{{Value("engine"), Value(guest.engine)}, {Value("cloud"), Value(CloudReady())},
-               {Value("cloudModels"), Value(rows)}};
+               {Value("cloudModels"), Value(rows)}, {Value("cloudRefresh"), Value(models.empty())}};
     if (!guest.cloudModel.empty()) result.emplace(Value("selected"), Value(guest.cloudModel));
     const int selectedIndex = local::SelectedWeight(guest.localModel);
     if (guest.engine == "local" && selectedIndex >= 0)
@@ -2693,12 +2693,14 @@ struct WindowsBusiness::Impl {
         }
         if (action == "cloud") {
           const auto& id = Text(args, "id");
-          if (!id.empty() && std::none_of(models.begin(), models.end(),
-              [&](const auto& entry) { return entry.first == id; })) throw Failure{"invalid"};
+          std::vector<std::string> ids;
+          for (const auto& item : models) ids.push_back(item.first);
+          const auto choice=local::HostCore("chatChoice",{{"save",true},{"model",id},{"ids",ids}});
+          if (choice.contains("deny")) throw Failure{"invalid"};
           if (job) throw Failure{"busy"};
           local::UpdateGuest(account.owner, [&](local::Guest& guest) {
             guest.engine = "cloud";
-            guest.cloudModel = id;
+            guest.cloudModel = choice.at("selection").is_null() ? std::string() : choice.at("selection").get<std::string>();
           });
           SelectEngine("cloud");
         } else if (action != "read") throw Failure{"invalid"};
@@ -2905,7 +2907,9 @@ struct WindowsBusiness::Impl {
       if (method == "modelAccess") {
         if (Text(args,"revision") != std::to_string(role.revision)) throw Failure{"cancelled"};
         if (!available) throw Failure{"unavailable"};
-        const auto plan = local::HostCore("modelAccess",{{"engine",guest.engine},{"requested",Text(args,"engine")},
+        std::vector<std::string> ids;
+        for (const auto& item : models) ids.push_back(item.first);
+        const auto plan = local::HostCore("modelAccess",{{"engine",guest.engine},{"requested",Text(args,"engine")},{"ids",ids},
           {"role",role.id},{"signedIn",CloudReady()},{"model",guest.cloudModel},
           {"refresh",args.count(Value("refresh")) && Argument<bool>(args,"refresh")}});
         if (plan.contains("deny")) {

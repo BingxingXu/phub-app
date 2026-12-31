@@ -52,7 +52,6 @@ internal class HostNewApi(
 
     private class Credentials(val session: String, val base: HttpUrl, val key: String, val expires: Long) {
         val voices = mutableMapOf<String, String>()
-        var defaultModel: String? = null
     }
     @Volatile private var cache: Credentials? = null
 
@@ -60,12 +59,10 @@ internal class HostNewApi(
         cache?.takeIf { it.session == token && now() < it.expires }?.let { return it }
         cache = null
         val data = JSONObject(supabase(token, "functions/v1/newapi-credentials", call, JSONObject()))
-        val url = requireNotNull((data.get("baseUrl") as String).trimEnd('/').toHttpUrlOrNull())
-        val key = data.get("apiKey") as String
-        require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
-            url.query == null && url.fragment == null && key.length in 1..8192 && key.all { it.code in 33..126 })
-        val base = if (url.encodedPath.endsWith("/v1")) url else url.newBuilder().addPathSegment("v1").build()
-        return Credentials(token, base, key, now() + 300_000).also { cache = it }
+        val plan = HostCore.call("cloudCredentials",data)
+        val base = requireNotNull(plan.getString("base").toHttpUrlOrNull())
+        return Credentials(token,base,data.getString("apiKey"),now() + 1000L * plan.getLong("ttlSeconds"))
+            .also { cache = it }
     }
 
     // A model 401 invalidates only the model key. Supabase 401s are handled by the session owner.
@@ -128,9 +125,9 @@ internal class HostNewApi(
     }
 
     fun cloudModels(token: String, voice: Boolean, call: HostChatCall? = null): List<Pair<String,String>> {
-        val type = if (voice) "eq.tts" else "in.(chat,vision)"
-        val rows = JSONArray(supabase(token, "rest/v1/ai_models?select=model_id,display_name,type,tags,enabled" +
-            "&type=$type&enabled=eq.true&order=sort_order.asc,display_name.asc", call))
+        val query = if (voice) "select=model_id,display_name,type,tags,enabled&type=eq.tts&enabled=eq.true&order=sort_order.asc,display_name.asc"
+            else HostCore.call("chatCatalog",JSONObject()).getString("query")
+        val rows = JSONArray(supabase(token, "rest/v1/ai_models?$query", call))
         if (!voice) {
             val models = HostCore.call("chatModels", JSONObject().put("rows", rows)).getJSONArray("models")
             return (0 until models.length()).map { models.getJSONObject(it).let { row ->
@@ -164,8 +161,10 @@ internal class HostNewApi(
     }
 
     private fun endpoint(access: Credentials, model: String?, call: HostChatCall?): HostCustomModel.Endpoint {
-        val selected = model?.takeIf { it.isNotBlank() } ?: synchronized(access) {
-            access.defaultModel ?: cloudModels(access.session, false, call).firstOrNull()?.first?.also { access.defaultModel = it }
+        val selected = model?.takeIf { it.isNotBlank() } ?: run {
+            val ids = cloudModels(access.session,false,call).map { it.first }
+            HostCore.call("chatChoice",JSONObject().put("ids",JSONArray(ids)))
+                .getString("model").takeIf { it.isNotEmpty() }
         } ?: throw HostChatException("unavailable", "没有可用的对话模型。")
         return requireNotNull(HostCustomModel.Endpoint.parse(access.base.toString(), selected, access.key))
     }

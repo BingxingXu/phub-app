@@ -8,9 +8,11 @@ import org.json.JSONObject
 internal data class CloudCatalog(val models: List<Pair<String, String>>, val updated: Long) {
     fun contains(id: String) = models.any { it.first == id }
 
+    fun fresh(now: Long) = models.isNotEmpty() && now - updated in 0 until 6 * 3600_000L
+
     fun snapshot(now: Long) = mapOf(
         "cloudModels" to models.map { mapOf("id" to it.first, "label" to it.second) },
-        "cloudRefresh" to (models.isEmpty() || now - updated !in 0 until 6 * 3600_000L),
+        "cloudRefresh" to !fresh(now),
     )
 
     fun encode(): String {

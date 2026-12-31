@@ -294,8 +294,10 @@ internal class FlutterSettings(
         when (action) {
             "cloud" -> {
                 if (account == null || auth == null) throw BusinessFailure("unauthorized")
-                val id = args.string("id").ifEmpty { null }
-                require(id == null || catalog(false).contains(id))
+                val choice = HostCore.call("chatChoice",org.json.JSONObject().put("save",true)
+                    .put("model",args.string("id")).put("ids",org.json.JSONArray(catalog(false).models.map { it.first })))
+                require(!choice.has("deny"))
+                val id = choice.opt("selection") as? String
                 check(custom.selectCustom(false))
                 check(prefs.edit().putString(key, id).putString(engineKey, "cloud").commit())
             }
