@@ -20,6 +20,22 @@ void main() {
       {'role': 'assistant', 'text': '你好呀'},
     ],
   };
+  test(
+    'English time question uses the phone clock instead of old turns',
+    () async {
+      final events = <ChatStep>[];
+      final reply = await RoleChatTurn().run(
+        {'role': 'alice', 'text': 'What time is it now?'},
+        (args) async => {'text': args['toolReply'] ?? 'model guess'},
+        (_) {},
+        events.add,
+        readContext: read,
+      );
+      expect(events.last.name, 'local_time');
+      expect(reply['text'], events.last.result);
+    },
+  );
+
   test('role FFI commits the exact MCP response once', () async {
     final turn = RoleChatTurn();
     final labels = <ChatStep>[];

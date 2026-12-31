@@ -76,8 +76,9 @@ class RoleChatTurn {
     final time =
         args['attachment'] == null &&
         RegExp(
-          r'^(?:/time|(?:请问)?(?:现在|今天)?(?:几点(?:了|钟)?|几月几号|星期几|日期|时间))[?？。！! ]*$',
-        ).hasMatch(prompt);
+          r'^(?:/time|what time is it(?: now)?|(?:请问)?(?:现在|今天)?(?:几点(?:了|钟)?|几月几号|星期几|日期|时间))[?？。！! ]*$',
+          caseSensitive: false,
+        ).hasMatch(prompt.trim());
     final tools = <String, RigTool>{};
     String? clockResult;
     if (time) {
