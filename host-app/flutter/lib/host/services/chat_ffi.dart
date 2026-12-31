@@ -31,6 +31,10 @@ Future<Object?> chatData(Map<String, Object?> input) =>
 Map? counterDecision(Map<String, Object?> input) =>
     _exchange({...input, 'op': 'counter'}) as Map?;
 
+/// Receives only the dependency list and journal, never the media or credentials.
+Map? videoCheckpoint(Map<String, Object?> input) =>
+    _exchange({...input, 'op': 'videoCheckpoint'}) as Map?;
+
 /// Pure, bounded validation on save. No database or IO on the UI isolate.
 Map normalizeRoleEdit({
   required String name,

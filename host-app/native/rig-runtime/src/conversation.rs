@@ -17,6 +17,9 @@ fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 
 fn run(v: &Value) -> Result<Value> {
     let op = required(v, "op")?;
+    if op == "videoCheckpoint" {
+        return Ok(super::video::checkpoint(v).unwrap_or(Value::Null));
+    }
     if op == "counter" {
         return Ok(counter(v).unwrap_or_else(|code| json!({"error":code})));
     }

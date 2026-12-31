@@ -263,6 +263,118 @@ void main() {
   });
 
   test(
+    'market snapshots cannot install stale offers or remove unlisted records',
+    () async {
+      final old = Completer<List>();
+      native['market'] = (args) => args['query'] == 'old'
+          ? old.future
+          : [
+              {'id': 'new', 'title': 'new', 'available': true},
+            ];
+      native['download'] = (_) => true;
+      native['remove'] = (_) => true;
+      final first = business.items(false, 'old');
+      await business.items(false, 'new');
+      old.complete([
+        {'id': 'old', 'title': 'old', 'available': true},
+      ]);
+      await expectLater(first, throwsA(isA<PlatformException>()));
+      for (final (remove, id) in [(false, 'old'), (true, 'new')]) {
+        await expectLater(
+          business.changeItem(remove, id),
+          throwsA(isA<PlatformException>()),
+        );
+      }
+      final done = Completer<bool>();
+      native['download'] = (_) => done.future;
+      final install = business.changeItem(false, 'new');
+      await expectLater(
+        business.changeItem(false, 'new'),
+        throwsA(isA<PlatformException>()),
+      );
+      done.complete(true);
+      expect(await install, true);
+      expect(requests('download'), hasLength(1));
+      expect(requests('remove'), isEmpty);
+      state['scope'] = 'owner:2';
+      await business.refresh();
+      await expectLater(
+        business.changeItem(false, 'new'),
+        throwsA(isA<PlatformException>()),
+      );
+    },
+  );
+
+  test('expired account reads retire grants and never retry a write', () async {
+    state['capabilities'] = ['flutterPages'];
+    await business.refresh();
+    native['hostAccount'] = (_) => {
+      'grants': [
+        {
+          'appId': 'a',
+          'name': 'A',
+          'granted': ['auth_base'],
+        },
+      ],
+    };
+    await business.androidCall('hostAccount', {
+      'page': 'profile.auth',
+      'action': 'read',
+    });
+    native['hostAccount'] = (_) =>
+        throw PlatformException(code: 'unauthorized');
+    await expectLater(
+      business.androidCall('hostAccount', {
+        'page': 'profile.redeem',
+        'action': 'redeem',
+        'code': 'valid',
+      }),
+      throwsA(isA<PlatformException>()),
+    );
+    native['hostAccount'] = (_) => {};
+    await expectLater(
+      business.androidCall('hostAccount', {
+        'page': 'profile.auth',
+        'action': 'revoke',
+        'appId': 'a',
+        'permission': 'auth_base',
+      }),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(requests('hostAccount'), hasLength(2));
+  });
+
+  test('profile writes require a revision and exactly one avatar operation at most', () async {
+    state['capabilities'] = ['flutterPages'];
+    await business.refresh();
+    native['hostAccount'] = (_) => {};
+    const draft = {
+      'page': 'profile.profile',
+      'action': 'save',
+      'name': ' a ',
+      'bio': ' b ',
+      'version': 'v2',
+    };
+    for (final extra in [
+      {'version': ''},
+      {'selection': 'photo', 'remove': true},
+      {'bio': 'x' * 201},
+    ]) {
+      await expectLater(
+        business.androidCall('hostAccount', {...draft, ...extra}),
+        throwsA(isA<PlatformException>()),
+      );
+    }
+    await business.androidCall('hostAccount', {...draft, 'ignored': 'unused'});
+    expect(requests('hostAccount').single.arguments, {
+      ...draft,
+      'scope': 'owner:1',
+      'name': 'a',
+      'bio': 'b',
+    });
+  });
+
+  test(
     'a temporary state failure restores drafts only for the verified owner',
     () async {
       business.draft = 'keep';

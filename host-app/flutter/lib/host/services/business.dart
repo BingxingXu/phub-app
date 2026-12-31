@@ -804,14 +804,17 @@ class Business extends ChangeNotifier {
       throw PlatformException(code: 'unavailable');
     }
     final page = args['page'];
-    if (method == 'hostAccount' &&
-        (page == 'login' || page == 'profile.auth')) {
-      return _accountPolicy.invoke(
+    if (method == 'hostAccount') {
+      final result = await _accountPolicy.invoke(
         scope,
         signedIn,
         args,
         (request) => _call<Map>(method, request),
       );
+      if (args['action'] == 'save' || result['redeemed'] == true) {
+        accountRevision++;
+      }
+      return result;
     }
     if (method == 'hostSettings' &&
         page is String &&
@@ -891,10 +894,6 @@ class Business extends ChangeNotifier {
         args['page'] == 'role.directory' &&
         args['action'] == 'list') {
       return roleDirectory(result);
-    }
-    if (method == 'hostAccount' &&
-        (args['action'] == 'save' || result['redeemed'] == true)) {
-      accountRevision++;
     }
     return result;
   }
@@ -1357,6 +1356,8 @@ class Business extends ChangeNotifier {
     _chatVersion = 0;
     _localOwner = storageKey = scope = name = model = roleId = '';
     streaming.clear();
+    _marketReads.clear();
+    _marketRows.clear();
     _accountPolicy.reset();
     _memoryOffers.clear();
     _replayRevision++;
@@ -2185,7 +2186,39 @@ class Business extends ChangeNotifier {
     }
   }
 
+  // Offers and downloads have separate, owner-scoped handles. A later
+  // query invalidates the older response even when the transport cannot cancel.
+  final _marketReads = <bool, int>{};
+  final _marketRows = <bool, List<StoreItem>>{};
+  final _marketWrites = <(String, String)>{};
+  int _marketSequence = 0;
+
+  StoreItem _marketItem(bool downloaded, String id) {
+    final matches = _marketRows[downloaded]
+        ?.where((row) => row.id == id)
+        .toList();
+    if (id.isEmpty || matches == null || matches.length != 1) {
+      throw PlatformException(code: 'stale_entry');
+    }
+    return matches.single;
+  }
+
   Future<List<StoreItem>> items(
+    bool downloaded,
+    String query, {
+    String? selection,
+  }) async {
+    final ticket = ++_marketSequence;
+    _marketReads[downloaded] = ticket;
+    final rows = await _listMarket(downloaded, query, selection: selection);
+    if (_marketReads[downloaded] != ticket) {
+      throw PlatformException(code: 'cancelled');
+    }
+    _marketRows[downloaded] = List.unmodifiable(rows);
+    return rows;
+  }
+
+  Future<List<StoreItem>> _listMarket(
     bool downloaded,
     String query, {
     String? selection,
@@ -2286,10 +2319,18 @@ class Business extends ChangeNotifier {
     ];
   }
 
-  Future<bool> openPrivate(String id) => _call<bool>('openPrivate', {'id': id});
+  Future<bool> openPrivate(String id) async {
+    if (!signedIn || !_marketItem(false, id).ownerOnly) {
+      throw PlatformException(code: 'unauthorized');
+    }
+    return _call<bool>('openPrivate', {'id': id});
+  }
 
   Future<String> privateTarget(StoreItem item) async {
-    if (!item.ownerOnly || !signedIn || !supports('privateMarket')) {
+    if (!item.ownerOnly ||
+        !signedIn ||
+        !supports('privateMarket') ||
+        _marketItem(false, item.id).target != item.target) {
       throw PlatformException(code: 'unauthorized');
     }
     final target = await _call<String>('openPrivate', {'id': item.id});
@@ -2299,8 +2340,34 @@ class Business extends ChangeNotifier {
     return target;
   }
 
-  Future<bool> changeItem(bool remove, String id) =>
-      _call<bool>(remove ? 'remove' : 'download', {'id': id});
+  Future<bool> changeItem(bool remove, String id) async {
+    final item = _marketItem(remove, id);
+    if (item.ownerOnly ||
+        item.copy != null ||
+        item.package != null ||
+        (!remove && !item.available)) {
+      throw PlatformException(code: 'unavailable');
+    }
+    final key = (scope, id);
+    if (!_marketWrites.add(key)) throw PlatformException(code: 'busy');
+    try {
+      final changed = await _call<bool>(remove ? 'remove' : 'download', {
+        'id': id,
+      });
+      if (changed) {
+        // No in-flight snapshot can describe the newly committed records.
+        _marketReads.clear();
+        _marketRows[remove] = [
+          for (final row in _marketRows[remove] ?? const <StoreItem>[])
+            if (row.id != id) row,
+        ];
+      }
+      return changed;
+    } finally {
+      _marketWrites.remove(key);
+    }
+  }
+
   Future<List<Map>> connectedItems(bool services) async {
     if (services && usesServiceInventory) {
       return ((await _servicePage('list', null))['items'] as List).cast<Map>();

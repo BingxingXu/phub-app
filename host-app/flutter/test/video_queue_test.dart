@@ -43,6 +43,53 @@ void main() {
     return queue;
   }
 
+  test('local journals only reuse current scores and reject replaced or unprepared hooks', () async {
+    state.addAll({
+      'mediaVersion': 2,
+      'analysisExtensions': [
+        {'id': 'voices', 'digest': 'rev1', 'audio': true},
+        {
+          'id': 'script',
+          'digest': 'rev2',
+          'inputs': ['words'],
+        },
+      ],
+    });
+    final journal = {
+      'sound': false,
+      'plugins': ['rev1'],
+    };
+    clip.addAll({'local': true, 'active': false, 'analysisJournal': journal});
+    final queue = start();
+    Future<Map> read() async =>
+        ((await queue.call({'action': 'read'}))['videos'] as List).single;
+    expect((await read())['pendingAnalysis'], isNull);
+    clip['audioReusable'] = true;
+    final resumed = await read();
+    expect(resumed.containsKey('analysisJournal'), false);
+    expect(resumed['pendingAnalysis'], {...journal, 'reuseAudio': true});
+    clip['analysisJournal'] = {
+      ...journal,
+      'plugins': ['rev2'],
+    };
+    expect((await read())['pendingAnalysis'], isNull);
+    clip['prep'] = {'ready': true};
+    expect((await read())['pendingAnalysis'], clip['analysisJournal']);
+    for (final ids in [
+      ['rev1', 'rev1'],
+      ['rev3'],
+      ['voices'],
+    ]) {
+      clip['analysisJournal'] = {...journal, 'plugins': ids};
+      expect((await read())['pendingAnalysis'], isNull);
+    }
+    clip.remove('analysisJournal');
+    clip['pendingAnalysis'] = journal;
+    final denied = await read();
+    expect(denied['pendingAnalysis'], isNull);
+    expect(denied['interruptedAnalysis'], isTrue);
+  });
+
   test('shared track presentation resolves digests and hides stale recovery during preparation', () async {
     state.addAll({
       'mediaVersion': 2,

@@ -330,6 +330,17 @@ class FlutterRuntimeTest {
             await("service inventory") { shown("已安装的服务") && shown("视频服务") }
             trace("SHARED services and device inventory")
             click(home, "我的", exact = true)
+            click(home, "账号管理")
+            await("guest account") { shown("未登录") && shown("登录") }
+            click(home, "登录", exact = true)
+            // Flutter exposes field labels as hintText on recent Android versions.
+            await("login form") {
+                val fields = visibleNodes(home).filter { it.isEditable && it.isEnabled }
+                fields.size == 2 && fields.any { it.isPassword } && shown("登录 PHub")
+            }
+            back("未登录")
+            back("外观")
+            trace("SHARED guest account and login form")
             click(home, "外观")
             await("appearance options") { shown("跟随系统") && shown("深色") && shown("浅色") }
             back("账号管理")

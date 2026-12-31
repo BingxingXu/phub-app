@@ -513,9 +513,8 @@ class Library {
         if (job_.owner==owner && job_.id==id && (preparingRow || active) && !job_.token.empty())
           row[V("jobId")]=V(job_.token);
         if (!active && !preparingRow) {
-          auto saved=wire::PendingAnalysis(PendingPlan(path),hooks_,summary.prep.count(V("ready"))!=0,
-                                           summary.audioReusable);
-          if (!saved.empty()) row[V("pendingAnalysis")]=V(std::move(saved));
+          auto saved=wire::AnalysisJournal(PendingPlan(path));
+          if (!saved.empty()) row[V("analysisJournal")]=V(std::move(saved));
         }
         auto prep=summary.prep;
         prep[V("occupied")]=V(running && prep_->key!=id);

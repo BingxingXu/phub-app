@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:phub_media/phub_media.dart';
 
+import 'chat_ffi.dart' show videoCheckpoint;
 import 'speech_api.dart';
 import 'video_asr.dart';
 
@@ -120,8 +121,18 @@ class VideoQueue {
       for (final row in entries)
         if (row['digest'] is String) row['digest']: row,
     };
+    late final dependencies = [
+      for (final entry in ExtensionRegistry.fromSnapshot(snapshot).extensions)
+        {
+          'id': entry.id,
+          'digest': entry.digest,
+          'enabled': entry.enabled,
+          'requires': entry.requires.toList(),
+        },
+    ];
     MediaMap project(Map source) {
       final row = MediaMap.from(source);
+      final journal = row.remove('analysisJournal');
       if (row['local'] != true ||
           row['downloading'] == true ||
           row['active'] == true ||
@@ -129,6 +140,25 @@ class VideoQueue {
           row['prep']?['stage'] != null ||
           row['prep']?['occupied'] == true) {
         row.remove('pendingAnalysis');
+      } else {
+        final saved = journal ?? row['pendingAnalysis'];
+        if (saved is Map && !saved.containsKey('selected')) {
+          final checked = videoCheckpoint({
+            'journal': saved,
+            'catalog': dependencies,
+            'deriveAudio': journal != null,
+            'prepared': row['prep']?['ready'] == true,
+            'reusable': row['audioReusable'] == true,
+          });
+          if (checked == null) {
+            // Preserve evidence of unfinished work for the restart warning.
+            // The controller must never treat it as a resumable checkpoint.
+            row['interruptedAnalysis'] = true;
+            row.remove('pendingAnalysis');
+          } else {
+            row['pendingAnalysis'] = checked;
+          }
+        }
       }
       final sources = row.remove('resultSources');
       if (sources is! List) return row;

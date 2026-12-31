@@ -1405,12 +1405,8 @@ final class AppleVideos {
               row["error"] = "部分扩展分析失败"
               row["plugins"] = previous + failed
             }
-            if !active, var plan = Journal.pending(item) {
-              if plan["sound"] as? Bool == false, let ids = plan["plugins"] as? [String],
-                 available.contains(where: { $0.readsAudio && ids.contains($0.id) }) {
-                plan["reuseAudio"] = true
-              }
-              row["pendingAnalysis"] = plan
+            if !active, let plan = Journal.pending(item) {
+              row["analysisJournal"] = plan
             }
             if VideoPreparation.supported || !state.isEmpty { row["prep"] = state }
             rows.append(row)

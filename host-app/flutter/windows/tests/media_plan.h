@@ -89,11 +89,11 @@ static void CheckAnalysisPlan() {
       assert(rerun.at("audioCurves")==curves && rerun.at("eventSlot")==1);
     }
   }
-  const auto pending=PendingAnalysis(savedReuse,hooks,false,true);
-  assert(PlanField<bool>(pending,"reuseAudio") && !PlanField<bool>(pending,"sound"));
+  const auto pending=AnalysisJournal(savedReuse);
+  assert(!pending.count(V("reuseAudio")) && !PlanField<bool>(pending,"sound"));
   assert(std::get<std::string>(PlanField<List>(pending,"plugins").at(0))==b);
-  assert(PendingAnalysis(savedReuse,hooks,false,false).empty());
-  assert(!PendingAnalysis(raw,hooks,true,true).count(V("reuseAudio")));
+  assert(!CanRestore(savedReuse,hooks,false,false) && CanRestore(savedReuse,hooks,false,true));
+  assert(!AnalysisJournal(raw).count(V("reuseAudio")));
   assert(!CanRestore(LocalPlan(false,false,{a,b}),hooks,false,true));
   assert(CanRestore(LocalPlan(false,false,{a,b}),hooks,true,true));
   // Historical clients omit selectedDigests and may select digest aliases.

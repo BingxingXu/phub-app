@@ -11,6 +11,63 @@ fn rpc(method: &str, params: Value) -> io::Result<Value> {
     Ok(reply["result"].clone())
 }
 
+// Resume only local work identified by the original extension digests.
+// Apple and Windows store a physical audio flag and ordered digests. Android
+// additionally pins its reuse choice. No journal can grant a new model call.
+pub(super) fn checkpoint(input: &Value) -> Option<Value> {
+    let saved = input["journal"].as_object()?;
+    if saved
+        .keys()
+        .any(|k| !matches!(k.as_str(), "sound" | "plugins" | "reuseAudio"))
+    {
+        return None;
+    }
+    let sound = saved.get("sound").map_or(Some(false), Value::as_bool)?;
+    let plugins = saved.get("plugins")?.as_array()?;
+    if plugins.len() > 33 || (!sound && plugins.is_empty()) {
+        return None;
+    }
+    let catalog = input["catalog"].as_array()?;
+    let mut seen = std::collections::HashSet::new();
+    let mut audio = false;
+    for value in plugins {
+        let digest = value.as_str()?;
+        if digest.is_empty() || !seen.insert(digest) {
+            return None;
+        }
+        let mut items = catalog.iter().filter(|row| row["digest"] == digest);
+        let ext = items.next()?;
+        if items.next().is_some() || ext["enabled"] != true {
+            return None;
+        }
+        match ext["id"].as_str()? {
+            "builtin.preparation" | "builtin.audio" => return None,
+            _ => (),
+        }
+        for dependency in ext["requires"].as_array()? {
+            match dependency.as_str()? {
+                "builtin.audio" => audio = true,
+                "builtin.preparation" if input["prepared"] == true => (),
+                _ => return None,
+            }
+        }
+    }
+    let reuse = audio && !sound;
+    let pinned = if let Some(flag) = saved.get("reuseAudio") {
+        flag.as_bool()?
+    } else {
+        input["deriveAudio"] == true && reuse
+    };
+    if pinned != reuse || (reuse && input["reusable"] != true) {
+        return None;
+    }
+    let mut result = Value::Object(saved.clone());
+    if reuse {
+        result["reuseAudio"] = Value::Bool(true);
+    }
+    Some(result)
+}
+
 macro_rules! video_tool {
     ($ty:ident,$name:literal) => {
         struct $ty(Value);
