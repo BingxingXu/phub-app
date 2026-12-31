@@ -348,3 +348,24 @@ fn market_paths_bound_cursors_and_separate_owner_credentials() {
         false
     );
 }
+
+#[test]
+fn download_commit_replaces_only_the_expected_revision() {
+    let old = json!({"appId":"a","releaseId":"1","buildId":"r","directory":"a/1/r","verifiedAt":5});
+    let other =
+        json!({"appId":"b","releaseId":"1","buildId":"r","directory":"b/1/r","verifiedAt":2});
+    let new = json!({"appId":"a","releaseId":"2","buildId":"s","directory":"a/2/s","verifiedAt":9});
+    let mut request = json!({"index":{"downloads":[old,other]},"expected":old,"record":new});
+    let commit = core("downloadCommit", request.clone());
+    assert_eq!(commit["index"]["downloads"], json!([new, other]));
+    request["index"] = commit["index"].clone();
+    request["record"] = Value::Null;
+    assert_eq!(core("downloadCommit", request.clone())["ok"], false);
+    request["expected"] = new.clone();
+    assert_eq!(
+        core("downloadCommit", request.clone())["index"]["downloads"],
+        json!([other])
+    );
+    request["index"]["downloads"] = json!([new, new]);
+    assert_eq!(core("downloadCommit", request)["ok"], false);
+}

@@ -104,6 +104,8 @@ class StoreItem {
       kind = row['kind'] as String?,
       id = row['id'] as String,
       target = row['target'] as String? ?? row['id'] as String,
+      inventoryKey =
+          (row['inventoryKey'] ?? row['target'] ?? row['id']) as String,
       remote = row['remote'] == true,
       title = row['title'] as String,
       description = row['description'] as String? ?? '',
@@ -116,7 +118,7 @@ class StoreItem {
   final LocalEntry? copy;
   final PublicPackage? package;
   final String? iconUrl, kind;
-  final String id, target, title, description;
+  final String id, target, title, description, inventoryKey;
   final bool available, installed, remote, ownerOnly;
   final int bytes, verifiedAt;
   final String? reason;
@@ -458,7 +460,12 @@ class Business extends ChangeNotifier {
     }
 
     check();
-    if (remove) return library.remove(entry);
+    if (remove) {
+      await library.remove(entry);
+      check();
+      if (entry.project != null) _retireMarket();
+      return;
+    }
     final args = await library.launch(entry);
     check();
     if (!await _call<bool>('localApps.open', args)) {
@@ -1403,8 +1410,7 @@ class Business extends ChangeNotifier {
     _chatVersion = 0;
     _localOwner = storageKey = scope = name = model = roleId = '';
     streaming.clear();
-    _marketReads.clear();
-    _marketRows.clear();
+    _retireMarket();
     _listedReplays.clear();
     _accountPolicy.reset();
     _memoryOffers.clear();
@@ -2228,7 +2234,14 @@ class Business extends ChangeNotifier {
     _importing = true;
     try {
       final library = await LocalApps.forOwner(owner);
-      return await library.download(item.package!, item.title, current);
+      if (!current()) throw PlatformException(code: 'account_changed');
+      if (!identical(_marketItem(false, item.id), item) || item.ownerOnly) {
+        throw PlatformException(code: 'stale_entry');
+      }
+      final result = await library.download(item.package!, item.title, current);
+      if (!current()) throw PlatformException(code: 'account_changed');
+      _retireMarket();
+      return result;
     } finally {
       _importing = false;
     }
@@ -2389,6 +2402,13 @@ class Business extends ChangeNotifier {
     return target;
   }
 
+  // Platform leases and release handles can change together on a successful
+  // install. A racing read must not restore the superseded download handle.
+  void _retireMarket() {
+    _marketReads.clear();
+    _marketRows.clear();
+  }
+
   Future<bool> changeItem(bool remove, String id) async {
     final item = _marketItem(remove, id);
     if (item.ownerOnly ||
@@ -2397,19 +2417,14 @@ class Business extends ChangeNotifier {
         (!remove && !item.available)) {
       throw PlatformException(code: 'unavailable');
     }
-    final key = (scope, id);
+    final key = (scope, item.inventoryKey);
     if (!_marketWrites.add(key)) throw PlatformException(code: 'busy');
     try {
       final changed = await _call<bool>(remove ? 'remove' : 'download', {
         'id': id,
       });
       if (changed) {
-        // No in-flight snapshot can describe the newly committed records.
-        _marketReads.clear();
-        _marketRows[remove] = [
-          for (final row in _marketRows[remove] ?? const <StoreItem>[])
-            if (row.id != id) row,
-        ];
+        _retireMarket();
       }
       return changed;
     } finally {

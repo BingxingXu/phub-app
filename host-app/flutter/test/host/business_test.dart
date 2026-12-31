@@ -304,6 +304,49 @@ void main() {
     expect(business.error, isNull);
   });
 
+  test('a committed install retires both inventories and blocks conflicting removals', () async {
+    native['market'] = (_) => [
+      {'id': 'offer', 'target': 'app', 'title': 'update', 'available': true},
+    ];
+    native['downloads'] = (_) => [
+      {'id': 'old', 'target': 'app', 'title': 'old'},
+    ];
+    final done = Completer<bool>();
+    native['download'] = (_) => done.future;
+    native['remove'] = (_) => true;
+    await business.items(true, '');
+    await business.items(false, '');
+    final install = business.changeItem(false, 'offer');
+    await expectLater(
+      business.changeItem(true, 'old'),
+      throwsA(isA<PlatformException>()),
+    );
+    done.complete(true);
+    expect(await install, isTrue);
+    await expectLater(
+      business.changeItem(true, 'old'),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(requests('remove'), isEmpty);
+  });
+
+  test('an old install cannot invalidate another owner’s inventory', () async {
+    native['market'] = (_) => [
+      {'id': 'offer', 'target': 'app', 'title': 'update', 'available': true},
+    ];
+    final done = Completer<bool>();
+    native['download'] = (_) => done.future;
+    await business.items(false, '');
+    final install = business.changeItem(false, 'offer');
+    state['scope'] = 'owner:next';
+    await business.refresh();
+    await business.items(false, '');
+    done.complete(true);
+    await expectLater(install, throwsA(isA<PlatformException>()));
+    native['download'] = (_) => true;
+    expect(await business.changeItem(false, 'offer'), isTrue);
+  });
+
   test(
     'market snapshots cannot install stale offers or remove unlisted records',
     () async {

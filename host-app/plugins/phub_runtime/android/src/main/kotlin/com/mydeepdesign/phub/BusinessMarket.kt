@@ -180,8 +180,8 @@ internal class BusinessMarket(
                     .put("digest", record?.buildId).put("wantedDigest", app.buildId)).getBoolean("installed")
                 val valid = app.manifestUrl != null && app.releaseId.isNotBlank() && app.buildId.isNotBlank()
                 mapOf(
-                    "id" to key, "title" to app.name.take(128), "iconUrl" to app.iconUrl,
-                    "kind" to app.kind.wire, "description" to app.description.take(1024),
+                    "id" to key, "inventoryKey" to app.id, "title" to app.name, "iconUrl" to app.iconUrl,
+                    "kind" to app.kind.wire, "description" to app.description,
                     "private" to app.ownerOnly,
                     "installed" to matchesRelease,
                     "available" to valid, "reason" to if (valid) null else "发布信息不可用",
@@ -202,7 +202,7 @@ internal class BusinessMarket(
             val byHandle = store.load(owner.local)
                 .associateBy { handle(it.appId, it.releaseId, it.buildId) }
             byHandle to byHandle.map { (key, record) ->
-                mapOf("id" to key, "title" to record.name, "iconUrl" to icons.getString(record.appId, "").orEmpty(), "bytes" to record.sizeBytes, "verifiedAt" to record.verifiedAt,
+                mapOf("id" to key, "inventoryKey" to record.appId, "title" to record.name, "iconUrl" to icons.getString(record.appId, "").orEmpty(), "bytes" to record.sizeBytes, "verifiedAt" to record.verifiedAt,
                     "available" to (api != null && store.isPresent(record)))
             }
         }

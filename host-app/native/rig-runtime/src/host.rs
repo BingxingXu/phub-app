@@ -123,6 +123,58 @@ fn copy(v: &Value) -> Result<Value> {
     Ok(json!({"installed":installed}))
 }
 
+// The native verifier supplies a receipt, never a URL or path selected by the UI.
+// Compare inside the storage lock, preserving unrelated records byte-for-value.
+fn download_commit(v: &Value) -> Result<Value> {
+    let previous = &v["expected"];
+    let new = &v["record"];
+    let target = if new.is_null() { previous } else { new };
+    let app = string(&target["appId"])?;
+    if app.is_empty() || (!previous.is_null() && previous["appId"] != app) {
+        return Err("invalid");
+    }
+    let mut rows = v["index"]["downloads"].as_array().ok_or("invalid")?.clone();
+    let mut seen = std::collections::HashSet::new();
+    let mut replaced = false;
+    for row in &rows {
+        let id = string(&row["appId"])?;
+        if !seen.insert(id) {
+            return Err("invalid");
+        }
+        if id == app {
+            if previous.is_null()
+                || [
+                    "releaseId",
+                    "buildId",
+                    "manifestSha256",
+                    "directory",
+                    "verifiedAt",
+                ]
+                .iter()
+                .any(|k| row[*k] != previous[*k])
+            {
+                return Err("stale_entry");
+            }
+            replaced = true;
+        }
+    }
+    if replaced == previous.is_null() {
+        return Err("stale_entry");
+    }
+    rows.retain(|row| row["appId"] != app);
+    if !new.is_null() {
+        for key in ["releaseId", "buildId", "directory"] {
+            if string(&new[key])?.is_empty() {
+                return Err("invalid");
+            }
+        }
+        seconds(&new["verifiedAt"])?;
+        rows.push(new.clone());
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row["verifiedAt"].as_u64().unwrap_or_default()));
+    Ok(json!({"index":{"version":1,"downloads":rows}}))
+}
+
 fn market_request(v: &Value) -> Result<Value> {
     let owner = v["private"].as_bool().ok_or("invalid")?;
     let mut path = if owner {
@@ -340,6 +392,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "authStatus" => Ok(json!({"code":auth_status(seconds(&v["status"])?) })),
         "refresh" => Ok(json!({"refresh":expired(v,v["force"]==true)?})),
         "copy" => copy(v),
+        "downloadCommit" => download_commit(v),
         "marketRequest" => market_request(v),
         "marketItems" => market_items(v),
         "catalog" => catalog(v),
