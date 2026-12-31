@@ -443,3 +443,28 @@ fn auth_grants_are_bounded_to_the_selected_permission() {
     assert_eq!(path(ID, "auth_user&scope=auth_base")["error"], "invalid");
     assert_eq!(path("../apps", "auth_base")["error"], "invalid");
 }
+
+#[test]
+fn video_begin_never_reuses_ai_consent_or_job_ids() {
+    let request =
+        json!({"id":"v","busy":false,"prepare":false,"analyze":true,"resume":true,"mailbox":false});
+    let first = core("videoBegin", request.clone());
+    let second = core("videoBegin", request.clone());
+    assert_eq!(first["jobId"].as_str().unwrap().len(), 32);
+    assert_ne!(first["jobId"], second["jobId"]);
+    for k in ["busy", "prepare", "mailbox"] {
+        let mut stale = request.clone();
+        stale[k] = json!(true);
+        assert!(core("videoBegin", stale)["jobId"].is_null());
+    }
+    let mut combined = request.clone();
+    combined["prepare"] = json!(true);
+    combined["mailbox"] = json!(true);
+    combined["resume"] = json!(false);
+    assert_eq!(core("videoBegin", combined.clone())["ok"], true);
+    combined["jobId"] = first["jobId"].clone();
+    assert_eq!(core("videoBegin", combined)["ok"], false);
+    let mut empty = request;
+    empty["analyze"] = json!(false);
+    assert_eq!(core("videoBegin", empty)["ok"], false);
+}

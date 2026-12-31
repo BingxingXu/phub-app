@@ -533,7 +533,7 @@ final class AppleVideos {
   // One submission can span AI preparation and a local pass. Neither a
   // video ID nor a previous submission authorizes cancelling that work.
   struct AnalysisTicket {
-    let id = UUID().uuidString
+    let id: String
     let owner: String
     let unified: Bool
   }
@@ -1252,12 +1252,21 @@ final class AppleVideos {
         return done(.failure(BusinessError("account_changed")))
       }
       guard let live else { return done(.failure(BusinessError("unavailable"))) }
-      if prepare || analyze || deleting {
-        guard self.analysis?.status.active != true, self.preparation?.active != true else {
+      let ticket: AnalysisTicket?
+      if prepare || analyze {
+        let input: Row = ["id":key, "busy":self.analysis?.status.active == true || self.preparation?.active == true,
+                          "prepare":prepare, "analyze":analyze, "resume":resume, "mailbox":args["asrDir"] != nil]
+        guard args["jobId"] == nil, prepare || args["destination"] == nil,
+              let plan = try? BundledRig.host("videoBegin",input)
+        else { return done(.failure(BusinessError("invalid"))) }
+        guard let id = plan["jobId"] as? String else { return done(.failure(BusinessError("busy"))) }
+        ticket = AnalysisTicket(id: id, owner: owner, unified: unified)
+      } else {
+        if deleting && (self.analysis?.status.active == true || self.preparation?.active == true) {
           return done(.failure(BusinessError("busy")))
         }
+        ticket = nil
       }
-      let ticket = prepare || analyze ? AnalysisTicket(owner: owner, unified: unified) : nil
       if let ticket, prepare, let endpoint, let path = args["asrDir"] as? String {
         guard generation == self.preparationEpoch, authorize()?.endpoint?.videoDestination == endpoint.videoDestination else {
           return done(.failure(BusinessError("invalid")))

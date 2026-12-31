@@ -6,7 +6,7 @@ import org.junit.Test
 
 class VideoTracksTest {
     @Test fun progressIsBoundToTheExactOwnerJobVideoAndStage() {
-        val task = DownloadPrep.Task("v","owner",false)
+        val task = DownloadPrep.Task("v","owner",false,"current-job")
         val arg = mapOf("id" to "v","jobId" to task.job,"preparing" to true)
         task.stage = "声音分析 · 31%"
         val reply = task.progress("owner",arg)

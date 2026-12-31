@@ -17,9 +17,8 @@ internal fun validVideoMailbox(dir: java.io.File, vararg roots: java.io.File): B
 
 /** One foreground job per settings engine. The media id has already been scoped by VideoLibrary. */
 internal class DownloadPrep(private val activity: HostFlutterActivity, private val checkOwner: () -> Unit) {
-    internal class Task(val id: String, private val owner: String, val legacy: Boolean) {
+    internal class Task(val id: String, private val owner: String, val legacy: Boolean, val job: String) {
         val call = HostChatCall()
-        val job = java.util.UUID.randomUUID().toString()
         @Volatile var stage = "检查视频"
 
         // On Android both local plugins and preparation publish prep.stage.
@@ -99,18 +98,19 @@ internal class DownloadPrep(private val activity: HostFlutterActivity, private v
     @Synchronized fun start(id: String, target: VideoTarget?, meta: JSONObject?, owner: String,
                             models: java.io.File?, selected: VideoPlan, restart: Boolean, legacy: Boolean): String {
         checkOwner()
-        check(task == null && (target == null || VideoPrepAgent.available))
+        check(target == null || VideoPrepAgent.available)
         if (target != null) {
             val mailbox = requireNotNull(models)
             require(validVideoMailbox(mailbox,activity.cacheDir,activity.codeCacheDir))
         }
         val extensions = selected.resolve(VideoLibrary.available(activity,owner))
         if (extensions.reuseAudio) require(AudioOutputs.reusable(folder(id))) { "声音分析结果已失效" }
-        if (!restart) {
-            // A continuation never carries consent for another cloud request.
-            require(target == null && AnalysisResume.read(folder(id))?.matches(extensions) == true)
-        }
-        val work = Task(id,owner,legacy)
+        val start = HostCore.call("videoBegin", JSONObject().put("id", id).put("busy", task != null)
+            .put("prepare", target != null).put("mailbox", models != null).put("resume", !restart)
+            .put("analyze", extensions.sound || extensions.plugins.isNotEmpty()))
+        if (start.getBoolean("busy")) throw BusinessFailure("busy")
+        if (start.getBoolean("resume")) require(AnalysisResume.read(folder(id))?.matches(extensions) == true)
+        val work = Task(id,owner,legacy,start.getString("jobId"))
         task = work
         failures.remove(id)
         activity.lifecycleScope.launch(Dispatchers.IO) {

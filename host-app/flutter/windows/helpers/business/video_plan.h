@@ -142,6 +142,15 @@ struct Selection {
     return result;
   }
 };
+inline std::string BeginJob(const std::string& key,bool busy,bool prepare,bool analyze,
+                            bool resume,bool mailbox) {
+  try {
+    const auto plan=local::HostCore("videoBegin",{{"id",key},{"busy",busy},{"prepare",prepare},
+        {"analyze",analyze},{"resume",resume},{"mailbox",mailbox}});
+    media::Require(!plan.at("busy").get<bool>(),"busy");
+    return plan.at("jobId").get<std::string>();
+  } catch (const local::Failure&) { throw media::Denied{"invalid_plan"}; }
+}
 inline void CheckJob(const Map& args,const std::string& key,const std::string& jobKey,
                      const std::string& job,bool active,const std::string& action="cancel",
                      bool unified=true,bool preparing=false) {

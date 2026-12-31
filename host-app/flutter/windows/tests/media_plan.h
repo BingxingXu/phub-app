@@ -126,6 +126,11 @@ static void CheckAnalysisPlan() {
   auto replaced=hooks;
   replaced[0].id=std::string(64,'c');
   deny([&]{Selection::Read(request,replaced);});
+  const auto first=BeginJob("clip",false,false,true,true,false);
+  assert(!first.empty() && first!=BeginJob("clip",false,true,true,false,true));
+  bool busy=false;
+  try { BeginJob("clip",true,false,true,false,false); } catch (const phub::media::Denied&) { busy=true; }
+  assert(busy);
   Map cancel{{V("jobId"),V("fresh")}};
   CheckJob(cancel,"clip","clip","fresh",true);
   deny([&]{CheckJob(cancel,"clip","clip","next",true);});

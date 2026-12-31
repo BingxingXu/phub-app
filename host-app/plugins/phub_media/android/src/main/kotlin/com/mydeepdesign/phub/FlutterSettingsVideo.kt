@@ -81,6 +81,7 @@ internal suspend fun videoSettings(
                 check(!task.optBoolean("active"))
                 val (ai, plan, restart) = if (action == "prepare") VideoTimeline.Request(true,selection(),true)
                     else VideoTimeline.request(args,catalog())
+                require("jobId" !in args && (ai || ("destination" !in args && "asrDir" !in args)))
                 if (ai) check(destination != null && destination == args["destination"])
                 val info = task.optJSONObject("prepMeta") ?: JSONObject()
                     .put("video", JSONObject().put("title", task.optString("title").take(120)))

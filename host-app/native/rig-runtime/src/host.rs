@@ -299,6 +299,27 @@ fn public_archive(v: &Value) -> Result<Value> {
         "result":caption(&v["outcome"]).unwrap_or("已完成")}),
     )
 }
+// A local checkpoint never carries permission to run a remote stage.
+// Job identity is allocated here, never supplied by the view or a worker.
+fn video_begin(v: &Value) -> Result<Value> {
+    let flag = |name: &str| v[name].as_bool().ok_or("invalid");
+    let prepare = flag("prepare")?;
+    let analyze = flag("analyze")?;
+    let resume = flag("resume")?;
+    if string(&v["id"])?.trim().is_empty()
+        || v.get("jobId").is_some()
+        || (!prepare && !analyze)
+        || flag("mailbox")? != prepare
+        || (prepare && resume)
+    {
+        return Err("invalid");
+    }
+    if flag("busy")? {
+        return Ok(json!({"busy":true}));
+    }
+    Ok(json!({"jobId":crate::tasks::token()?,"resume":resume,"busy":false}))
+}
+
 fn video_job(v: &Value) -> Result<Value> {
     let key = string(&v["id"])?;
     let job = string(&v["job"])?;
@@ -447,6 +468,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "marketRequest" => market_request(v),
         "marketItems" => market_items(v),
         "catalog" => catalog(v),
+        "videoBegin" => video_begin(v),
         "videoJob" => video_job(v),
         "replayAction" => replay_action(v),
         "replay" => replay(v),

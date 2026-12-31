@@ -312,8 +312,10 @@ class Library {
         Require(DeleteFileW((path+L".analysis-partial").c_str()) || GetLastError()==ERROR_FILE_NOT_FOUND);
         summaries_.erase(key);
       } else if (action=="redo" || action=="analyze" || prepare) {
-        Require(!busy && !preparing,"busy");
-        Require((prepare || frames || sound || !external.empty()) && (!sound || (model.enabled && model.installed)));
+        Require(!args.count(V("jobId")) && (prepare || !args.count(V("destination"))),"invalid_plan");
+        auto token=wire::BeginJob(key,busy || preparing,prepare,frames || sound || !external.empty(),
+                                  resume,args.count(V("asrDir"))!=0);
+        Require(!sound || (model.enabled && model.installed));
         bool needNotes=false,needAudio=false;
         std::vector<Hook> hooks;
         for (const auto& hook:hooks_) if (external.count(hook.id)) {
@@ -349,7 +351,6 @@ class Library {
         }
         // Authorize and sort all stages before any model call. The local stage
         // waits on this exact preparation, never a previous successful file.
-        auto token=NewHandle();
         std::unique_ptr<Analysis> next;
         if (frames || sound || !hooks.empty()) {
           next=std::make_unique<Analysis>(key,path,root,frames,sound,std::move(hooks),resume,std::move(audioRevision),

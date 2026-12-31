@@ -23,7 +23,7 @@ fn text(v: &Value, max: usize) -> Result<&str> {
         .filter(|s| !s.trim().is_empty() && s.len() <= max && !s.contains('\0'))
         .ok_or("invalid_text")
 }
-fn token() -> Result<String> {
+pub(crate) fn token() -> Result<String> {
     let mut b = [0; 16];
     getrandom::fill(&mut b).map_err(|_| "random")?;
     Ok(format!("{:032x}", u128::from_be_bytes(b)))
