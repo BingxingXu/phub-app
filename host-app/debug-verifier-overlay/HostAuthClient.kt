@@ -196,24 +196,42 @@ internal class HostAuthClient(
         return refreshLocked(current)
     }
 
+    fun <T> authorized(verify: () -> Unit = {}, send: (HostSession) -> T): T {
+        var session = requireSession()
+        var attempt = 0
+        while (true) {
+            verify()
+            try {
+                return send(session)
+            } catch (error: HostApiException) {
+                val step = HostCore.call("sessionStep", JSONObject().put("phase", "authorized")
+                    .put("status", error.status).put("attempt", attempt++))
+                if (step.getString("next") != "refresh") throw error
+                verify()
+                val next = refreshAfterUnauthorized(session.accessToken)
+                if (next.userId != session.userId || next.loginId != session.loginId) throw HostAuthMissingException()
+                session = next
+            }
+        }
+    }
+
     @Synchronized
-    fun signInGoogle(token: String, nonce: String): HostSession {
-        val json = tokenRequest("id_token", JSONObject().put("provider", "google")
-            .put("id_token", token).put("nonce", nonce))
-        val next = sessionFrom(json, fallback = null) ?: throw HostAuthHttpException(0)
+    fun signInGoogle(token: String, nonce: String) = login("id_token",
+        JSONObject().put("id_token", token).put("nonce", nonce))
+
+    @Synchronized
+    fun signIn(email: String, password: String) = login("password",
+        JSONObject().put("email", email).put("password", password))
+
+    private fun login(action: String, fields: JSONObject): HostSession {
+        val next = sessionFrom(tokenRequest(action, fields), null) ?: throw HostAuthHttpException(0)
         persistLocked(next)
         return next
     }
 
-    @Synchronized
-    fun signIn(email: String, password: String): HostSession {
-        val json = tokenRequest(
-            "password",
-            JSONObject().put("email", email).put("password", password),
-        )
-        val next = sessionFrom(json, fallback = null) ?: throw HostAuthHttpException(0)
-        persistLocked(next)
-        return next
+    fun requestMail(action: String, email: String, password: String?) {
+        require(action == "signup" || action == "recover")
+        tokenRequest(action, JSONObject().put("email", email).put("password", password))
     }
 
     @Synchronized
@@ -273,7 +291,8 @@ internal class HostAuthClient(
             val json = try {
                 tokenRequest("refresh_token", JSONObject().put("refresh_token", current.refreshToken))
             } catch (error: HostAuthHttpException) {
-                if (HostCore.rejected(error.status) && store.load() == current) clearLocked()
+                val step = exchange("refresh_token", error.status, store.load() != current)
+                if (step == "clear") clearLocked()
                 throw error
             }
             if (store.load() != current) throw HostAuthMissingException()
@@ -301,13 +320,17 @@ internal class HostAuthClient(
         val plan = HostCore.grant(grant, body)
         val request = Request.Builder()
             .url(origin.newBuilder().addPathSegments(plan.getString("path").substringBefore('?'))
-                .encodedQuery(plan.getString("path").substringAfter('?', "")).build())
+                .encodedQuery(plan.getString("path").substringAfter('?', "").ifEmpty { null }).build())
             .header("apikey", apiKey)
             .header("Accept", "application/json")
             .post(plan.getJSONObject("body").toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        return execute(request)
+        return execute(request, grant)
     }
+
+    private fun exchange(grant: String, status: Int, stale: Boolean = false) =
+        HostCore.call("sessionStep", JSONObject().put("phase", "exchange").put("grant", grant)
+            .put("status", status).put("stale", stale)).getString("next")
 
     private fun getUserRequest(accessToken: String): Request =
         Request.Builder()
@@ -336,9 +359,14 @@ internal class HostAuthClient(
         }
     }
 
-    private fun execute(request: Request): JSONObject {
+    private fun execute(request: Request, grant: String? = null): JSONObject {
         val text = try {
             http.hostCall(request).execute().use { response ->
+                if (grant != null) when (exchange(grant, response.code)) {
+                    "discard" -> return JSONObject()
+                    "persist" -> Unit
+                    else -> throw HostAuthHttpException(response.code)
+                }
                 val body = response.body
                 if (body != null && body.contentLength() > MAX_BODY_BYTES) {
                     throw HostAuthHttpException(0)
@@ -361,8 +389,9 @@ internal class HostAuthClient(
     private fun HostSession.identity() = JSONObject().put("id", userId).put("email", email).put("name", displayName)
 
     private fun needsRefresh(current: HostSession, used: String? = null) =
-        HostCore.call("refresh", JSONObject().put("now", nowSeconds()).put("expiry", current.expiresAtEpochSeconds)
-            .put("force", used != null).put("rotated", current.accessToken != used)).getBoolean("refresh")
+        HostCore.call("sessionStep", JSONObject().put("phase", "read").put("now", nowSeconds())
+            .put("expiry", current.expiresAtEpochSeconds).put("rejected", used != null)
+            .put("rotated", current.accessToken != used)).getString("next") == "refresh"
 
     private fun sessionFrom(json: JSONObject, fallback: HostSession?): HostSession? {
         val parsed = try {
@@ -385,6 +414,7 @@ internal class HostAuthClient(
         val http: OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false)
             .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)

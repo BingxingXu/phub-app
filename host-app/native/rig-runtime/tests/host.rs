@@ -260,3 +260,61 @@ fn model_access_is_bound_to_the_current_role_engine_and_session() {
     req["requested"] = json!("other");
     assert_eq!(read(&req)["deny"], "invalid");
 }
+
+#[test]
+fn session_machine_retries_once_and_never_replays_rejected_refresh_or_mail() {
+    let flow = |v| core("sessionStep", v);
+    assert_eq!(
+        flow(json!({"phase":"read","expiry":160,"now":100}))["next"],
+        "refresh"
+    );
+    assert_eq!(
+        flow(json!({"phase":"read","expiry":161,"now":100}))["next"],
+        "use"
+    );
+    for (rotated, inflight, next) in [
+        (false, false, "refresh"),
+        (false, true, "join"),
+        (true, false, "use"),
+    ] {
+        assert_eq!(
+            flow(
+                json!({"phase":"read","expiry":300,"now":100,"rejected":true,"rotated":rotated,"inflight":inflight})
+            )["next"],
+            next
+        );
+    }
+    for (status, attempt, next) in [
+        (401, 0, "refresh"),
+        (401, 1, "fail"),
+        (403, 0, "fail"),
+        (429, 0, "fail"),
+        (200, 0, "accept"),
+    ] {
+        assert_eq!(
+            flow(json!({"phase":"authorized","status":status,"attempt":attempt}))["next"],
+            next
+        );
+    }
+    for (grant, status, next) in [
+        ("password", 200, "persist"),
+        ("signup", 200, "discard"),
+        ("recover", 200, "discard"),
+        ("refresh_token", 401, "clear"),
+        ("refresh_token", 429, "fail"),
+        ("password", 401, "fail"),
+    ] {
+        assert_eq!(
+            flow(json!({"phase":"exchange","grant":grant,"status":status}))["next"],
+            next
+        );
+    }
+    assert_eq!(
+        flow(json!({"phase":"exchange","grant":"refresh_token","status":401,"stale":true}))["next"],
+        "cancel"
+    );
+    assert_eq!(
+        flow(json!({"phase":"exchange","grant":"other","status":200}))["ok"],
+        false
+    );
+}

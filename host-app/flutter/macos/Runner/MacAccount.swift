@@ -426,19 +426,11 @@ final class MacAccount {
     }
     let password = args["password"] as? String ?? ""
     if action != "password" {
-      guard let req = tokenRequest(action, ["email":email, "password":password]) else {
-        return completion(.failure(BusinessError("invalid")))
+      request(grant: action, body: ["email":email, "password":password]) { result in
+        completion(result.map { _ in [:] }.mapError {
+          $0.code == "unauthorized" ? BusinessError("auth_rejected") : $0
+        })
       }
-      let generation = revision
-      http.dataTask(with: req) { _, response, error in
-        guard self.revision == generation else { return completion(.failure(BusinessError("account_changed"))) }
-        guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
-          return completion(.failure(BusinessError("offline")))
-        }
-        // A signup response may contain a session. Only explicit login can establish it.
-        if (200..<300).contains(status) { return completion(.success([:])) }
-        completion(.failure(BusinessError(status == 429 ? "rate_limited" : "auth_rejected")))
-      }.resume()
       return
     }
     login(email: email, password: password) { result in
@@ -466,19 +458,20 @@ final class MacAccount {
 
   func token(rejected: String? = nil, _ completion: @escaping TokenReply) {
     guard let current = session else { return completion(.failure(BusinessError("unauthorized"))) }
-    guard let refresh = try? BundledRig.host("refresh", ["expiry":Int64(current.expiry),
-        "now":Int64(Date().timeIntervalSince1970), "force":rejected != nil, "rotated":rejected != current.access])["refresh"] as? Bool else {
+    guard let next = try? BundledRig.host("sessionStep", ["phase":"read","expiry":Int64(current.expiry),
+        "now":Int64(Date().timeIntervalSince1970), "rejected":rejected != nil, "rotated":rejected != current.access,
+        "inflight":!refreshing.isEmpty])["next"] as? String else {
       return completion(.failure(BusinessError("unavailable")))
     }
-    if !refresh {
-      return completion(.success(current.access))
+    switch next {
+    case "use": return completion(.success(current.access))
+    case "join": refreshing.append(completion); return
+    case "refresh": refreshing.append(completion)
+    default: return completion(.failure(BusinessError("failed")))
     }
-    refreshing.append(completion)
-    guard refreshing.count == 1 else { return }
     let generation = revision
     request(grant: "refresh_token", body: ["refresh_token": current.refresh]) { result in
       guard self.revision == generation else { return }
-      if case let .failure(error) = result, error.code == "unauthorized", self.invalidate() { return }
       let listeners = self.refreshing
       self.refreshing.removeAll()
       listeners.forEach { $0(result) }
@@ -521,8 +514,16 @@ final class MacAccount {
       guard error == nil, let response = response as? HTTPURLResponse, let data = data else {
         return completion(.failure(BusinessError("offline")))
       }
-      let status = try? BundledRig.host("authStatus", ["status":response.statusCode])["code"] as? String
-      guard status == "ok" else { return completion(.failure(BusinessError(status ?? "failed"))) }
+      guard let step = try? BundledRig.host("sessionStep", ["phase":"exchange","grant":grant,
+          "status":response.statusCode]) else { return completion(.failure(BusinessError("failed"))) }
+      switch step["next"] as? String {
+      case "discard": return completion(.success(""))
+      case "persist": break
+      case "clear":
+        if self.invalidate() { return }
+        return completion(.failure(BusinessError("unauthorized")))
+      default: return completion(.failure(BusinessError(step["code"] as? String ?? "failed")))
+      }
       guard let next = Self.parse(data, previous: self.session),
             self.save(next) else { return completion(.failure(BusinessError("failed"))) }
       completion(.success(next.access))
@@ -609,6 +610,11 @@ extension MacAccount {
     return request
   }
 
+  private static func refreshRejected(_ status: Int, _ retry: Bool) -> Bool {
+    let step = try? BundledRig.host("sessionStep", ["phase":"authorized","status":status,"attempt": retry ? 0 : 1])
+    return step?["next"] as? String == "refresh"
+  }
+
   private func perform(_ original: URLRequest, page: String, action: String, user: String,
                        revision expected: UUID, retry: Bool, rejected: String? = nil, completion: @escaping PageReply) {
     token(rejected: rejected) { token in
@@ -628,7 +634,7 @@ extension MacAccount {
         guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
           return completion(.failure(BusinessError("offline")))
         }
-        if status == 401 && retry {
+        if Self.refreshRejected(status, retry) {
           return self.perform(original, page: page, action: action, user: user,
                               revision: expected, retry: false, rejected: access, completion: completion)
         }
@@ -912,7 +918,7 @@ extension MacAccount {
         request.setValue("application/zip", forHTTPHeaderField:"Accept")
         RolePackageTransfer { status,bytes in
           guard expected == self.revision else { return completion(.failure(BusinessError("account_changed"))) }
-          if status == 401, retry {
+          if Self.refreshRejected(status, retry) {
             return self.catalogRequest(path,query:query,signed:true,retry:false,rejected:access,mediaLimit:mediaLimit,completion:completion)
           }
           guard let bytes else { return completion(.failure(BusinessError("failed"))) }
@@ -925,7 +931,7 @@ extension MacAccount {
         guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
           return completion(.failure(BusinessError("offline")))
         }
-        if signed && status == 401 && retry {
+        if signed && Self.refreshRejected(status, retry) {
           return self.catalogRequest(path, query: query, body: body, signed: true, retry: false, rejected: access, mediaLimit: mediaLimit, completion: completion)
         }
         if path == "models", status == 200, let data, data.count <= 2 * 1024 * 1024,
@@ -1219,7 +1225,7 @@ extension MacAccount {
           guard expected == self.revision, self.session?.access == access else {
             return completion(.failure(BusinessError("account_changed")))
           }
-          if status == 401 && retry { return fetch(false, rejected: access) }
+          if Self.refreshRejected(status, retry) { return fetch(false, rejected: access) }
           guard let bytes else { return completion(.failure(BusinessError("failed"))) }
           completion(.success(["origin":origin,"grant":grant,"content":bytes.base64EncodedString()]))
         }.start(request)

@@ -120,24 +120,13 @@ internal class BusinessMarket(
     private fun privateEntries(client: HostApiClient): List<HostMarketApp> {
         val user = owner.signedIn ?: return emptyList()
         val accounts = auth ?: return emptyList()
-        fun session(rejected: String? = null): String {
-            ensureOwner()
-            val value = if (rejected == null) accounts.requireSession() else accounts.refreshAfterUnauthorized(rejected)
-            if (value.userId != user) throw BusinessFailure("account_changed")
-            return value.accessToken
-        }
         val result = mutableListOf<HostMarketApp>()
         val seen = mutableSetOf<String>()
         var after: String? = null
-        var token = session()
         do {
-            ensureOwner()
-            val page = try {
-                client.privateMarket(token, after)
-            } catch (e: HostApiException) {
-                if (e.status != 401) throw e
-                token = session(token)
-                client.privateMarket(token, after)
+            val page = accounts.authorized(::ensureOwner) { session ->
+                if (session.userId != user) throw BusinessFailure("account_changed")
+                client.privateMarket(session.accessToken, after)
             }
             ensureOwner()
             result.addAll(page.apps)

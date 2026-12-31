@@ -210,6 +210,52 @@ fn replay(v: &Value) -> Result<Value> {
     let text = turns.get(step).and_then(Value::as_str).unwrap_or(result);
     Ok(json!({"text":text,"step":step,"count":count,"evidence":evidence}))
 }
+fn auth_status(status: i64) -> &'static str {
+    match status {
+        200..=299 => "ok",
+        400 | 401 | 403 | 422 => "unauthorized",
+        429 => "rate_limited",
+        _ => "failed",
+    }
+}
+
+fn expired(v: &Value, rejected: bool) -> Result<bool> {
+    Ok(
+        seconds(&v["expiry"])? <= seconds(&v["now"])?.saturating_add(60)
+            || (rejected && v["rotated"] != true),
+    )
+}
+
+/// The transport owns cancellation, the per-owner lock and the secure store.
+/// Advancing the flow never needs bearer tokens, passwords or response bodies.
+fn session_step(v: &Value) -> Result<Value> {
+    if v["stale"] == true {
+        return Ok(json!({"next":"cancel","code":"account_changed"}));
+    }
+    if v["phase"] == "read" {
+        return Ok(json!({"next":if !expired(v,v["rejected"]==true)? {"use"}
+            else if v["inflight"]==true {"join"} else {"refresh"}}));
+    }
+    let status = seconds(&v["status"])?;
+    let code = auth_status(status);
+    let next = match string(&v["phase"])? {
+        "authorized" => match (status, seconds(&v["attempt"])?) {
+            (401, 0) => "refresh",
+            (200..=299, _) => "accept",
+            _ => "fail",
+        },
+        "exchange" => match (string(&v["grant"])?, code) {
+            ("signup" | "recover", "ok") => "discard",
+            ("refresh_token" | "password" | "id_token", "ok") => "persist",
+            ("refresh_token", "unauthorized") => "clear",
+            ("refresh_token" | "password" | "id_token" | "signup" | "recover", _) => "fail",
+            _ => return Err("invalid"),
+        },
+        _ => return Err("invalid"),
+    };
+    Ok(json!({"next":next,"code":code}))
+}
+
 pub fn run(v: &Value) -> Result<Value> {
     match string(&v["op"])? {
         "chatModels" => super::provider::models(v),
@@ -239,12 +285,9 @@ pub fn run(v: &Value) -> Result<Value> {
         "grant" => grant(v),
         "session" => session(v),
         "profile" => profile(&v["user"], &v["previous"]),
-        "authStatus" => Ok(
-            json!({"code":match seconds(&v["status"])?{200..=299=>"ok",400|401|403|422=>"unauthorized",429=>"rate_limited",_=>"failed"}}),
-        ),
-        "refresh" => Ok(
-            json!({"refresh":seconds(&v["expiry"])?<=seconds(&v["now"])?.saturating_add(60)||(v["force"]==true&&v["rotated"]!=true)}),
-        ),
+        "sessionStep" => session_step(v),
+        "authStatus" => Ok(json!({"code":auth_status(seconds(&v["status"])?) })),
+        "refresh" => Ok(json!({"refresh":expired(v,v["force"]==true)?})),
         "copy" => copy(v),
         "catalog" => catalog(v),
         "replay" => replay(v),

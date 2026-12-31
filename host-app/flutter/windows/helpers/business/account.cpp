@@ -126,7 +126,7 @@ struct Connection {
 Json Request(const wchar_t* path, const Json& fields, const std::string& bearer = std::string(),
              const wchar_t* verb = L"POST", bool api = false, bool discard = false, std::vector<uint8_t>* media = nullptr, size_t media_limit = 262144,
              GameProvider* chat = nullptr, const CustomModel* custom = nullptr, const std::string* probe = nullptr,
-             const std::atomic<bool>* prep = nullptr) {
+             const std::atomic<bool>* prep = nullptr, const std::string& grant = {}) {
   if (custom && (!api || (!chat && !prep) || !bearer.empty())) throw Failure{"invalid"};
   const bool manifest = api && (std::wstring_view(path).find(L"/distribution/") == 0 ||
                                 std::wstring_view(path).find(L"/development/") == 0);
@@ -157,6 +157,13 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
   DWORD status = 0, length = sizeof(status);
   Network(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                               nullptr, &status, &length, nullptr) != FALSE);
+  if (!grant.empty()) {
+    const auto step = HostCore("sessionStep",{{"phase","exchange"},{"grant",grant},{"status",status}});
+    if (step.at("next") == "discard") return {};
+    if (step.at("next") == "clear" || step.at("code") == "unauthorized") throw Failure{"auth_rejected"};
+    if (step.at("code") == "rate_limited") throw Failure{"rate_limited"};
+    if (step.at("next") != "persist") throw Failure{"failed"};
+  }
   if (custom && status == 401 && custom->revision.empty()) throw Failure{"model_auth"};
   if (chat && status != 200) return chat->Response(status,{});
   if (!api && !bearer.empty() && status == 401) throw Failure{"unauthorized"};
@@ -212,10 +219,11 @@ bool Token(const std::string& s) {
       s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~+/=") == std::string::npos;
 }
 
-Json Grant(Json fields, bool discard = false) {
+Json Grant(Json fields) {
+  const auto grant = fields.at("action").get<std::string>();
   const auto plan = HostCore("grant", std::move(fields));
   const auto path = Wide("/" + plan.at("path").get<std::string>());
-  return Request(path.c_str(), plan.at("body"), "", L"POST", false, discard);
+  return Request(path.c_str(), plan.at("body"), "", L"POST", false, false, nullptr, 262144, nullptr, nullptr, nullptr, nullptr, grant);
 }
 }  // namespace
 
@@ -420,7 +428,7 @@ void LiveWire::Run(const std::string& owner, const std::string& title) {
 #endif
 
 bool Account::Expired() const {
-  return SignedIn() && HostCore("refresh", {{"expiry", expires}, {"now", Now()}}).at("refresh").get<bool>();
+  return SignedIn() && HostCore("sessionStep", {{"phase","read"},{"expiry", expires}, {"now", Now()}}).at("next") == "refresh";
 }
 
 Account Authenticate(const std::string& email, const std::string& password, const Account* previous) {
@@ -444,7 +452,7 @@ Account Authenticate(const std::string& email, const std::string& password, cons
 
 void RequestMail(const std::string& action, const std::string& email, const std::string& password) {
   if (!LoginConfigured() || (action != "signup" && action != "recover")) throw Failure{"invalid"};
-  Grant({{"action",action},{"email",email},{"password",password}}, true);
+  Grant({{"action",action},{"email",email},{"password",password}});
 }
 
 namespace {
@@ -458,13 +466,16 @@ Json Authorized(Account& account, const wchar_t* path, const wchar_t* verb, cons
     account = std::move(next);
   };
   if (account.Expired()) refresh();
-  try {
-    return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
-  } catch (Failure error) {
-    if (std::string(error.code) != "unauthorized") throw;
-    if (chat) chat->Check();
-    refresh();
-    return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
+  for (int attempt = 0; ; ++attempt) {
+    try {
+      return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
+    } catch (Failure error) {
+      if (std::string(error.code) != "unauthorized") throw;
+      const auto step = HostCore("sessionStep",{{"phase","authorized"},{"attempt",attempt},{"status",401}});
+      if (step.at("next") != "refresh") throw;
+      if (chat) chat->Check();
+      refresh();
+    }
   }
 }
 

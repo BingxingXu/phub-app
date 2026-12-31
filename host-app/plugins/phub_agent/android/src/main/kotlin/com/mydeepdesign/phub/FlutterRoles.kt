@@ -127,11 +127,7 @@ internal class FlutterRoles(
             if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
             return client.reactions(session.accessToken, "role", ids, action, enabled)
         }
-        val session = login.requireSession()
-        return try { request(session) } catch (error: HostApiException) {
-            if (error.status != 401) throw error
-            request(login.refreshAfterUnauthorized(session.accessToken))
-        }
+        return login.authorized(::checkOwner, ::request)
     }
 
     private fun summary(card: HostCharacter, installed: Boolean): Map<String, Any?> {

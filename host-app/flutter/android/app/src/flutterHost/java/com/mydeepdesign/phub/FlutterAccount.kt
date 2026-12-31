@@ -12,16 +12,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /**
  * Engine-scoped account operations. Flutter supplies editable fields and a revision,
@@ -157,7 +152,7 @@ internal class FlutterAccount(
                 requireOwner()
                 when (action) {
                     "password" -> resumeLogin(client.signIn(email, requireNotNull(password)))
-                    "signup", "recover" -> requestMail(action, email, password)
+                    "signup", "recover" -> client.requestMail(action, email, password)
                     else -> invalid()
                 }
             }
@@ -165,37 +160,11 @@ internal class FlutterAccount(
         return emptyMap()
     }
 
-    // Supabase may create a session on signup. Discard that response and let the
-    // normal login flow establish the scoped session after email confirmation.
-    private fun requestMail(action: String, email: String, password: String?) {
-        val origin = hostClientConfig.authOrigin ?: unavailable()
-        val plan = HostCore.grant(action, JSONObject().put("email", email).put("password", password))
-        val payload = plan.getJSONObject("body")
-        val request = Request.Builder()
-            .url(origin.newBuilder().addPathSegments(plan.getString("path")).build())
-            .header("apikey", hostClientConfig.authKey)
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-        mailClient.hostCall(request).execute().use {
-            if (!it.isSuccessful) throw HostAuthHttpException(it.code)
-        }
-    }
-
-    private fun <T> authorized(block: (String) -> T): T {
-        val client = auth ?: unavailable()
-        val session = client.requireSession()
-        requireOwner()
-        if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
-        return try {
+    private fun <T> authorized(block: (String) -> T): T =
+        (auth ?: unavailable()).authorized(::requireOwner) { session ->
+            if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
             block(session.accessToken)
-        } catch (e: HostApiException) {
-            if (e.status != 401) throw e
-            val fresh = client.refreshAfterUnauthorized(session.accessToken)
-            requireOwner()
-            if (fresh.userId != owner.signedIn) throw BusinessFailure("account_changed")
-            block(fresh.accessToken)
         }
-    }
 
     private suspend fun pick(): Map<String, Any?> {
         if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) unavailable()
@@ -322,9 +291,5 @@ internal class FlutterAccount(
 
     private companion object {
         const val JPEG = "data:image/jpeg;base64,"
-        val mailClient by lazy {
-            OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-                .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
-        }
     }
 }

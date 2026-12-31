@@ -443,13 +443,10 @@ internal class BusinessChat(
                     if (call.isCancelled) throw HostChatCancelledException()
                     return HostNewApi.shared.modelAccess(session.accessToken, model, call, plan.getBoolean("refresh"))
                 }
-                val session = client.requireSession()
-                try {
-                    access(session)
-                } catch (failure: HostApiException) {
-                    if (failure.status != 401 || call.isCancelled) throw failure
-                    access(client.refreshAfterUnauthorized(session.accessToken))
-                }
+                client.authorized({
+                    checkOwner()
+                    if (call.isCancelled) throw HostChatCancelledException()
+                }, ::access)
             }
             else -> throw BusinessFailure("invalid")
         }
