@@ -83,12 +83,6 @@ class VideoTracksTest {
         assertEquals("中".repeat(319),hook.getString("text"))
         assertEquals(2100L,item.query(tracks,0,2000,preview=true).getJSONObject(0).getLong("endMs"))
     }
-    @Test fun noNewTurnWhenOnlyTheLastSecondsRemain() {
-        val video = VideoTracks(130000, JSONObject(raw))
-        assertTrue(video.canStartTurn(126999))
-        assertFalse(video.canStartTurn(127000))
-        assertFalse(video.canStartTurn(130000))
-    }
     private val raw="""{"duration":130000,"chunks":[{"offset":0,"dialogue":[[300,800,"hello"]],"narration":[[1700,2100,"a"]]},
         {"offset":65000,"dialogue":[],"narration":[[2300,4100,"b"]]}]}"""
     @Test fun badFrameDoesNotDiscardOtherValidCues() {

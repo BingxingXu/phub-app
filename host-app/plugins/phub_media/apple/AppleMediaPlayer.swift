@@ -28,6 +28,7 @@ final class AppleMediaPlayer: NSObject {
   private var persona: String?
   private var suspended = false
   private var next = 0
+  private var watchPosition = -1
   private var requestedAt = 0
   private var hideAt = 0
   private var rate: Float = 1
@@ -82,6 +83,7 @@ final class AppleMediaPlayer: NSObject {
     cancel()
     log.invalidate(clearHistory: clear)
     next = 0
+    watchPosition = -1
   }
 
   func close(dismiss: Bool = true) {
@@ -204,14 +206,18 @@ final class AppleMediaPlayer: NSObject {
 
   private func watchTick(_ ms: Int) {
     #if canImport(PHubSpeech)
-      if job != nil && ms - requestedAt > 12_000 { cancel() }
-      guard log.roleID != nil, !suspended, !seeking, playing, ms >= next, job == nil,
-            log.duration - ms > 3000 else { return }
+      guard log.roleID != nil, !suspended, !seeking, playing,
+            let clock = try? BundledRig.host("watchClock", ["ms":ms,"last":watchPosition,
+              "requested":requestedAt,"duration":log.duration,"next":next]) else { return }
+      if clock["reset"] as? Bool == true { invalidate(clear:true) }
+      watchPosition = ms
+      if job != nil && clock["fresh"] as? Bool != true { cancel() }
+      guard job == nil, clock["due"] as? Bool == true, let deadline = clock["next"] as? Int else { return }
       let evidence = notes?.evidence(ms) ?? [:]
       let analysis = timeline.recent(ms)
       guard !analysis.isEmpty || evidence.values.contains(where: { !$0.isEmpty }) else { return }
       guard let (endpoint, persona) = authorizedWatch() else { return }
-      next = ms + 30_000
+      next = deadline
       requestedAt = ms
       if search == nil { search = RigSearch(log.owner) }
       let worker = VideoPreparation("watch", endpoint: endpoint, search: search)
@@ -223,7 +229,9 @@ final class AppleMediaPlayer: NSObject {
           guard let self, self.job === worker else { return }
           self.job = nil
           guard self.log.generation == stamp, self.playing, !self.seeking,
-                (ms...ms + 12_000).contains(self.position), self.authorizedWatch() != nil else { return }
+                let state = try? BundledRig.host("watchClock", ["ms":self.position,"requested":ms,
+                  "duration":self.log.duration,"next":self.next]),
+                state["fresh"] as? Bool == true, self.authorizedWatch() != nil else { return }
           if let reply {
             guard !reply.isEmpty else { return }
             self.log.remember(reply, generation: stamp)

@@ -43,7 +43,7 @@ fi
 if [[ "${PHUB_MEDIA_BENCHMARK:-}" == 1 ]]; then
   : "${PHUB_TEST_VIDEO_HOOKS_LIB:?Use a native release build of the Rust video hooks library}"
   "${CXX:-c++}" "${codec[@]}" -O2 -pthread -I../../native/service-runtime/video \
-    tests/media_benchmark.cpp "$PHUB_TEST_VIDEO_HOOKS_LIB" -o "$out/media_benchmark"
+    tests/media_benchmark.cpp "$PHUB_TEST_VIDEO_HOOKS_LIB" "${role_libs[@]}" -o "$out/media_benchmark"
   "$out/media_benchmark"
 fi
 if [[ -n "${ZIG:-}" ]]; then

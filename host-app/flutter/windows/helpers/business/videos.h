@@ -330,15 +330,18 @@ class Library {
         Require(hooks.size()==external.size());
         auto fingerprint=Fingerprint(path);
         std::string audioRevision;
-        if (needAudio && !sound) {
-          Require(reuseAudio || action=="redo","missing_audio");
+        const auto dependencies=local::HostCore("videoDependencies",{{"sound",sound},{"audio",needAudio},
+            {"reuse",reuseAudio || (action=="redo" && needAudio && !sound)},{"prepare",prepare},{"notes",needNotes}});
+        Require(dependencies.at("sound")==sound,"missing_audio");
+        if (dependencies.at("input")=="cached") {
           const auto file=path+L".brightness";
           audioRevision=FileVersion(file);
           auto prior=Trace(file,fingerprint);
           VerifyAudio(prior,fingerprint,audioRevision,FileVersion(file));
         }
-        const bool prepared=needNotes && !prepare && ReadNotes(owner,key,fingerprint).is_object();
-        if (needNotes && !prepare) Require(prepared,"missing_preparation");
+        const bool requireNotes=dependencies.at("requireNotes").get<bool>();
+        const bool prepared=requireNotes && ReadNotes(owner,key,fingerprint).is_object();
+        if (requireNotes) Require(prepared,"missing_preparation");
         if (resume) CheckResume(PendingPlan(path),LocalPlan(frames,sound,external),hooks_,prepared,
                                 !audioRevision.empty());
         std::shared_ptr<Preparation> task;

@@ -127,22 +127,6 @@ class VideoAnalysisTest {
         }
     }
 
-    @Test fun plansPreserveLegacySoundAndAllowBrightnessAlone() {
-        val task = org.json.JSONObject().put("keep",false)
-        assertEquals(VideoPlan(true),VideoPlan.read(task))
-        val brightness = VideoHook(code)
-        val plan = VideoPlan(false,setOf(brightness.digest))
-        plan.write(task)
-        assertEquals(plan,VideoPlan.read(task).resolve(listOf(brightness)))
-        assertTrue(runCatching { plan.resolve(emptyList()) }.isFailure)
-    }
-
-    @Test fun audioHooksRequireBuiltInCurves() {
-        val audio = VideoHook(code.replace("video.frames.read","video.audio.read")
-            .replace("frames.analyze","audio.ready"))
-        assertTrue(VideoPlan(false,setOf(audio.digest)).resolve(listOf(audio)).sound)
-    }
-
     @Test fun hookGrantsAreExplicitAndBoundToCode() {
         val sample = VideoHook(code)
         assertTrue(sample.frames)

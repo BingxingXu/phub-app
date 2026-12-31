@@ -176,7 +176,7 @@ internal class DownloadWatch(
     private var active: HostChatCall? = null
     private var requestedAt = 0L
     private var lastPosition = -1L
-    private val history = ArrayDeque<String>()
+    private var history = org.json.JSONArray()
     private var next = 0L
     private var failed = false
 
@@ -184,7 +184,7 @@ internal class DownloadWatch(
         active?.cancel()
         active = null
         if (seek) {
-            history.clear()
+            history = org.json.JSONArray()
             lastPosition = -1L
             next = 0L
         }
@@ -198,21 +198,23 @@ internal class DownloadWatch(
     fun tick(now: Long, title: String, stillCurrent: () -> Boolean = { true }, display: (String?) -> Unit) {
         // A playback clock update can arrive before Media3's seek callback.
         // Invalidate completed history as well as any still-running request.
-        if (now < lastPosition) interrupt()
+        if (now !in 0..86_400_000L) return interrupt()
+        val clock = video.clock(now, lastPosition, next, requestedAt)
+        if (clock.getBoolean("reset")) interrupt()
         lastPosition = now
-        if (active?.expireVideoTurn(requestedAt,now) == true) active = null
-        if (active != null || now < next || failed || !video.canStartTurn(now)) return
+        if (active != null && !clock.getBoolean("fresh")) interrupt(seek = false)
+        if (active != null || failed || !clock.getBoolean("due")) return
         val evidence = video.evidence(now)
         if (evidence.getJSONArray("narration").length() == 0 &&
             evidence.getJSONArray("dialogue").length() == 0 && evidence.getJSONArray("analysis").length() == 0) return
-        next = now + 30000L
+        next = clock.getLong("next")
         val call = HostChatCall()
         requestedAt = now
         active = call
         val input = JSONObject().put("kind", "auto").put("persona", persona)
             .put("state", JSONObject().put("title", title.take(160)).put("positionMs", now)
                 .put("analysis", evidence.getJSONArray("analysis")))
-            .put("history", history.joinToString("\n")).put("evidence", evidence)
+            .put("history", (0 until history.length()).joinToString("\n") { history.getString(it) }).put("evidence", evidence)
         worker.execute {
             val reply = runCatching {
                 search?.lookup("video", title, call)?.takeIf { it.isNotEmpty() }?.let { input.put("webContext", it) }
@@ -227,8 +229,11 @@ internal class DownloadWatch(
                     display(null)
                 } else if (reply.bullet && reply.text.isNotBlank()) {
                     val text = reply.text.videoPrefix(100)
-                    history.addLast(text)
-                    if (history.size > 4) history.removeFirst()
+                    val result = HostCore.call("watchClock", JSONObject().put("ms", lastPosition)
+                        .put("next", next).put("requested", requestedAt).put("duration", video.duration)
+                        .put("history", history).put("reply", text))
+                    if (!result.getBoolean("fresh")) return@post
+                    history = result.getJSONArray("history")
                     display(text)
                 }
             }

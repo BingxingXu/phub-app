@@ -33,13 +33,15 @@ internal data class VideoPlan(
         if (reuseAudio) task.put("reuseAudio",true) else task.remove("reuseAudio")
     }
 
-    fun resolve(hooks: List<VideoHook>): VideoPlan {
+    fun dependencies(hooks: List<VideoHook>): JSONObject {
         val selected = hooks.filter { it.digest in plugins }
         require(selected.size == plugins.size) { "分析扩展不可用" }
-        val needsAudio = selected.any { it.audio }
-        require(!reuseAudio || needsAudio)
-        return copy(sound = sound || (needsAudio && !reuseAudio))
+        return HostCore.call("videoDependencies", JSONObject().put("audio", selected.any { it.audio })
+            .put("notes", selected.any { it.inputs.isNotEmpty() }).put("prepare", false)
+            .put("sound", sound).put("reuse", reuseAudio))
     }
+
+    fun resolve(hooks: List<VideoHook>) = copy(sound = dependencies(hooks).getBoolean("sound"))
 
     companion object {
         fun read(task: JSONObject): VideoPlan {
@@ -339,14 +341,15 @@ internal object VideoLibrary {
                 update: (String, Int) -> Unit): String {
         if (duration !in 1..86400000L) throw VideoFailure("分析上限为 24 小时")
         val hooks = available(c,owner)
-        val plan = requested.resolve(hooks)
+        val dependencies = requested.dependencies(hooks)
+        val plan = requested.copy(sound = dependencies.getBoolean("sound"))
         val file = folder.resolve("video.mp4")
         val output = folder.resolve("analysis")
         val selected = hooks.filter { it.digest in plan.plugins }
-        if (selected.any { it.inputs.isNotEmpty() } && !folder.resolve("prep.json").isFile)
+        if (dependencies.getBoolean("requireNotes") && !folder.resolve("prep.json").isFile)
             throw VideoFailure("请先运行 AI 备课")
         // Freeze one verified local input for the job before replacing any checkpoints.
-        val cachedAudio = if (plan.reuseAudio) AudioOutputs.inputs(folder,duration) else null
+        val cachedAudio = if (dependencies.getString("input") == "cached") AudioOutputs.inputs(folder,duration) else null
         val previous = if (restart) null else AnalysisResume.read(folder)?.takeIf { it.matches(plan) }
         // The media or script may have changed since the settings command was validated.
         require(restart || previous != null || legacyJob) { "分析进度已失效，请重新选择" }

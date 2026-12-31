@@ -460,7 +460,7 @@ import PHubSpeech
     precondition(before == unchanged)
     let started = try await invoke("analyze", ["selected": selected, "restart": false, "selectedDigests": [String:String]()])
     let token = started["jobId"] as! String
-    precondition(token != key && UUID(uuidString: token) != nil)
+    precondition(token != key && token.utf8.count == 32 && token.allSatisfy { $0.isASCII && $0.isHexDigit })
     _ = try await finished()
     let result = try await invoke("preview", ["producer": MediaTimeline.brightness, "trackId": "brightness",
       "startMs": 0, "endMs": 12000, "limit": 2])

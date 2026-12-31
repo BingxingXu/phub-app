@@ -45,8 +45,9 @@ final class MediaSession {
   }
   func remember(_ reply: String, generation stamp: Int) {
     guard !closed, roleID != nil, generation == stamp, !reply.isEmpty else { return }
-    history.append(reply)
-    if history.count > 4 { history.removeFirst() }
+    if let next = try? BundledRig.host("watchHistory", ["history":history,"reply":reply])["history"] as? [String] {
+      history = next
+    }
   }
   func invalidate(clearHistory: Bool) {
     generation += 1

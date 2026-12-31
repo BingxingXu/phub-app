@@ -15,7 +15,9 @@ ffmpeg -v error -f lavfi -i color=black:s=160x90:r=8:d=12 -c:v libx264 -an "$tem
 ffmpeg -v error -itsoffset 0.023 -i "$temp/fixture.mp4" -c copy "$temp/delayed.mp4"
 target=arm64-apple-macos12
 flags=()
-swift=()
+source native/tests/role-runtime.sh
+bash "$role_runtime/agent-dylib.sh" "$role_archive" "$temp/libPHubRig.dylib"
+swift=(-D PHUB_TASK_TEST)
 if [[ -n ${PHUB_VIDEO_RIG_LIB:-} ]]; then
   flags+=(-DPHUB_VIDEO_PREP=1)
   swift+=("$PHUB_VIDEO_RIG_LIB")

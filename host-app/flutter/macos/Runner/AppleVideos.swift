@@ -1260,9 +1260,12 @@ final class AppleVideos {
         do {
           let available = try self.hooks(owner, refresh: analyze)
           let selected = available.filter { selection.contains($0.producer) || (!unified && selection.contains($0.id)) }
+          let dependencies = try BundledRig.host("videoDependencies", ["sound":sound,"reuse":reuseAudio,
+              "audio":selected.contains(where: { $0.readsAudio }),"prepare":prepare,
+              "notes":selected.contains(where: { !$0.inputs.isEmpty })])
           if analyze || unified {
             guard selected.count + (frames ? 1 : 0) == selection.count,
-              sound || selected.contains(where: { $0.readsAudio }) == reuseAudio
+              dependencies["sound"] as? Bool == sound
             else { throw BusinessError("invalid") }
             if unified, let bindings {
               guard bindings.count == selected.count,
@@ -1281,12 +1284,12 @@ final class AppleVideos {
               // Validate before starting any phase, including AI preparation.
               // Recheck the same file on the worker and just before publishing.
               let reuseStamp: String?
-              if reuseAudio {
+              if dependencies["input"] as? String == "cached" {
                 guard let stamp = MediaRevision.file(clip.track), clip.canReuseAudio(clip.trace()),
                       stamp == MediaRevision.file(clip.track) else { throw BusinessError("invalid") }
                 reuseStamp = stamp
               } else { reuseStamp = nil }
-              if !prepare, selected.contains(where: { !$0.inputs.isEmpty }) {
+              if dependencies["requireNotes"] as? Bool == true {
                 _ = try VideoNotes.read(clip.notes, revision: clip.revision())
               }
               if resume, analyze {

@@ -11,7 +11,9 @@ internal fun String.videoPrefix(units: Int): String {
 }
 
 internal class VideoTracks private constructor(val duration: Long, val raw: JSONObject, analysisOnly: Boolean) {
-    fun canStartTurn(now: Long) = duration - now > 3000L
+    fun clock(now: Long, last: Long = -1, next: Long = 0, requested: Long = -1) =
+        HostCore.call("watchClock", JSONObject().put("ms", now).put("last", last).put("next", next)
+            .put("requested", requested).put("duration", duration))
     constructor(duration: Long, raw: JSONObject) : this(duration,raw,false)
     companion object {
         fun local(folder: java.io.File): VideoTracks {

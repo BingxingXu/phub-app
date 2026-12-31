@@ -339,6 +339,69 @@ fn public_archive(v: &Value) -> Result<Value> {
 }
 // A local checkpoint never carries permission to run a remote stage.
 // Job identity is allocated here, never supplied by the view or a worker.
+// Inputs describe the verified capabilities of the selected local hooks.
+// Reuse must be explicit: a missing prior track never silently starts AI work.
+fn video_dependencies(v: &Value) -> Result<Value> {
+    let flag = |name: &str| v[name].as_bool().ok_or("invalid");
+    let sound = flag("sound")?;
+    let reuse = flag("reuse")?;
+    let audio = flag("audio")?;
+    let notes = flag("notes")?;
+    let prepare = flag("prepare")?;
+    if reuse && (sound || !audio) {
+        return Err("invalid");
+    }
+    let analyze = sound || (audio && !reuse);
+    let input = if reuse {
+        "cached"
+    } else if analyze {
+        "analyze"
+    } else {
+        "none"
+    };
+    Ok(json!({"input":input,"sound":analyze,"requireNotes":notes && !prepare}))
+}
+
+// One media-time clock for downloaded playback. The host advances next only
+// after obtaining evidence and starting the turn. An explicit seek clears state.
+fn watch_clock(v: &Value) -> Result<Value> {
+    let ms = seconds(&v["ms"])?;
+    if ms > 86_400_000 {
+        return Err("invalid");
+    }
+    let duration = seconds(&v["duration"])?;
+    let reset = v["last"].as_i64().is_some_and(|last| ms < last);
+    let due = (reset || ms >= seconds(&v["next"])?)
+        && (duration == 0 || duration.saturating_sub(ms) > 3000);
+    let fresh = !reset
+        && v["requested"]
+            .as_i64()
+            .is_some_and(|at| at >= 0 && ms >= at && ms - at <= 12_000);
+    let history = watch_history(v, reset, fresh)?;
+    Ok(json!({"reset":reset,"due":due,"fresh":fresh,"next":ms+30_000,"history":history}))
+}
+
+fn watch_history(v: &Value, reset: bool, fresh: bool) -> Result<Vec<String>> {
+    let mut history = Vec::new();
+    if !reset {
+        if let Some(rows) = v["history"].as_array() {
+            for row in &rows[rows.len().saturating_sub(4)..] {
+                history.push(string(row)?.chars().take(100).collect::<String>());
+            }
+        }
+        if let Some(reply) = v["reply"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && fresh)
+        {
+            history.push(reply.chars().take(100).collect());
+        }
+        if history.len() > 4 {
+            history.remove(0);
+        }
+    }
+    Ok(history)
+}
+
 fn video_begin(v: &Value) -> Result<Value> {
     let flag = |name: &str| v[name].as_bool().ok_or("invalid");
     let prepare = flag("prepare")?;
@@ -529,6 +592,9 @@ pub fn run(v: &Value) -> Result<Value> {
         "videoRestore" => Ok(json!({"plan":crate::video_resume::restore(v)})),
         "videoAdvance" => crate::video_resume::advance(v),
         "videoBegin" => video_begin(v),
+        "videoDependencies" => video_dependencies(v),
+        "watchClock" => watch_clock(v),
+        "watchHistory" => Ok(json!({"history":watch_history(v,false,true)?})),
         "videoJob" => video_job(v),
         "replayMemory" => super::role_context::replay_memory(v),
         "replayAction" => replay_action(v),

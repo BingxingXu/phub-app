@@ -1,5 +1,6 @@
 #pragma once
 #include "timeline.h"
+#include "../../../flutter/windows/helpers/business/host_core.h"
 #include <atomic>
 #include <memory>
 
@@ -65,17 +66,20 @@ class WatchClock {
     // Discard even a completed reply and any visible/history text from
     // later in the clip before checking generation or cooldown.
     if (ms<0 || ms>86400000) { Cancel(true); return {}; }
-    if (ms<lastMs_) Cancel(true);
+    Json tick{{"ms",ms},{"last",lastMs_},{"next",next_},{"duration",std::max<int64_t>(0,duration)},
+              {"requested",pending_ ? pending_->at : -1}};
+    auto clock = local::HostCore("watchClock",tick);
+    if (clock.at("reset")==true) Cancel(true);
     lastMs_=ms;
     if (awaitingSeek_) { earliest_=ms; awaitingSeek_=false; }
     if (ms>=hide_) shown_.clear();
     if (pending_) {
       if (!pending_->finished) {
-        if (ms>pending_->at+12000) Cancel();
+        if (clock.at("fresh")!=true) Cancel();
         return shown_;
       }
       auto turn=std::move(pending_);
-      if (!turn->cancelled && ms>=turn->at && ms<=turn->at+12000) {
+      if (!turn->cancelled && clock.at("fresh")==true) {
         bool current=false;
         try { current=turn->Current(); } catch (...) {}
         if (!current || turn->failed) {
@@ -87,16 +91,17 @@ class WatchClock {
         if (turn->answer.empty()) return shown_;
         shown_=turn->answer;
         hide_=ms+5000;
-        history_.push_back(shown_);
-        if (history_.size()>4) history_.erase(history_.begin());
+        tick["history"]=history_;
+        tick["reply"]=shown_;
+        history_=local::HostCore("watchClock",tick).at("history").get<std::vector<std::string>>();
       }
     }
-    if (failed_ || ms<next_ || (duration>0 && duration-ms<=3000)) return shown_;
+    if (failed_ || clock.at("due")!=true) return shown_;
     auto dialogue=Recent("dialogue",ms,true);
     auto narration=Recent("narration",ms,false);
     auto analysis=Query(tracks_,std::max(earliest_,ms-7999),ms+1,12,true);
     if (dialogue.empty() && narration.empty() && analysis.empty()) return shown_;
-    next_=ms+30000;
+    next_=clock.at("next").get<int64_t>();
     std::string history;
     for (const auto& line:history_) {
       if (!history.empty()) history+='\n';

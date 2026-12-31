@@ -906,3 +906,51 @@ fn market_plan_separates_launch_from_replacement_and_rejects_stale_publication()
         "remove"
     );
 }
+
+#[test]
+fn watch_clock_resets_on_seek_bounds_history_and_skips_the_end() {
+    let tick = |ms, last| {
+        core(
+            "watchClock",
+            json!({"ms":ms,"last":last,"duration":50000,"next":31000,
+        "requested":1000,"history":["a","b","c","d"],"reply":"e"}),
+        )
+    };
+    assert_eq!(tick(30999, 1000)["due"], false);
+    assert_eq!(tick(31000, 1000)["next"], 61000);
+    assert_eq!(tick(31000, 1000)["due"], true);
+    assert_eq!(tick(47000, 1000)["due"], false);
+    assert_eq!(tick(13000, 1000)["fresh"], true);
+    assert_eq!(tick(13001, 1000)["fresh"], false);
+    assert_eq!(tick(3000, 1000)["history"], json!(["b", "c", "d", "e"]));
+    assert_eq!(
+        core(
+            "watchHistory",
+            json!({"history":["a","b","c","d"],"reply":"e"})
+        )["history"],
+        tick(3000, 1000)["history"]
+    );
+    let seek = tick(2000, 3000);
+    assert_eq!(seek["reset"], true);
+    assert_eq!(seek["fresh"], false);
+    assert_eq!(seek["history"], json!([]));
+    assert_eq!(seek["due"], true);
+}
+
+#[test]
+fn video_dependencies_do_not_reuse_incompatible_materials() {
+    let plan = |sound, reuse, audio| {
+        core(
+            "videoDependencies",
+            json!({"sound":sound,"reuse":reuse,
+        "audio":audio,"notes":true,"prepare":false}),
+        )
+    };
+    assert_eq!(plan(false, false, true)["sound"], true);
+    assert_eq!(plan(false, true, true)["input"], "cached");
+    assert_eq!(plan(true, false, true)["input"], "analyze");
+    assert_eq!(plan(false, false, false)["input"], "none");
+    assert_eq!(plan(true, true, true)["ok"], false);
+    assert_eq!(plan(false, true, false)["ok"], false);
+    assert_eq!(plan(false, false, true)["requireNotes"], true);
+}
