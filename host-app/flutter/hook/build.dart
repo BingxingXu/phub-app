@@ -85,6 +85,25 @@ void main(List<String> args) => build(args, (input, output) async {
   // even after stripping symbols. Remap dependencies as well as the final crate.
   final env = Platform.environment;
   final cargoHome = env['CARGO_HOME'] ?? '${env['HOME']}/.cargo';
+  // cc-rs only adds the macOS SDK sysroot for Xcode's toolchain clang.
+  // A bare cc can lose the SDK headers in Flutter's Xcode build phase.
+  final appleEnv = <String, String>{};
+  if (os == OS.macOS) {
+    final clang = await Process.run('xcrun', [
+      '--sdk',
+      'macosx',
+      '--find',
+      'clang',
+    ]);
+    if (clang.exitCode != 0) throw StateError('macOS clang: ${clang.stderr}');
+    appleEnv['CC_${target.replaceAll("-", "_")}'] = clang.stdout
+        .toString()
+        .trim();
+    final version = c.macOS.deploymentVersion;
+    appleEnv['MACOSX_DEPLOYMENT_TARGET'] =
+        env['MACOSX_DEPLOYMENT_TARGET'] ??
+        '${version.major}.${version.minor}.${version.patch}';
+  }
   final flags =
       env['CARGO_ENCODED_RUSTFLAGS']?.split('\x1f') ??
       env['RUSTFLAGS']?.split(RegExp(r'\s+')) ??
@@ -112,6 +131,7 @@ void main(List<String> args) => build(args, (input, output) async {
     ],
     workingDirectory: rig.toFilePath(),
     environment: {
+      ...appleEnv,
       if (os == OS.android)
         'CARGO_ENCODED_RUSTFLAGS': [
           ...flags.where((flag) => flag.isNotEmpty),
