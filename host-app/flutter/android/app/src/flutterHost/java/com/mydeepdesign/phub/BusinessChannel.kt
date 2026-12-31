@@ -237,7 +237,6 @@ internal class BusinessChannel(
             try {
                 val value: Any = when (call.method) {
                     "state" -> state()
-                    "localApps.pick" -> localApps.pick(args["json"] == true, args["audio"] == true)
                     "localApps.open" -> localApps.open(args)
                     "hostAvatar" -> avatar(args)
                     "logout" -> signOut()
@@ -284,7 +283,6 @@ internal class BusinessChannel(
         scope.close()
         channel.setMethodCallHandler(null)
         scanner.dispose()
-        localApps.dispose()
         settings.dispose()
         roleEditor.dispose()
         manager.dispose()

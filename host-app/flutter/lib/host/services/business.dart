@@ -369,13 +369,10 @@ class Business extends ChangeNotifier {
   Future<String?> tryTinyAsr() async {
     if (_importing || transcribing) return null;
     final owner = scope;
-    final native = _nativePicker;
     _importing = true;
     String path = '';
     try {
-      path = native
-          ? await _call<String>('localApps.pick', {'audio': true})
-          : await LocalApps.selectAudio();
+      path = await LocalApps.selectAudio();
       if (path.isEmpty || scope != owner || _closed) return null;
       await TinyAsr.install(speech.language);
       final result = await TinyAsr.recognize(
@@ -386,11 +383,10 @@ class Business extends ChangeNotifier {
       return result.isEmpty ? '没有识别到语音。' : result;
     } finally {
       _importing = false;
-      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
+      if (path.isNotEmpty) await LocalApps.discardPickerCopy(path);
     }
   }
 
-  bool _nativePicker = false;
   bool _importing = false;
 
   Future<List<LocalEntry>> localEntries() async {
@@ -410,13 +406,10 @@ class Business extends ChangeNotifier {
   Future<Map<String, dynamic>?> pickManifest({required bool role}) async {
     if (_importing || !ready) return null;
     final owner = scope;
-    final native = _nativePicker;
     String path = '';
     _importing = true;
     try {
-      path = native
-          ? await _call<String>('localApps.pick', {'json': true})
-          : await LocalApps.select(json: true);
+      path = await LocalApps.select(json: true);
       if (path.isEmpty || owner != scope || _closed) return null;
       final file = File(path);
       if (await file.length() > 262144) throw const FormatException();
@@ -435,7 +428,7 @@ class Business extends ChangeNotifier {
       );
     } finally {
       _importing = false;
-      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
+      if (path.isNotEmpty) await LocalApps.discardPickerCopy(path);
     }
   }
 
@@ -443,7 +436,6 @@ class Business extends ChangeNotifier {
     if (_importing) return null;
     final identity = scope;
     final owner = _localOwner;
-    final native = _nativePicker;
     bool current() => !_closed && scope == identity && _localOwner == owner;
     if (!ready || !current() || owner.isEmpty) {
       throw PlatformException(code: 'unavailable');
@@ -451,9 +443,7 @@ class Business extends ChangeNotifier {
     _importing = true;
     String path = '';
     try {
-      path = native
-          ? await _call<String>('localApps.pick')
-          : await LocalApps.select();
+      path = await LocalApps.select();
       if (path.isEmpty || !current()) return null;
       final library = await LocalApps.forOwner(owner);
       if (!current()) return null;
@@ -464,7 +454,7 @@ class Business extends ChangeNotifier {
       throw PlatformException(code: 'invalid_local_app');
     } finally {
       _importing = false;
-      if (native && path.isNotEmpty) {
+      if (path.isNotEmpty) {
         await LocalApps.discardPickerCopy(path);
       }
     }
@@ -1289,9 +1279,6 @@ class Business extends ChangeNotifier {
       data,
     ).invokeMethod<T>(method, {'scope': owner, ...data});
     if (_closed || owner != scope) {
-      if (method == 'localApps.pick' && value is String && value.isNotEmpty) {
-        await LocalApps.discardPickerCopy(value);
-      }
       throw PlatformException(code: 'account_changed');
     }
     if (value == null) throw PlatformException(code: 'failed');
@@ -1329,7 +1316,6 @@ class Business extends ChangeNotifier {
             createStore?.call(owner, directory) ??
             (storageKey.isEmpty ? null : ChatStore(owner, directory));
       }
-      _nativePicker = s['localAppsOwner'] is String;
       _localOwner =
           s['localAppsOwner'] as String? ?? LocalApps.storageOwner(storageKey);
       if (speech.owner != _localOwner) {
@@ -1442,7 +1428,6 @@ class Business extends ChangeNotifier {
     playback.stop();
     _transcriber?.close();
     _transcriber = null;
-    _nativePicker = false;
     _store = null;
     _chatVersion = 0;
     _localOwner = storageKey = scope = name = model = roleId = '';
