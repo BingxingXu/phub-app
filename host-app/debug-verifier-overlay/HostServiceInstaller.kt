@@ -172,7 +172,13 @@ internal class HostServiceInstaller(
         expectation: ServiceInstallExpectation,
         accessToken: String = "",
         cancellation: HostInstallCancellation? = null,
+        current: () -> Boolean = { true },
     ): ServiceInstallation {
+        fun checkRequest() {
+            cancellation?.check()
+            if (!current()) throw HostServiceException("cancelled", "installation scope expired")
+        }
+        checkRequest()
         requireAccount(accountId)
         cancellation?.check()
         HostServicePolicy.requireApiSupported(androidApi)
@@ -210,7 +216,6 @@ internal class HostServiceInstaller(
             }
 
             val installationId = UUID.randomUUID().toString()
-            val state = HostInstallStateMachine()
             val expectedGeneration = registry.generation(
                 accountId,
                 manifest.serviceId,
@@ -225,12 +230,11 @@ internal class HostServiceInstaller(
             )
             val critical = HostInstallLockScope()
             inFlight[key] = HostInstallPhase.DOWNLOADING
-            state.beginDownload()
+            transaction.state.beginDownload()
             var temp: File? = null
             var staging: File? = null
             var backup: File? = null
             var target: File? = null
-            var swapped = false
 
             fun abort(reason: String, recordFailure: Boolean = true) {
                 if (transaction.isCommitted) {
@@ -242,12 +246,11 @@ internal class HostServiceInstaller(
                 // Compensating work must run inside the same release lock as the swap; a
                 // concurrent attempt must not commit between a failure and this rollback.
                 critical.requireHeld()
-                state.fail()
                 if (recordFailure) {
                     runCatching { registry.markFailed(accountId, manifest.serviceId, reason) }
                         .onFailure { Log.w(TAG, "could not record the install failure") }
                 }
-                transaction.rollback()
+                val swapped = transaction.rollback()
                 restore(accountId, manifest, installationId, expectedGeneration, swapped, backup, target)
             }
 
@@ -272,7 +275,7 @@ internal class HostServiceInstaller(
                     }
 
                     inFlight[key] = HostInstallPhase.VERIFYING
-                    state.beginVerification()
+                    transaction.state.beginVerification()
                     cancellation?.check()
                     val entry = manifest.file(manifest.entrypoint)
                         ?: throw HostServiceException("installation_invalid", "entrypoint is missing")
@@ -348,51 +351,52 @@ internal class HostServiceInstaller(
                             "installation generation changed before commit",
                         )
                     }
-                    cancellation?.check()
-                    if (installTarget.exists()) {
-                        val previous = File(installTarget.parentFile, ".old-" + UUID.randomUUID())
-                        backup = previous
-                        if (!installTarget.renameTo(previous)) {
-                            throw HostServiceException("installation_invalid", "cannot replace the previous directory")
+                    checkRequest()
+                    requireRelease(manifest,expectation,expectation.serviceId,accessToken.isNotEmpty())
+                    transaction.swap {
+                        if (installTarget.exists()) {
+                            val previous = File(installTarget.parentFile, ".old-" + UUID.randomUUID())
+                            backup = previous
+                            if (!installTarget.renameTo(previous)) {
+                                throw HostServiceException("installation_invalid", "cannot replace the previous directory")
+                            }
                         }
+                        if (!staged.renameTo(installTarget)) {
+                            throw HostServiceException("installation_invalid", "cannot commit the installation directory")
+                        }
+                        staging = null
                     }
-                    if (!staged.renameTo(installTarget)) {
-                        throw HostServiceException("installation_invalid", "cannot commit the installation directory")
+                    checkRequest()
+
+                    val committedRecord = transaction.commit {
+                        registry.commitInstall(
+                            ServiceInstalledRecord(
+                                installationId = installationId,
+                                accountId = accountId,
+                                serviceId = manifest.serviceId,
+                                releaseId = manifest.releaseId,
+                                buildId = manifest.buildId,
+                                version = manifest.version,
+                                apiVersion = manifest.apiVersion,
+                                generation = expectedGeneration,
+                                status = "installed",
+                                directory = installTarget.absolutePath,
+                                manifestDigest = manifest.manifestDigest,
+                                apiDigest = HostServicePolicy.sha256Hex(apiJson),
+                                profileDigest = HostServicePolicy.sha256Hex(profileJson ?: ByteArray(0)),
+                                entrypoint = manifest.entrypoint,
+                                apiFile = manifest.apiFile,
+                                deviceProfileFile = manifest.deviceProfileFile,
+                                codeSha256 = entry.sha256,
+                                codeBytes = code.size,
+                                files = manifest.files.associate { it.path to it.sha256 },
+                                fileBytes = manifest.files.associate { it.path to it.bytes },
+                            ),
+                            blobs = manifest.files.associate { it.sha256 to it.bytes },
+                            expectedGeneration = expectedGeneration,
+                            now = now,
+                        )
                     }
-                    staging = null
-                    swapped = true
-                    transaction.markSwapped()
-
-                    val committedRecord = registry.commitInstall(
-                        ServiceInstalledRecord(
-                            installationId = installationId,
-                            accountId = accountId,
-                            serviceId = manifest.serviceId,
-                            releaseId = manifest.releaseId,
-                            buildId = manifest.buildId,
-                            version = manifest.version,
-                            apiVersion = manifest.apiVersion,
-                            generation = expectedGeneration,
-                            status = "installed",
-                            directory = installTarget.absolutePath,
-                            manifestDigest = manifest.manifestDigest,
-                            apiDigest = HostServicePolicy.sha256Hex(apiJson),
-                            profileDigest = HostServicePolicy.sha256Hex(profileJson ?: ByteArray(0)),
-                            entrypoint = manifest.entrypoint,
-                            apiFile = manifest.apiFile,
-                            deviceProfileFile = manifest.deviceProfileFile,
-                            codeSha256 = entry.sha256,
-                            codeBytes = code.size,
-                            files = manifest.files.associate { it.path to it.sha256 },
-                            fileBytes = manifest.files.associate { it.path to it.bytes },
-                        ),
-                        blobs = manifest.files.associate { it.sha256 to it.bytes },
-                        expectedGeneration = expectedGeneration,
-                        now = now,
-                    )
-                    transaction.markCommitted()
-
-                    state.markInstalled()
                     if (existing != null && existing.installationId != committedRecord.installationId) {
                         // The replaced installation's grant is now unreachable; remove it.
                         clearGrant(
@@ -937,4 +941,4 @@ internal class VerifiedServiceInstallation(
 
 /** Repeated installs keep separate grants and release files. Never mutate them to build a list. */
 internal fun inventoryRelease(releases: List<ServiceInstalledRecord>, pinned: String?): ServiceInstalledRecord =
-    releases.firstOrNull { it.releaseId == pinned } ?: releases.maxBy { HostServiceVersions.parse(it.version) }
+    releases.firstOrNull { it.releaseId == pinned } ?: requireNotNull(HostServiceVersions.highest(releases) { it.version })

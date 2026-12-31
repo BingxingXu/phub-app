@@ -729,3 +729,84 @@ fn replay_seat_binding_requires_matching_version_and_seat() {
     v["roles"][0]["version"] = json!("changed");
     assert_eq!(core("replayMemory", v)["offers"], json!([]));
 }
+
+#[test]
+fn service_plan_uses_numeric_order_and_preserves_explicit_pins() {
+    let mut v = json!({"action":"select","versions":["1.10.0","2.1.0","1.9.0"],"range":"^1.0.0"});
+    assert_eq!(core("servicePlan", v.clone())["index"], 0);
+    v["pinned"] = json!(2);
+    assert_eq!(core("servicePlan", v.clone())["index"], 2);
+    v["pinned"] = json!(1);
+    assert_eq!(core("servicePlan", v.clone())["index"], Value::Null);
+    v["pinned"] = Value::Null;
+    v["range"] = json!("~1.9.0");
+    assert_eq!(core("servicePlan", v.clone())["index"], 2);
+    for bad in ["^0.9.2", "1.01.0", "*", "~1.2.3-beta", "^1.2.3 "] {
+        v["range"] = json!(bad);
+        assert_eq!(core("servicePlan", v.clone())["ok"], false);
+    }
+}
+
+#[test]
+fn service_transaction_never_replaces_or_rolls_back_the_wrong_install() {
+    let step =
+        |phase: &str, action: &str| core("servicePlan", json!({"phase":phase,"action":action}));
+    for (before, action, after) in [
+        ("absent", "download", "downloading"),
+        ("downloading", "verify", "verifying"),
+        ("verifying", "authorize", "authorized"),
+        ("authorized", "swap", "swapped"),
+        ("swapped", "commit", "installed"),
+    ] {
+        assert_eq!(step(before, action)["phase"], after);
+    }
+    for phase in ["absent", "downloading", "verifying", "authorized"] {
+        assert_eq!(step(phase, "commit")["ok"], false);
+    }
+    let rollback = step("swapped", "abort");
+    assert_eq!(rollback["restore"], true);
+    assert_eq!(rollback["clearGrant"], true);
+    assert_eq!(step("installed", "abort")["restore"], false);
+    assert_eq!(step("installed", "abort")["clearGrant"], false);
+    assert_eq!(step("installed", "abort")["phase"], "installed");
+    assert_eq!(step("downloading", "abort")["clearGrant"], false);
+    for changed in ["cancelled", "generationChanged", "ownerChanged", "revoked"] {
+        let mut v = json!({"phase":"authorized","action":"swap"});
+        v[changed] = json!(true);
+        assert_eq!(core("servicePlan", v)["ok"], false);
+    }
+}
+
+#[test]
+fn service_manifest_constraints_and_pins_are_enforced_before_io() {
+    let mut v = json!({"action":"manifest","keys":["version","files","policy"],"schemaVersion":1,
+        "artifactType":"miniservice","version":"1.1.0","apiVersion":1,"androidApi":32,
+        "runtime":{"abi":"phub-service-js-v1","minHostServiceProtocol":1,"minAndroidApi":29}});
+    assert_eq!(core("servicePlan", v.clone())["code"], "ok");
+    v["androidApi"] = json!(28);
+    assert_eq!(core("servicePlan", v.clone())["code"], "host_incompatible");
+    v["androidApi"] = Value::Null;
+    v["keys"][0] = json!("executable");
+    assert_eq!(core("servicePlan", v)["code"], "invalid_params");
+    let mut v = json!({"action":"resolve","api":1,"range":"^1.0.0","rows":[
+        {"release":"old","version":"1.0.0","api":1,"stable":true,"authorized":true},
+        {"release":"latest","version":"1.1.0","api":1,"stable":true,"authorized":false}]});
+    assert_eq!(core("servicePlan", v.clone())["index"], 0);
+    v["active"] = json!("latest");
+    assert_eq!(core("servicePlan", v.clone())["deny"], "permission_denied");
+    v["active"] = json!("gone");
+    assert_eq!(core("servicePlan", v)["conflict"], "version_conflict");
+}
+
+#[test]
+fn service_rollback_protects_newer_commits_and_recovers_interrupted_swaps() {
+    let mut input = json!({"action":"rollback","swapped":true,"target":true,"backup":true,
+        "generation":8,"expected":7,"samePath":true,"ownAttempt":false});
+    assert_eq!(core("servicePlan", input.clone())["file"], "KEEP_TARGET");
+    input["generation"] = json!(7);
+    assert_eq!(core("servicePlan", input.clone())["file"], "RESTORE_BACKUP");
+    input["swapped"] = json!(false);
+    assert_eq!(core("servicePlan", input.clone())["file"], "KEEP_TARGET");
+    input["target"] = json!(false);
+    assert_eq!(core("servicePlan", input)["file"], "RESTORE_BACKUP");
+}

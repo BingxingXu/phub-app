@@ -122,7 +122,12 @@ internal class FlutterDeviceCatalog(
                             throw BusinessFailure("unauthorized")
                         }
                         val installed = installer.install(owner.local, ready.manifest, ready.resolve.expectation(ready.range),
-                            ready.session.accessToken, cancellation)
+                            ready.session.accessToken, cancellation) {
+                            val current = HostSessionStore(activity).load()
+                            current?.loginId == ready.session.loginId && current?.userId == owner.signedIn &&
+                                current?.accessToken == ready.session.accessToken
+                        }
+                        checkOwner()
                         rememberServiceName(activity, owner.local, installed.serviceId, ready.item.name,
                             ready.item.description, ready.item.publisher)
                         BindingStore(activity).setInstalledVersion(owner.local, installed.serviceId, installed.version)

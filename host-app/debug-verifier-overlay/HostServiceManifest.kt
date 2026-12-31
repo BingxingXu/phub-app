@@ -136,12 +136,6 @@ internal object HostServiceManifestPolicy {
 }
 
 internal object HostServiceManifestParser {
-    private val ROOT_KEYS = setOf(
-        "schemaVersion", "artifactType", "serviceId", "releaseId", "buildId", "version",
-        "apiVersion", "runtime", "entrypoint", "apiFile", "deviceProfileFile", "files",
-        "capabilities", "policy",
-    )
-    private val RUNTIME_KEYS = setOf("abi", "minHostServiceProtocol", "minAndroidApi")
     private val FILE_KEYS = setOf("path", "url", "sha256", "bytes")
     private val CAPABILITY_KEYS = setOf("ble")
     private val BLE_KEYS = setOf("serviceUuids", "readUuids", "writeUuids", "notifyUuids")
@@ -165,48 +159,21 @@ internal object HostServiceManifestParser {
         } catch (error: Throwable) {
             throw HostServiceException("installation_invalid", "manifest is not valid JSON")
         }
-        HostServiceManifestPolicy.rejectUnknown(json, ROOT_KEYS, "manifest")
-
-        if (json.optInt("schemaVersion", -1) != HostServiceManifestPolicy.SCHEMA_VERSION) {
-            throw HostServiceException("installation_invalid", "manifest schemaVersion must be 1")
+        val request = JSONObject().put("action", "manifest").put("keys", json.names() ?: JSONArray())
+            .put("hostAbi", hostAbi).put("hostProtocol", hostProtocol).put("androidApi", androidApi)
+        for (key in listOf("version", "schemaVersion", "artifactType", "apiVersion", "runtime")) {
+            request.put(key, json.opt(key))
         }
-        if (json.optString("artifactType") != HostServiceManifestPolicy.ARTIFACT_TYPE) {
-            throw HostServiceException("installation_invalid", "manifest artifactType must be miniservice")
-        }
+        val code = HostCore.call("servicePlan", request).getString("code")
+        if (code != "ok") throw HostServiceException(code, "unsupported service manifest")
         val serviceId = requireUuid(json, "serviceId")
         val releaseId = requireUuid(json, "releaseId")
         val buildId = requireUuid(json, "buildId")
-        val version = try {
-            HostServiceVersions.parse(requireString(json, "version", 32))
-        } catch (error: HostServiceException) {
-            throw HostServiceException("installation_invalid", error.message ?: "invalid version")
-        }
-        if (json.optInt("apiVersion", -1) != 1) {
-            throw HostServiceException("installation_invalid", "manifest apiVersion must be 1")
-        }
-
-        val runtime = json.optJSONObject("runtime")
-            ?: throw HostServiceException("installation_invalid", "manifest runtime must be an object")
-        HostServiceManifestPolicy.rejectUnknown(runtime, RUNTIME_KEYS, "runtime")
-        val abi = runtime.optString("abi")
-        if (abi != hostAbi) {
-            throw HostServiceException("host_incompatible", "runtime ABI \"$abi\" is not supported by this host")
-        }
-        val minProtocol = runtime.optInt("minHostServiceProtocol", -1)
-        if (minProtocol < 1 || minProtocol > hostProtocol) {
-            throw HostServiceException(
-                "host_incompatible",
-                "service needs host protocol $minProtocol but this host speaks $hostProtocol",
-            )
-        }
-        val minAndroidApi = runtime.optInt("minAndroidApi", -1)
-        if (minAndroidApi < 1 || minAndroidApi > androidApi) {
-            throw HostServiceException(
-                "host_incompatible",
-                "service needs Android API $minAndroidApi but this host is API $androidApi",
-            )
-        }
-        HostServicePolicy.requireApiSupported(androidApi)
+        val version = json.getString("version")
+        val runtime = json.getJSONObject("runtime")
+        val abi = runtime.getString("abi")
+        val minProtocol = runtime.getInt("minHostServiceProtocol")
+        val minAndroidApi = runtime.getInt("minAndroidApi")
 
         val entrypoint = HostServiceManifestPolicy.requireSafePath(requireString(json, "entrypoint", 512), "entrypoint")
         val apiFile = HostServiceManifestPolicy.requireSafePath(requireString(json, "apiFile", 512), "apiFile")
@@ -306,7 +273,7 @@ internal object HostServiceManifestParser {
             serviceId = serviceId,
             releaseId = releaseId,
             buildId = buildId,
-            version = version.toString(),
+            version = version,
             apiVersion = 1,
             runtimeAbi = abi,
             minHostServiceProtocol = minProtocol,

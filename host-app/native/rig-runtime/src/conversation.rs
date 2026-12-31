@@ -17,6 +17,9 @@ fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 
 fn run(v: &Value) -> Result<Value> {
     let op = required(v, "op")?;
+    if op == "servicePlan" {
+        return Ok(super::service_release::plan(v).unwrap_or_else(|code| json!({"error":code})));
+    }
     if op == "serviceSnapshot" {
         return Ok(super::service_release::snapshot(v));
     }

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:math';
 
-import 'chat_ffi.dart' show serviceReleaseAllowed;
+import 'chat_ffi.dart' show serviceReleaseAllowed, servicePlan;
 import 'device_profile.dart';
 import 'service_worker.dart';
 import 'distribution.dart';
@@ -59,7 +59,12 @@ class ServiceDependency {
       m['serviceId'] == id &&
       m['apiVersion'] == api &&
       m['version'] is String &&
-      (m['version'] as String).startsWith('$major.') &&
+      servicePlan({
+            'action': 'select',
+            'versions': [m['version']],
+            'range': '^$major.0.0',
+          })['index'] ==
+          0 &&
       !m.containsKey('deviceProfileFile') &&
       (m['files'] as List).any(
         (f) => f['path'] == m['apiFile'] && f['sha256'] == digest,
@@ -207,9 +212,20 @@ void _validate(
   bool authenticated, {
   bool installed = false,
 }) {
-  _keys(
-    m,
-    'schemaVersion artifactType serviceId releaseId buildId version apiVersion runtime entrypoint apiFile files policy deviceProfileFile capabilities',
+  _check(
+    servicePlan({
+          'action': 'manifest',
+          'keys': m.keys.toList(),
+          for (final key in [
+            'schemaVersion',
+            'artifactType',
+            'version',
+            'apiVersion',
+            'runtime',
+          ])
+            key: m[key],
+        })['code'] ==
+        'ok',
   );
   final policy = m['policy'] as _Json;
   _policy(policy);
@@ -241,15 +257,6 @@ void _validate(
               : DateTime.parse(policy['validUntil']).millisecondsSinceEpoch,
           'now': DateTime.now().millisecondsSinceEpoch,
         }, installed: installed),
-  );
-  final runtime = m['runtime'] as _Json;
-  _keys(runtime, 'abi minHostServiceProtocol minAndroidApi');
-  _check(
-    m['schemaVersion'] == 1 &&
-        m['artifactType'] == 'miniservice' &&
-        runtime['abi'] == 'phub-service-js-v1' &&
-        runtime['minHostServiceProtocol'] == 1 &&
-        (runtime['minAndroidApi'] as int) > 0,
   );
   final profile = m['deviceProfileFile'] as String?;
   if (profile == null) {
@@ -392,6 +399,27 @@ class ServicePages {
   }
 }
 
+// The archive is written atomically using the account-scoped storage stamp.
+// A cancelled or failed replacement leaves the previous snapshot in place.
+class _ServiceInstall {
+  String phase = 'absent';
+
+  String next(String action) =>
+      servicePlan({'phase': phase, 'action': action})['phase'] as String;
+
+  void advance(String action) => phase = next(action);
+}
+
+_Json _selectedService(List<_Json> rows) {
+  final pinned = rows.lastIndexWhere((r) => r['selected'] == true);
+  final selection = servicePlan({
+    'action': 'select',
+    'versions': rows.map((r) => r['version']).toList(),
+    if (pinned >= 0) 'pinned': pinned,
+  });
+  return rows[selection['index'] as int];
+}
+
 class ServiceCatalog {
   ServiceCatalog(
     this.transport, {
@@ -532,8 +560,11 @@ class ServiceCatalog {
       _validate(m, resolved, root, id, grant.isNotEmpty);
       if (opening) {
         final raw = (await send('read', ''))['content'] as String;
-        final row = (jsonDecode(raw) as List).cast<_Json>().lastWhere(
-          (e) => e['id'] == id,
+        final row = _selectedService(
+          (jsonDecode(raw) as List)
+              .cast<_Json>()
+              .where((e) => e['id'] == id)
+              .toList(),
         );
         final installed = row['manifest'] as _Json;
         _check(!installed.containsKey('deviceProfileFile'));
@@ -662,56 +693,77 @@ class ServiceCatalog {
 
     if (action == 'install') {
       _check(_approval.consume(id) && offer != null && offer.ticket == id);
-      final m = offer!.manifest;
-      _policy(m['policy']);
-      final payload = <String, String>{};
-      for (final file in (m['files'] as List).cast<_Json>()) {
-        final path = file['path'] as String;
-        final bytes = _bytes(
-          await send('file', '${offer.key}/files/$path', grant: offer.grant),
+      final transaction = _ServiceInstall()..advance('download');
+      try {
+        final m = offer!.manifest;
+        _policy(m['policy']);
+        final staged = <String, Uint8List>{};
+        final payload = <String, String>{};
+        for (final file in (m['files'] as List).cast<_Json>()) {
+          final path = file['path'] as String;
+          final bytes = _bytes(
+            await send('file', '${offer.key}/files/$path', grant: offer.grant),
+          );
+          staged[path] = bytes;
+        }
+        transaction.advance('verify');
+        for (final file in (m['files'] as List).cast<_Json>()) {
+          final path = file['path'] as String;
+          final bytes = staged[path]!;
+          _check(
+            bytes.length == file['bytes'] &&
+                sha256.convert(bytes).toString() == file['sha256'],
+          );
+          if (path == m['apiFile']) _api(bytes);
+          if (path == m['deviceProfileFile']) _profile(bytes, m);
+          if (path == m['entrypoint']) utf8.decode(bytes);
+          payload[path] = base64Encode(bytes);
+        }
+        _policy(m['policy']);
+        transaction.advance('authorize');
+        for (final old in archive.where((row) => row['id'] == m['serviceId'])) {
+          old.remove('selected');
+          if (old.containsKey('enabled')) old['enabled'] = false;
+        }
+        archive.removeWhere(
+          (r) => r['id'] == m['serviceId'] && r['version'] == m['version'],
         );
-        _check(
-          bytes.length == file['bytes'] &&
-              sha256.convert(bytes).toString() == file['sha256'],
-        );
-        if (path == m['apiFile']) _api(bytes);
-        if (path == m['deviceProfileFile']) _profile(bytes, m);
-        if (path == m['entrypoint']) utf8.decode(bytes);
-        payload[path] = base64Encode(bytes);
+        archive.add({
+          'id': m['serviceId'],
+          'title': offer.title,
+          'selected': true,
+          'description': ?offer.description,
+          'publisher': ?offer.publisher,
+          if (m['deviceProfileFile'] != null) ...{
+            'installation': _deviceToken(),
+            'enabled': false,
+          },
+          'version': m['version'],
+          'manifest': m,
+          'payload': payload,
+        });
+        transaction.advance('swap');
+        final committed = transaction.next('commit');
+        await save(offer.grant);
+        transaction.phase = committed;
+        return {'version': m['version']};
+      } catch (_) {
+        transaction.advance('abort');
+        rethrow;
       }
-      _policy(m['policy']);
-      archive.removeWhere(
-        (r) => r['id'] == m['serviceId'] && r['version'] == m['version'],
-      );
-      archive.add({
-        'id': m['serviceId'],
-        'title': offer.title,
-        'description': ?offer.description,
-        'publisher': ?offer.publisher,
-        if (m['deviceProfileFile'] != null) ...{
-          'installation': _deviceToken(),
-          'enabled': false,
-        },
-        'version': m['version'],
-        'manifest': m,
-        'payload': payload,
-      });
-      await save(offer.grant);
-      return {'version': m['version']};
     }
     if (action == 'enable' || action == 'disable') {
       final versions = archive.where((r) => r['id'] == id).toList();
-      _check(
-        versions.isNotEmpty &&
-            versions.last['manifest']['deviceProfileFile'] != null,
-      );
+      _check(versions.isNotEmpty);
+      final selected = _selectedService(versions);
+      _check(selected['manifest']['deviceProfileFile'] != null);
       if (action == 'enable') {
         _check(
-          _driver(versions.last, stored['origin'] as String, _profiles) != null,
+          _driver(selected, stored['origin'] as String, _profiles) != null,
         );
       }
       for (final row in versions) {
-        row['enabled'] = action == 'enable' && identical(row, versions.last);
+        row['enabled'] = action == 'enable' && identical(row, selected);
       }
       await save();
     }
@@ -721,7 +773,12 @@ class ServiceCatalog {
       await save();
     }
     final rows = <String, _Json>{};
+    final groups = <String, List<_Json>>{};
     for (final row in archive) {
+      (groups[row['id'] as String] ??= []).add(row);
+    }
+    for (final versions in groups.values) {
+      final row = _selectedService(versions);
       final key = row['id'] as String;
       final device = row['manifest']['deviceProfileFile'] != null;
       final runnable = !device && serviceRuntimeAvailable;

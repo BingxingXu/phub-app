@@ -104,6 +104,21 @@ class ServiceInstallInstrumentedTest {
         assertArrayEquals(asset(manifest.entrypoint),verify().code)
     }
 
+    @Test fun revokedRequestRollsBackAfterSwap() = fresh {
+        var checks = 0
+        val error = runCatching {
+            installer.install(account, manifest, ServiceInstallExpectation(id, manifest.version,
+                manifest.apiVersion, manifest.buildId, manifest.releaseId, HostPolicyAdmission.PUBLIC),
+                current = { ++checks < 3 })
+        }.exceptionOrNull()
+        assertEquals(3, checks)
+        assertEquals("cancelled", (error as HostServiceException).code)
+        assertTrue(registry.installed(account, id).isEmpty())
+        assertFalse(registry.installDirectory(account, id, manifest.releaseId).exists())
+        install()
+        verify()
+    }
+
     @Test fun install_commit_restart() = restartCase("commit", { install() }) {
         assertArrayEquals(asset(manifest.entrypoint), verify().code)
         assertEquals(0, downloads.get())

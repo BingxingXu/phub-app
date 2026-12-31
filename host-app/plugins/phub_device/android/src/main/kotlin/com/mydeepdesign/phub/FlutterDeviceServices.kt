@@ -209,9 +209,7 @@ internal class FlutterDeviceServices(
         if (bound != null) {
             val service = bound.serviceId
             val holder = broker.controllerForHost(account, row.id, service)
-            val record = registry.installed(account, service).maxByOrNull {
-                runCatching { HostServiceVersions.parse(it.version) }.getOrNull() ?: ServiceVersion(0,0,0)
-            }
+            val record = HostServiceVersions.highest(registry.installed(account, service)) { it.version }
             result.putAll(mapOf("service" to (bound.serviceName ?: "MiniService"),
                 "publisher" to bound.publisher, "model" to bound.model,
                 "version" to record?.version, "apiVersion" to (record?.apiVersion ?: bound.apiVersion),

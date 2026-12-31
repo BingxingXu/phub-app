@@ -31,6 +31,15 @@ Future<Object?> chatData(Map<String, Object?> input) =>
 Map? counterDecision(Map<String, Object?> input) =>
     _exchange({...input, 'op': 'counter'}) as Map?;
 
+/// No file data or account credentials enter a service transition.
+Map servicePlan(Map<String, Object?> input) {
+  final reply = _exchange({...input, 'op': 'servicePlan'});
+  if (reply is! Map || reply.containsKey('error')) {
+    throw const FormatException('Invalid service transition');
+  }
+  return reply;
+}
+
 /// Only release metadata and authorization flags cross the boundary.
 bool serviceReleaseAllowed(
   Map<String, Object?> input, {

@@ -1,5 +1,7 @@
 package __PACKAGE__
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -7,9 +9,8 @@ import java.util.concurrent.CountDownLatch
 /**
  * Pure, Android-free service-runtime policy.
  *
- * Everything in this file is deliberately free of `android.*` imports so the JVM fixture in
- * `host-app/tests/service-runtime-test/` can compile and exercise it with `kotlinc` from the
- * Gradle cache (see `host-app/tests/run-service-runtime-test.py`). Limits mirror
+ * Keep Android APIs out of the service policy adapter. JVM tests call the same
+ * Rust transaction planner through a line-oriented host fixture. Limits mirror
  * `shared/contracts/miniservice.ts` (spec §7.4/§8):
  *
  *  - instance names are identifiers (`[A-Za-z0-9_.]`), never a raw UUID with hyphens;
@@ -411,92 +412,34 @@ internal data class ServiceVersion(
     override fun toString(): String = "$major.$minor.$patch"
 }
 
-internal sealed class ServiceVersionRange {
-    abstract val raw: String
-    abstract val minimum: ServiceVersion
-
-    data class Exact(override val raw: String, override val minimum: ServiceVersion) : ServiceVersionRange()
-
-    data class Caret(override val raw: String, override val minimum: ServiceVersion) : ServiceVersionRange()
-
-    data class Tilde(override val raw: String, override val minimum: ServiceVersion) : ServiceVersionRange()
-}
-
 internal object HostServiceVersions {
-    /** Nine digits keeps every segment far inside Int and rejects absurd input early. */
-    const val MAX_SEGMENT_DIGITS = 9
-
-    private val VERSION = Regex("(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})")
-    private val UNSUPPORTED = Regex("[\\s,<>=*xX|]")
+    private fun select(versions: List<String>, range: String? = null): JSONObject {
+        val request = JSONObject().put("action", "select").put("versions", JSONArray(versions))
+            .put("range", range)
+        return try {
+            HostCore.call("servicePlan", request)
+        } catch (_: IllegalArgumentException) {
+            throw HostServiceException("invalid_params", "invalid service version or range")
+        }
+    }
 
     fun parse(text: String): ServiceVersion {
-        if (text.length !in 5..32) {
-            throw HostServiceException("invalid_params", "invalid service version \"$text\"")
-        }
-        val match = VERSION.matchEntire(text)
-            ?: throw HostServiceException("invalid_params", "invalid service version \"$text\"")
-        val major = segment(match.groupValues[1], text)
-        val minor = segment(match.groupValues[2], text)
-        val patch = segment(match.groupValues[3], text)
-        if (major < 1) {
-            throw HostServiceException(
-                "invalid_params",
-                "service version \"$text\" is not a stable release (major must be >= 1)",
-            )
-        }
-        return ServiceVersion(major, minor, patch)
+        val parts = select(listOf(text)).getJSONArray("version")
+        return ServiceVersion(parts.getInt(0), parts.getInt(1), parts.getInt(2))
     }
 
-    fun parseRange(text: String): ServiceVersionRange {
-        if (text.isEmpty()) throw HostServiceException("invalid_params", "version range must not be empty")
-        if (UNSUPPORTED.containsMatchIn(text)) {
-            throw HostServiceException("invalid_params", "unsupported version range \"$text\"")
-        }
-        return when {
-            text.startsWith("^") -> ServiceVersionRange.Caret(text, parse(text.substring(1)))
-            text.startsWith("~") -> ServiceVersionRange.Tilde(text, parse(text.substring(1)))
-            else -> ServiceVersionRange.Exact(text, parse(text))
-        }
-    }
-
-    fun satisfies(version: ServiceVersion, range: ServiceVersionRange): Boolean = when (range) {
-        is ServiceVersionRange.Exact -> version == range.minimum
-        // ^X.Y.Z := >= X.Y.Z < (X+1).0.0
-        is ServiceVersionRange.Caret ->
-            version.major == range.minimum.major && version >= range.minimum
-        // ~X.Y.Z := >= X.Y.Z < X.(Y+1).0
-        is ServiceVersionRange.Tilde ->
-            version.major == range.minimum.major &&
-                version.minor == range.minimum.minor &&
-                version >= range.minimum
-    }
+    fun parseRange(text: String) { select(emptyList(), text) }
 
     fun satisfies(versionText: String, rangeText: String): Boolean =
-        satisfies(parse(versionText), parseRange(rangeText))
+        !select(listOf(versionText), rangeText).isNull("index")
 
-    /** Highest candidate inside [rangeText], or null when nothing qualifies. */
     fun highestCompatible(candidates: Iterable<String>, rangeText: String): String? {
-        val range = parseRange(rangeText)
-        var best: ServiceVersion? = null
-        var bestText: String? = null
-        for (candidate in candidates) {
-            val parsed = parse(candidate)
-            if (!satisfies(parsed, range)) continue
-            val previous = best
-            if (previous == null || parsed > previous) {
-                best = parsed
-                bestText = candidate
-            }
-        }
-        return bestText
+        val versions = candidates.toList()
+        return versions.getOrNull(select(versions, rangeText).optInt("index", -1))
     }
 
-    private fun segment(digits: String, text: String): Int {
-        if (digits.length > MAX_SEGMENT_DIGITS) {
-            throw HostServiceException("invalid_params", "version segment too large in \"$text\"")
-        }
-        return digits.toInt()
-    }
+    fun <T> highest(rows: List<T>, version: (T) -> String): T? =
+        rows.getOrNull(select(rows.map(version)).optInt("index", -1))
 }
 
 // ---------------------------------------------------------------------------
@@ -610,74 +553,29 @@ internal enum class HostInstallPhase {
     ABSENT,
     DOWNLOADING,
     VERIFYING,
+    AUTHORIZED,
+    SWAPPED,
     INSTALLED,
     FAILED,
     REMOVING,
 }
 
 internal class HostInstallStateMachine {
-    @Volatile
-    private var phase: HostInstallPhase = HostInstallPhase.ABSENT
+    @Volatile var current: HostInstallPhase = HostInstallPhase.ABSENT
+        private set
 
-    val current: HostInstallPhase get() = phase
-
-    @Synchronized
-    fun beginDownload() {
-        if (phase != HostInstallPhase.ABSENT && phase != HostInstallPhase.FAILED) {
-            throw HostServiceException("installation_invalid", "cannot start a download from $phase")
-        }
-        phase = HostInstallPhase.DOWNLOADING
+    fun plan(action: String): JSONObject = try {
+        HostCore.call("servicePlan", JSONObject().put("action", action).put("phase", current.name.lowercase()))
+    } catch (_: IllegalArgumentException) {
+        throw HostServiceException("installation_invalid", "invalid installation transition")
     }
 
-    @Synchronized
-    fun beginVerification() {
-        require(HostInstallPhase.DOWNLOADING)
-        phase = HostInstallPhase.VERIFYING
-    }
-
-    @Synchronized
-    fun markInstalled() {
-        require(HostInstallPhase.VERIFYING)
-        phase = HostInstallPhase.INSTALLED
-    }
-
-    @Synchronized
-    fun fail() {
-        if (phase == HostInstallPhase.DOWNLOADING || phase == HostInstallPhase.VERIFYING) {
-            phase = HostInstallPhase.FAILED
-        }
-    }
-
-    /**
-     * Process death, cancellation or a dropped connection. Only an in-flight download or
-     * verification is affected; a previously committed installation stays installed because
-     * the registry transaction is the source of truth.
-     */
-    @Synchronized
-    fun interrupt() {
-        if (phase == HostInstallPhase.DOWNLOADING || phase == HostInstallPhase.VERIFYING) {
-            phase = HostInstallPhase.FAILED
-        }
-    }
-
-    @Synchronized
-    fun beginRemoval() {
-        if (phase != HostInstallPhase.INSTALLED && phase != HostInstallPhase.FAILED) {
-            throw HostServiceException("installation_invalid", "cannot remove from $phase")
-        }
-        phase = HostInstallPhase.REMOVING
-    }
-
-    @Synchronized
-    fun completeRemoval() {
-        if (phase == HostInstallPhase.REMOVING) phase = HostInstallPhase.ABSENT
-    }
-
-    private fun require(expected: HostInstallPhase) {
-        if (phase != expected) {
-            throw HostServiceException("installation_invalid", "expected $expected, found $phase")
-        }
-    }
+    fun accept(plan: JSONObject) { current = HostInstallPhase.valueOf(plan.getString("phase").uppercase()) }
+    fun beginDownload() = accept(plan("download"))
+    fun beginVerification() = accept(plan("verify"))
+    fun interrupt() = accept(plan("abort"))
+    fun beginRemoval() = accept(plan("remove"))
+    fun completeRemoval() = accept(plan("removed"))
 }
 
 // ---------------------------------------------------------------------------
@@ -995,37 +893,18 @@ internal object HostServiceVersionSelection {
         activeReleaseId: String?,
     ): ServiceVersionSelection {
         HostServiceDependencies.validate(dependency)
-        if (activeReleaseId != null) {
-            val pinned = installed.firstOrNull { it.releaseId == activeReleaseId }
-                ?: return ServiceVersionSelection.Conflict("version_conflict")
-            if (pinned.apiVersion != dependency.apiVersion) {
-                return ServiceVersionSelection.Conflict("version_mismatch")
-            }
-            if (!HostServiceVersions.satisfies(pinned.version, dependency.versionRange)) {
-                return ServiceVersionSelection.Conflict("version_conflict")
-            }
-            if (!pinned.authorized) return ServiceVersionSelection.None("permission_denied")
-            return ServiceVersionSelection.Selected(
-                pinned.releaseId,
-                pinned.version,
-                pinned.apiVersion,
-                pinned = true,
-            )
+        val rows = JSONArray()
+        installed.forEach { row ->
+            rows.put(JSONObject().put("release", row.releaseId).put("version", row.version)
+                .put("api", row.apiVersion).put("authorized", row.authorized).put("stable", row.stable))
         }
-        val eligible = installed.filter {
-            it.authorized && it.stable && it.apiVersion == dependency.apiVersion
-        }
-        val highest = HostServiceVersions.highestCompatible(
-            eligible.map { it.version },
-            dependency.versionRange,
-        ) ?: return ServiceVersionSelection.None("service_not_installed")
-        val match = eligible.first { it.version == highest }
-        return ServiceVersionSelection.Selected(
-            match.releaseId,
-            match.version,
-            match.apiVersion,
-            pinned = false,
-        )
+        val result = HostCore.call("servicePlan", JSONObject().put("action", "resolve")
+            .put("rows", rows).put("active", activeReleaseId).put("range", dependency.versionRange)
+            .put("api", dependency.apiVersion))
+        if (result.has("conflict")) return ServiceVersionSelection.Conflict(result.getString("conflict"))
+        if (result.has("deny")) return ServiceVersionSelection.None(result.getString("deny"))
+        val row = installed[result.getInt("index")]
+        return ServiceVersionSelection.Selected(row.releaseId, row.version, row.apiVersion, result.getBoolean("pinned"))
     }
 }
 
@@ -1172,17 +1051,12 @@ internal object HostInstallRollback {
         committed: ServiceInstalledRecord?,
         targetPath: String,
     ): HostRollbackAction {
-        if (!swapped) {
-            return if (!targetExists && backupExists) HostRollbackAction.RESTORE_BACKUP
-            else HostRollbackAction.KEEP_TARGET
-        }
-        val newerCommitOwnsTarget = committed != null &&
-            committed.installationId != attemptInstallationId &&
-            committed.generation > attemptExpectedGeneration &&
-            committed.directory == targetPath
-        if (newerCommitOwnsTarget) return HostRollbackAction.KEEP_TARGET
-        if (backupExists) return HostRollbackAction.RESTORE_BACKUP
-        return HostRollbackAction.DELETE_TARGET
+        val plan = HostCore.call("servicePlan", JSONObject().put("action", "rollback")
+            .put("swapped", swapped).put("target", targetExists).put("backup", backupExists)
+            .put("ownAttempt", committed?.installationId == attemptInstallationId)
+            .put("samePath", committed?.directory == targetPath)
+            .put("generation", committed?.generation).put("expected", attemptExpectedGeneration))
+        return HostRollbackAction.valueOf(plan.getString("file"))
     }
 }
 
@@ -1211,56 +1085,39 @@ internal class HostInstallTransaction(
     releaseId: String,
     val installationId: String,
 ) {
-    private var grantWritten = false
-    private var swapped = false
-    private var committed = false
-
+    val state = HostInstallStateMachine()
     val scope: String = HostServiceAuthorizations.scope(accountId, serviceId, releaseId, installationId)
-    val hasSwapped: Boolean get() = swapped
-    val isCommitted: Boolean get() = committed
+    val hasSwapped get() = state.current == HostInstallPhase.SWAPPED || isCommitted
+    val isCommitted get() = state.current == HostInstallPhase.INSTALLED
 
     @Synchronized
     fun writeGrant(payload: String): Boolean {
-        if (committed || swapped) {
-            throw HostServiceException("installation_invalid", "grant must be written before the swap")
-        }
-        val written = grants.write(scope, payload)
-        grantWritten = written
-        return written
+        val plan = state.plan("authorize")
+        if (!grants.write(scope, payload)) return false
+        state.accept(plan)
+        return true
+    }
+
+    // Resolve the transition before touching the filesystem or committing the
+    // registry. A failed FFI call can never undo a successful registry write.
+    @Synchronized
+    fun <T> swap(work: () -> T): T {
+        val plan = state.plan("swap")
+        return work().also { state.accept(plan) }
     }
 
     @Synchronized
-    fun markSwapped() {
-        if (!grantWritten) {
-            throw HostServiceException("installation_invalid", "swap attempted before the grant was written")
-        }
-        if (committed) {
-            throw HostServiceException("installation_invalid", "swap attempted after commit")
-        }
-        swapped = true
+    fun <T> commit(work: () -> T): T {
+        val plan = state.plan("commit")
+        return work().also { state.accept(plan) }
     }
 
-    @Synchronized
-    fun markCommitted() {
-        if (!swapped) {
-            throw HostServiceException("installation_invalid", "commit before swap")
-        }
-        committed = true
-    }
-
-    /**
-     * Clears only this attempt's grant. Returns false once the commit succeeded, in which
-     * case the caller must not roll back the directory either. A previous installation's
-     * grant lives in a different installation-id scope and is untouched.
-     */
     @Synchronized
     fun rollback(): Boolean {
-        if (committed) return false
-        if (grantWritten) {
-            grants.clear(scope)
-            grantWritten = false
-        }
-        return true
+        val plan = state.plan("abort")
+        if (plan.getBoolean("clearGrant")) grants.clear(scope)
+        state.accept(plan)
+        return plan.getBoolean("restore")
     }
 }
 
