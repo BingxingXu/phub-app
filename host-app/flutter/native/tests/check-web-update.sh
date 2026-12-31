@@ -13,6 +13,8 @@ cp macos/Runner/{PublicMarket,RuntimeManager,MacMarket,MacAccount}.swift "$app/m
 cp ios/Runner/DeviceMarket.swift "$app/ios/Runner/"
 cp ios/RunnerTests/DeviceUpdateSmoke.swift "$app/ios/RunnerTests/"
 ln -s "$PWD/../../sdk" "$out/repo/sdk"
+source native/tests/role-runtime.sh
+bash "$role_runtime/agent-dylib.sh" "$role_archive" "$out/input/libPHubRig.dylib"
 cd "$app"
 d="$out/input"
 export PHUB_WEB_PROJECTS="$d"
@@ -48,7 +50,7 @@ openssl dgst -sha256 -sign "$d/test.key" -out "$d/signature" "$d/message"
 rm "$d/test.key"
 umask 022
 python3 -B native/distribution/review.py generate
-xcrun swiftc -parse-as-library native/distribution/{ReviewedApp,generated/Catalog}.swift \
+xcrun swiftc -D PHUB_TASK_TEST macos/Runner/MacAccount.swift -parse-as-library native/distribution/{ReviewedApp,generated/Catalog}.swift \
  ios/Runner/DeviceMarket.swift ios/RunnerTests/DeviceUpdateSmoke.swift -o "$d/device"
 "$d/device" "$d"
 mkdir -p build/Host.app/Contents/MacOS

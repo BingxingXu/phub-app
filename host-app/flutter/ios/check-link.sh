@@ -82,7 +82,7 @@ done
 xcrun --sdk iphoneos clang++ "${clang_flags[@]}" -std=c++17 -fobjc-arc -fblocks -c Runner/PHRig.mm -o "$out/no-model.o"
 xcrun --sdk iphoneos swiftc -sdk "$sdk" -target "$target" -swift-version 5 -parse-as-library \
   -module-cache-path "$PWD/$out/swift-cache" -import-objc-header Runner/Runtime-Bridging-Header.h \
-  Runner/RuntimeHost.swift Runner/DeviceMarket.swift ../native/distribution/{ReviewedApp,generated/Catalog}.swift RunnerTests/NativeSmoke.swift "$out/no-model.o" "$out/game.o" "${direct_objects[@]}" "$out/stars.o" \
+  Runner/RuntimeHost.swift Runner/DeviceMarket.swift ../macos/Runner/MacAccount.swift ../native/distribution/{ReviewedApp,generated/Catalog}.swift RunnerTests/NativeSmoke.swift "$out/no-model.o" "$out/game.o" "${direct_objects[@]}" "$out/stars.o" \
   -L"$phaser" ${lynx_libs[@]+"${lynx_libs[@]}"} "${native_libs[@]}" -o "$out/NativeSmoke"
 if xcrun otool -L "$out/NativeSmoke" | grep -E '(Flutter|PHubRig)\.framework'; then exit 1; fi
 file "$out/NativeSmoke"

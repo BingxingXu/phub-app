@@ -605,8 +605,11 @@ MarketCopy CopyState(const std::string& owner, const std::string& id, std::strin
 
 bool MatchesLaunch(const std::string& owner,const std::string& id,const std::pair<std::string,int>& entry) {
   const auto copy=CopyState(owner,id);
-  if (copy.key.empty()) return Pinned(id,entry);
-  return copy.valid && copy.digest==entry.first && copy.size==entry.second;
+  const bool present = !copy.key.empty();
+  const auto plan = HostCore("marketPlan", {{"phase","inventory"},{"exists",present},{"supported",true},
+      {"bundled",!present && Pinned(id,entry)},
+      {"valid",copy.valid && copy.digest==entry.first && copy.size==entry.second}});
+  return plan.at("source") != "deny";
 }
 
 std::string EscapeCursor(const std::string& value) {

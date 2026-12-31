@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import org.json.JSONObject
 
 internal fun downloadHandle(owner: HostOwner, app: String, release: String, build: String) =
     HostMediaFiles.digest(listOf("market-v1", owner.local, owner.signedIn, app, release, build).joinToString("\u0000"))
@@ -202,8 +203,10 @@ internal class BusinessMarket(
             val byHandle = store.load(owner.local)
                 .associateBy { handle(it.appId, it.releaseId, it.buildId) }
             byHandle to byHandle.map { (key, record) ->
+                val plan = HostCore.call("marketPlan", JSONObject().put("phase", "inventory")
+                    .put("exists", true).put("valid", store.isPresent(record)).put("supported", api != null))
                 mapOf("id" to key, "inventoryKey" to record.appId, "title" to record.name, "iconUrl" to icons.getString(record.appId, "").orEmpty(), "bytes" to record.sizeBytes, "verifiedAt" to record.verifiedAt,
-                    "available" to (api != null && store.isPresent(record)))
+                    "available" to plan.getBoolean("launch"))
             }
         }
         checkScope()
@@ -223,6 +226,7 @@ internal class BusinessMarket(
             }
             listingRevision++
             libraryRevision++
+            listings = listings.filterValues { it.id != appId }
             downloads = downloads.filterValues { it.appId != appId }
             return true
         } finally {
@@ -230,13 +234,22 @@ internal class BusinessMarket(
         }
     }
 
+    private fun publish(action: String, latest: Boolean) {
+        val next = HostCore.call("marketPlan", JSONObject().put("phase", "publish")
+            .put("owner", !disposed && owner == HostOwner.read(context)).put("latest", latest)
+            .put("action", action).put("busy", false).put("verified", true)).getString("next")
+        if (next != "replace" && next != "remove") throw BusinessFailure(next)
+    }
+
     private suspend fun install(app: HostMarketApp): Boolean {
         if (app.manifestUrl == null) throw BusinessFailure("unavailable")
         return mutate(app.id) {
+            val previous = store.load(owner.local).singleOrNull { it.appId == app.id }
             val verified = DebugBundleVerifier.downloadMarket(context, app, ::ensureOwner)
             ensureOwner()
-            val saved = store.recordSuccess(owner.local, verified, app.artwork, app.description)
-                ?: throw BusinessFailure("failed")
+            val saved = store.recordSuccess(owner.local, verified, app.artwork, app.description) {
+                publish("download", it == previous)
+            } ?: throw BusinessFailure("failed")
             icons.edit().putString(app.id, app.iconUrl)
                 .putString("cover:${app.id}", app.artwork?.substringAfter('|', ""))
                 .putLong("updated-${app.id}", System.currentTimeMillis()).apply()
@@ -249,6 +262,6 @@ internal class BusinessMarket(
         val actual = store.load(owner.local).singleOrNull { it.appId == record.appId }
         if (actual != record) throw BusinessFailure("invalid")
         ensureOwner()
-        if (store.delete(owner.local, record.appId).record == null) throw BusinessFailure("failed")
+        if (store.delete(owner.local, record.appId) { publish("remove", it == record) }.record == null) throw BusinessFailure("failed")
     }
 }

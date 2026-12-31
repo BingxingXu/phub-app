@@ -48,8 +48,9 @@ struct DeviceMarketSmoke {
 
     let list = try await rows("market")
     precondition(list.compactMap { $0["id"] as? String } == catalog)
-    let filtered = try await rows("market", query: "  MeoW ")
-    precondition(filtered.first?["id"] as? String == web && filtered.count == 1)
+    // Dart filters the combined catalog, including account-private and local rows.
+    let snapshot = try await rows("market", query: "  MeoW ")
+    precondition(snapshot.compactMap { $0["id"] as? String } == catalog)
     let empty = try await rows("downloads")
     precondition(empty.isEmpty)
     for id in catalog {
@@ -75,7 +76,7 @@ struct DeviceMarketSmoke {
     let other = DeviceMarket(owner: String(repeating: "a", count: 64), bundle: bundle, support: support)
     let isolated = try other.verifyLaunch(web, catalog: catalog)
     precondition(isolated)
-    let broken = try await rows("market", query: web)
+    let broken = try await rows("market", query: web).filter { $0["id"] as? String == web }
     precondition(broken.first?["installed"] as? Bool == false && broken.first?["reason"] != nil)
     var prepareChecks = 0
     check(await call("download", ["id": web], current: {

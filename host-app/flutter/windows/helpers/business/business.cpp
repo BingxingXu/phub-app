@@ -1144,11 +1144,14 @@ struct WindowsBusiness::Impl {
       for (const auto& copy : task->copies) {
         const auto handle = local::Scope();
         downloads.emplace(handle, copy);
+        const auto inventory = local::HostCore("marketPlan", {{"phase","inventory"},{"exists",true},
+            {"valid",copy.valid},{"supported",true}});
+        const bool launch = inventory.at("launch").get<bool>();
         Map row{{Value("id"), Value(handle)}, {Value("target"), Value(copy.target)},
                 {Value("title"), Value(packages::MarketTitle(copy.target))},
-                {Value("installed"), Value(copy.valid)}, {Value("bytes"), Value(copy.size)},
-                {Value("available"), Value(copy.valid)}};
-        if (!copy.valid) row.emplace(Value("reason"), Value("离线副本已失效，请移除或重新下载"));
+                {Value("installed"), Value(launch)}, {Value("bytes"), Value(copy.size)},
+                {Value("available"), Value(launch)}};
+        if (!launch) row.emplace(Value("reason"), Value("离线副本已失效，请移除或重新下载"));
         task->rows.emplace_back(std::move(row));
       }
       result->Success(Value(task->rows));

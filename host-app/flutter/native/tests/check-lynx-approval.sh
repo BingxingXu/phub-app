@@ -113,7 +113,7 @@ args=(python3 -B native/distribution/approval.py "$out/desktop.json" "$out/appro
 openssl dgst -sha256 -sign "$out/test.key" -out "$out/signature" "$out/input"
 "${args[@]}" "$out/signature" > "$out/receipt"
 "$out/apple" "$out/receipt"
-swiftc -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/Catalog.swift" ios/Runner/DeviceMarket.swift ios/RunnerTests/DeviceUpdateSmoke.swift -o "$out/device"
+swiftc -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/Catalog.swift" -D PHUB_TASK_TEST macos/Runner/MacAccount.swift ios/Runner/DeviceMarket.swift ios/RunnerTests/DeviceUpdateSmoke.swift -o "$out/device"
 "$out/device" "$out"
 cat > "$out/helper.mm" <<'OBJC'
 #import "PHReviewedApps.h"

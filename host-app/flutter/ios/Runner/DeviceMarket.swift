@@ -209,7 +209,11 @@ final class DeviceMarket: Sendable {
 
   func verifyLaunch(_ id: String, catalog: [String]) throws -> Bool {
     guard let app = Product.lookup(id), catalog.contains(id) else { throw Failure.invalid }
-    _ = try replacement(app)
+    let update = try replacement(app)
+    let exists = try destination(app).flatMap { try regularSize($0) } != nil
+    let plan = try BundledRig.host("marketPlan", ["phase":"inventory","supported":true,
+        "exists":exists,"valid":true,"updated":update != nil,"bundled":true])
+    guard let source = plan["source"] as? String, source != "deny" else { throw Failure.invalid }
     return true
   }
 
@@ -232,9 +236,10 @@ final class DeviceMarket: Sendable {
         } catch { valid = false }
       }
       var row: Row = ["id": id, "title": app.title, "description": "内置应用 · 保存离线副本",
-                      "installed": valid, "available": downloads ? valid : supported, "bytes": size ?? 0]
+                      "bytes": size ?? 0]
+      row.merge(try BundledRig.inventory(exists:size != nil, supported:supported, valid:valid,
+          updated:update != nil, downloads:downloads)) { _, value in value }
       if let update {
-        row["installed"] = downloads
         row["description"] = downloads ? "已审核更新" : "恢复内置版本"
         row["bytes"] = downloads ? update.bytes : 0
         if forDirectory { row["_installedDigest"] = update.digest }
@@ -315,21 +320,22 @@ final class DeviceMarket: Sendable {
         }
         guard current() else { return reply(.failure(.account_changed)) }
         guard mutation, let app else { return reply(result) }
-        guard revisions[id] == revision else { return reply(.failure(.cancelled)) }
-        guard !active(id) else { return reply(.failure(.busy)) }
         guard case .success = result else { return reply(result) }
         do {
+          let verified = try staged.map { try matches($0.file, $0.expected) } ?? false
+          try BundledRig.publication(method, owner:current(), latest:revisions[id] == revision,
+              busy:active(id), verified:verified)
           if let target = try destination(app) {
             let exists = try regularSize(target) != nil
             if let staged {
-              guard try matches(staged.file, staged.expected),
-                    rename(staged.file.path, target.path) == 0 else { throw Failure.failed }
+              guard rename(staged.file.path, target.path) == 0 else { throw Failure.failed }
             } else if exists {
               guard unlink(target.path) == 0 else { throw Failure.failed }
             }
           } else if staged != nil { throw Failure.failed }
           reply(.success(true))
-        } catch let error as Failure { reply(.failure(error)) }
+        } catch let error as BusinessError { reply(.failure(Failure(rawValue:error.code) ?? .failed)) }
+        catch let error as Failure { reply(.failure(error)) }
         catch { reply(.failure(.failed)) }
       }
     }

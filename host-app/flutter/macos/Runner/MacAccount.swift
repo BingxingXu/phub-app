@@ -45,6 +45,23 @@ enum BundledRig {
     return result
   }
 
+  static func inventory(exists: Bool, supported: Bool, valid: Bool, updated: Bool,
+                        downloads: Bool) throws -> [String:Any] {
+    let plan = try host("marketPlan", ["phase":"inventory","exists":exists,"supported":supported,
+        "valid":valid,"updated":updated,"bundled":true])
+    guard let launch = plan["launch"] as? Bool, let installed = plan["installed"] as? Bool else {
+      throw BusinessError("invalid")
+    }
+    return ["installed":downloads ? launch : installed,"available":downloads ? launch : supported]
+  }
+
+  static func publication(_ action: String, owner: Bool, latest: Bool, busy: Bool, verified: Bool) throws {
+    let plan = try host("marketPlan", ["phase":"publish","action":action,"owner":owner,
+        "latest":latest,"busy":busy,"verified":verified])
+    guard let next = plan["next"] as? String else { throw BusinessError("invalid") }
+    if next != "replace" && next != "remove" { throw BusinessError(next) }
+  }
+
   static func marketURL(_ origin: URL, _ cursor: String?, owner: Bool = false) -> URL? {
     var args: [String:Any] = ["private":owner]
     args["cursor"] = cursor

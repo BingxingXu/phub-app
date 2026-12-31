@@ -133,11 +133,49 @@ fn session(v: &Value) -> Result<Value> {
 // in for a public offer. Private offers always need a new owner authorization.
 fn copy(v: &Value) -> Result<Value> {
     let exact = |local: &str, wanted: &str| label(&v[wanted]).is_some() && v[local] == v[wanted];
-    let installed = v["valid"] == true
-        && v["private"] != true
-        && exact("key", "wantedKey")
-        && exact("digest", "wantedDigest");
-    Ok(json!({"installed":installed}))
+    market_plan(
+        &json!({"phase":"inventory","supported":true,"valid":v["valid"]==true,
+        "exists":true,"private":v["private"]==true,
+        "updated":!(exact("key","wantedKey") && exact("digest","wantedDigest"))}),
+    )
+}
+
+// Platforms check signatures, own launch leases and perform the atomic rename.
+// A verified replacement can run without matching the offer on the shelf.
+fn market_plan(v: &Value) -> Result<Value> {
+    let flag = |key: &str| v[key].as_bool().ok_or("invalid");
+    match string(&v["phase"])? {
+        "inventory" => {
+            let supported = flag("supported")?;
+            let exists = flag("exists")?;
+            let valid = flag("valid")?;
+            let launch = supported && exists && valid && v["private"] != true;
+            let updated = v["updated"] == true;
+            Ok(
+                json!({"launch":launch, "installed":launch && !updated, "available":supported,
+                "broken":exists && !valid, "source":if launch && updated {"replacement"}
+                else if launch {"verified"} else if supported && !exists && v["bundled"]==true && v["private"]!=true {"bundle"} else {"deny"}}),
+            )
+        }
+        "publish" => {
+            let next = if !flag("owner")? {
+                "account_changed"
+            } else if !flag("latest")? {
+                "cancelled"
+            } else if flag("busy")? {
+                "busy"
+            } else {
+                match string(&v["action"])? {
+                    "download" if flag("verified")? => "replace",
+                    "download" => "failed",
+                    "remove" => "remove",
+                    _ => return Err("invalid"),
+                }
+            };
+            Ok(json!({"next":next, "invalidate":matches!(next,"remove"|"replace")}))
+        }
+        _ => Err("invalid"),
+    }
 }
 
 // The native verifier supplies a receipt, never a URL or path selected by the UI.
@@ -478,6 +516,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "authStatus" => Ok(json!({"code":auth_status(seconds(&v["status"])?) })),
         "refresh" => Ok(json!({"refresh":expired(v,v["force"]==true)?})),
         "copy" => copy(v),
+        "marketPlan" => market_plan(v),
         "downloadCommit" => download_commit(v),
         "grantRequest" => grant_request(v),
         "marketRequest" => market_request(v),

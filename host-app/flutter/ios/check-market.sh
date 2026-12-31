@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 python3 ../native/distribution/review.py generate
 out=.generated/market
-mkdir -p "$out"
+mkdir -p "$out/package"
 bash packages.sh "$out/package"
 # Exercise scan matching against tiny fixtures without accepting their digests in the host.
 python3 -B - "$out/FixtureCatalog.swift" <<'PYTHON'
@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory() as tmp, open(sys.argv[1], 'w') as out:
     fixtures = Path(tmp)
     out.write(dict(generated(rows, fixtures, fixtures/'game-migrations.json'))[GENERATED/'Catalog.swift'])
 PYTHON
-xcrun --sdk macosx swiftc -parse-as-library -warnings-as-errors -module-cache-path "$out/cache" \
+source ../native/tests/role-runtime.sh
+bash "$role_runtime/agent-dylib.sh" "$role_archive" "$out/libPHubRig.dylib"
+xcrun --sdk macosx swiftc -D PHUB_TASK_TEST ../macos/Runner/MacAccount.swift -parse-as-library -warnings-as-errors -module-cache-path "$out/cache" \
   ../native/distribution/ReviewedApp.swift "$out/FixtureCatalog.swift" Runner/DeviceMarket.swift RunnerTests/DeviceMarketSmoke.swift -o "$out/DeviceMarketSmoke"
 "$out/DeviceMarketSmoke" "$out/package"

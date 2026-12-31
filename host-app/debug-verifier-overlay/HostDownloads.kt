@@ -101,6 +101,7 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
         release: DebugBundleVerifier.VerifiedRelease,
         artwork: String?,
         description: String = "",
+        authorize: (HostDownloadRecord?) -> Unit = {},
     ): HostRecordOutcome? {
         val entrypoint = release.miniGame?.spec?.entrypoint ?: ENTRYPOINT
         val snapshot = snapshot(release.directory, entrypoint) ?: run {
@@ -129,7 +130,7 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
             entrypoint = entrypoint,
             nativeCanvas = release.miniGame?.spec?.isNativePhaser == true,
         )
-        commit(accountId, previous, record)
+        commit(accountId, previous, record, authorize)
         Log.i(
             TAG,
             "download recorded app=${release.appId} build=${release.buildId} bytes=${record.sizeBytes} files=${record.files.size}",
@@ -143,11 +144,11 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
      * other account still points at the same directory, the shared bytes are retained.
      */
     @Synchronized
-    fun delete(accountId: String, appId: String): HostDeleteOutcome {
+    fun delete(accountId: String, appId: String, authorize: (HostDownloadRecord?) -> Unit = {}): HostDeleteOutcome {
         val records = read(accountId)
         val target = records.firstOrNull { it.appId == appId }
             ?: return HostDeleteOutcome(null, false, false)
-        commit(accountId, target, null)
+        commit(accountId, target, null, authorize)
         val shared = referenced(target.directory, excludeAccount = accountId, excludeApp = appId)
         val payloadDeleted = if (shared) false else deleteDirectory(target.directory)
         Log.i(
@@ -265,7 +266,8 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
         })
     }
 
-    private fun commit(accountId: String, expected: HostDownloadRecord?, record: HostDownloadRecord?) = synchronized(indexLock) {
+    private fun commit(accountId: String, expected: HostDownloadRecord?, record: HostDownloadRecord?,
+                       authorize: (HostDownloadRecord?) -> Unit) = synchronized(indexLock) {
         val file = accountFile(accountId)
         val parent = file.parentFile ?: throw IOException("no download index directory")
         if (!parent.isDirectory && !parent.mkdirs()) throw IOException("cannot create download index")
@@ -275,14 +277,15 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
             .put("expected", expected?.let(::receipt)).put("record", record?.let(::receipt)))
             .getJSONObject("index").toString()
         val tmp = File(parent, "downloads.json.tmp")
-        FileOutputStream(tmp).use { output ->
-            output.write(text.toByteArray(Charsets.UTF_8))
-            output.fd.sync()
-        }
-        // Keep the previous index intact if the atomic rename fails.
-        if (!tmp.renameTo(file)) {
+        try {
+            FileOutputStream(tmp).use { output ->
+                output.write(text.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
+            authorize(expected)
+            if (!tmp.renameTo(file)) throw IOException("cannot write download index")
+        } finally {
             tmp.delete()
-            throw IOException("cannot write download index")
         }
     }
 

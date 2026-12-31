@@ -231,15 +231,15 @@ final class MacMarket {
       let update = exists && package != nil && !baseline ? replacement(url, id) : nil
       let verified = baseline || update != nil
       var row: Row = [
-        "id": id, "title": Self.titles[id]!, "installed": verified,
+        "id": id, "title": Self.titles[id]!,
         "bytes": verified ? (package?.count ?? 0) : 0,
-        "available": market ? package != nil : verified,
         "description": "内置应用 · 保存离线副本",
       ]
+      row.merge(try BundledRig.inventory(exists:exists, supported:package != nil, valid:verified,
+          updated:update != nil, downloads:!market)) { _, value in value }
       if let update {
         if market {
           row["_installedDigest"] = update.scriptHash
-          row["installed"] = false
           row["description"] = "恢复内置版本"
         } else {
           row["bytes"] = update.size
@@ -299,12 +299,17 @@ final class MacMarket {
           let mutation = UUID()
           mutations[target] = mutation
           let write: (String, Data) throws -> Void = { key, data in
-            guard self.mutations[key] == mutation else { throw BusinessError("cancelled") }
             let path = try self.location(account, key)
-            guard current() else { throw BusinessError("account_changed") }
-            try idle(key)
-            try data.write(to: path, options: .atomic)
-            guard self.valid(path, against: data) else { throw BusinessError("failed") }
+            let stage = path.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            defer { try? self.files.removeItem(at: stage) }
+            try data.write(to: stage, options: .withoutOverwriting)
+            let verified = self.valid(stage, against:data)
+            let latest = self.mutations[key] == mutation
+            try DispatchQueue.main.sync {
+              try BundledRig.publication("download", owner:isCurrent(), latest:latest,
+                  busy:active(key), verified:verified)
+              guard rename(stage.path, path.path) == 0 else { throw BusinessError("failed") }
+            }
             finish(.success(true))
           }
           guard remote != nil else { return try write(id, source(id)) }
@@ -316,10 +321,11 @@ final class MacMarket {
           }
         case "remove":
           let path = try location(account, id)
-          guard current() else { throw BusinessError("account_changed") }
-          try idle(id)
           mutations.removeValue(forKey: id)
-          if files.fileExists(atPath: path.path) { try files.removeItem(at: path) }
+          try DispatchQueue.main.sync {
+            try BundledRig.publication("remove", owner:isCurrent(), latest:true, busy:active(id), verified:true)
+            if files.fileExists(atPath: path.path) { try files.removeItem(at: path) }
+          }
           finish(.success(true))
         case "verifyLaunch", "resolveLaunch":
           if Self.titles[id] == nil {
@@ -328,10 +334,13 @@ final class MacMarket {
           }
           let url = try location(account, id)
           let package = try source(id, refresh: true)
-          if files.fileExists(atPath: url.path), !valid(url, against: package) {
-            guard let update = replacement(url, id) else { throw BusinessError("invalid") }
-            if method == "resolveLaunch" { return finish(.success(update)) }
-          }
+          let exists = files.fileExists(atPath:url.path)
+          let baseline = exists && valid(url, against:package)
+          let update = exists && !baseline ? replacement(url, id) : nil
+          let plan = try BundledRig.host("marketPlan", ["phase":"inventory","supported":true,
+              "exists":exists,"valid":baseline || update != nil,"updated":update != nil,"bundled":true])
+          guard let source = plan["source"] as? String, source != "deny" else { throw BusinessError("invalid") }
+          if source == "replacement", let update, method == "resolveLaunch" { return finish(.success(update)) }
           finish(.success(true))
         default: throw BusinessError("invalid")
         }

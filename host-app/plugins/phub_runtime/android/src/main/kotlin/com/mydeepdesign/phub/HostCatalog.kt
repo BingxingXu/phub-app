@@ -62,11 +62,14 @@ internal class HostCatalog(private val activity: ComponentActivity, val owner: H
                 val manifest = if (present && runtime == "lynx") downloads.appManifest(record) else null
                 HostDirectPolicy.features(manifest, "required") to HostDirectPolicy.features(manifest, "optional")
             }.getOrNull()
+            val plan = HostCore.call("marketPlan", org.json.JSONObject().put("phase", "inventory")
+                .put("exists", true).put("valid", present)
+                .put("supported", declarations != null && hostClientConfig.releaseOrigin != null))
             val reason = when {
+                plan.getBoolean("launch") -> null
                 declarations == null -> "应用能力声明无效"
-                !present -> "缓存已失效，请在应用管理中重新下载"
-                hostClientConfig.releaseOrigin == null -> "未配置应用来源"
-                else -> null
+                plan.getBoolean("broken") -> "缓存已失效，请在应用管理中重新下载"
+                else -> "未配置应用来源"
             }
             add(Entry(Source.DOWNLOAD, record.appId, false, record.name, runtime,
                 record.description.ifBlank { "已下载" }, record.buildId, reason, record.kind,

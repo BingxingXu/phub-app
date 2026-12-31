@@ -543,9 +543,16 @@ void StagedPackage::Prepare(const std::string& owner, const std::string& id, con
   WriteProtected(path, "market:" + owner + ":" + id, data);
 }
 
+static void Publication(const char* action, bool latest, bool verified) {
+  const auto plan = HostCore("marketPlan", {{"phase","publish"},{"action",action},{"owner",true},
+      {"latest",latest},{"busy",false},{"verified",verified}});
+  if (plan.at("next") == "cancelled") throw Failure{"cancelled"};
+  Require(plan.at("invalidate") == true);
+}
+
 void StagedPackage::Commit(const std::string& revision) {
   StoreLock guard;
-  Require(PackageRevision(destination) == revision, "busy");
+  Publication("download", PackageRevision(destination) == revision, !path.empty());
   Require(!path.empty() && MoveFileExW(path.c_str(), destination.c_str(),
                                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH));
   path.clear();
@@ -554,7 +561,7 @@ void StagedPackage::Commit(const std::string& revision) {
 void RemovePackage(const std::string& owner, const std::string& id, const std::string& revision) {
   StoreLock guard;
   const auto file = Package(owner, id);
-  Require(!revision.empty() && PackageRevision(file) == revision, "busy");
+  Publication("remove", !revision.empty() && PackageRevision(file) == revision, true);
   Require(DeleteFileW(file.c_str()));
 }
 

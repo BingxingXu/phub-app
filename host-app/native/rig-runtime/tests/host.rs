@@ -872,3 +872,37 @@ fn session_queue_rechecks_generation_and_coalesces_late_responses() {
         "use"
     );
 }
+
+#[test]
+fn market_plan_separates_launch_from_replacement_and_rejects_stale_publication() {
+    let step = |v| core("marketPlan", v);
+    for (valid, updated, private, installed, launch) in [
+        (false, false, false, false, false),
+        (true, false, false, true, true),
+        (true, true, false, false, true),
+        (true, false, true, false, false),
+    ] {
+        let row = step(json!({"phase":"inventory","supported":true,"valid":valid,
+            "updated":updated,"private":private,"exists":true}));
+        assert_eq!(row["installed"], installed);
+        assert_eq!(row["launch"], launch);
+    }
+    for (owner, latest, busy, verified, next) in [
+        (false, true, false, true, "account_changed"),
+        (true, false, false, true, "cancelled"),
+        (true, true, true, true, "busy"),
+        (true, true, false, false, "failed"),
+        (true, true, false, true, "replace"),
+    ] {
+        assert_eq!(
+            step(json!({"phase":"publish","owner":owner,"latest":latest,
+            "busy":busy,"verified":verified,"action":"download"}))["next"],
+            next
+        );
+    }
+    assert_eq!(
+        step(json!({"phase":"publish","owner":true,"latest":true,"busy":false,"action":"remove"}))
+            ["next"],
+        "remove"
+    );
+}

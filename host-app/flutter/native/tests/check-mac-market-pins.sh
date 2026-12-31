@@ -6,6 +6,8 @@ helpers="${1:-build/PHub Desktop.app/Contents/Helpers}"
 name="${2:-ice-x}"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+source native/tests/role-runtime.sh
+bash "$role_runtime/agent-dylib.sh" "$role_archive" "$out/libPHubRig.dylib"
 cat > "$out/Test.swift" <<'SWIFT'
 import Foundation
 @main
@@ -38,7 +40,7 @@ for field,file in [('manifest','app.json'),('bundle','main.lynx.bundle')]:
     item[field]=hashlib.sha256(data+(b'!' if field==key else b'')).hexdigest()
 (Path(out)/'Catalog.swift').write_text(dict(generated([item]))[GENERATED/'Catalog.swift'])
 PY
-  swiftc -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/Catalog.swift" \
+  swiftc -D PHUB_TASK_TEST -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/Catalog.swift" \
     macos/Runner/{MacAccount,MacMarket,PublicMarket}.swift "$out/Test.swift" -o "$out/test"
   "$out/test" "$helpers" "$out" "$name" "$key"
   echo "PASS signed helper against $key catalog"

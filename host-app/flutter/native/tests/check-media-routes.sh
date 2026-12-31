@@ -42,5 +42,5 @@ precondition(market.mediaFeatures("alpha", versions:versions) == nil)
 precondition(market.mediaFeatures("beta", versions:versions) != nil)
 print("PASS per-package media capabilities and modified manifest refusal")
 SWIFT
-xcrun swiftc "${flags[@]}" ios/Runner/DeviceMarket.swift "$out/main.swift" -o "$out/catalog"
+xcrun swiftc "${flags[@]}" -D PHUB_TASK_TEST macos/Runner/MacAccount.swift ios/Runner/DeviceMarket.swift "$out/main.swift" -o "$out/catalog"
 "$out/catalog" "$out"
