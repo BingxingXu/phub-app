@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'chat_recorder.dart';
+import 'market_browser.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -815,6 +816,22 @@ class Business extends ChangeNotifier {
     return result;
   }
 
+  final _browser = MarketBrowser();
+  Future<Map<String, dynamic>> openMarket(String tab) {
+    final owner = scope;
+    return _browser.open(tab, signedIn, (next) async {
+      if (owner != scope || !supports('webMarket'))
+        throw PlatformException(code: 'account_changed');
+      return Map<String, dynamic>.from(
+        await _call<Map>('webMarket', {'tab': next}),
+      );
+    });
+  }
+
+  Future<void> cancelMarketLogin() async {
+    await _call<Map>('webMarket', {'action': 'cancelLogin'});
+  }
+
   Future<Map<String, dynamic>> androidCall(
     String method,
     Map<String, Object?> args,
@@ -1253,6 +1270,7 @@ class Business extends ChangeNotifier {
   MethodChannel _transport(String method, Map<String, Object?> data) {
     if (!supports('androidPlugins')) return _port;
     return switch ((method, data['page'])) {
+      ('webMarket', _) => const MethodChannel('phub/market-browser/v1'),
       ('hostManagement', _) => const MethodChannel('phub/device/v1'),
       ('hostSettings', 'profile.network') => const MethodChannel(
         'phub/network/v1',

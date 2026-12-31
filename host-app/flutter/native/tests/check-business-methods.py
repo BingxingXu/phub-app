@@ -295,8 +295,8 @@ def rig_contract():
         "macos/Runner/MacAccount.swift": ("phub_task_call", "phub_task_free", "taskCall(", "taskFree(", 'host("session"'),
         "macos/Runner/VideoPreparation.swift": ("taskCall(", "taskFree("),
         "windows/helpers/business/host_core.h": ("phub_task_call", "phub_task_free", '"hostCore"'),
-        "windows/helpers/business/account.cpp": ('HostCore("session"', 'HostCore("refresh"'),
-        android + "HostAuthClient.kt": ('HostCore.call("session"', 'HostCore.call("refresh"'),
+        "windows/helpers/business/account.cpp": ('HostCore("session"', 'HostCore("sessionStep"'),
+        android + "HostAuthClient.kt": ('HostCore.call("session"', 'HostCore.call("sessionStep"'),
         "../../sdk/godot/phub.gd": ("PHUB_RIG ", "rig_v3"),
     }.items():
         edges[path] = (*edges.get(path, ()), *names)
@@ -450,6 +450,11 @@ def main():
     audio_layout()
     service_exports()
     expected = baseline()
+    for path in (ANDROID, "lib/host/services/business.dart"):
+        if "phub/market-browser/v1" not in source(path):
+            raise ValueError(f"Missing scoped platform browser in {path}")
+    if expected.intersection({"webMarket","localApps.pick","startRecording","finishRecording","cancelRecording","recordingLevel"}):
+        raise ValueError("Platform operations leaked back into the business channel")
     failed = False
     for path in (ANDROID, "lib/host/services/business.dart", HANDLERS["macOS"],
                  "ios/Runner/AppDelegate.swift", HANDLERS["Windows"]):

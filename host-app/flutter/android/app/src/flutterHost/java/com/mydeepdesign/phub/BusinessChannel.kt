@@ -48,7 +48,14 @@ internal class BusinessChannel(
     private val webMarket = HostWebMarket(activity, owner, auth, ::current)
     private val inventory = BusinessInventory(activity.applicationContext, owner.local, scope.id)
 
-    init { channel.setMethodCallHandler(this) }
+    private val browser = MethodChannel(messenger, "phub/market-browser/v1")
+    init {
+        channel.setMethodCallHandler(this)
+        browser.setMethodCallHandler { call, result ->
+            if (call.method == "webMarket") dispatch(call, result, browserOnly = true)
+            else result.notImplemented()
+        }
+    }
 
     // HostChannel watches account changes and synchronously disposes us on the main
     // thread. Check storage on both sides of each asynchronous operation.
@@ -227,7 +234,10 @@ internal class BusinessChannel(
         })
     }
 
-    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) =
+        dispatch(call, result, browserOnly = false)
+
+    private fun dispatch(call: MethodCall, result: MethodChannel.Result, browserOnly: Boolean) {
         val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
         val session = store.load()
         if (!scope.accepts(session?.userId, call.method, args["scope"], session?.loginId)) {
@@ -235,13 +245,12 @@ internal class BusinessChannel(
         }
         activity.lifecycleScope.launch {
             try {
-                val value: Any = when (call.method) {
+                val value: Any = if (browserOnly) webMarket.call(args) else when (call.method) {
                     "state" -> state()
                     "localApps.open" -> localApps.open(args)
                     "hostAvatar" -> avatar(args)
                     "logout" -> signOut()
                     "hostScanner" -> scanner.call(args)
-                    "webMarket" -> webMarket.call(args)
                     "hostAccount" -> accounts.call(args)
                     "hostRoles" -> roleEditor.call(args)
                     "hostSettings" -> settings.call(args)
@@ -281,6 +290,7 @@ internal class BusinessChannel(
         if (disposed) return
         disposed = true
         scope.close()
+        browser.setMethodCallHandler(null)
         channel.setMethodCallHandler(null)
         scanner.dispose()
         settings.dispose()
