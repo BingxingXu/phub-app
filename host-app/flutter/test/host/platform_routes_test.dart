@@ -23,6 +23,7 @@ void main() {
   late List<String> calls;
   late bool scoreboard, inventory;
   bool boundRole = false;
+  bool seatEditor = true;
 
   setUp(() async {
     ServicePresentation.all = [
@@ -54,7 +55,7 @@ void main() {
               'videoPreparation',
             ],
             'publicReplays',
-            'seatRoles',
+            if (seatEditor) 'seatRoles',
             'gameCompanion',
             'apps.replays',
             'bleSession',
@@ -667,14 +668,21 @@ void main() {
     expect(business.score, isNull);
   });
 
-  for (final bound in [false, true]) {
+  for (final (bound, editor) in [(false, true), (true, true), (true, false)]) {
     testWidgets(
-      bound
+      !editor
+          ? 'Bound replay saves even when the host has no seat editor'
+          : bound
           ? 'Bound replay saves only after approval and supports linked deletion'
           : 'Unbound replay supports steps without role memory deletion',
       (t) async {
         boundRole = bound;
-        addTearDown(() => boundRole = false);
+        seatEditor = editor;
+        addTearDown(() {
+          boundRole = false;
+          seatEditor = true;
+        });
+        await business.refresh();
         await t.pumpWidget(
           MaterialApp(
             home: Builder(

@@ -557,17 +557,15 @@ class _ManagementState extends State<_Management> {
               onPressed: () => load('read', game, step),
               child: Text(context.tr('第 {0} 步回顾', [step + 1])),
             ),
-          if (widget.business.supports('seatRoles'))
-            for (final offer in (data['offers'] as List? ?? []).cast<Map>())
-              TextButton(
-                onPressed: busy ? null : () => saveMemory(game, offer),
-                child: Text(
-                  context.tr('保存经历 · {0} 席 {1}', [
-                    offer["seat"],
-                    offer["name"],
-                  ]),
-                ),
+          // Rig only offers seats with a current role and matching version.
+          // Replaying a bound game does not require the seat assignment editor.
+          for (final offer in (data['offers'] as List? ?? []).cast<Map>())
+            TextButton(
+              onPressed: busy ? null : () => saveMemory(game, offer),
+              child: Text(
+                context.tr('保存经历 · {0} 席 {1}', [offer["seat"], offer["name"]]),
               ),
+            ),
           TextButton(
             onPressed: () => confirm('delete', game),
             child: Text(context.tr('删除本局')),

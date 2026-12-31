@@ -359,6 +359,58 @@ class FlutterRuntimeTest {
         }
     }
 
+    @Test fun boundReplayMemory() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        check(HostOwner.read(app) == HostOwner(HOST_GUEST, null) && engines() == 0)
+        val archive = HostAgentStore(app, HOST_GUEST, agentId(), "fixture")
+        // Do not evict, edit or delete any pre-existing replay or character.
+        check(archive.replays().isEmpty() && documents().isEmpty())
+        val library = RoleLibrary(app, HOST_GUEST)
+        val profiles = app.getSharedPreferences("home_role_profiles", 0)
+        val prefs = app.getSharedPreferences("chat-settings", 0)
+        val key = "roles-$HOST_GUEST"
+        val hadList = prefs.contains(key)
+        val id = agentId()
+        val card = HostCharacter(id, "晴空", "", "测试", "", "natural", true, marketVersion = "v1")
+        val title = "经历验证" + id.take(6)
+        val seat = AgentRole(id, card.name, card.marketVersion)
+        val grant = agentGrant(title, mapOf("A" to seat), "fixture", false, 0)
+        inst.uiAutomation.serviceInfo
+        try {
+            check(profiles.edit().also { library.saveMarket(it, card, RoleAvatar(null)) }.commit())
+            check(prefs.edit().putStringSet(key, prefs.getStringSet(key, null).orEmpty() + id).commit())
+            val handle = archive.create(org.json.JSONObject(), grant).getString("handle")
+            archive.finish(handle, org.json.JSONObject().put("label", "完成"))
+            val home = launch()
+            try {
+                openApps(home)
+                click(home, "对局回放")
+                click(home, title)
+                val offer = "保存经历 · A 席 晴空"
+                click(home, offer)
+                click(home, "取消", true)
+                await("cancel memory") { visibleNodes(home).any { it.hasLabel(offer, false) } }
+                check(archive.experiences(id).isEmpty())
+                click(home, offer)
+                click(home, "确认并允许引用")
+                await("approved memory") { archive.approvedForHome(id).singleOrNull()?.contains(title) == true }
+                click(home, "删除本局")
+                click(home, "同时删除经历")
+                await("linked deletion") { archive.replays().isEmpty() && archive.experiences(id).isEmpty() }
+            } finally { main { if (!home.isDestroyed) home.finish() } }
+        } finally {
+            archive.discard()
+            archive.replays().filter { it.title == title && it.bindings.optJSONObject("A")?.optString("id") == id }
+                .forEach { archive.deleteReplay(it.game, true) }
+            val others = prefs.getStringSet(key, null).orEmpty() - id
+            check(prefs.edit().apply {
+                if (!hadList && others.isEmpty()) remove(key) else putStringSet(key, others)
+            }.commit())
+            check(profiles.edit().also { library.remove(it, id) }.commit())
+        }
+    }
+
     @Test fun sharedMarketAndReplay() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
         check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
