@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, LicenseRegistry, LicenseEntryWithLineBreaks;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoColors, CupertinoDynamicColor, CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart' as wm;
@@ -54,8 +55,8 @@ class HostThemes extends StatefulWidget {
 
 class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
   static const channel = MethodChannel('phub/theme');
-  Map? system;
-  HostPalette selected = HostPalette.purple;
+  String? appearance;
+  HostPalette selected = HostPalette.neutral;
   int generation = 0;
   @override
   void initState() {
@@ -90,17 +91,14 @@ class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
     final request = ++generation;
     try {
       final next = await channel.invokeMapMethod<String, dynamic>('read');
-      if (mounted &&
-          request == generation &&
-          (system?['light'] != next?['light'] ||
-              system?['dark'] != next?['dark'] ||
-              system?['appearance'] != next?['appearance'])) {
-        setState(() => system = next);
+      final mode = next?['appearance'] as String?;
+      if (mounted && request == generation && appearance != mode) {
+        setState(() => appearance = mode);
       }
     } on MissingPluginException {
       // Test and standalone engines can use the default host palette.
     } on PlatformException {
-      // Retain the last available system colors.
+      // Retain the last available appearance.
     }
   }
 
@@ -124,15 +122,11 @@ class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => PaletteScope(
     current: selected,
-    hasSystemColor: system?['light'] != null || system?['dark'] != null,
     select: select,
     child: widget.builder(
-      hostTheme(
-        Brightness.light,
-        systemColor: selected.light ?? system?['light'],
-      ),
-      hostTheme(Brightness.dark, systemColor: selected.dark ?? system?['dark']),
-      switch (system?['appearance']) {
+      hostTheme(Brightness.light, systemColor: selected.light),
+      hostTheme(Brightness.dark, systemColor: selected.dark),
+      switch (appearance) {
         'dark' => ThemeMode.dark,
         'light' => ThemeMode.light,
         _ => ThemeMode.system,
@@ -141,12 +135,45 @@ class _HostThemesState extends State<HostThemes> with WidgetsBindingObserver {
   );
 }
 
-ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
-  final dark = brightness == Brightness.dark;
-  final seed = Color(
-    systemColor ??
-        (dark ? HostPalette.purple.dark! : HostPalette.purple.light!),
+// Resolve against the requested theme, even when the user overrides device brightness.
+Color _ios(CupertinoDynamicColor color, Brightness brightness) =>
+    brightness == Brightness.dark ? color.darkColor : color.color;
+
+(Color, ColorScheme) _neutralPalette(Brightness brightness) {
+  Color resolve(CupertinoDynamicColor color) => _ios(color, brightness);
+  final blue = resolve(CupertinoColors.systemBlue);
+  final red = resolve(CupertinoColors.systemRed);
+  final ink = resolve(CupertinoColors.label);
+  final panel = resolve(CupertinoColors.secondarySystemGroupedBackground);
+  final inset = resolve(CupertinoColors.tertiarySystemGroupedBackground);
+  final scheme = ColorScheme(
+    brightness: brightness,
+    primary: blue,
+    onPrimary: Colors.white,
+    primaryContainer: Color.alphaBlend(blue.withValues(alpha: .14), panel),
+    onPrimaryContainer: ink,
+    secondary: blue,
+    onSecondary: Colors.white,
+    secondaryContainer: inset,
+    onSecondaryContainer: ink,
+    surface: panel,
+    surfaceTint: Colors.transparent,
+    surfaceContainerLow: inset,
+    surfaceContainerHighest: inset,
+    onSurface: ink,
+    onSurfaceVariant: resolve(CupertinoColors.secondaryLabel),
+    outline: resolve(CupertinoColors.opaqueSeparator),
+    outlineVariant: resolve(CupertinoColors.separator),
+    error: red,
+    onError: Colors.white,
+    errorContainer: Color.alphaBlend(red.withValues(alpha: .14), panel),
+    onErrorContainer: ink,
   );
+  return (resolve(CupertinoColors.systemGroupedBackground), scheme);
+}
+
+(Color, ColorScheme) _tintedPalette(Brightness brightness, Color seed) {
+  final dark = brightness == Brightness.dark;
   final ink = Color(dark ? 0xfff5f5f7 : 0xff15151a);
   final generated = ColorScheme.fromSeed(
     seedColor: seed,
@@ -177,7 +204,26 @@ ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
     outline: Color(dark ? 0xff35373e : 0xffe1e2e7),
     error: Color(dark ? 0xffffa7ad : 0xffac243e),
   );
+  return (background, scheme);
+}
+
+ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
+  final (background, scheme) = systemColor == null
+      ? _neutralPalette(brightness)
+      : _tintedPalette(brightness, Color(systemColor));
+  final ink = scheme.onSurface;
   final theme = ThemeData(
+    switchTheme: systemColor == null
+        ? SwitchThemeData(
+            trackColor: WidgetStateProperty.resolveWith(
+              (states) =>
+                  states.contains(WidgetState.selected) &&
+                      !states.contains(WidgetState.disabled)
+                  ? _ios(CupertinoColors.systemGreen, brightness)
+                  : null,
+            ),
+          )
+        : null,
     colorScheme: scheme,
     useMaterial3: true,
     actionIconTheme: ActionIconThemeData(
@@ -193,7 +239,7 @@ ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
       centerTitle: false,
     ),
     listTileTheme: ListTileThemeData(
-      iconColor: accent,
+      iconColor: scheme.primary,
       textColor: ink,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
       minLeadingWidth: 32,
@@ -215,7 +261,10 @@ ThemeData hostTheme(Brightness brightness, {int? systemColor}) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(minimumSize: const Size(64, 46)),
     ),
-    dividerTheme: DividerThemeData(color: scheme.outline, thickness: .5),
+    dividerTheme: DividerThemeData(
+      color: systemColor == null ? scheme.outlineVariant : scheme.outline,
+      thickness: .5,
+    ),
   );
   final colors = theme.colorScheme;
   const corners = RoundedRectangleBorder(

@@ -453,6 +453,7 @@ const _english = <String, String>{
   '浅色': 'Light',
   '深色': 'Dark',
   '主题': 'Theme',
+  '无主题色': 'No Theme Color',
   '鸢尾紫': 'Purple',
   '海湾蓝': 'Blue',
   '冰川青': 'Teal',

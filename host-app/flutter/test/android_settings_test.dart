@@ -314,8 +314,8 @@ void main() {
           expect(
             Theme.of(t.element(panel)).colorScheme.primary,
             brightness == Brightness.dark
-                ? const Color(0xffd9a7ff)
-                : const Color(0xff7929a8),
+                ? const Color(0xff0a84ff)
+                : const Color(0xff007aff),
           );
           expect(t.getSize(panel).width, lessThanOrEqualTo(724));
           expect(find.text(pair.value), findsOneWidget);

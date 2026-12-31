@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show AdaptiveLiquidGlassLayer, GlassPerformanceMonitor, GlassTabBar;
 import 'package:phub_desktop/host/bootstrap.dart';
+import 'package:phub_desktop/host/palette.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
@@ -453,6 +454,27 @@ void main() {
     },
   );
 
+  test(
+    'legacy palette and invalid settings use neutral, explicit purple stays',
+    () async {
+      final previous = PathProviderPlatform.instance;
+      final storage = _ThemeDirectory();
+      PathProviderPlatform.instance = storage;
+      addTearDown(() {
+        PathProviderPlatform.instance = previous;
+        storage.root.deleteSync(recursive: true);
+      });
+      final file = File('${storage.root.path}/host-palette');
+      for (final key in ['system', 'unknown', 'purple']) {
+        file.writeAsStringSync(key);
+        expect(
+          (await HostPalette.read()).label,
+          key == 'purple' ? '鸢尾紫' : '无主题色',
+        );
+      }
+    },
+  );
+
   testWidgets('Theme below Language updates the shell and survives restart', (
     t,
   ) async {
@@ -460,10 +482,9 @@ void main() {
     final storage = _ThemeDirectory();
     PathProviderPlatform.instance = storage;
     const channel = MethodChannel('phub/theme');
-    var systemDark = 0xff7ae6c2;
     messenger.setMockMethodCallHandler(
       channel,
-      (_) async => {'light': 0xff006644, 'dark': systemDark},
+      (_) async => {'light': 0xff006644, 'dark': 0xff7ae6c2},
     );
     language = 'zh';
     t.view.devicePixelRatio = 1;
@@ -495,12 +516,15 @@ void main() {
       t.getTopLeft(find.text('主题')).dy,
       greaterThan(t.getTopLeft(find.text('语言')).dy),
     );
-    expect(find.text('鸢尾紫'), findsOneWidget);
+    expect(find.text('无主题色'), findsOneWidget);
+    expect(theme().colorScheme.primary, const Color(0xff007aff));
+    await choose('主题');
+    expect(find.text('跟随系统'), findsNothing);
+    await choose('鸢尾紫');
     expect(theme().colorScheme.primary, const Color(0xff7929a8));
     final purple = theme();
-    await choose('主题');
-    final accents = <Color>{};
-    for (final label in ['鸢尾紫', '冰川青', '松林绿', '琥珀橙', '玫瑰红', '海湾蓝']) {
+    final accents = <Color>{purple.colorScheme.primary};
+    for (final label in ['冰川青', '松林绿', '琥珀橙', '玫瑰红', '海湾蓝']) {
       await choose(label);
       accents.add(theme().colorScheme.primary);
     }
@@ -520,27 +544,38 @@ void main() {
     await start('Me');
     expect(find.text('Blue'), findsOneWidget);
     expect(theme().colorScheme.primary, blue.colorScheme.primary);
-    await choose('Theme');
-    t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
-    await t.pumpAndSettle();
-    expect(theme().brightness, Brightness.dark);
-    expect(theme().colorScheme.primary, isNot(const Color(0xff7ae6c2)));
-    await choose('System default');
-    expect(theme().colorScheme.primary, const Color(0xff7ae6c2));
-    systemDark = 0xffffb87d;
+    messenger.setMockMethodCallHandler(channel, (_) async => {});
     await messenger.handlePlatformMessage(
       channel.name,
       channel.codec.encodeMethodCall(const MethodCall('changed')),
       (_) {},
     );
     await t.pumpAndSettle();
-    expect(theme().colorScheme.primary, const Color(0xffffb87d));
+    await choose('Theme');
+    expect(find.text('No Theme Color'), findsOneWidget);
+    expect(find.text('System default'), findsNothing);
+    t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await t.pumpAndSettle();
+    expect(theme().brightness, Brightness.dark);
+    expect(theme().colorScheme.primary, const Color(0xff92c8ff));
+    await choose('No Theme Color');
+    expect(await HostPalette.read(), HostPalette.neutral);
+    expect(theme().colorScheme.primary, const Color(0xff0a84ff));
+    await t.pumpWidget(const SizedBox());
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {'dark': 0xffffb87d},
+    );
+    await start('Me');
+    expect(find.text('No Theme Color'), findsOneWidget);
+    expect(theme().colorScheme.primary, const Color(0xff0a84ff));
+    await choose('Theme');
     storage.root.deleteSync(recursive: true);
     File(storage.root.path).createSync();
     try {
       await choose('Rose');
       expect(find.text("Couldn't save. Try again later."), findsOneWidget);
-      expect(theme().colorScheme.primary, const Color(0xffffb87d));
+      expect(theme().colorScheme.primary, const Color(0xff0a84ff));
     } finally {
       File(storage.root.path).deleteSync();
       storage.root.createSync();

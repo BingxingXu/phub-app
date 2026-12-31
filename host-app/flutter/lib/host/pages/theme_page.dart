@@ -12,6 +12,7 @@ class ThemePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = PaletteScope.maybeOf(context)!;
     final colors = Theme.of(context).colorScheme;
+    final neutral = palette.current == HostPalette.neutral;
     Future<void> choose(HostPalette value) async {
       try {
         await palette.select(value);
@@ -28,6 +29,24 @@ class ThemePage extends StatelessWidget {
         identifier: 'profile.theme',
         child: ProfileList(
           children: [
+            ProfileGroup([
+              ListTile(
+                selected: neutral,
+                leading: Icon(
+                  CupertinoIcons.circle_lefthalf_fill,
+                  color: colors.onSurface,
+                ),
+                title: Text(context.tr(HostPalette.neutral.label)),
+                trailing: Icon(
+                  neutral
+                      ? CupertinoIcons.checkmark_circle_fill
+                      : CupertinoIcons.circle,
+                  color: neutral ? colors.primary : colors.onSurfaceVariant,
+                ),
+                onTap: () => choose(HostPalette.neutral),
+              ),
+            ]),
+            const SizedBox(height: 18),
             LayoutBuilder(
               builder: (context, constraints) {
                 const gap = 12.0;
@@ -41,7 +60,7 @@ class ThemePage extends StatelessWidget {
                   runSpacing: gap,
                   children: [
                     for (final value in HostPalette.values)
-                      if (value != HostPalette.system)
+                      if (value != HostPalette.neutral)
                         SizedBox(
                           width: (width + gap) / columns - gap,
                           child: _Swatch(
@@ -54,26 +73,6 @@ class ThemePage extends StatelessWidget {
                 );
               },
             ),
-            if (palette.hasSystemColor ||
-                palette.current == HostPalette.system) ...[
-              const SizedBox(height: 18),
-              ProfileGroup([
-                ListTile(
-                  selected: palette.current == HostPalette.system,
-                  leading: const Icon(CupertinoIcons.circle_lefthalf_fill),
-                  title: Text(context.tr(HostPalette.system.label)),
-                  trailing: Icon(
-                    palette.current == HostPalette.system
-                        ? CupertinoIcons.checkmark_circle_fill
-                        : CupertinoIcons.circle,
-                    color: palette.current == HostPalette.system
-                        ? colors.primary
-                        : colors.onSurfaceVariant,
-                  ),
-                  onTap: () => choose(HostPalette.system),
-                ),
-              ]),
-            ],
           ],
         ),
       ),

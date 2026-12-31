@@ -29,17 +29,18 @@ void main() {
   }
 
   testWidgets(
-    'host and overlay default to purple even when the system accent changes',
+    'host and overlay use neutral surfaces and ignore device accents',
     (tester) async {
       const theme = MethodChannel('phub/theme');
       final messenger = tester.binding.defaultBinaryMessenger;
       var light = 0xff0054d6;
+      var appearance = 'light';
       messenger.setMockMethodCallHandler(
         theme,
         (call) async => {
           'light': light,
           'dark': 0xffa6d0ff,
-          'appearance': 'light',
+          'appearance': appearance,
         },
       );
       addTearDown(() => messenger.setMockMethodCallHandler(theme, null));
@@ -55,9 +56,20 @@ void main() {
       );
       await tester.pumpAndSettle();
       MaterialApp app() => tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(app().theme!.colorScheme.primary, const Color(0xff7929a8));
-      expect(app().darkTheme!.colorScheme.primary, const Color(0xffd9a7ff));
+      expect(app().theme!.colorScheme.primary, const Color(0xff007aff));
+      expect(app().darkTheme!.colorScheme.primary, const Color(0xff0a84ff));
       expect(app().themeMode, ThemeMode.light);
+      expect(app().theme!.scaffoldBackgroundColor, const Color(0xfff2f2f7));
+      expect(app().theme!.colorScheme.surface, Colors.white);
+      expect(app().darkTheme!.scaffoldBackgroundColor, Colors.black);
+      expect(app().darkTheme!.colorScheme.surface, const Color(0xff1c1c1e));
+      expect(app().theme!.colorScheme.onSurface, Colors.black);
+      expect(app().darkTheme!.colorScheme.onSurface, Colors.white);
+      expect(
+        app().theme!.switchTheme.trackColor?.resolve({WidgetState.selected}),
+        const Color(0xff34c759),
+      );
+      appearance = 'dark';
       light = 0xff126646;
       await messenger.handlePlatformMessage(
         theme.name,
@@ -65,7 +77,8 @@ void main() {
         (_) {},
       );
       await tester.pumpAndSettle();
-      expect(app().theme!.colorScheme.primary, const Color(0xff7929a8));
+      expect(app().theme!.colorScheme.primary, const Color(0xff007aff));
+      expect(app().themeMode, ThemeMode.dark);
     },
   );
 

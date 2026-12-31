@@ -10,7 +10,7 @@ enum HostPalette {
   green('松林绿', 0xff14673e, 0xff84e4ae),
   orange('琥珀橙', 0xffa34606, 0xffffb87d),
   rose('玫瑰红', 0xffae2356, 0xffffa5bf),
-  system('跟随系统', null, null);
+  neutral('无主题色', null, null);
 
   const HostPalette(this.label, this.light, this.dark);
   final String label;
@@ -31,8 +31,9 @@ enum HostPalette {
 
   static Future<HostPalette> read() async {
     final file = await _file();
-    if (!file.existsSync()) return purple;
-    return values.asNameMap()[file.readAsStringSync()] ?? purple;
+    if (!file.existsSync()) return neutral;
+    // The former 'system' choice also falls back to the unbranded palette.
+    return values.asNameMap()[file.readAsStringSync()] ?? neutral;
   }
 
   Future<void> save() async {
@@ -48,13 +49,11 @@ class PaletteScope extends InheritedWidget {
   const PaletteScope({
     super.key,
     required this.current,
-    required this.hasSystemColor,
     required this.select,
     required super.child,
   });
 
   final HostPalette current;
-  final bool hasSystemColor;
   final Future<void> Function(HostPalette) select;
 
   static PaletteScope? maybeOf(BuildContext context) =>
@@ -62,6 +61,5 @@ class PaletteScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(PaletteScope oldWidget) =>
-      current != oldWidget.current ||
-      hasSystemColor != oldWidget.hasSystemColor;
+      current != oldWidget.current;
 }
