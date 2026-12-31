@@ -38,7 +38,7 @@ if [[ -n "${FLUTTER_ROOT:-}" && -f "$wrapper/standard_codec.cc" ]]; then
   codec+=(-DPHUB_MEDIA_FLUTTER_CODEC=1 -isystem "$wrapper/include" -isystem "$wrapper/include/flutter"
           "$wrapper/standard_codec.cc")
 fi
-"${CXX:-c++}" "${codec[@]}" tests/media_authorized.cpp helpers/media/policy.cpp -o "$out/media_authorized"
+"${CXX:-c++}" "${codec[@]}" tests/media_authorized.cpp helpers/media/policy.cpp "${role_libs[@]}" -o "$out/media_authorized"
 "$out/media_authorized"
 if [[ "${PHUB_MEDIA_BENCHMARK:-}" == 1 ]]; then
   : "${PHUB_TEST_VIDEO_HOOKS_LIB:?Use a native release build of the Rust video hooks library}"
