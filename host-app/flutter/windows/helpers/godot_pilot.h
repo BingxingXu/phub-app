@@ -15,7 +15,7 @@ class GodotPilot {
   int click_ = 0, down_ = 0, width_ = 0, height_ = 0, row_ = 0;
   bool listening_ = false, waiting_ = false;
   Consent consent_ = Consent::none;
-  uint64_t expires_ = 0, pauseUntil_ = 0, silentUntil_ = 0;
+  uint64_t expires_ = 0, silentUntil_ = 0;
   std::string owner_, app_, title_, silent_;
   local::GameGrant grant_;
   local::CompanionAccess access_;
@@ -164,15 +164,16 @@ class GodotPilot {
     const auto observation=page.TakeObservation();
     if (listening_ && !click && !waiting_ && !observation.empty()) Event(observation,page.Context(),false);
     if (waiting_) {
-      if (click || !page.Armed() || (!work_ && now>=pauseUntil_)) return Finish(page,false);
+      const auto remaining = page.Remaining(!click && Active());
+      if (!remaining) return Finish(page,false);
       if (!work_ && page.AwaitingChoice()) {
         auto job=std::make_unique<local::GameWork>();
-        if (job->Begin(policy_,owner_,Active() && page.AwaitingChoice(),false,true,60000,&access_)!="accepted")
+        if (job->Begin(policy_,owner_,Active() && page.AwaitingChoice(),false,true,remaining,&access_)!="accepted")
           return Finish(page,false);
         job->Start(owner_,title_,grant_.LocalStep(listening_),page.Decision(),search_);
         work_=std::move(job);
       }
-      if (work_ && (work_->done || now>=work_->deadline)) return Finish(page,work_->done.load());
+      if (work_ && work_->done) return Finish(page,true);
       Show(L"正在选择本次操作",L"取消帮玩");
       return {};
     }
@@ -194,7 +195,6 @@ class GodotPilot {
           const auto timeout=page.Arm();
           if (!timeout) return {};
           waiting_=true;
-          pauseUntil_=now+timeout;
           Show(L"等待游戏暂停",L"取消帮玩");
           return "pause\n";
         }

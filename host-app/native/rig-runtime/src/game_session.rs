@@ -158,6 +158,21 @@ impl GameSession {
             })
         };
         let status = match v["action"].as_str() {
+            Some("pilotPoll") => {
+                let time = clock();
+                if !active || self.pilot.is_none() {
+                    self.disarm();
+                    "inactive"
+                } else if let Some(pilot) = self.pilot.as_ref().filter(|p| p.deadline > time) {
+                    return Ok(json!({
+                        "status":if pilot.deciding { "choosing" } else { "waiting" },
+                        "remainingMs":pilot.deadline-time
+                    }));
+                } else {
+                    self.disarm();
+                    "expired"
+                }
+            }
             Some("arm") => {
                 let time = clock();
                 if !active {

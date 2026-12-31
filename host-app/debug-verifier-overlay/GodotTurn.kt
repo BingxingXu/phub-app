@@ -29,6 +29,9 @@ internal class GodotTurn(exchange: (JSONObject) -> JSONObject = RigGame.Companio
         return result.getLong("expected")
     }
 
+    fun remaining(active: Boolean) = session.step("pilotPoll", JSONObject().put("active", active))
+        ?.optLong("remainingMs") ?: 0L
+
     fun commit(seq: Long, id: String, active: Boolean): JSONObject? =
         session.step("commit", JSONObject().put("seq", seq).put("id", id).put("active", active))
             ?.takeIf { it.optString("status") == "accepted" && it.has("command") }
