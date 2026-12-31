@@ -226,7 +226,7 @@ class BleManager with WidgetsBindingObserver {
           : '';
       final broadcast = peer?.name ?? '';
       final label = broadcast.isNotEmpty ? broadcast : cached;
-      final title = (row?['title'] as String?)?.trim() ?? '';
+      final title = _cleanName(row?['title'] as String?);
       final name = title.isNotEmpty && title != '蓝牙设备'
           ? title
           : label.isNotEmpty
@@ -408,6 +408,12 @@ class BleManager with WidgetsBindingObserver {
     }
   }
 
+  Future<Map> _mutate(Map<String, Object?> args) async {
+    final result = await native(args);
+    if (_closed) throw PlatformException(code: 'account_changed');
+    return {...result, ...await snapshot()};
+  }
+
   Future<Map> call(Map<String, Object?> args) async {
     if (_closed) throw PlatformException(code: 'account_changed');
     final action = args['action'];
@@ -432,12 +438,12 @@ class BleManager with WidgetsBindingObserver {
             (_connected.contains(uuid) || _pending.contains(uuid))) {
           await _disconnect(uuid);
         } else if (android) {
-          return native(args);
+          return _mutate(args);
         }
       case 'unbind':
       case 'forget':
         if (uuid != null && _connected.contains(uuid)) await _disconnect(uuid);
-        if (android) return native(args);
+        if (android) return _mutate(args);
         await _send('radioForget', {'key': id});
       case 'probe':
         await _stop();
@@ -510,7 +516,7 @@ class BleManager with WidgetsBindingObserver {
           throw PlatformException(code: 'probe_expired');
         }
         _probeId = _ticket = null;
-        if (android) return native(args);
+        if (android) return _mutate(args);
         await _send('radioSave', {
           'key': _keys[uuid],
           'peers': [uuid],

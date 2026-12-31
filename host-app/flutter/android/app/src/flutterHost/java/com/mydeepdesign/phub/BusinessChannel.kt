@@ -249,9 +249,9 @@ internal class BusinessChannel(
                     "hostManagement" -> if (args["page"] == "apps.replays") {
                         withContext(Dispatchers.IO) { replayPage(args) }
                     } else manager.call(args)
-                    "devices", "services" -> withContext(Dispatchers.IO) {
+                    "services" -> withContext(Dispatchers.IO) {
                         if (!sameOwner()) throw BusinessFailure("account_changed")
-                        if (call.method == "devices") inventory.devices() else inventory.services()
+                        inventory.services()
                     }
                     "installedIcons", "market", "openPrivate", "download", "downloads", "remove" -> market.call(call.method, args)
                     "roleData", "modelAccess", "cancel", "stopVoice", "speakText",

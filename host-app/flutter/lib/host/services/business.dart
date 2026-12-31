@@ -923,22 +923,6 @@ class Business extends ChangeNotifier {
       }
       return Map<String, dynamic>.from(result);
     }
-    if (method == 'hostManagement' &&
-        args['page'] == 'devices' &&
-        supports('bleProbe') &&
-        !supports('androidPlugins')) {
-      final owner = scope;
-      final result = await _catalog.devices.handle(args, (data) {
-        if (owner != scope || _closed) {
-          throw PlatformException(code: 'account_changed');
-        }
-        return _call<Map>(method, data);
-      });
-      if (owner != scope || _closed) {
-        throw PlatformException(code: 'account_changed');
-      }
-      return Map<String, dynamic>.from(result);
-    }
     if (method == 'hostSettings' && args['page'] == 'profile.videos') {
       return videos.call(args);
     }
@@ -2437,12 +2421,12 @@ class Business extends ChangeNotifier {
       return ((await _servicePage('list', null))['items'] as List).cast<Map>();
     }
     final owner = scope;
-    final rows = !services && supports('sharedBle')
+    final rows = !services
         ? ((await _radio.snapshot())['items'] as List)
               .cast<Map>()
               .where((row) => row['remembered'] == true)
               .toList()
-        : (await _call<List>(services ? 'services' : 'devices')).cast<Map>();
+        : (await _call<List>('services')).cast<Map>();
     if (services) return serviceInventory(rows);
     if (supports('bleProbe') && signedIn && supports('serviceCatalog')) {
       await _catalog.devices.decorate(rows);

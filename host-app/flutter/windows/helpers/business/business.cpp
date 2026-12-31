@@ -679,26 +679,11 @@ struct WindowsBusiness::Impl {
   }
   Speaker speaker;
 #ifdef PHUB_BLE
-  std::unique_ptr<local::BleSession> ble;
-  void CloseDevices() {
-    if (!ble) return;
-    KillTimer(window, reinterpret_cast<UINT_PTR>(this));
-    ble.reset();
-  }
-
   Value Devices(const Map& args) {
     if (Text(args, "page") != "devices") throw Failure{"unavailable"};
     const auto& action = Text(args, "action");
-    if (action == "close") {
-      CloseDevices();
-      return Value(Map{});
-    }
-    if (!Foreground()) {
-      CloseDevices();
-      if (action != "list" && action != "stop") throw Failure{"foreground_required"};
-      return Value(Map{{Value("status"), Value("回到 PHub 后可重新扫描。")}});
-    }
-    if (!available || !local::BleSession::Available()) throw Failure{"unavailable"};
+    if (!Foreground() && action != "radioRecords") throw Failure{"foreground_required"};
+    if (!available || !local::BleAvailable()) throw Failure{"unavailable"};
     if (action == "radioRecords" || action == "radioSave" || action == "radioForget") {
       const auto key = action == "radioRecords" ? std::string() : Text(args, "key");
       if (action != "radioRecords" &&
@@ -715,56 +700,8 @@ struct WindowsBusiness::Impl {
                                {Value("installation"),Value(links[row.first])}});
       return Value(Map{{Value("items"),Value(items)}});
     }
-    if (!ble) {
-      auto next = std::make_unique<local::BleSession>();
-      if (!SetTimer(window, reinterpret_cast<UINT_PTR>(this), 500, nullptr)) throw Failure{"unavailable"};
-      ble = std::move(next);
-    }
-    if (action == "probe") {
-      auto token = ble->Inspect(account.owner,Text(args,"id"));
-      return Value(Map{{Value("probe"),Value(token)},{Value("probing"),Value(true)}});
-    }
-    if (action == "cancelProbe") {
-      ble->CancelProbe(Text(args,"id"),Text(args,"probe"));
-      return Value(Map{});
-    }
-    if (action == "bind") {
-      ble->Bind(account.owner,Text(args,"id"),Text(args,"ticket"),Text(args,"name"),
-                args.count(Value("binding")) ? Text(args,"binding") : std::string());
-      return Value(Map{});
-    }
-    if (action == "probeStatus") {
-      const auto& job = ble->ProbeStatus(Text(args,"id"),Text(args,"probe"));
-      if (job.Active()) return Value(Map{{Value("probing"),Value(true)}});
-      List services;
-      for (const auto& service : job.services) {
-        List rows;
-        for (const auto& entry : service.characteristics)
-          rows.emplace_back(Map{{Value("uuid"),Value(entry.first)}, {Value("properties"),Value(entry.second)}});
-        services.emplace_back(Map{{Value("uuid"),Value(service.uuid)}, {Value("characteristics"),Value(std::move(rows))}});
-      }
-      return Value(Map{{Value("ticket"),Value(job.ticket)}, {Value("name"),Value(job.name)},
-          {Value("modelBytes"),Value(job.modelBytes)},
-          {Value("verified"),Value(false)}, {Value("recognition"),Value("已完成只读检测")},
-          {Value("services"),Value(std::move(services))}});
-    }
-    const bool specific = action == "connect" || action == "disconnect";
-    if (action == "remember" || action == "forget")
-      ble->Bookmark(account.owner, Text(args, "id"), action == "remember");
-    else ble->Act(action, specific ? Text(args, "id") : "", account.owner);
-    List rows;
-    ble->Rows(account.owner, [&](const auto& id, const auto& name, const auto& description, bool availableRow,
-                  bool connected, bool pendingRow, bool remembered, bool reconnectable, const std::string& binding) {
-      rows.emplace_back(Map{{Value("id"), Value(id)}, {Value("title"), Value(name)},
-                            {Value("description"), Value(description)}, {Value("available"), Value(availableRow)},
-                            {Value("connected"), Value(connected)}, {Value("pending"), Value(pendingRow)},
-                            {Value("installation"), Value(binding)}, {Value("reconnectable"), Value(reconnectable)}, {Value("remembered"), Value(remembered)}});
-    });
-    return Value(Map{{Value("items"), Value(rows)}, {Value("scanning"), Value(ble->Scanning())},
-                     {Value("status"), Value(ble->Status())}});
+    throw Failure{"invalid"};
   }
-#else
-  void CloseDevices() {}
 #endif
 #ifdef PHUB_SYSTEM_SHARE
   SystemShare share;
@@ -1272,7 +1209,6 @@ struct WindowsBusiness::Impl {
     CancelMarket();
     if (listingWorker.joinable()) listingWorker.join();
     if (listing) listing->reply->Error("cancelled");
-    CloseDevices();
     speaker.Stop();
     channel.SetMethodCallHandler(nullptr);
     if (available) RemoveWindowSubclass(window, WindowProc, reinterpret_cast<UINT_PTR>(this));
@@ -1337,19 +1273,9 @@ struct WindowsBusiness::Impl {
       if (self->speaker.voice) self->speaker.Drain();
       return 0;
     }
-#ifdef PHUB_BLE
-    if (msg == WM_TIMER && wparam == id && self->ble) {
-      try {
-        if (self->Foreground()) self->ble->Tick();
-        else self->CloseDevices();
-      } catch (...) { self->CloseDevices(); }
-      return 0;
-    }
-#endif
     if ((msg == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) ||
         (msg == WM_SIZE && wparam == SIZE_MINIMIZED)) {
       self->CheckService(true);
-      self->CloseDevices();
       self->StopScan();
       if (self->job && self->job->IsPreview()) self->job->cancelled = true;
       self->speaker.Stop();
@@ -1389,7 +1315,6 @@ struct WindowsBusiness::Impl {
 #ifdef PHUB_SYSTEM_SHARE
       share.Reset();
 #endif
-      CloseDevices();
 #ifdef PHUB_VIDEO_LIBRARY
       videos.Close();
 #endif
@@ -1678,7 +1603,7 @@ struct WindowsBusiness::Impl {
       }
     }
 #ifdef PHUB_BLE
-    if (available && local::BleSession::Available()) {
+    if (available && local::BleAvailable()) {
       capabilities.emplace_back("devices");
       capabilities.emplace_back("sharedBle");
       capabilities.emplace_back("bleSession");
@@ -2344,14 +2269,6 @@ struct WindowsBusiness::Impl {
       return reply->Success(Services(args));
 #endif
 #ifdef PHUB_BLE
-    if (method == "devices") {
-      List rows;
-      local::SavedDevices links;
-      for (const auto& entry : local::DeviceBookmarks(account.owner, {}, {}, {}, &links))
-        rows.emplace_back(Map{{Value("title"), Value(entry.second)}, {Value("installation"),Value(links[entry.first])}, {Value("connected"), Value(false)},
-                              {Value("description"), Value("未连接")}});
-      return reply->Success(Value(rows));
-    }
     if (method == "hostManagement" && Text(args,"page") == "devices") return reply->Success(Devices(args));
 #endif
 #ifdef PHUB_GAME_SESSION

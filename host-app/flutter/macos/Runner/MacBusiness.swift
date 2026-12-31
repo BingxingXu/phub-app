@@ -157,7 +157,6 @@ final class MacBusiness {
     replays = nil
     services?.close()
     services = nil
-    devices?.close()
     tasks.setMethodCallHandler(nil)
     channel.setMethodCallHandler(nil)
     rig.cancel()
@@ -184,7 +183,6 @@ final class MacBusiness {
     replays = nil
     services?.close()
     services = nil
-    devices?.close()
     devices = nil
     cancel(reason: "account_changed")
     recent.removeAll()
@@ -603,8 +601,6 @@ final class MacBusiness {
           + (games?["items"] as? [[String: Any]] ?? [])
         finish(.success(["items": rows.sorted { ($0["time"] as? Int64 ?? 0) > ($1["time"] as? Int64 ?? 0) }]))
       }
-    case "devices":
-      reply(try SavedDevices(owner: account).snapshot())
     case "serviceTransfer":
       let identity = scope
       guard foreground || args["action"] as? String == "read" else { return reply(FlutterError(code:"foreground_required",message:nil,details:nil)) }
@@ -675,7 +671,6 @@ final class MacBusiness {
       }
       guard args["page"] as? String == "devices" else { throw BusinessError("invalid") }
       if args["action"] as? String == "close" {
-        devices?.close()
         devices = nil
         return reply([String: Any]())
       }

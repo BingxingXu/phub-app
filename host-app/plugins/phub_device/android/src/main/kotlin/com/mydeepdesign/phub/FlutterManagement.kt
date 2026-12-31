@@ -18,17 +18,7 @@ internal class FlutterManagement(
     private val catalog = FlutterDeviceCatalog(activity, owner, inventory, auth, ::requireOwner)
     private val addresses by lazy { HostDeviceAddressStore(activity) }
     private val manualOwner = java.util.UUID.randomUUID().toString()
-    private val found = linkedMapOf<String, HostBleDevice>()
-    private val bluetooth = lazy {
-        HostBleManager(activity).apply {
-            listener = object : HostBleManager.Listener {
-                override fun onScanResults(results: List<HostBleDevice>) {
-                    found.clear()
-                    for (device in results) found[inventory.handle("scan", device.address)] = device
-                }
-            }
-        }
-    }
+    private val bluetooth = lazy { HostBleManager(activity) }
     private val ble get() = bluetooth.value
     init { activity.lifecycle.addObserver(this) }
 
@@ -43,7 +33,6 @@ internal class FlutterManagement(
     }
 
     override fun onStop(owner: LifecycleOwner) {
-        if (bluetooth.isInitialized()) ble.stopScan()
         services.cancelProbe()
         catalog.close()
     }
@@ -53,7 +42,6 @@ internal class FlutterManagement(
         catalog.close()
         HostBleBroker.get(activity).releaseManual(manualOwner)
         if (bluetooth.isInitialized()) ble.close()
-        found.clear()
     }
 
     suspend fun call(args: Map<*, *>): Map<String, Any?> {
@@ -116,7 +104,7 @@ internal class FlutterManagement(
                                 if (!name.isNullOrBlank()) names[address] = name
                             }
                         }
-                        return mapOf("items" to inventory.devices(management = true), "names" to names)
+                        return mapOf("items" to inventory.devices(), "names" to names)
                     }
                     "reserve", "release" -> {
                         val address = args["radio"] as? String ?: throw BusinessFailure("invalid")
@@ -127,29 +115,21 @@ internal class FlutterManagement(
                         } else radio.releaseManual(manualOwner, address)
                         return emptyMap()
                     }
-                    "scan" -> {
-                        authorize()
-                        if (!ble.startScan()) throw BusinessFailure("unavailable")
-                    }
-                    "stop" -> if (bluetooth.isInitialized()) ble.stopScan()
-                    "list" -> Unit
                     "detail" -> return services.detail(id)
                     "probe" -> {
                         val candidate = if (args["nearby"] == true) {
                             val address = args["radio"] as? String
                             if (address != null && android.bluetooth.BluetoothAdapter.checkBluetoothAddress(address))
                                 HostBleDevice(address, (args["label"] as? String)?.take(80), 0)
-                            else found[id] ?: throw BusinessFailure("unavailable")
+                            else throw BusinessFailure("unavailable")
                         } else null
                         authorize()
-                        ble.stopScan()
                         return services.probe(id, candidate)
                     }
                     "cancelProbe" -> { services.cancelProbe(); return emptyMap() }
                     "bind" -> {
                         authorize()
                         services.bind(args)
-                        found.clear()
                     }
                     "stopDevice", "revoke" -> {
                         val lease = if (action == "revoke") args["lease"] as? String
@@ -157,7 +137,7 @@ internal class FlutterManagement(
                         val status = services.stop(id, lease)
                         return services.detail(id) + ("message" to status)
                     }
-                    "connect", "disconnect", "unbind" -> {
+                    "disconnect", "unbind" -> {
                         if (action != "unbind") authorize()
                         val devices = addresses.cachedDevices(account)
                         val device = devices.singleOrNull { inventory.handle("device", it.id) == id }
@@ -170,7 +150,7 @@ internal class FlutterManagement(
                             BindingStore(activity).remove(account, device.id)
                             addresses.cacheDevices(account, devices - device)
                         } else if (address == null) throw BusinessFailure("unavailable")
-                        else if (action == "connect") ble.connect(address) else {
+                        else {
                             message = services.stop(id)
                             requireOwner()
                             ble.disconnect(address)
@@ -178,13 +158,7 @@ internal class FlutterManagement(
                     }
                     else -> throw BusinessFailure("invalid")
                 }
-                mapOf("message" to message, "items" to withContext(Dispatchers.IO) { inventory.devices() },
-                    "scanning" to (bluetooth.isInitialized() && ble.isScanning),
-                    "nearby" to found.entries.mapIndexed { index, (key, value) ->
-                        val title = value.name ?: "${tr(R.string.device_bluetooth_device)} ${index + 1}"
-                        mapOf("id" to key, "title" to title,
-                            "description" to "${value.rssi} dBm")
-                    })
+                mapOf("message" to message)
             }
             else -> throw BusinessFailure("invalid")
         }

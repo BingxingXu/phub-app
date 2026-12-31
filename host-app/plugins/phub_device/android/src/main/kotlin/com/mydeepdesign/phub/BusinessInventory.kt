@@ -19,7 +19,7 @@ internal class BusinessInventory(
             "connected" to connected,
         )
 
-    fun devices(management: Boolean = false): List<Map<String, Any>> {
+    fun devices(): List<Map<String, Any>> {
         val store = HostDeviceAddressStore(context)
         val addresses = store.read(account)
         val bindings = linkedServiceNames(context, account)
@@ -35,7 +35,7 @@ internal class BusinessInventory(
             }
             row("device", device.id, inventoryTitle(device.name, tr(R.string.device_bluetooth_device)),
                 tr(R.string.host_bluetooth, tr(status)), state == HostBleState.CONNECTED) + buildMap<String, Any> {
-                if (management) addresses[device.id]?.let { put("radio", it.uppercase()) }
+                addresses[device.id]?.let { put("radio", it.uppercase()) }
                 put("connectionState", state.name.lowercase())
                 put("addressMissing", device.id !in addresses)
                 put("hasLinkedService", device.id in bindings)

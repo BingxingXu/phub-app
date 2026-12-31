@@ -136,14 +136,18 @@ def demo_contract():
 
 
 def model_read():
-    for path in ("macos/Runner/MacDevices.swift", "windows/helpers/business/ble.h"):
+    for legacy, marker in (("macos/Runner/MacDevices.swift","CBCentralManagerDelegate"),
+                           ("windows/helpers/business/ble.h","class BleSession")):
+        if marker in source(legacy):
+            raise ValueError(f"Duplicate BLE controller in {legacy}")
+    for path in ("lib/host/services/ble_manager.dart",):
         code = source(path)
         for short in ("180a", "2a24"):
             if f"0000{short}-0000-1000-8000-00805f9b34fb" not in code:
                 raise ValueError(f"Standard model UUID missing in {path}")
         if "modelBytes" not in code or "128" not in code:
             raise ValueError(f"Review model number read in {path}")
-    print("Model Number identifiers in CoreBluetooth and WinRT")
+    print("Shared BLE Model Number identifiers and single session ownership")
 
 
 def playback_contract():
