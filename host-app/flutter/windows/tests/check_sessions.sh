@@ -27,7 +27,7 @@ echo 'PASS storage schema isolation'
 "$out/owner"
 "${CXX:-c++}" "${flags[@]}" tests/installed_icons.cpp -o "$out/icons"
 "$out/icons"
-"${CXX:-c++}" "${flags[@]}" helpers/business/{roles,roles_test}.cpp -o "$out/roles"
+"${CXX:-c++}" "${flags[@]}" helpers/business/{roles,roles_test}.cpp "${rig_libs[@]}" -o "$out/roles"
 "$out/roles"
 "${CXX:-c++}" "${flags[@]}" helpers/lynx/game_session_test.cpp -o "$out/game"
 "$out/game"

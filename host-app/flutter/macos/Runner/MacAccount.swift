@@ -358,8 +358,7 @@ final class MacAccount {
     }
     return ["previewOnly": true, "IMAGES": portraits.values.reduce(0) { $0 + $1.count }]
   }
-  private var directoryRows = [[String: Any]]()
-  private var cursor: String?
+  private var directoryRows = [String: [String: Any]]()
   private var modelCredentials: (owner: String, base: URL, key: String, expires: TimeInterval)?
   private var chatModels = [[String: String]]()
   private func resetDirectory() {
@@ -367,7 +366,6 @@ final class MacAccount {
     portraitGeneration += 1
     portraits.removeAll()
     directoryRows.removeAll()
-    cursor = nil
   }
 
   var pages: [String] {
@@ -784,7 +782,7 @@ extension MacAccount {
   func portrait(_ args: [String: Any], installedHash: String?, completion: @escaping (Data?) -> Void) {
     guard let id = args["id"] as? String else { return completion(nil) }
     let remote = args["page"] as? String == "role.directory"
-    let hash = remote ? directoryRows.first(where: { $0["id"] as? String == id })?["portraitHash"] as? String : installedHash
+    let hash = remote ? directoryRows[id]?["portraitHash"] as? String : installedHash
     guard let hash else { return completion(nil) }
     media(id, hash: hash, voice: false, install: false, offline: !remote, completion: completion)
   }
@@ -793,7 +791,7 @@ extension MacAccount {
     guard let id = args["id"] as? String, session != nil else { return completion(nil) }
     let remote = args["page"] as? String == "role.directory" && args["action"] as? String == "recording"
     let local = args["page"] as? String == "role.edit" && args["action"] as? String == "sample"
-    let hash = remote ? directoryRows.first(where: { $0["id"] as? String == id })?["voiceHash"] as? String : installedHash
+    let hash = remote ? directoryRows[id]?["voiceHash"] as? String : installedHash
     guard remote || local, let hash else { return completion(nil) }
     media(id, hash: hash, voice: true, install: false, offline: local, completion: completion)
   }
@@ -956,25 +954,6 @@ extension MacAccount {
     if signed { token(rejected: rejected, send) } else { send(.success("")) }
   }
 
-  private func mergeCatalog(_ result: Result<[String: Any], BusinessError>, ids: [String], labels: Bool) -> Bool {
-    guard case let .success(value) = result, let items = value["items"] as? [[String: Any]] else { return false }
-    for item in items {
-      guard let id = item[labels ? "target_id" : "id"] as? String, ids.contains(id),
-            let index = directoryRows.firstIndex(where: { $0["id"] as? String == id }) else { continue }
-      if labels {
-        var tags = directoryRows[index]["tags"] as? [String] ?? []
-        for tag in (item["tags"] as? [String] ?? []).prefix(40) where !tags.contains(tag) { tags.append(tag) }
-        directoryRows[index]["tags"] = tags
-        directoryRows[index]["category"] = item["category"] as? String
-      } else {
-        directoryRows[index]["liked"] = item["liked"] as? Bool
-        directoryRows[index]["favorite"] = item["favorite"] as? Bool
-        directoryRows[index]["likes"] = item["likes"] as? Int
-      }
-    }
-    return true
-  }
-
   func directory(_ args: [String: Any], installed: [[String: Any]],
                  install: @escaping ([String: Any]) throws -> Void, completion: @escaping PageReply) {
     guard !pageBusy else { return completion(.failure(BusinessError("busy"))) }
@@ -990,11 +969,11 @@ extension MacAccount {
     }
     if action != "list" {
       guard signed, let id = args["id"] as? String,
-            let index = directoryRows.firstIndex(where: { $0["id"] as? String == id }) else {
+            let entry = directoryRows[id] else {
         return done(.failure(BusinessError("invalid")))
       }
       if action == "avatarPackage" {
-        guard let spec = directoryRows[index]["avatarSpec"] as? [String:Any],
+        guard let spec = entry["avatarSpec"] as? [String:Any],
               let hash = spec["sha256"] as? String else { return done(.failure(BusinessError("invalid"))) }
         return catalogRequest("characters/\(id)/avatar",query:[URLQueryItem(name:"sha256",value:hash)],
                               signed:true,mediaLimit:67108864) { result in
@@ -1005,7 +984,7 @@ extension MacAccount {
       }
       if action == "install" {
         if installed.contains(where: { $0["id"] as? String == id }) { return done(.success([:])) }
-        var card = directoryRows[index]
+        var card = entry
         card["modelToken"] = args["modelToken"] as? String
         return installMedia(id, card: card) { ok in
           guard self.revision == expected, ok else { return done(.failure(BusinessError("failed"))) }
@@ -1018,17 +997,18 @@ extension MacAccount {
       }
       return catalogRequest("catalog/reactions", body: ["kind": "role", "ids": [id], "action": action,
         "enabled": enabled], signed: true) { result in
-        guard self.revision == expected, self.mergeCatalog(result, ids: [id], labels: false),
-              self.directoryRows[index][action == "like" ? "liked" : "favorite"] as? Bool == enabled
+        guard self.revision == expected,
+              case let .success(value) = result,
+              let items = value["items"] as? [[String: Any]],
+              let item = items.first(where: { $0["id"] as? String == id })
         else { return done(.failure(BusinessError("failed"))) }
-        let updated = self.directoryRows[index]
-        done(.success(updated.filter { ["liked", "favorite", "likes"].contains($0.key) }))
+        done(.success(item.filter { ["liked", "favorite", "likes"].contains($0.key) }))
       }
     }
-    let more = args["more"] as? Bool == true
+    let cursor = args["cursor"] as? String
     var query = [URLQueryItem(name: "limit", value: "20")]
-    if more {
-      guard let cursor else { return done(.failure(BusinessError("invalid"))) }
+    if let cursor {
+      guard Self.validCardID(cursor) else { return done(.failure(BusinessError("invalid"))) }
       query.append(URLQueryItem(name: "cursor", value: cursor))
     }
     catalogRequest(signed ? "characters" : "characters/catalog", query: query, signed: signed) { result in
@@ -1036,27 +1016,28 @@ extension MacAccount {
       guard case let .success(value) = result, let raw = value["characters"] as? [[String: Any]], raw.count <= 20,
             let cards = try? raw.map(Self.card) else { return done(.failure(BusinessError("failed"))) }
       let ids = cards.compactMap { $0["id"] as? String }
-      if !more { self.resetDirectory() }
-      self.directoryRows.removeAll { ids.contains($0["id"] as? String ?? "") }
-      self.directoryRows += cards
-      self.cursor = (value["nextCursor"] as? String).flatMap { Self.validCardID($0) ? $0 : nil }
-      let finish: (Bool) -> Void = { partial in
-        let rows = self.directoryRows.map { card -> [String: Any] in
-          var row = card
-          row["avatarSpec"] = nil
-          return row
-        }
-        done(.success(["rows": rows, "installedRows":installed, "more": self.cursor != nil, "partial": partial]))
+      var page: [String: Any] = ["rows":cards.map { $0.filter { $0.key != "avatarSpec" } }, "installedRows":installed]
+      page["nextCursor"] = value["nextCursor"] as? String
+      func finish() {
+        guard expected == self.revision else { return done(.failure(BusinessError("account_changed"))) }
+        if cursor == nil { self.resetDirectory() }
+        for (id, card) in zip(ids,cards) { self.directoryRows[id] = card }
+        done(.success(page))
       }
-      if ids.isEmpty { return finish(false) }
+      if ids.isEmpty { return finish() }
+      func add(_ result: Result<[String: Any],BusinessError>, _ key: String) {
+        guard case let .success(data) = result, let items = data["items"] as? [[String:Any]]
+        else { page["partial"] = true; return }
+        page[key] = items
+      }
       let labels = [URLQueryItem(name: "kind", value: "role")] + ids.map { URLQueryItem(name: "id", value: $0) }
       self.catalogRequest("catalog/labels", query: labels, signed: false) { result in
         guard expected == self.revision else { return done(.failure(BusinessError("account_changed"))) }
-        let ok = self.mergeCatalog(result, ids: ids, labels: true)
-        if !signed { return finish(!ok) }
+        add(result, "labels")
+        if !signed { return finish() }
         self.catalogRequest("catalog/reactions", body: ["kind": "role", "ids": ids], signed: true) { reactions in
-          let synced = self.mergeCatalog(reactions, ids: ids, labels: false)
-          finish(!ok || !synced)
+          add(reactions, "reactions")
+          finish()
         }
       }
     }

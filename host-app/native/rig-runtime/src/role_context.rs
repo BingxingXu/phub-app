@@ -1,6 +1,6 @@
 //! Model context is projected from trusted host fields, never from a tool
 //! request. A game can contribute observations but cannot select chat history.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -75,6 +75,39 @@ pub(super) fn game_context(input: &Value) -> Result<Value> {
     Ok(out)
 }
 
+/// Apply local edits to a fresh market card. Without a published baseline
+/// retain existing local fields, including an explicitly cleared greeting.
+pub(super) fn install(v: &Value) -> Result<Value> {
+    let card = &v["card"];
+    let old = &v["previous"];
+    let baseline = &v["baseline"];
+    let merge = |key: &str| {
+        let previous = old[key].as_str();
+        previous
+            .filter(|_| previous != baseline[key].as_str())
+            .or_else(|| card[key].as_str())
+            .unwrap_or("")
+    };
+    let name = merge("name").trim();
+    let greeting = merge("greeting");
+    let original = first(card, &["persona", "description"])?;
+    let persona = first(old, &["promptEdit"])?;
+    let scenario = first(old, &["scenarioEdit"])?;
+    if name.is_empty()
+        || name.chars().any(char::is_control)
+        || name.chars().count() > 120
+        || greeting.contains('\0')
+        || greeting.chars().count() > 8000
+        || original.chars().count() > 8000
+        || persona.chars().count() > 2000
+        || scenario.chars().count() > 2000
+    {
+        return Err("invalid");
+    }
+    Ok(json!({"name":name,"greeting":greeting,"original":original,
+        "persona":if persona.is_empty(){original}else{persona},"scenarioEdit":scenario}))
+}
+
 /// Editors share one scalar budget. Store only changes to catalog fields so
 /// that a later catalog update can replace defaults the user restored.
 pub(super) fn edit(v: &Value) -> Result<Value> {
@@ -129,6 +162,34 @@ pub(super) fn memory(v: &Value) -> Option<Value> {
         _ => return None,
     }
     Some(change)
+}
+
+/// Called under the backing store's write lock. The adapter must select the
+/// current row by owner and role, never by the supplied memory ID alone.
+pub(super) fn memory_commit(v: &Value) -> Result<Value> {
+    let current = &v["current"];
+    if !v["memory"].as_str().is_some_and(|s| !s.is_empty())
+        || !v["expectedApproval"].is_boolean()
+        || !v["expectedText"].is_string()
+    {
+        return Err("invalid");
+    }
+    if current["id"] != v["memory"]
+        || current["text"] != v["expectedText"]
+        || current["approved"] != v["expectedApproval"]
+    {
+        return Ok(json!({"conflict":true}));
+    }
+    if v["delete"] == true {
+        return Ok(json!({"delete":true}));
+    }
+    let approved = v["approved"].as_bool().ok_or("invalid")?;
+    let text = v["text"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| valid_memory(s))
+        .ok_or("invalid")?;
+    Ok(json!({"value":{"text":text, "approved":approved}}))
 }
 
 fn valid_memory(text: &str) -> bool {

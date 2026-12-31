@@ -265,13 +265,21 @@ internal class HostAgentStore(context: Context, private val account: String, pri
 
     fun writeMemory(role: String, id: String, previous: String, wasApproved: Boolean,
                     text: String?, approved: Boolean): Boolean = transaction { db ->
-        val where = "owner=? AND role=? AND id=? AND content=? AND approved=?"
-        val args = arrayOf(account, role, id, previous, if (wasApproved) "1" else "0")
-        if (text == null) return@transaction db.delete("experience", where, args) == 1
-        require(validExperience(text))
+        val where = "owner=? AND role=? AND id=?"
+        val args = arrayOf(account, role, id)
+        val current = db.rawQuery("SELECT content,approved FROM experience WHERE $where", args).use {
+            if (!it.moveToFirst()) return@transaction false
+            JSONObject().put("id", id).put("text", it.getString(0)).put("approved", it.getInt(1) == 1)
+        }
+        val change = HostCore.call("memoryCommit", JSONObject().put("current", current)
+            .put("memory", id).put("expectedText", previous).put("expectedApproval", wasApproved)
+            .put("delete", text == null).put("text", text).put("approved", approved))
+        if (change.optBoolean("conflict")) return@transaction false
+        if (change.optBoolean("delete")) return@transaction db.delete("experience", where, args) == 1
+        val value = change.getJSONObject("value")
         val values = android.content.ContentValues().apply {
-            put("content", text)
-            put("approved", if (approved) 1 else 0)
+            put("content", value.getString("text"))
+            put("approved", if (value.getBoolean("approved")) 1 else 0)
             put("updated", System.currentTimeMillis())
         }
         db.update("experience", values, where, args) == 1

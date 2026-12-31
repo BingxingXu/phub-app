@@ -1038,7 +1038,6 @@ void Directory::Fetch(Account& account, const std::string& action, const std::st
       if (row.contains("scenario") && row.at("scenario").is_string()) card.scenario = Bounded(row,"scenario",8000);
       Tags(card, row);
       ids.push_back(card.id);
-      cards.erase(std::remove_if(cards.begin(), cards.end(), [&](const Card& c) { return c.id == card.id; }), cards.end());
       cards.push_back(std::move(card));
     }
     cursor = data.contains("nextCursor") && data.at("nextCursor").is_string() ? data.at("nextCursor").get<std::string>() : "";

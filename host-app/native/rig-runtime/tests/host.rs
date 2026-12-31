@@ -139,3 +139,72 @@ fn market_copy_requires_the_current_verified_revision() {
         false
     );
 }
+
+#[test]
+fn role_memory_commit_checks_owner_scoped_snapshot_and_validates_replacement() {
+    let mut v = json!({"memory":"id","expectedText":"old","expectedApproval":true,
+        "current":{"id":"id","text":"old","approved":true},"approved":true,"text":" new "});
+    assert_eq!(
+        core("memoryCommit", v.clone())["value"],
+        json!({"text":"new","approved":true})
+    );
+    v["current"]["id"] = json!("other");
+    assert_eq!(core("memoryCommit", v.clone())["conflict"], true);
+    v["current"]["id"] = json!("id");
+    v["current"]["approved"] = json!(false);
+    assert_eq!(core("memoryCommit", v.clone())["conflict"], true);
+    v["current"]["approved"] = json!(true);
+    v["text"] = json!(" ");
+    assert_eq!(core("memoryCommit", v.clone())["ok"], false);
+    v["delete"] = json!(true);
+    assert_eq!(
+        core("memoryCommit", v.clone()),
+        json!({"ok":true,"delete":true})
+    );
+    v["current"]["text"] = json!("replaced");
+    assert_eq!(core("memoryCommit", v)["conflict"], true);
+}
+
+#[test]
+fn market_role_install_keeps_only_user_changes_and_ignores_remote_overrides() {
+    let mut input = json!({"card":{"name":"New","greeting":"hello","persona":"","description":"base","scenarioEdit":"remote"},
+        "previous":{"name":"Old","greeting":"custom","promptEdit":"mine","scenarioEdit":"local"},
+        "baseline":{"name":"Old","greeting":"original"}});
+    let saved = core("roleInstall", input.clone());
+    assert_eq!(saved["name"], "New");
+    assert_eq!(saved["greeting"], "custom");
+    assert_eq!(saved["original"], "base");
+    assert_eq!(saved["persona"], "mine");
+    assert_eq!(saved["scenarioEdit"], "local");
+    input["previous"] = Value::Null;
+    let fresh = core("roleInstall", input);
+    assert_eq!(fresh["scenarioEdit"], "");
+    assert_eq!(fresh["persona"], "base");
+    assert_eq!(fresh["greeting"], "hello");
+}
+
+#[test]
+fn role_store_uses_editor_limits_defaults_and_removal_policy() {
+    let mut request = json!({"name":" Ada ","prompt":"changed","original":"base","greeting":" hi ","scenario":"scene","originalScenario":"scene"});
+    let edit = core("roleSave", request.clone());
+    assert_eq!(edit["name"], "Ada");
+    assert_eq!(edit["scenarioEdit"], "");
+    assert_eq!(edit["promptEdit"], "changed");
+    let mut blank = request.clone();
+    blank["original"] = json!("");
+    blank["prompt"] = json!(" \t ");
+    assert_eq!(core("roleSave", blank)["ok"], false);
+    request["name"] = json!("a\nb");
+    assert_eq!(core("roleSave", request)["ok"], false);
+    for (id, reset, retain) in [
+        ("market", false, true),
+        ("market", true, false),
+        ("local:1", false, false),
+    ] {
+        assert_eq!(
+            core("roleRemove", json!({"id":id,"reset":reset}))["retain"],
+            retain
+        );
+    }
+    assert_eq!(core("roleRemove", json!({"id":"market"}))["ok"], false);
+}

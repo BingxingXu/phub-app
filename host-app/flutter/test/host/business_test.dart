@@ -591,6 +591,59 @@ void main() {
     expect(requests('settings'), hasLength(3));
   });
 
+  test(
+    'role pages retain first cards, merge tags and reject stale cursors',
+    () async {
+      state['capabilities'] = ['localRoles'];
+      await business.refresh();
+      final cursors = <Object?>[];
+      native['hostRoles'] = (args) {
+        cursors.add(args['cursor']);
+        return {
+          'rows': [
+            if (cursors.length == 1)
+              {
+                'id': 'one',
+                'tags': ['#Music', '已下载'],
+              },
+            {'id': 'two', 'name': cursors.length == 1 ? 'old' : 'new'},
+          ],
+          if (cursors.length == 1) ...{
+            'nextCursor': 'page2',
+            'labels': [
+              {
+                'target_id': 'one',
+                'tags': ['music', 'Hi'],
+              },
+            ],
+            'reactions': [
+              {'id': 'one', 'liked': true, 'likes': 2},
+            ],
+          },
+        };
+      };
+      Future<Map> list(bool more) => business.androidCall('hostRoles', {
+        'page': 'role.directory',
+        'action': 'list',
+        'more': more,
+      });
+      expect((await list(false))['more'], true);
+      final page = await list(true);
+      final rows = page['rows'] as List;
+      expect(rows.map((r) => r['id']), ['one', 'two']);
+      expect(rows.first['tags'], ['Music', 'Hi']);
+      expect(rows.first['likes'], 2);
+      expect(rows.last['name'], 'new');
+      expect(page['more'], false);
+      await expectLater(list(true), throwsA(isA<PlatformException>()));
+      await list(false);
+      state['scope'] = 'owner:2';
+      await business.refresh();
+      await expectLater(list(true), throwsA(isA<PlatformException>()));
+      expect(cursors, [null, 'page2', null]);
+    },
+  );
+
   test('directory presentation joins installed fields only by role id and rejects remote authority', () async {
     state['capabilities'] = ['localRoles'];
     await business.refresh();
@@ -617,7 +670,7 @@ void main() {
         },
         {'id': 'local:hidden', 'name': 'private'},
       ],
-      'more': true,
+      'nextCursor': 'continuation',
     };
     final page = await business.androidCall('hostRoles', {
       'page': 'role.directory',

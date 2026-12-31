@@ -685,6 +685,7 @@ class Business extends ChangeNotifier {
 
   // The committing adapter still verifies its on-disk revision. Prevent a
   // second editor or chat turn from using the same uncommitted snapshot.
+  var _roleDirectory = RoleDirectory();
   final _roleWrites = <String>{};
   Future<Map<String, dynamic>> _writeRole(Map<String, Object?> args) async {
     final owner = scope;
@@ -863,6 +864,15 @@ class Business extends ChangeNotifier {
       return _lexiconSettings(args);
     }
     if (method == 'hostRoles' &&
+        args['page'] == 'role.directory' &&
+        const {'list', 'like', 'favorite'}.contains(args['action'])) {
+      return _roleDirectory.handle(
+        args,
+        signedIn,
+        (request) => _call<Map>(method, request),
+      );
+    }
+    if (method == 'hostRoles' &&
         const {
           'save',
           'remove',
@@ -916,11 +926,6 @@ class Business extends ChangeNotifier {
         args['page'] == 'services' &&
         result['items'] is List) {
       result['items'] = serviceInventory((result['items'] as List).cast<Map>());
-    }
-    if (method == 'hostRoles' &&
-        args['page'] == 'role.directory' &&
-        args['action'] == 'list') {
-      return roleDirectory(result);
     }
     return result;
   }
@@ -1359,6 +1364,7 @@ class Business extends ChangeNotifier {
   }
 
   void _reset({bool keepDrafts = false}) {
+    _roleDirectory = RoleDirectory();
     _ble?.dispose();
     _ble = null;
     _videoQueue?.close();

@@ -4,6 +4,7 @@
 #include "../packages.h"
 #include "business.h"
 #include "account.h"
+#include "host_core.h"
 #include "market_icons.h"
 #include "../../runner/runtime_manager.h"
 #include "storage.h"
@@ -115,6 +116,7 @@ struct Job {
     return auth == AuthOp::directory && (page.action == "sample" || page.action == "recording");
   }
   local::Directory directory;
+  bool resetCatalog = false;
   bool enabled = false;
   local::Account account;
   std::string email, password;
@@ -768,7 +770,7 @@ struct WindowsBusiness::Impl {
   SystemShare share;
 #endif
   local::VerifiedModel pinnedModel;
-  local::Directory directory;
+  std::map<std::string, local::Card> directory;
   std::unique_ptr<Job> job;
   std::string selectedEngine = "local", customRevision;
 
@@ -1509,8 +1511,9 @@ struct WindowsBusiness::Impl {
             if (staged) DiscardModel();
             return result->Success(Value(Map{}));
           }
-          directory = std::move(completed.directory);
-          return result->Success(CatalogRows(completed.id));
+          if (completed.resetCatalog) directory.clear();
+          for (const auto& card : completed.directory.cards) directory[card.id] = card;
+          return result->Success(CatalogRows(completed.directory, completed.id));
         }
         const auto& page = completed.page;
         if (page.page == "profile.network") {
@@ -1880,7 +1883,7 @@ struct WindowsBusiness::Impl {
       return reply->Success(Value(Map{}));
     std::string hash;
     if (Text(args, "page") == "role.directory") {
-      for (const auto& card : directory.cards) if (card.id == id) hash = card.portrait;
+      if (auto it = directory.find(id); it != directory.end()) hash = it->second.portrait;
     } else if (Text(args, "page") == "roles") {
       hash = local::LoadGuest(account.owner).Get(id).portrait;
     }
@@ -1895,9 +1898,9 @@ struct WindowsBusiness::Impl {
     return Value(std::move(tags));
   }
 
-  Value CatalogRows(const std::string& changed) {
+  Value CatalogRows(const local::Directory& page, const std::string& changed) {
     List rows;
-    for (const auto& card : directory.cards) {
+    for (const auto& card : page.cards) {
       Map row{{Value("liked"), Value(card.liked)}, {Value("favorite"), Value(card.favorite)},
               {Value("likes"), Value(card.likes)}};
       if (card.id == changed) return Value(row);
@@ -1921,8 +1924,8 @@ struct WindowsBusiness::Impl {
         {Value("revision"),Value(std::to_string(role.revision))}});
     }
     return Value(Map{{Value("rows"), Value(rows)}, {Value("installedRows"),Value(installed)},
-                     {Value("more"), Value(!directory.cursor.empty())},
-                     {Value("partial"), Value(directory.partial)}});
+                     {Value("nextCursor"), page.cursor.empty() ? Value() : Value(page.cursor)},
+                     {Value("partial"), Value(page.partial)}});
   }
 
   void Catalog(const Map& args, Reply& reply) {
@@ -1940,24 +1943,24 @@ struct WindowsBusiness::Impl {
         next->card.id = id;
         next->card.voice_hash = local::LoadGuest(account.owner).Get(id).voice_hash;
       } else {
-        auto it = std::find_if(directory.cards.begin(), directory.cards.end(), [&](const auto& c) { return c.id == id; });
-        if (it == directory.cards.end()) throw Failure{"invalid"};
+        auto it = directory.find(id);
+        if (it == directory.end()) throw Failure{"invalid"};
         if (action == "install") {
           const auto guest = local::LoadGuest(account.owner);
           for (const auto& role : guest.Roles()) if (role.id == id) return reply->Success(Value(Map{}));
         }
         if (action == "install" && args.count(Value("modelToken")))
           next->modelToken = Text(args,"modelToken");
-        next->card = *it;
+        next->card = it->second;
       }
     } else if (action == "list") {
-      if (Argument<bool>(args, "more")) {
-        if (directory.cursor.empty()) throw Failure{"invalid"};
-        next->directory = directory;
-      }
+      next->resetCatalog = !args.count(Value("cursor"));
+      if (!next->resetCatalog) next->directory.cursor = Text(args, "cursor");
     } else if (action == "like" || action == "favorite") {
-      next->directory = directory;
       next->id = Text(args, "id");
+      auto it = directory.find(next->id);
+      if (it == directory.end()) throw Failure{"invalid"};
+      next->directory.cards.push_back(it->second);
       next->enabled = Argument<bool>(args, "enabled");
     } else throw Failure{"invalid"};
     return Start(std::move(next), reply);
@@ -2064,14 +2067,20 @@ struct WindowsBusiness::Impl {
         const auto& id = Text(args,"memory");
         auto it = std::find_if(all.begin(),all.end(),[&](const auto& item){return item.id == id && item.role == role;});
         if (it == all.end()) throw Failure{"invalid"};
-        if (it->text != Text(args,"expectedText") || it->approved != Argument<bool>(args,"expectedApproval"))
-          throw Failure{"busy"};
+        nlohmann::json request{{"memory",id},{"expectedText",Text(args,"expectedText")},
+          {"expectedApproval",Argument<bool>(args,"expectedApproval")},
+          {"current",{{"id",it->id},{"text",it->text},{"approved",it->approved}}}};
+        if (args.count(Value("delete"))) request["delete"] = Argument<bool>(args,"delete");
+        if (args.count(Value("approved"))) request["approved"] = Argument<bool>(args,"approved");
+        if (args.count(Value("text"))) request["text"] = Text(args,"text");
+        const auto change = local::HostCore("memoryCommit",std::move(request));
+        if (change.value("conflict",false)) throw Failure{"busy"};
         auto entry = *it;
         all.erase(it);
-        if (!args.count(Value("delete")) || !Argument<bool>(args,"delete")) {
-          entry.approved = Argument<bool>(args,"approved");
-          entry.text = Text(args,"text");
-          guest.AddExperience(std::move(entry));
+        if (!change.value("delete",false)) {
+          entry.approved = change.at("value").at("approved").get<bool>();
+          entry.text = change.at("value").at("text").get<std::string>();
+          all.insert(all.begin(),std::move(entry));
         }
         collect(guest);
       });

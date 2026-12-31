@@ -9,14 +9,14 @@ base=(-I"$PWD/.cache/business" -std=c++17 -Wall -Wextra -Werror -isystem "$LLAMA
 out=$PWD/.cache/business
 mkdir -p "$out"
 python3 -B helpers/review.py "$out"
-"${CXX:-c++}" "${base[@]}" helpers/business/{roles,roles_test}.cpp -o "$out/roles_test"
-"$out/roles_test"
 coach_libs=("${PHUB_RIG_LIB:-../../native/rig-runtime/out/libphub_rig_runtime.a}")
 if [[ $(uname -s) == Darwin ]]; then
   coach_libs+=(-framework CoreFoundation -framework Security -Wl,-dead_strip)
 else
   coach_libs+=(-ldl -lpthread -lm)
 fi
+"${CXX:-c++}" "${base[@]}" helpers/business/{roles,roles_test}.cpp "${coach_libs[@]}" -o "$out/roles_test"
+"$out/roles_test"
 "${CXX:-c++}" "${base[@]}" helpers/lynx/game_session_test.cpp -o "$out/game_session_test"
 "$out/game_session_test"
 "${CXX:-c++}" "${base[@]}" helpers/lynx/coach_test.cpp "${coach_libs[@]}" -o "$out/coach_test"

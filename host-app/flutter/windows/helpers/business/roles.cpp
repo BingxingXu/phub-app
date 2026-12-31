@@ -1,3 +1,4 @@
+#include "host_core.h"
 #include "roles.h"
 #include "../packages.h"
 
@@ -59,12 +60,11 @@ std::string Clean(const std::string& input, size_t limit) {
 }
 
 void Fields(Role& role, const std::string& name, const std::string& persona, const std::string& greeting) {
-  auto label = Clean(name, 64);
-  Validate(label.find_first_of("\n\r\t") == std::string::npos);
-  Validate(Prefix(greeting, 8000) == greeting.size() && greeting.find('\0') == std::string::npos);
-  role.persona = persona.empty() || persona == role.EditorDefault() ? role.EditorDefault() : Clean(persona, 2000);
-  role.greeting = greeting;
-  role.name = std::move(label);
+  const auto edit = HostCore("roleSave",{{"name",name},{"prompt",persona},{"original",role.EditorDefault()},
+                                        {"greeting",greeting},{"scenario",""}});
+  role.persona = edit.at("prompt").get<std::string>();
+  role.greeting = edit.at("greeting").get<std::string>();
+  role.name = edit.at("name").get<std::string>();
 }
 }  // namespace
 
@@ -204,9 +204,8 @@ Guest Guest::Read(const std::string& document) {
       card.portrait = source.value("portraitHash", "");
       card.voice_hash = source.value("voiceHash", "");
       card.tags = source.at("tags").get<std::vector<std::string>>();
-      const auto count = guest.roles_.size();
-      guest.InstallCard(card);
-      Validate(guest.roles_.size() == count + 1);
+      // Reopening storage must not re-apply a market update to a saved edit.
+      guest.AppendMarketRow(card);
       guest.roles_.back().original = source.value("original", card.persona);
       Validate(guest.roles_.back().original.size() <= 32000);
     }
@@ -362,18 +361,18 @@ Role& Guest::Check(const std::string& id, uint64_t revision) {
   return role;
 }
 
-void Guest::InstallCard(const Card& card) {
+void Guest::AppendMarketRow(const Card& card) {
   Validate(CardId(card.id));
   size_t count = 0;
   for (const auto& role : roles_) {
-    if (role.id == card.id) return;
+    Validate(role.id != card.id);
     if (CardId(role.id)) ++count;
   }
   Validate(count < 1000 && card.tags.size() <= 80 && card.persona.size() <= 32000 &&
            card.description.size() <= 32000 && card.greeting.size() <= 32000 && card.scenario.size() <= 32000);
   Role role;
   role.id = card.id;
-  role.name = Clean(card.name, 120);
+  role.name = Clean(card.name,120);
   role.description = card.description;
   role.original = card.persona;
   role.persona = role.EditorDefault();
@@ -382,17 +381,32 @@ void Guest::InstallCard(const Card& card) {
   role.greeting = card.greeting;
   role.portrait = card.portrait;
   role.voice_hash = card.voice_hash;
+  roles_.push_back(std::move(role));
+}
+
+void Guest::InstallCard(const Card& card) {
+  Validate(CardId(card.id));
+  for (const auto& role : roles_) if (role.id == card.id) return;
   auto saved = retained_.find(card.id);
+  nlohmann::json request{{"card",{{"name",card.name},{"persona",card.persona},
+      {"description",card.description},{"greeting",card.greeting}}}};
   if (saved != retained_.end()) {
-    role.name = saved->second.name;
+    const auto& old = saved->second;
+    request["previous"] = {{"name",old.name},{"greeting",old.greeting},
+                           {"promptEdit",old.persona},{"scenarioEdit",old.scenario}};
+  }
+  const auto fields = HostCore("roleInstall",std::move(request));
+  AppendMarketRow(card);
+  auto& role = roles_.back();
+  role.name = fields.at("name").get<std::string>();
+  role.persona = fields.at("persona").get<std::string>();
+  role.greeting = fields.at("greeting").get<std::string>();
+  role.scenarioEdit = fields.at("scenarioEdit").get<std::string>();
+  if (saved != retained_.end()) {
     role.photo = saved->second.photo;
-    if (!saved->second.persona.empty()) role.persona = saved->second.persona;
-    role.scenarioEdit = saved->second.scenario;
-    role.greeting = saved->second.greeting;
     retained_.erase(saved);
   }
   ++role.revision;
-  roles_.push_back(std::move(role));
 }
 
 void Guest::Create(const std::string& id, const std::string& name, const std::string& persona, const std::string& greeting) {
@@ -445,8 +459,9 @@ void Guest::Remove(const std::string& id, uint64_t revision) {
 void Guest::ArchiveRole(const std::string& id, uint64_t revision, bool reset) {
   Validate(id != kBuiltin);
   const auto& role = Check(id, revision);
-  if (reset || !CardId(id)) { roleVoices.erase(id); models.erase(id); }
-  if (!reset && CardId(id)) {
+  const auto plan = HostCore("roleRemove",{{"id",id},{"reset",reset}});
+  if (!plan.at("retain").get<bool>()) { roleVoices.erase(id); models.erase(id); }
+  else {
     auto& saved = retained_[id];
     saved.name = role.name;
     saved.photo = role.photo;

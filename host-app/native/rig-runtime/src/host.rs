@@ -212,6 +212,28 @@ fn replay(v: &Value) -> Result<Value> {
 }
 pub fn run(v: &Value) -> Result<Value> {
     match string(&v["op"])? {
+        "roleSave" => {
+            // An empty override means reset. Reject unnormalised whitespace
+            // on a local record that has no catalog default to restore.
+            if v["original"].as_str().unwrap_or("").is_empty()
+                && v["prompt"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty() && s.trim().is_empty())
+            {
+                return Err("invalid");
+            }
+            super::role_context::edit(v)
+        }
+        "roleRemove" => {
+            let id = string(&v["id"])?;
+            let reset = v["reset"].as_bool().ok_or("invalid")?;
+            if id.is_empty() || id.contains('\0') {
+                return Err("invalid");
+            }
+            Ok(json!({"retain":!reset && !id.starts_with("local:")}))
+        }
+        "roleInstall" => super::role_context::install(v),
+        "memoryCommit" => super::role_context::memory_commit(v),
         "grant" => grant(v),
         "session" => session(v),
         "profile" => profile(&v["user"], &v["previous"]),
