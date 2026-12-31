@@ -103,14 +103,21 @@ _Driver? _driver(_Json row, String origin, _DeviceProfiles profiles) {
         _uuid.hasMatch(manifest['releaseId']) &&
         _uuid.hasMatch(manifest['buildId']),
   );
-  _validate(manifest, {
-    'serviceId': id,
-    'version': row['version'],
-    'apiVersion': 1,
-    'releaseId': manifest['releaseId'],
-    'buildId': manifest['buildId'],
-    'admission': manifest['policy']['admission'],
-  }, '$origin/distribution/v1/services/$id/${manifest["releaseId"]}');
+  _validate(
+    manifest,
+    {
+      'serviceId': id,
+      'version': row['version'],
+      'apiVersion': 1,
+      'releaseId': manifest['releaseId'],
+      'buildId': manifest['buildId'],
+      'admission': manifest['policy']['admission'],
+    },
+    '$origin/distribution/v1/services/$id/${manifest["releaseId"]}',
+    id,
+    false,
+    installed: true,
+  );
   late _Json gatt;
   for (final file in (manifest['files'] as List).cast<_Json>()) {
     final path = file['path'];

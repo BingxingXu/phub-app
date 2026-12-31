@@ -7,7 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** Resolve and verify in Android. The confirmation sheet can only commit the release it displayed. */
+/** Use the shared release decision before presenting an Android install handle. The confirmation sheet can only commit the release it displayed. */
 internal class FlutterDeviceCatalog(
     private val activity: HostFlutterActivity,
     private val owner: HostOwner,
@@ -60,9 +60,7 @@ internal class FlutterDeviceCatalog(
         } else initial
         val origin = url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().removeSuffix("/")
         val manifest = HostServiceManifestParser.parse(raw, origin, androidApi = Build.VERSION.SDK_INT)
-        require(manifest.serviceId == item.serviceId && resolved.serviceId == item.serviceId &&
-            manifest.releaseId == resolved.releaseId && manifest.version == resolved.version &&
-            manifest.buildId == resolved.buildId && manifest.apiVersion == 1 && resolved.apiVersion == 1)
+        installer.requireRelease(manifest,resolved.expectation(range),item.serviceId,session.accessToken.isNotEmpty())
         Prepared(UUID.randomUUID().toString(), item, resolved, manifest, session, range)
     }
 

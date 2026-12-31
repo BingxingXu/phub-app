@@ -17,6 +17,12 @@ fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 
 fn run(v: &Value) -> Result<Value> {
     let op = required(v, "op")?;
+    if op == "serviceSnapshot" {
+        return Ok(super::service_release::snapshot(v));
+    }
+    if op == "serviceRelease" {
+        return Ok(super::service_release::release(v));
+    }
     if op == "videoCheckpoint" {
         return Ok(super::video::checkpoint(v).unwrap_or(Value::Null));
     }

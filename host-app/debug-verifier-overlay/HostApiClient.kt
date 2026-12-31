@@ -100,6 +100,7 @@ internal data class HostServiceResolve(
         releaseId = releaseId,
         admission = admission,
         admissionVerified = true,
+        resolvedVersion = version,
     )
 }
 

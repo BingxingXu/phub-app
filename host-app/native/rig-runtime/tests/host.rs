@@ -511,3 +511,47 @@ fn video_resume_binds_exact_local_plan_and_advances_only_published_tracks() {
     );
     assert_eq!(advance(plan, false, "unknown")["ok"], false);
 }
+
+#[test]
+fn service_release_matches_signed_offer_and_rechecks_admission_before_install() {
+    let release = json!({"serviceId":ID,"apiVersion":1,"releaseId":"release","buildId":"build","version":"1.2.3","admission":"public"});
+    let mut req = json!({"expected":release,"actual":release,"requested":ID,"range":"^1.0.0","verified":true,"authenticated":true,"state":"active","now":50});
+    let check = |v: &Value| core("serviceRelease", v.clone())["code"].clone();
+    assert_eq!(check(&req), "ok");
+    for key in ["serviceId", "buildId", "releaseId", "version", "apiVersion"] {
+        let mut changed = req.clone();
+        changed["actual"][key] = json!("changed");
+        assert_eq!(check(&changed), "version_mismatch");
+    }
+    for range in ["1.2.1", "^2.0.0", "~1.1.0", "1.02.3", "*"] {
+        req["range"] = json!(range);
+        assert_ne!(check(&req), "ok");
+    }
+    req["range"] = json!("~1.2.1");
+    req["actual"]["admission"] = json!("owner-only");
+    assert_eq!(check(&req), "permission_denied");
+    req["expected"]["admission"] = json!("owner-only");
+    assert_eq!(check(&req), "ok");
+    for field in ["authenticated", "verified"] {
+        req[field] = json!(false);
+        assert_eq!(check(&req), "permission_denied");
+        req[field] = json!(true);
+    }
+    req["actual"]["admission"] = json!("allowlist");
+    req["expected"]["admission"] = Value::Null;
+    assert_eq!(check(&req), "permission_denied");
+    req["expected"]["admission"] = json!("allowlist");
+    assert_eq!(check(&req), "ok");
+    req["installed"] = json!(true);
+    req["verified"] = json!(false);
+    assert_eq!(check(&req), "permission_denied");
+    req["verified"] = json!(true);
+    req["actual"]["admission"] = json!("public");
+    assert_eq!(check(&req), "permission_denied");
+    req["expected"]["admission"] = json!("public");
+    req["state"] = json!("revoked");
+    assert_eq!(check(&req), "service_revoked");
+    req["state"] = json!("active");
+    req["until"] = json!(50);
+    assert_eq!(check(&req), "policy_expired");
+}

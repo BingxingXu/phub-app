@@ -20,6 +20,7 @@ mod search;
 mod skill;
 mod skill_session;
 mod host;
+mod service_release;
 mod video_resume;
 mod video_output;
 pub use video_output::phub_video_output;

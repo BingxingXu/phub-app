@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:math';
 
+import 'chat_ffi.dart' show serviceReleaseAllowed;
 import 'device_profile.dart';
 import 'service_worker.dart';
 import 'distribution.dart';
@@ -198,35 +199,58 @@ void _policy(_Json policy) {
 }
 
 // Revalidate against the distribution service at installation and on each open.
-void _validate(_Json m, _Json resolved, String root) {
+void _validate(
+  _Json m,
+  _Json resolved,
+  String root,
+  String id,
+  bool authenticated, {
+  bool installed = false,
+}) {
   _keys(
     m,
     'schemaVersion artifactType serviceId releaseId buildId version apiVersion runtime entrypoint apiFile files policy deviceProfileFile capabilities',
   );
-  for (final field in [
-    'serviceId',
-    'releaseId',
-    'buildId',
-    'version',
-    'apiVersion',
-  ]) {
-    _check(m[field] == resolved[field]);
-  }
+  final policy = m['policy'] as _Json;
+  _policy(policy);
+  _Json identity(_Json row) => {
+    for (final key in [
+      'serviceId',
+      'releaseId',
+      'buildId',
+      'version',
+      'apiVersion',
+    ])
+      key: row[key],
+  };
+  _check(
+    resolved['version'] is String &&
+        serviceReleaseAllowed({
+          'expected': {
+            ...identity(resolved),
+            'admission': resolved['admission'] ?? 'public',
+          },
+          'actual': {...identity(m), 'admission': policy['admission']},
+          'requested': id,
+          'range': '^1.0.0',
+          'verified': !installed && resolved['admission'] != null,
+          'authenticated': authenticated,
+          'state': policy['state'],
+          'until': policy['validUntil'] == null
+              ? null
+              : DateTime.parse(policy['validUntil']).millisecondsSinceEpoch,
+          'now': DateTime.now().millisecondsSinceEpoch,
+        }, installed: installed),
+  );
   final runtime = m['runtime'] as _Json;
   _keys(runtime, 'abi minHostServiceProtocol minAndroidApi');
   _check(
     m['schemaVersion'] == 1 &&
         m['artifactType'] == 'miniservice' &&
-        m['apiVersion'] == 1 &&
         runtime['abi'] == 'phub-service-js-v1' &&
         runtime['minHostServiceProtocol'] == 1 &&
-        (runtime['minAndroidApi'] as int) > 0 &&
-        RegExp(r'^1\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$')
-            .hasMatch(m['version']),
+        (runtime['minAndroidApi'] as int) > 0,
   );
-  final policy = m['policy'] as _Json;
-  _policy(policy);
-  _check((resolved['admission'] ?? 'public') == policy['admission']);
   final profile = m['deviceProfileFile'] as String?;
   if (profile == null) {
     _check(
@@ -505,7 +529,7 @@ class ServiceCatalog {
       }
       final m = device ? first : await manifest('session');
       _check(device || !m.containsKey('deviceProfileFile'));
-      _validate(m, resolved, root);
+      _validate(m, resolved, root, id, grant.isNotEmpty);
       if (opening) {
         final raw = (await send('read', ''))['content'] as String;
         final row = (jsonDecode(raw) as List).cast<_Json>().lastWhere(
@@ -513,7 +537,7 @@ class ServiceCatalog {
         );
         final installed = row['manifest'] as _Json;
         _check(!installed.containsKey('deviceProfileFile'));
-        _validate(installed, resolved, root);
+        _validate(installed, resolved, root, id, grant.isNotEmpty);
         _check(
           row['version'] == m['version'] &&
               installed['policy']['revision'] <= m['policy']['revision'] &&
