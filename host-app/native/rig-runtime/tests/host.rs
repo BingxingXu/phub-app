@@ -954,3 +954,35 @@ fn video_dependencies_do_not_reuse_incompatible_materials() {
     assert_eq!(plan(false, true, false)["ok"], false);
     assert_eq!(plan(false, false, true)["requireNotes"], true);
 }
+
+#[test]
+fn device_ticket_has_one_clock_and_choices_are_unambiguous() {
+    for (elapsed, current, allow) in [
+        (119999, true, true),
+        (120000, true, false),
+        (0, false, false),
+        (-1, true, false),
+    ] {
+        assert_eq!(
+            core(
+                "servicePlan",
+                json!({"action":"deviceTicket","elapsed":elapsed,"current":current})
+            )["allow"],
+            allow
+        );
+    }
+    let choices = json!([
+        ["a", "Demo", "1.2.0"],
+        ["dup", "A", "1.0.0"],
+        ["dup", "B", "1.0.1"],
+        ["b", "Demo", "1.10.0"],
+        ["bad", "Alpha", "1.0"]
+    ]);
+    assert_eq!(
+        core(
+            "servicePlan",
+            json!({"action":"deviceOrder","rows":choices})
+        )["order"],
+        json!([3, 0])
+    );
+}

@@ -1,11 +1,14 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+
 import 'dart:async';
+
 import '../services/service_catalog.dart' show probeModel;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
 import '../services/business.dart';
 
 String deviceError(Object e) => switch (e is PlatformException ? e.code : '') {
@@ -57,6 +60,8 @@ class AndroidDevicePage extends StatefulWidget {
 class _DeviceState extends State<AndroidDevicePage> {
   late final String scope;
   bool get active => mounted && scope == widget.business.scope;
+  bool get pollProbe =>
+      !catalog && (portable || widget.business.supports('sharedBle'));
   bool get portable => widget.business.supports('bleProbe') && !catalog;
   String? probeId;
   bool get catalog => widget.device == null;
@@ -98,7 +103,7 @@ class _DeviceState extends State<AndroidDevicePage> {
   @override
   void dispose() {
     name.dispose();
-    if (scope == widget.business.scope && (!portable || probeId != null)) {
+    if (scope == widget.business.scope && (!pollProbe || probeId != null)) {
       unawaited(
         request(catalog ? 'cancel' : 'cancelProbe', {
           'probe': ?probeId,
@@ -140,14 +145,13 @@ class _DeviceState extends State<AndroidDevicePage> {
       status = null;
     });
     try {
-      if (portable && action == 'detail' && probeId != null) {
+      if (pollProbe && action == 'detail' && probeId != null) {
         final old = probeId;
         probeId = null;
         await request('cancelProbe', {'probe': old});
         if (!active) return;
       }
-      if (portable && action == 'probe') data = {};
-      final pollProbe = portable;
+      if (pollProbe && action == 'probe') data = {};
       final business = widget.business;
       final deviceId = widget.device?['id'];
       var result = await request(action, args);

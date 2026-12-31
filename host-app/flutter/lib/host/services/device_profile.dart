@@ -1,3 +1,5 @@
+import 'chat_ffi.dart' show servicePlan;
+
 // Only consider characteristics under the declared service. An advertised
 // name or a matching UUID on a different service cannot establish identity.
 bool matchesGatt(Map profile, Object? services) {
@@ -37,7 +39,7 @@ List<Map> matchingDevices(Map probe) {
       model.isEmpty) {
     return [];
   }
-  return [
+  final candidates = [
     for (final profile in profiles.whereType<Map>())
       if (profile['id'] is String &&
           profile['model'] == model &&
@@ -46,4 +48,22 @@ List<Map> matchingDevices(Map probe) {
           for (final key in ['id', 'title', 'version']) key: profile[key],
         },
   ];
+  final order =
+      servicePlan({
+            'action': 'deviceOrder',
+            'rows': [
+              for (final item in candidates)
+                [item['id'], item['title'], item['version']],
+            ],
+          })['order']
+          as List;
+  return [for (final index in order.cast<int>()) candidates[index]];
 }
+
+bool deviceTicketCurrent(int elapsed, bool current) =>
+    servicePlan({
+      'action': 'deviceTicket',
+      'elapsed': elapsed,
+      'current': current,
+    })['allow'] ==
+    true;

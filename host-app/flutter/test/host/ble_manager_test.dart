@@ -6,6 +6,7 @@ import 'package:bluetooth_low_energy/bluetooth_low_energy.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/services/ble_manager.dart';
+import 'package:phub_desktop/host/services/device_profile.dart';
 
 class _Peripheral extends Fake implements Peripheral {
   @override
@@ -67,6 +68,7 @@ void main() {
   bool multipleInstances = false;
   Future<Map> store(Map<String, Object?> args) async {
     actions.add(args['action'] as String);
+    if (args['action'] == 'bind') expect(args['ticket'], 'native-ticket');
     if (args['action'] == 'probe') {
       return {
         'ticket': 'native-ticket',
@@ -154,15 +156,23 @@ void main() {
   test(
     'Android binding uses the latest probe and one matched service only',
     () async {
-      final snapshot = await manager.call({'action': 'probe', 'id': 'a'});
+      final job = await manager.call({'action': 'probe', 'id': 'a'});
+      expect(job['probing'], true);
+      await Future<void>.delayed(Duration.zero);
+      final snapshot = await manager.call({
+        'action': 'probeStatus',
+        'id': 'a',
+        'probe': job['probe'],
+      });
+      expect(snapshot['ticket'], isNot('native-ticket'));
       expect((snapshot['matches'] as List).map((row) => row['id']), [
         'matched',
       ]);
       expect(snapshot.containsKey('profiles'), isFalse);
-      const bind = {
+      final bind = {
         'action': 'bind',
         'id': 'a',
-        'ticket': 'native-ticket',
+        'ticket': snapshot['ticket'],
         'binding': 'matched',
       };
       for (final extra in [
@@ -177,6 +187,45 @@ void main() {
       await manager.call(bind);
       await expectLater(manager.call(bind), throwsA(isA<PlatformException>()));
       expect(actions.where((a) => a == 'bind'), hasLength(1));
+    },
+  );
+  test(
+    'candidate order is stable and ambiguous installation handles cannot bind',
+    () async {
+      final snapshot = await store({'action': 'probe'});
+      final base = (snapshot['profiles'] as List).first as Map;
+      snapshot['profiles'] = [
+        for (final (id, version) in [
+          ('x', '1.0.0'),
+          ('new', '1.10.0'),
+          ('old', '1.2.0'),
+          ('x', '1.0.1'),
+        ])
+          {...base, 'id': id, 'version': version},
+      ];
+      expect(matchingDevices(snapshot).map((row) => row['id']), ['new', 'old']);
+    },
+  );
+  test(
+    'a stale cancellation cannot discard a newer probe, but unbind revokes it',
+    () async {
+      final old = await manager.call({'action': 'probe', 'id': 'a'});
+      final next = await manager.call({'action': 'probe', 'id': 'a'});
+      await Future<void>.delayed(Duration.zero);
+      await manager.call({
+        'action': 'cancelProbe',
+        'id': 'a',
+        'probe': old['probe'],
+      });
+      expect(actions, isNot(contains('cancelProbe')));
+      final check = {
+        'action': 'probeStatus',
+        'id': 'a',
+        'probe': next['probe'],
+      };
+      expect((await manager.call(check))['ticket'], isNotNull);
+      await manager.call({'action': 'unbind', 'id': 'a'});
+      await expectLater(manager.call(check), throwsA(isA<PlatformException>()));
     },
   );
   test('Android permission groups change with API 31', () {

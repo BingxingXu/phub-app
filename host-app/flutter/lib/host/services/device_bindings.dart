@@ -158,10 +158,6 @@ _Driver? _driver(_Json row, String origin, _DeviceProfiles profiles) {
   );
 }
 
-bool _matches(_Driver driver, Map probe) =>
-    probeModel(probe['modelBytes']) == driver.model &&
-    matchesGatt(driver.gatt, probe['services']);
-
 // Only the trusted Flutter shell sees options. The native side retains the
 // actual device identifier and consumes the expiring probe ticket on commit.
 class DeviceBindings {
@@ -303,19 +299,30 @@ class DeviceBindings {
     }
     if (action != 'probeStatus' || result['ticket'] is! String) return result;
     _pending = null;
-    final matches = <_Json>[];
+    final List<Map> matches;
     final choices = <String, String>{};
     try {
+      final profiles = <Map>[];
       for (final driver in await _read()) {
-        if (!_matches(driver, result)) continue;
         final option = _deviceToken();
         choices[option] = driver.installation;
-        matches.add({
+        profiles.add({
+          ...driver.gatt,
           'id': option,
           'title': driver.name,
           'version': driver.version,
+          'model': driver.model,
         });
       }
+      final model = probeModel(result['modelBytes']);
+      matches = matchingDevices({
+        ...result,
+        'verified': model != null,
+        'model': model,
+        'profiles': profiles,
+      });
+      final accepted = matches.map((m) => m['id']).toSet();
+      choices.removeWhere((key, _) => !accepted.contains(key));
     } catch (_) {
       return result;
     }

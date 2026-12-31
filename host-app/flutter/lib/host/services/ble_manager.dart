@@ -68,7 +68,8 @@ class BleManager with WidgetsBindingObserver {
   int _epoch = 0;
   String? _ticket, _candidate;
   Set<String> _bindings = {};
-  DateTime? _expires;
+  final _ticketAge = Stopwatch();
+  String? _proof;
   Map? _probe;
   String? _probeId;
   String? _failure;
@@ -425,6 +426,13 @@ class BleManager with WidgetsBindingObserver {
     return {...result, ...await snapshot()};
   }
 
+  void _clearProbe() {
+    _ticketAge.stop();
+    _probeId = _ticket = _proof = _candidate = _failure = null;
+    _probe = null;
+    _bindings = {};
+  }
+
   Future<Map> call(Map<String, Object?> args) async {
     if (_closed) throw PlatformException(code: 'account_changed');
     final action = args['action'];
@@ -437,7 +445,7 @@ class BleManager with WidgetsBindingObserver {
       case 'close':
         _requestedScan = false;
         _epoch++;
-        _probeId = _ticket = null;
+        _clearProbe();
         await _stop();
         return {};
       case 'stop':
@@ -453,81 +461,96 @@ class BleManager with WidgetsBindingObserver {
         }
       case 'unbind':
       case 'forget':
+        _clearProbe();
         if (uuid != null && _connected.contains(uuid)) await _disconnect(uuid);
         if (android) return _mutate(args);
         await _send('radioForget', {'key': id});
       case 'probe':
         await _stop();
-        _probe = null;
-        _failure = null;
-        _ticket = null;
-        _bindings = {};
+        _clearProbe();
         _candidate = id;
         final token = _probeId = _token();
-        if (android) {
-          final result = await native({
-            ...args,
-            if (uuid != null && args['nearby'] == true) ...{
-              'radio': _address(uuid),
-              'label': _names[id],
-            },
-          });
-          if (token != _probeId || _closed) {
-            throw PlatformException(code: 'probe_expired');
-          }
-          _ticket = result['ticket'] as String?;
-          _expires = DateTime.now().add(const Duration(minutes: 2));
-          final options = matchingDevices(result);
-          _bindings = options.map((m) => m['id'] as String).toSet();
-          return {...result, 'matches': options}..remove('profiles');
-        }
+        final inspection = android
+            ? native({
+                ...args,
+                if (uuid != null && args['nearby'] == true) ...{
+                  'radio': _address(uuid),
+                  'label': _names[id],
+                },
+              })
+            : _inspect(id);
         unawaited(
-          _inspect(id).then<void>(
-            (value) {
-              if (token != _probeId) return;
-              _ticket = _token();
-              _expires = DateTime.now().add(const Duration(minutes: 2));
-              _probe = {...value, 'ticket': _ticket};
-            },
-            onError: (Object e) {
-              if (token == _probeId) _failure = 'probe_failed';
-            },
-          ),
+          inspection
+              .then<void>((value) {
+                if (token != _probeId || _closed) return;
+                final snapshot = Map.of(value);
+                if (android) {
+                  final proof = snapshot.remove('ticket');
+                  if (proof is! String || proof.isEmpty) {
+                    throw PlatformException(code: 'probe_failed');
+                  }
+                  _proof = proof;
+                  final options = matchingDevices(snapshot);
+                  snapshot.remove('profiles');
+                  snapshot['matches'] = options;
+                  _bindings = options.map((m) => m['id'] as String).toSet();
+                }
+                _ticketAge
+                  ..reset()
+                  ..start();
+                _ticket = _token();
+                _probe = {...snapshot, 'ticket': _ticket};
+              })
+              .catchError((Object error) {
+                if (token == _probeId) {
+                  _failure = error is PlatformException
+                      ? error.code
+                      : 'probe_failed';
+                }
+              }),
         );
         return {'probe': token, 'probing': true};
       case 'probeStatus':
         if (_probeId == null || _probeId != args['probe'] || _candidate != id) {
           throw PlatformException(code: 'probe_expired');
         }
+        if (_ticket != null &&
+            !deviceTicketCurrent(_ticketAge.elapsedMilliseconds, true)) {
+          throw PlatformException(code: 'probe_expired');
+        }
         return _probe ??
             (_failure == null ? {'probing': true} : {'failure': _failure});
       case 'cancelProbe':
-        if (android) {
-          _probeId = _ticket = null;
-          return native(args);
-        }
-        if (args['probe'] == _probeId && id == _candidate) {
-          _probeId = _ticket = null;
-          if (uuid != null && _connected.contains(uuid) && _probe == null) {
+        if (_probeId != null && args['probe'] == _probeId && id == _candidate) {
+          final pending = _probe == null;
+          _clearProbe();
+          if (android) return native(args);
+          if (uuid != null && _connected.contains(uuid) && pending) {
             await _disconnect(uuid);
           }
         }
         return {};
       case 'remember':
       case 'bind':
+        final proof = _proof;
         if ((!android && uuid == null) ||
-            action == 'bind' &&
-                (_ticket == null ||
-                    args['ticket'] != _ticket ||
-                    id != _candidate ||
-                    (android &&
-                        args['binding'] != null &&
-                        !_bindings.contains(args['binding'])) ||
-                    !DateTime.now().isBefore(_expires!))) {
+            (action == 'bind' &&
+                !deviceTicketCurrent(
+                  _ticketAge.elapsedMilliseconds,
+                  _ticket != null &&
+                      args['ticket'] == _ticket &&
+                      id == _candidate &&
+                      (!android ||
+                          proof != null &&
+                              (args['binding'] == null ||
+                                  _bindings.contains(args['binding']))),
+                ))) {
           throw PlatformException(code: 'probe_expired');
         }
-        _probeId = _ticket = null;
-        if (android) return _mutate(args);
+        _clearProbe();
+        if (android) {
+          return _mutate({...args, if (action == 'bind') 'ticket': proof});
+        }
         await _send('radioSave', {
           'key': _keys[uuid],
           'peers': [uuid],
@@ -547,7 +570,7 @@ class BleManager with WidgetsBindingObserver {
 
   void _pause() {
     _epoch++;
-    _ticket = _probeId = null;
+    _clearProbe();
     unawaited(_stop().catchError((_) {}));
     for (final key in _connected.toList()) {
       unawaited(_disconnect(key).catchError((_) {}));

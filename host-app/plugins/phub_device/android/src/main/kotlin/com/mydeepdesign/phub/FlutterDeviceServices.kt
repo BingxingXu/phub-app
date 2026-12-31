@@ -24,11 +24,12 @@ internal class FlutterDeviceServices(
     private var pending: Pairing? = null
     private var generation = 0
     private data class Pairing(
-        val ticket: String, val expires: Long, val found: HostBleDevice, val prior: HostDevice?,
+        val ticket: String, val issued: Long, val found: HostBleDevice, val prior: HostDevice?,
         val probe: DeviceProbe, val profiles: Map<String, Candidate>,
     )
     private data class Candidate(
         val binding: DeviceServiceBinding, val required: BleProfileRequirement,
+        val generation: Long, val manifestDigest: String,
     )
 
     fun cancelProbe() {
@@ -105,7 +106,7 @@ internal class FlutterDeviceServices(
         foreground()
         if (active != generation) throw BusinessFailure("cancelled")
         val ticket = UUID.randomUUID().toString()
-        pending = Pairing(ticket, SystemClock.elapsedRealtime() + 120_000L, found, prior, snapshot, options)
+        pending = Pairing(ticket, SystemClock.elapsedRealtime(), found, prior, snapshot, options)
         return mapOf("ticket" to ticket, "name" to found.name?.trim()?.take(80)?.ifEmpty { null },
             "verified" to snapshot.verified, "recognition" to deviceRecognitionLabel(snapshot),
             "model" to snapshot.model, "reasons" to snapshot.reasons,
@@ -136,7 +137,7 @@ internal class FlutterDeviceServices(
                 deviceId = "", serviceId = installed.serviceId,
                 serviceName = names[installed.serviceId] ?: "MiniService ${installed.serviceId.take(8)}",
                 apiVersion = installed.apiVersion, model = identity.expectedModel,
-                serviceUuids = required.serviceUuids, installedVersion = installed.version), required)
+                serviceUuids = required.serviceUuids, installedVersion = installed.version), required, installed.generation, installed.manifestDigest)
         }
     }
 
@@ -164,8 +165,14 @@ internal class FlutterDeviceServices(
     suspend fun bind(args: Map<*, *>) {
         foreground()
         val active = generation
-        val pairing = pending?.takeIf { it.ticket == args["ticket"] && it.expires > SystemClock.elapsedRealtime() }
-            ?: throw BusinessFailure("probe_expired")
+        val pairing = pending ?: throw BusinessFailure("probe_expired")
+        fun checkTicket() {
+            val decision = HostCore.call("servicePlan", org.json.JSONObject().put("action", "deviceTicket")
+                .put("current", pairing.ticket == args["ticket"] && active == generation)
+                .put("elapsed", SystemClock.elapsedRealtime() - pairing.issued))
+            if (!decision.getBoolean("allow")) throw BusinessFailure("probe_expired")
+        }
+        checkTicket()
         pending = null
         val target = args["binding"]
         val service = if (target == null) null else {
@@ -188,6 +195,7 @@ internal class FlutterDeviceServices(
         if (service != null && prior != null && broker.runningForHost(account, prior.serviceId)) {
             throw BusinessFailure("busy")
         }
+        checkTicket()
         if (devices.none { it.id == row.id }) {
             addresses.put(account, row.id, pairing.found.address)
             addresses.cacheDevices(account, devices + row)

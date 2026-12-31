@@ -171,6 +171,37 @@ fn resolve(v: &Value) -> Result<Value, &'static str> {
 /// credentials, file contents or platform paths through the policy call.
 pub(crate) fn plan(v: &Value) -> Result<Value, &'static str> {
     let action = v["action"].as_str().ok_or("invalid")?;
+    if action == "deviceTicket" {
+        let allow = v["current"] == true && v["elapsed"].as_u64().is_some_and(|ms| ms < 120_000);
+        return Ok(json!({"allow":allow}));
+    }
+    if action == "deviceOrder" {
+        let rows = v["rows"].as_array().ok_or("invalid")?;
+        let mut unique = std::collections::HashMap::new();
+        for row in rows {
+            if let Some(id) = row[0].as_str() {
+                *unique.entry(id).or_insert(0usize) += 1;
+            }
+        }
+        let mut eligible: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                let id = row[0].as_str()?;
+                let title = row[1].as_str()?.trim();
+                if id.is_empty() || unique.get(id) != Some(&1) || title.is_empty() {
+                    return None;
+                }
+                Some((
+                    title.to_lowercase(),
+                    std::cmp::Reverse(version(row[2].as_str()?)?),
+                    i,
+                ))
+            })
+            .collect();
+        eligible.sort_unstable();
+        return Ok(json!({"order":eligible.into_iter().map(|(_,_,i)|i).collect::<Vec<_>>()}));
+    }
     if action == "rollback" {
         // The adapter compares canonical paths locally. A newer registry
         // generation owns its own bytes even if our backup is still present.
