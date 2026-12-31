@@ -26,15 +26,8 @@ internal class BusinessInventory(
         return store.cachedDevices(account).map { device ->
             val state = addresses[device.id]?.let { HostBleManager.connectionSnapshot(context, it) }
                 ?: HostBleState.DISCONNECTED
-            val status = when (state) {
-                HostBleState.CONNECTED -> R.string.host_connected_alt
-                HostBleState.CONNECTING -> R.string.host_connecting
-                HostBleState.DISCONNECTED -> R.string.host_disconnected
-                HostBleState.DISCONNECTING -> R.string.host_disconnecting
-                HostBleState.FAILED -> R.string.host_connection_failed
-            }
             row("device", device.id, inventoryTitle(device.name, tr(R.string.device_bluetooth_device)),
-                tr(R.string.host_bluetooth, tr(status)), state == HostBleState.CONNECTED) + buildMap<String, Any> {
+                "", state == HostBleState.CONNECTED) + buildMap<String, Any> {
                 addresses[device.id]?.let { put("radio", it.uppercase()) }
                 put("connectionState", state.name.lowercase())
                 put("addressMissing", device.id !in addresses)

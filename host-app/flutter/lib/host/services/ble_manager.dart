@@ -220,6 +220,18 @@ class BleManager with WidgetsBindingObserver {
       if (uuid != null) devices[id] = uuid;
       final connected = _connected.contains(uuid) || row?['connected'] == true;
       final pending = _pending.contains(uuid);
+      // A saved Android device can be busy in the broker before this Flutter
+      // session has discovered it. Live radio observations take precedence.
+      final state = connected
+          ? 'connected'
+          : pending
+          ? 'connecting'
+          : switch (row?['connectionState']) {
+              'connecting' => 'connecting',
+              'disconnecting' => 'disconnecting',
+              'failed' => 'failed',
+              _ => 'disconnected',
+            };
       final suffix = uuid?.split('-').last.substring(6).toUpperCase();
       final cached = android && uuid != null
           ? _cleanName(records['names']?[_address(uuid)] as String?)
@@ -241,21 +253,20 @@ class BleManager with WidgetsBindingObserver {
         'available': peer != null,
         'reconnectable': row != null,
         'connected': connected,
-        'pending': pending,
-        'connectionState': connected
-            ? 'connected'
-            : pending
-            ? 'connecting'
-            : 'disconnected',
-        'description': connected
-            ? '已连接'
-            : pending
-            ? '正在连接'
-            : peer == null
-            ? '未连接'
-            : label.isNotEmpty
-            ? '#$suffix · ${peer.rssi} dBm'
-            : '${peer.rssi} dBm',
+        'pending': state == 'connecting' || state == 'disconnecting',
+        'connectionState': state,
+        'description': switch (state) {
+          'connected' => '已连接',
+          'connecting' => '正在连接',
+          'disconnecting' => '正在断开',
+          'failed' => '连接失败',
+          _ =>
+            peer == null
+                ? '未连接'
+                : label.isNotEmpty
+                ? '#$suffix · ${peer.rssi} dBm'
+                : '${peer.rssi} dBm',
+        },
       };
       (android && row == null ? nearby : list).add(item);
     }
