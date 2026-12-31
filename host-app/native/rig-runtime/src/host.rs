@@ -123,6 +123,57 @@ fn copy(v: &Value) -> Result<Value> {
     Ok(json!({"installed":installed}))
 }
 
+fn market_request(v: &Value) -> Result<Value> {
+    let owner = v["private"].as_bool().ok_or("invalid")?;
+    let mut path = if owner {
+        "/api/host/market/private?limit=50"
+    } else {
+        "/api/host/market?limit=50"
+    }
+    .to_owned();
+    if !v["cursor"].is_null() {
+        catalog(&json!({"private":owner,"visited":[],"count":0,"next":v["cursor"]}))?;
+        let encoded = url::form_urlencoded::byte_serialize(string(&v["cursor"])?.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        path.push_str(if owner { "&after=" } else { "&cursor=" });
+        path.push_str(&encoded);
+    }
+    Ok(json!({"path":path}))
+}
+
+fn market_items(v: &Value) -> Result<Value> {
+    let apps = v["apps"]
+        .as_array()
+        .filter(|rows| rows.len() <= 50)
+        .ok_or("invalid")?;
+    let rows = apps
+        .iter()
+        .filter_map(|item| {
+            let mut row = item.as_object()?.clone();
+            for key in ["id", "releaseId", "buildId"] {
+                if !uuid(item[key].as_str()?) {
+                    return None;
+                }
+            }
+            for (key, limit) in [("name", 128), ("description", 1024)] {
+                let value = item[key].as_str().unwrap_or("").trim();
+                if value.contains('\0') || (key == "name" && value.is_empty()) {
+                    return None;
+                }
+                row.insert(
+                    key.into(),
+                    json!(value.chars().take(limit).collect::<String>()),
+                );
+            }
+            // An owner credential is a property of the selected endpoint, never of an item.
+            row.remove("private");
+            Some(row)
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"apps":rows}))
+}
+
 fn catalog(v: &Value) -> Result<Value> {
     let visited = v["visited"].as_array().ok_or("invalid")?;
     if visited.len() >= 100 || seconds(&v["count"])? > 50 {
@@ -289,6 +340,8 @@ pub fn run(v: &Value) -> Result<Value> {
         "authStatus" => Ok(json!({"code":auth_status(seconds(&v["status"])?) })),
         "refresh" => Ok(json!({"refresh":expired(v,v["force"]==true)?})),
         "copy" => copy(v),
+        "marketRequest" => market_request(v),
+        "marketItems" => market_items(v),
         "catalog" => catalog(v),
         "replay" => replay(v),
         _ => Err("invalid"),

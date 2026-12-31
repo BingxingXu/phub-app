@@ -30,6 +30,19 @@ enum BundledRig {
     return result
   }
 
+  static func marketURL(_ origin: URL, _ cursor: String?, owner: Bool = false) -> URL? {
+    var args: [String:Any] = ["private":owner]
+    args["cursor"] = cursor
+    guard let plan = try? host("marketRequest", args), let path = plan["path"] as? String,
+          path.hasPrefix(owner ? "/api/host/market/private?" : "/api/host/market?")
+    else { return nil }
+    return URL(string:path, relativeTo:origin)?.absoluteURL
+  }
+
+  static func marketItems(_ page: [String:Any]) -> [[String:Any]]? {
+    (try? host("marketItems", page))?["apps"] as? [[String:Any]]
+  }
+
   static func cursor(_ next: Any?, _ visited: Set<String>, _ count: Int, owner: Bool = false) throws -> String? {
     try host("catalog", ["next": next ?? NSNull(), "visited": Array(visited), "count": count,
                          "private": owner])["cursor"] as? String

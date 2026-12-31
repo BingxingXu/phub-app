@@ -466,35 +466,31 @@ final class OwnerMarket {
     var found = [Listing]()
     func page(_ cursor: String?) {
       guard valid() else { return fail("account_changed") }
-      var parts = URLComponents(url:origin.appendingPathComponent("api/host/market/private"),resolvingAgainstBaseURL:false)
-      var parameters = [URLQueryItem(name:"limit",value:"50")]
-      if let cursor { parameters.append(URLQueryItem(name:"after",value:cursor)) }
-      parts?.queryItems = parameters
-      guard let url = parts?.url else { return fail("invalid") }
+      guard let url = BundledRig.marketURL(origin, cursor, owner:true) else { return fail("invalid") }
       fetch(url) { result in
         guard valid() else { return fail("account_changed") }
         guard case .success(let data) = result else { return reply(result.map { $0 as Any }) }
         guard let body = try? JSONSerialization.jsonObject(with:data) as? Row,
-              let rows = body["apps"] as? [Row], rows.count <= 50 else { return fail("invalid") }
+              let rows = BundledRig.marketItems(body) else { return fail("invalid") }
         for row in rows {
           guard let app = row["id"] as? String, let target = ReviewedApp.marketTarget(project:app),
                 available.contains(target), let title = row["name"] as? String, !title.isEmpty,
-                let release = row["releaseId"] as? String, UUID(uuidString:release) != nil,
-                let build = row["buildId"] as? String, UUID(uuidString:build) != nil,
+                let release = row["releaseId"] as? String,
+                let build = row["buildId"] as? String,
                 let raw = row["manifestUrl"] as? String,
                 let locator = try? ScanLocator(raw,origin:origin), locator.build == nil, locator.app == app
           else { continue }
           guard seen.insert(target).inserted else { return fail("invalid") }
-          let description = String((row["description"] as? String ?? "").prefix(1024))
+          let description = row["description"] as? String ?? ""
           let item = Listing(locator:locator,release:release,build:build,target:target,
-                             name:String(title.prefix(128)),description:description)
+                             name:title,description:description)
           if let selected {
             if item.target == selected.target {
               guard item.locator.url == selected.locator.url, item.release == selected.release,
                     item.build == selected.build else { return fail("stale_entry") }
               return open(item)
             }
-          } else if query.isEmpty || (item.name + " " + description).localizedCaseInsensitiveContains(query) {
+          } else {
             found.append(item)
           }
         }

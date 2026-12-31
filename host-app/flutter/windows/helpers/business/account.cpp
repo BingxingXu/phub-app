@@ -692,30 +692,22 @@ std::vector<MarketOffer> BrowseMarket(const std::string& owner,
   std::set<std::string> cursors, apps;
   std::string cursor;
   int checks = 0;
-  static const std::regex uuid("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
   do {
     if (cancelled) throw Failure{"cancelled"};
-    auto path = Wide("/api/host/market?limit=50" + (cursor.empty() ? std::string() : "&cursor=" + EscapeCursor(cursor)));
+    auto path = Wide(MarketPath(false, cursor));
     Json page;
     try { page = Request(path.c_str(), nullptr, "", L"GET", true); }
     catch (Failure) { return {}; } // Keep the local catalog usable offline.
-    const auto& items = page.at("apps");
-    if (!items.is_array() || items.size() > 50) throw Failure{"invalid"};
+    const auto items = HostCore("marketItems",page).at("apps");
     for (const auto& item : items) {
       if (cancelled) throw Failure{"cancelled"};
-      if (!item.is_object() || !item.contains("id") || !item.at("id").is_string() ||
-          !item.contains("name") || !item.at("name").is_string() ||
-          !item.contains("releaseId") || !item.at("releaseId").is_string() ||
-          !item.contains("buildId") || !item.at("buildId").is_string()) continue;
       MarketOffer row;
       const auto app = item.value("id", "");
+      if (!apps.insert(Lower(app)).second) continue;
       row.release = item.value("releaseId", "");
       row.build = item.value("buildId", "");
-      row.title = Bounded(item, "name", 128);
-      if (item.contains("description") && item.at("description").is_string()) row.description = Bounded(item, "description", 1024);
-      if (!std::regex_match(app, uuid) || !std::regex_match(row.release, uuid) ||
-          !std::regex_match(row.build, uuid) || row.title.empty() ||
-          !apps.insert(Lower(app)).second) continue;
+      row.title = item.value("name", "");
+      row.description = item.value("description", "");
       row.key = Digest("market-v1|" + owner + "|" + root + "|" + app + "|" + row.release + "|" + row.build);
       const auto target = packages::MarketTarget(app,row.title);
       const bool bound = packages::MarketProject(target) != "";

@@ -126,19 +126,19 @@ final class PublicMarket {
     var seen = Set<String>()
     var legacyChecks = 0
     return apps.compactMap { item in
-      guard let id = item["id"] as? String, UUID(uuidString: id) != nil, seen.insert(id.lowercased()).inserted,
+      guard let id = item["id"] as? String, seen.insert(id.lowercased()).inserted,
         let name = item["name"] as? String, !name.isEmpty,
-        let release = item["releaseId"] as? String, UUID(uuidString: release) != nil,
-        let build = item["buildId"] as? String, UUID(uuidString: build) != nil
+        let release = item["releaseId"] as? String,
+        let build = item["buildId"] as? String
       else { return nil }
       let root = origin.appendingPathComponent("distribution/v1/apps/" + id)
       let v1 = root.appendingPathComponent("manifest")
       let v2 = origin.appendingPathComponent("distribution/v2/apps/" + id + "/manifest")
       let manifest = item["manifestUrl"] as? String == v2.absoluteString ? v2 : v1
       let key = "market-" + Self.digest(Data([scope, id, release, build].joined(separator: "/").utf8))
-      let description = String((item["description"] as? String ?? "").prefix(1024))
+      let description = item["description"] as? String ?? ""
       var row: Row = [
-        "id": key, "title": String(name.prefix(128)), "description": "线上市场 · " + description,
+        "id": key, "title": name, "description": "线上市场 · " + description,
         "installed": false, "available": false, "remote": true, "reason": "当前运行器暂未支持该应用",
       ]
       // The directory binds the release. Flutter validates the complete public
@@ -241,16 +241,7 @@ final class PublicMarket {
     _ origin: URL, revision: UUID, cursor: String? = nil, visited: Set<String> = [],
     rows: [Row] = [], current: @escaping () -> Bool, done: @escaping (Result<[Row], BusinessError>) -> Void
   ) {
-    guard var url = URLComponents(url: origin, resolvingAgainstBaseURL: true) else {
-      return done(.failure(BusinessError("invalid")))
-    }
-    url.path = "/api/host/market"
-    url.queryItems = [URLQueryItem(name: "limit", value: "50")]
-    if let cursor {
-      url.queryItems?.append(URLQueryItem(name: "cursor", value: cursor))
-      url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-    }
-    guard let endpoint = url.url else { return done(.failure(BusinessError("invalid"))) }
+    guard let endpoint = BundledRig.marketURL(origin, cursor) else { return done(.failure(BusinessError("invalid"))) }
     fetch(endpoint, 1 << 20) { data in
       self.io.async {
         guard self.catalogRevision == revision else { return done(.failure(BusinessError("cancelled"))) }
@@ -259,7 +250,7 @@ final class PublicMarket {
         // of a catalog as though a remote operation had completed successfully.
         guard let data else { return done(.success([])) }
         guard let page = try? JSONSerialization.jsonObject(with: data) as? Row,
-          let items = page["apps"] as? [Row], items.count <= 50
+          let items = BundledRig.marketItems(page)
         else { return done(.failure(BusinessError("invalid"))) }
         let result = rows + items
         let value: String

@@ -44,7 +44,7 @@ internal class BusinessMarket(
             var cursor: String? = null
             while (missing.isNotEmpty()) {
                 ensureOwner()
-                val page = api.market(50, cursor)
+                val page = api.market(cursor)
                 val edit = icons.edit()
                 for (app in page.apps) if (missing.remove(app.id)) {
                     edit.putString("cover:${app.id}", app.artwork?.substringAfter('|', ""))
@@ -144,7 +144,7 @@ internal class BusinessMarket(
             if (selection != null) {
                 val selected = marketItemById(selection, HostMarketApp::id) { cursor ->
                     ensureOwner()
-                    val page = client.market(50, cursor)
+                    val page = client.market(cursor)
                     page.apps to page.nextCursor
                 } ?: throw BusinessFailure("unavailable")
                 entries[selected.id] = selected
@@ -163,7 +163,7 @@ internal class BusinessMarket(
                 var cursor: String? = null
                 do {
                     ensureOwner()
-                    val page = client.market(50, cursor)
+                    val page = client.market(cursor)
                     page.apps.forEach(::include)
                     cursor = HostCore.next(page, cursors)
                 } while (cursor != null)

@@ -318,3 +318,33 @@ fn session_machine_retries_once_and_never_replays_rejected_refresh_or_mail() {
         false
     );
 }
+
+#[test]
+fn market_paths_bound_cursors_and_separate_owner_credentials() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    assert_eq!(
+        core("marketRequest", json!({"private":false,"cursor":"a&b+c /"}))["path"],
+        "/api/host/market?limit=50&cursor=a%26b%2Bc%20%2F"
+    );
+    assert_eq!(
+        core("marketRequest", json!({"private":true,"cursor":id}))["path"],
+        format!("/api/host/market/private?limit=50&after={id}")
+    );
+    for cursor in ["not-an-id", "../", ""] {
+        assert_eq!(
+            core("marketRequest", json!({"private":true,"cursor":cursor}))["ok"],
+            false
+        );
+    }
+    let item = json!({"id":id,"name":" Test ","private":true,"buildId":id,"releaseId":id,"description":"x".repeat(1150)});
+    let rows = core("marketItems", json!({"apps":[item,{"id":"evil"}]}));
+    let list = rows["apps"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["name"], "Test");
+    assert_eq!(list[0]["description"].as_str().unwrap().len(), 1024);
+    assert!(list[0]["private"].is_null());
+    assert_eq!(
+        core("marketItems", json!({"apps":vec![item;51]}))["ok"],
+        false
+    );
+}

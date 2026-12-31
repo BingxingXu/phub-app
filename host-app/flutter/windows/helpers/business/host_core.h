@@ -18,6 +18,12 @@ inline nlohmann::json HostCore(const char* operation, nlohmann::json input) {
   return result;
 }
 
+inline std::string MarketPath(bool owner, const std::string& cursor) {
+  nlohmann::json request{{"private",owner}};
+  if (!cursor.empty()) request["cursor"] = cursor;
+  return HostCore("marketRequest",std::move(request)).at("path").get<std::string>();
+}
+
 inline std::string CatalogCursor(const nlohmann::json& page, std::set<std::string>& seen, bool owner) {
   const auto reply = HostCore("catalog", {{"visited", seen}, {"count", page.at("apps").size()},
       {"next", page.contains("nextCursor") ? page.at("nextCursor") : nlohmann::json(nullptr)}, {"private", owner}});
