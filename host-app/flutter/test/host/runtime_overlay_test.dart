@@ -3,11 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/widgets/runtime_overlay.dart';
 import 'package:phub_desktop/host/bootstrap.dart';
+import 'package:phub_desktop/host/palette.dart';
 
 void main() {
   const channel = MethodChannel('phub/runtime-overlay');
   late List<MethodCall> sent;
-  Future<void> boot(WidgetTester tester) async {
+  Future<void> boot(WidgetTester tester, {Widget? app}) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     sent = [];
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -15,7 +16,7 @@ void main() {
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await tester.pumpWidget(const MaterialApp(home: RuntimeOverlay()));
+    await tester.pumpWidget(app ?? const MaterialApp(home: RuntimeOverlay()));
     expect(sent.first.method, 'ready');
   }
 
@@ -88,6 +89,66 @@ void main() {
       systemColor: 0xffffffcc,
     ).colorScheme;
     expect(colors.primary.computeLuminance(), lessThan(.184));
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'neutral capsule reserves blue for active buddy in $brightness',
+      (t) async {
+        final dark = brightness == Brightness.dark;
+        final theme = hostTheme(brightness);
+        await boot(
+          t,
+          app: MaterialApp(theme: theme, home: const RuntimeOverlay()),
+        );
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.resetDevicePixelRatio);
+        for (final active in [false, true, null]) {
+          await state(t, {
+            'buttons': active == null ? [698, 0, 96, 48] : [650, 0, 144, 48],
+            'buddy': active == null ? null : true,
+            'active': active,
+          });
+          final fill = capsuleFill(t);
+          expect(fill.a, inExclusiveRange(0, 1));
+          expect(fill.withValues(alpha: 1), dark ? Colors.black : Colors.white);
+          final icons = IconTheme.of(t.element(find.byType(IconButton).first));
+          expect(icons.color, dark ? Colors.white : Colors.black);
+          if (active != null) {
+            final chip = t.widget<AnimatedContainer>(
+              find.descendant(
+                of: find.bySemanticsLabel('陪玩'),
+                matching: find.byType(AnimatedContainer),
+              ),
+            );
+            expect(
+              (chip.decoration as ShapeDecoration).color,
+              active ? theme.colorScheme.primary : Colors.transparent,
+            );
+          }
+        }
+      },
+    );
+  }
+
+  testWidgets('explicit blue palette keeps its tinted capsule', (t) async {
+    const blue = HostPalette.blue;
+    await boot(
+      t,
+      app: PaletteScope(
+        current: blue,
+        select: (_) async {},
+        child: MaterialApp(
+          theme: hostTheme(Brightness.light, systemColor: blue.light),
+          home: const RuntimeOverlay(),
+        ),
+      ),
+    );
+    await state(t, {
+      'buttons': [698, 0, 96, 48],
+    });
+    final fill = capsuleFill(t);
+    expect(fill.b, greaterThan(fill.r));
   });
 
   testWidgets('mobile runtime routes tasks and dismisses its modal', (
@@ -179,3 +240,15 @@ void main() {
     },
   );
 }
+
+Color capsuleFill(WidgetTester tester) => tester
+    .widgetList<Container>(
+      find.descendant(
+        of: find.byType(RuntimeOverlay),
+        matching: find.byType(Container),
+      ),
+    )
+    .map((widget) => widget.decoration)
+    .whereType<ShapeDecoration>()
+    .first
+    .color!;

@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+
+import '../palette.dart';
 import 'avatar_view.dart';
 
 const _bridge = MethodChannel('phub/runtime-overlay');
@@ -122,47 +125,91 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
     });
   }
 
-  Widget capsule(Rect rect, List<Widget> children) => Positioned.fromRect(
-    rect: rect,
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        Center(
-          child: Container(
-            height: 35,
-            decoration: ShapeDecoration(
-              color: Color.alphaBlend(
-                Colors.black.withValues(alpha: .55),
-                Theme.of(context).colorScheme.primary.withValues(alpha: .52),
+  Widget capsule(Rect rect, {required bool hasBuddy, required bool active}) {
+    final colors = Theme.of(context).colorScheme;
+    final palette =
+        PaletteScope.maybeOf(context)?.current ?? HostPalette.neutral;
+    final neutral = palette == HostPalette.neutral;
+    final light = neutral && colors.brightness == Brightness.light;
+    final ink = light ? Colors.black : Colors.white;
+    final fill = neutral
+        ? (light
+              ? Colors.white.withValues(alpha: .78)
+              : Colors.black.withValues(alpha: .58))
+        : Color.alphaBlend(
+            Colors.black.withValues(alpha: .55),
+            colors.primary.withValues(alpha: .52),
+          );
+    final separator = SizedBox(
+      width: 1,
+      height: 16,
+      child: ColoredBox(color: light ? Colors.black26 : Colors.white38),
+    );
+    return Positioned.fromRect(
+      rect: rect,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: Container(
+              height: 35,
+              decoration: ShapeDecoration(
+                color: fill,
+                shape: StadiumBorder(
+                  side: BorderSide(
+                    color: light ? Colors.black12 : Colors.white38,
+                  ),
+                ),
+                shadows: const [
+                  BoxShadow(
+                    color: Colors.black12,
+                    blurRadius: 5,
+                    offset: Offset(0, 1),
+                  ),
+                ],
               ),
-              shape: const StadiumBorder(
-                side: BorderSide(color: Colors.white38),
-              ),
-              shadows: const [
-                BoxShadow(
-                  color: Colors.black12,
-                  blurRadius: 5,
-                  offset: Offset(0, 1),
+            ),
+          ),
+          IconTheme(
+            data: IconThemeData(color: ink, size: 21),
+            child: Row(
+              textDirection: TextDirection.ltr,
+              children: [
+                if (hasBuddy) ...[companion(active, ink), separator],
+                Expanded(
+                  child: IconButton(
+                    tooltip: '更多',
+                    padding: EdgeInsets.zero,
+                    onPressed: () {
+                      if (android) {
+                        _bridge.invokeMethod('more');
+                      } else {
+                        setState(() {
+                          menu = true;
+                        });
+                      }
+                    },
+                    icon: const Icon(CupertinoIcons.ellipsis),
+                  ),
+                ),
+                separator,
+                Expanded(
+                  child: IconButton(
+                    tooltip: '关闭应用',
+                    padding: EdgeInsets.zero,
+                    onPressed: () => _bridge.invokeMethod('close'),
+                    icon: const Icon(CupertinoIcons.xmark_circle),
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-        IconTheme(
-          data: const IconThemeData(color: Colors.white, size: 21),
-          child: Row(textDirection: TextDirection.ltr, children: children),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
-  Widget get separator => const SizedBox(
-    width: 1,
-    height: 16,
-    child: ColoredBox(color: Colors.white38),
-  );
-
-  Widget companion(bool active) {
+  Widget companion(bool active, Color ink) {
     final colors = Theme.of(context).colorScheme;
     final enabled = state['enabled'] != false;
     return Expanded(
@@ -200,7 +247,11 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                 ),
                 child: CustomPaint(
                   size: const Size.square(23),
-                  painter: _CatIcon(active, colors.primary, colors.onPrimary),
+                  painter: _CatIcon(
+                    active,
+                    active ? colors.primary : ink,
+                    active ? colors.onPrimary : ink,
+                  ),
                 ),
               ),
             ),
@@ -332,9 +383,9 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 10),
                                   child: Material(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.surface,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surface,
                                     clipBehavior: Clip.antiAlias,
                                     borderRadius: BorderRadius.circular(18),
                                     child: Column(
@@ -514,34 +565,7 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
               ),
             ),
           if (buttons != null)
-            capsule(buttons, [
-              if (hasBuddy) ...[companion(active), separator],
-              Expanded(
-                child: IconButton(
-                  tooltip: '更多',
-                  padding: EdgeInsets.zero,
-                  onPressed: () {
-                    if (android) {
-                      _bridge.invokeMethod('more');
-                    } else {
-                      setState(() {
-                        menu = true;
-                      });
-                    }
-                  },
-                  icon: const Icon(CupertinoIcons.ellipsis),
-                ),
-              ),
-              separator,
-              Expanded(
-                child: IconButton(
-                  tooltip: '关闭应用',
-                  padding: EdgeInsets.zero,
-                  onPressed: () => _bridge.invokeMethod('close'),
-                  icon: const Icon(CupertinoIcons.xmark_circle),
-                ),
-              ),
-            ]),
+            capsule(buttons, hasBuddy: hasBuddy, active: active),
           if (sheet != null) panel(sheet),
         ],
       ),
@@ -560,7 +584,7 @@ class _CatIcon extends CustomPainter {
       ..strokeWidth = 1.8
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round
-      ..color = active ? foreground : Colors.white
+      ..color = foreground
       ..style = active ? PaintingStyle.fill : PaintingStyle.stroke;
     final head = Path()
       ..moveTo(4, 9)
@@ -575,7 +599,7 @@ class _CatIcon extends CustomPainter {
     canvas.drawPath(head, pen);
     pen
       ..style = PaintingStyle.stroke
-      ..color = active ? accent : Colors.white;
+      ..color = accent;
     for (final x in [7.0, 15.0]) {
       final eye = Path()
         ..moveTo(x, 13)
