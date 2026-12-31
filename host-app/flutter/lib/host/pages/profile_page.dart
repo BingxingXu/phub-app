@@ -350,7 +350,10 @@ class _ProfilePageState extends State<ProfilePage> {
             : null) ??
         b.profileDetails[page] ??
         switch (page) {
-          _ when !b.supports('hostPreferences') => detail,
+          _
+              when !b.supports('hostPreferences') &&
+                  !b.supports('flutterPages') =>
+            detail,
           'profile.appearance' =>
             {
                   'dark': context.tr('深色'),

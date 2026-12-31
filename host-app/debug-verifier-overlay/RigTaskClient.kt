@@ -30,6 +30,30 @@ internal class RigTaskNative {
     }
 }
 
+/** Host-only policy calls. No page arguments or task instance can select this command. */
+internal object HostCore {
+    private val bridge by lazy { RigTaskNative() }
+
+    fun call(operation: String, input: JSONObject): JSONObject {
+        val reply = bridge.execute(input.put("cmd", "hostCore").put("op", operation))
+        require(reply.optBoolean("ok")) { "Invalid host request" }
+        return reply
+    }
+
+    fun grant(action: String, body: JSONObject) = call("grant", body.put("action", action))
+
+    fun authStatus(status: Int): String =
+        call("authStatus", JSONObject().put("status", status)).getString("code")
+
+    fun rejected(status: Int) = authStatus(status) == "unauthorized"
+
+    fun next(page: HostMarketPage, visited: MutableSet<String>, privatePage: Boolean = false): String? {
+        val reply = call("catalog", JSONObject().put("visited", org.json.JSONArray(visited))
+            .put("count", page.apps.size).put("next", page.nextCursor).put("private", privatePage))
+        return if (reply.isNull("cursor")) null else reply.getString("cursor").also { visited.add(it) }
+    }
+}
+
 internal class RigTaskReply(val bytes: ByteArray? = null, val text: String? = null)
 internal class RigTaskFailure(val code: String) : Exception(code)
 

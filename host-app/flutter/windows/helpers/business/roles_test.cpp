@@ -313,7 +313,7 @@ int main() {
     assert(migrated.RolesFor(unrelated).seats.empty());
     assert(restored.RolesFor("sample-table").seats == played.RolesFor("sample-table").seats);
     assert(restored.ApprovedMemories(b).empty());
-    assert(restored.ApprovedMemories(a) == std::vector<std::string>({"line4", "line3", "line2"}));
+    assert(restored.ApprovedMemories(a) == std::vector<std::string>({"line4", "line3", "line2", "line1"}));
     restored.experiences.front().approved = false;
     assert(restored.ApprovedMemories(a) == std::vector<std::string>({"line3", "line2", "line1"}));
     Reject([&] { restored.AddExperience({std::string(32,'5'),game,a,std::string(121,'x'),true}); });

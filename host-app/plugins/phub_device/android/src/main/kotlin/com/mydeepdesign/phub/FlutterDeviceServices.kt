@@ -25,7 +25,10 @@ internal class FlutterDeviceServices(
     private var generation = 0
     private data class Pairing(
         val ticket: String, val expires: Long, val found: HostBleDevice, val prior: HostDevice?,
-        val probe: DeviceProbe, val matches: Map<String, DeviceServiceBinding>,
+        val probe: DeviceProbe, val profiles: Map<String, Candidate>,
+    )
+    private data class Candidate(
+        val binding: DeviceServiceBinding, val required: BleProfileRequirement,
     )
 
     fun cancelProbe() {
@@ -98,7 +101,7 @@ internal class FlutterDeviceServices(
                 probeResult = null
             }
         }
-        val options = withContext(Dispatchers.IO) { matches(snapshot) }
+        val options = withContext(Dispatchers.IO) { candidates(snapshot) }
         foreground()
         if (active != generation) throw BusinessFailure("cancelled")
         val ticket = UUID.randomUUID().toString()
@@ -108,29 +111,32 @@ internal class FlutterDeviceServices(
             "model" to snapshot.model, "reasons" to snapshot.reasons,
             "services" to snapshot.services.map { service ->
                 mapOf("uuid" to service.uuid, "characteristics" to service.characteristics.map {
-                    "${it.uuid} · ${ProbeProperties.describe(it.properties)}"
+                    mapOf("uuid" to it.uuid, "properties" to it.properties)
                 })
             },
-            "matches" to options.map { (handle, item) ->
-                mapOf("id" to handle, "title" to item.serviceName, "version" to item.installedVersion)
+            "profiles" to options.map { (handle, item) ->
+                val binding = item.binding
+                val gatt = item.required
+                mapOf("id" to handle, "title" to binding.serviceName, "version" to binding.installedVersion,
+                    "model" to binding.model, "serviceUuid" to gatt.serviceUuids.single(),
+                    "readUuid" to gatt.readUuids.singleOrNull(), "writeUuid" to gatt.writeUuids.single(),
+                    "notifyUuid" to gatt.notifyUuids.single())
             })
     }
 
-    /** Integrity/profile matching does not start a worker or grant permission to open a session. */
-    private fun matches(snapshot: DeviceProbe): Map<String,DeviceServiceBinding> {
+    /** Return reviewed declarations only. Dart matches the snapshot before offering a binding. */
+    private fun candidates(snapshot: DeviceProbe): Map<String,Candidate> {
         if (!snapshot.verified || snapshot.services.isEmpty()) return emptyMap()
         val names = installedServiceNames(activity, account)
         return reviewedOptions { identity, installed ->
-            if (snapshot.model != identity.expectedModel) return@reviewedOptions null
             val profile = installed.profile
             val required = BleProfileRequirement(listOf(profile.serviceUuid), listOfNotNull(profile.readUuid),
                 listOf(profile.writeUuid), listOf(profile.notifyUuid))
-            if (matchDeviceProfile(snapshot, required) !is ProfileMatch.Matched) return@reviewedOptions null
-            DeviceServiceBinding(
+            Candidate(DeviceServiceBinding(
                 deviceId = "", serviceId = installed.serviceId,
                 serviceName = names[installed.serviceId] ?: "MiniService ${installed.serviceId.take(8)}",
-                apiVersion = installed.apiVersion, model = snapshot.model,
-                serviceUuids = required.serviceUuids, installedVersion = installed.version)
+                apiVersion = installed.apiVersion, model = identity.expectedModel,
+                serviceUuids = required.serviceUuids, installedVersion = installed.version), required)
         }
     }
 
@@ -164,10 +170,13 @@ internal class FlutterDeviceServices(
         val target = args["binding"]
         val service = if (target == null) null else {
             require(target is String)
-            val expected = pairing.matches[target] ?: throw BusinessFailure("invalid")
-            val current = withContext(Dispatchers.IO) { matches(pairing.probe)[target] }
-            if (current != expected) throw BusinessFailure("probe_expired")
-            expected
+            val expected = pairing.profiles[target] ?: throw BusinessFailure("invalid")
+            val current = withContext(Dispatchers.IO) { candidates(pairing.probe)[target] }
+            // Never grant hardware access on the strength of client-side filtering.
+            if (current != expected || pairing.probe.model != expected.binding.model ||
+                matchDeviceProfile(pairing.probe, expected.required) !is ProfileMatch.Matched)
+                throw BusinessFailure("probe_expired")
+            expected.binding
         }
         foreground()
         if (active != generation) throw BusinessFailure("cancelled")

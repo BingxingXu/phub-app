@@ -127,19 +127,23 @@ class _EditorState extends State<_Editor> {
   Future<void> change(String action) async {
     final value = data;
     if (busy || value == null) return;
-    if (action == 'save') {
-      if (name.text.trim().isEmpty || name.text.trim().runes.length > 64) {
-        setState(() => error = context.tr('请输入 1 至 64 个字符的角色名称。'));
-        return;
-      }
-      if (prompt.text.trim().runes.length > 2000 ||
-          scenario.text.trim().runes.length > 2000 ||
-          greeting.text.trim().runes.length > 8000) {
-        setState(
-          () => error = context.tr('提示词和场景各限 2,000 个字符，开场白上限为 8,000 个字符。'),
-        );
-        return;
-      }
+    final fields = action != 'save'
+        ? const {}
+        : normalizeRoleEdit(
+            name: name.text,
+            prompt: prompt.text,
+            scenario: scenario.text,
+            greeting: greeting.text,
+            original: value['original'] ?? '',
+            originalScenario: value['originalScenario'] ?? '',
+          );
+    if (fields['error'] case final String key) {
+      setState(
+        () => error = key == 'name'
+            ? context.tr('请输入 1 至 64 个字符的角色名称。')
+            : context.tr('提示词和场景各限 2,000 个字符，开场白上限为 8,000 个字符。'),
+      );
+      return;
     }
     setState(() {
       busy = true;
@@ -179,10 +183,10 @@ class _EditorState extends State<_Editor> {
         } else
           'draft': value['draft'],
         if (action == 'save') ...{
-          'name': name.text.trim(),
-          'prompt': prompt.text.trim(),
-          'scenario': scenario.text.trim(),
-          'greeting': greeting.text.trim(),
+          'name': fields['name'],
+          'prompt': fields[api.basic ? 'prompt' : 'promptEdit'],
+          'scenario': fields['scenarioEdit'],
+          'greeting': fields['greeting'],
           if (api.b.supports('seatRoles'))
             if (value['seatApps'] case final List tables)
               'seatSelections': {
@@ -659,18 +663,33 @@ class _MemoriesState extends State<_Memories> {
     update('memories');
   }
 
-  Future<void> update(String action, {String? id, String? text}) async {
+  Future<void> update(String action, {Map? before, String? text}) async {
     if (busy) return;
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      final result = await widget.api.call(action, {
-        if (widget.api.basic) 'id': widget.draft else 'draft': widget.draft,
-        'memory': ?id,
-        'text': ?text,
-      });
+      final change = before == null
+          ? const {}
+          : await chatData({
+              'op': 'roleMemory',
+              'action': action,
+              'before': before,
+              'text': text,
+            }) as Map;
+      if (!mounted) return;
+      if (change['error'] != null) {
+        error = context.tr('请输入 1 至 120 个字符。');
+        return;
+      }
+      final result = await widget.api.call(
+        before == null ? 'memories' : 'writeMemory',
+        {
+          if (widget.api.basic) 'id': widget.draft else 'draft': widget.draft,
+          ...Map<String, Object?>.from(change),
+        },
+      );
       rows = _rows(result['rows']);
     } catch (e) {
       error = businessError(e);
@@ -720,12 +739,7 @@ class _MemoriesState extends State<_Memories> {
       ),
     );
     if (action == null || !mounted) return;
-    if (action == 'approveMemory' &&
-        (text.isEmpty || text.runes.length > 120)) {
-      setState(() => error = context.tr('请输入 1 至 120 个字符。'));
-      return;
-    }
-    await update(action, id: row['id'], text: text);
+    await update(action, before: row, text: text);
   }
 
   @override

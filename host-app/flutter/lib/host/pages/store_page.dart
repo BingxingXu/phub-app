@@ -34,6 +34,7 @@ class _StorePageState extends State<StorePage> {
   final query = TextEditingController();
   List<StoreItem>? rows;
   late bool downloads = widget.downloads;
+  bool privateOnly = false;
   String? error, operation;
   int revision = 0;
   String category = 'all';
@@ -370,9 +371,8 @@ class _StorePageState extends State<StorePage> {
             child: TextButton.icon(
               onPressed: busy
                   ? null
-                  : downloads && widget.business.supports('webMarket')
-                  ? openMarket
                   : () {
+                      privateOnly = false;
                       FocusManager.instance.primaryFocus?.unfocus();
                       downloads = !downloads;
                       load();
@@ -391,13 +391,15 @@ class _StorePageState extends State<StorePage> {
             onPressed: busy
                 ? null
                 : () {
+                    privateOnly = true;
                     downloads = false;
                     load();
                   },
             icon: const Icon(CupertinoIcons.lock),
             label: Text(context.tr('私有应用')),
           ),
-        if (widget.business.supports('apps.market'))
+        if (widget.business.supports('apps.market') ||
+            widget.business.supports('webMarket'))
           TextButton.icon(
             onPressed: busy ? null : openMarket,
             icon: const Icon(CupertinoIcons.compass),
@@ -409,8 +411,6 @@ class _StorePageState extends State<StorePage> {
 
   @override
   Widget build(BuildContext context) {
-    final privateOnly =
-        !downloads && widget.downloads && widget.business.supports('webMarket');
     final items = rows
         ?.where(
           (item) =>

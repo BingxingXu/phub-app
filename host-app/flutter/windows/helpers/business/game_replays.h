@@ -3,6 +3,7 @@
 #include "public_replay.h"
 #include "game_archive.h"
 #include "roles.h"
+#include "host_core.h"
 #include <algorithm>
 #include <set>
 #include <nlohmann/json.hpp>
@@ -36,22 +37,25 @@ class GameReplays {
           if (visits && action == "hide") (*it)["hidden"] = true;
           else if (visits && action == "resume" && it->contains("records")) return false;
           else if (!it->contains("steps") || !it->at("steps").is_array() || it->at("steps").empty()) throw Failure{"invalid"};
-          else if (visits && action == "replay") {
-            std::string text;
-            for (int i=0; i<static_cast<int>(it->at("steps").size()); ++i) text += PublicReplay::Describe(app.id,*it,i) + "\n\n";
-            response = Value(Map{{Value("text"),Value(text)}});
-            return false;
-          } else if (!visits && action == "read" && index >= 0 && static_cast<size_t>(index) <= it->at("steps").size()) {
-            if (snapshot) *snapshot = *it;
-            List cards;
+          else if ((visits && action == "replay") || (!visits && action == "read")) {
             const int count = static_cast<int>(it->at("steps").size());
+            J turns = J::array(), highlights = J::array();
             for (int i=0; i<count; ++i) {
-              const auto& event = it->at("steps").at(i);
-              if (PublicReplay::Highlight(app.id,event))
-                cards.emplace_back(i);
+              turns.push_back(PublicReplay::Describe(app.id,*it,i));
+              if (PublicReplay::Highlight(app.id,it->at("steps").at(i))) highlights.push_back(i);
             }
-            response = Value(Map{{Value("text"),Value(PublicReplay::Describe(app.id,*it,index))},{Value("step"),Value(index)},
-              {Value("count"),Value(count)},{Value("evidence"),Value(cards)}});
+            const auto page = HostCore("replay", {{"turns",turns},{"evidence",highlights},{"full",visits},
+                {"result",PublicReplay::Describe(app.id,*it,count)},{"step",index}});
+            Map fields{{Value("text"),Value(page.at("text").get<std::string>())}};
+            if (!visits) {
+              if (snapshot) *snapshot = *it;
+              List cards;
+              for (const auto& n : page.at("evidence")) cards.emplace_back(n.get<int>());
+              fields[Value("step")] = Value(page.at("step").get<int>());
+              fields[Value("count")] = Value(page.at("count").get<int>());
+              fields[Value("evidence")] = Value(std::move(cards));
+            }
+            response = Value(std::move(fields));
             return false;
           } else if (!visits && action == "delete") rows.erase(it);
           else throw Failure{"invalid"};
@@ -68,12 +72,10 @@ class GameReplays {
               {Value("steps"),Value(static_cast<int>(row.at(done ? "steps" : "records").size()))},
               {Value("finished"),Value(done)}});
           } else if (done) {
-            const auto description = (row.at("watch").get<bool>() ? "旁观 · " : "参与 · ") +
-              PublicReplay::Field(row.at("result"),"label","已完成");
             bool memories = guest && std::any_of(guest->experiences.begin(),guest->experiences.end(),
                 [&](const auto& item){ return item.game == id; });
             games.emplace_back(Map{{Value("id"),Value(id)},{Value("title"),Value(app.title)},
-              {Value("description"),Value(description)},{Value("created"),Value(time)},{Value("hasMemories"),Value(memories)}});
+              {Value("label"),Value(PublicReplay::Field(row.at("result"),"label","已完成"))},{Value("watch"),Value(row.at("watch").get<bool>())},{Value("created"),Value(time)},{Value("hasMemories"),Value(memories)}});
           }
         }
         if (write) raw = rows.dump();
@@ -82,8 +84,6 @@ class GameReplays {
     }
     if (!visits && action=="delete") return Page(owner,false,"list","",0,nullptr,nullptr,nullptr,guest);
     if (!visits && action=="list") {
-      const auto time = [](const Value& item) { return std::get<int64_t>(std::get<Map>(item).at(Value("created"))); };
-      std::stable_sort(games.begin(),games.end(),[&](const Value& a,const Value& b){ return time(a)>time(b); });
       response = Value(Map{{Value("items"),Value(std::move(games))}});
     }
     return response;

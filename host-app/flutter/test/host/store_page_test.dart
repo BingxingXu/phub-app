@@ -344,7 +344,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'first');
     await tester.tap(find.byTooltip('搜索'));
     await tester.pump();
-    await tester.enterText(find.byType(TextField), 'second');
+    await tester.enterText(find.byType(TextField), '星星');
     await tester.tap(find.byTooltip('搜索'));
     await tester.pumpAndSettle();
     firstQuery!.complete([

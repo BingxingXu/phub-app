@@ -89,9 +89,31 @@ class VideoPrepDeviceTest {
         } finally { c.disconnect() }
     }
 
+    @Test fun sharedWatchAndPlan() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        val plan = RigTurn { error("unexpected callback") }.invoke(
+            JSONObject().put("mode","videoPlan").put("durationMs",90001))
+        assertEquals("[[0,45000],[45000,90001]]",plan.getJSONArray("spans").toString())
+        val input = JSONObject().put("kind","chat").put("persona","小皮").put("input","回看")
+            .put("tools",org.json.JSONArray().put(JSONObject().put("name","page.seek")))
+        val first = RigWatchTurn.run(input,HostChatCall()) {
+            JSONObject().put("local","""{"name":"page.seek","arguments":{"position":20}}""")
+        }
+        assertEquals("page.seek",first.tool?.getString("name"))
+        assertTrue(first.text.isEmpty())
+        val follow = RigWatchTurn.run(input.put("toolResult",JSONObject().put("frame",20)),HostChatCall()) {
+            check(!it.toString().contains("page.seek") && it.toString().contains("frame"))
+            JSONObject().put("local","定位好了")
+        }
+        assertNull(follow.tool)
+        assertEquals("定位好了",follow.text)
+    }
+
     @Test fun rigTimeline() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        check(BuildConfig.DEBUG && BuildConfig.PHUB_RIG && context.packageName.endsWith(".prep.videotest"))
+        check(BuildConfig.DEBUG && BuildConfig.PHUB_RIG && (context.packageName.endsWith(".prep.videotest") ||
+            context.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest"))
         val service = VideoService(null, null, emptyList(), 0, 5000, {}, {})
         var rounds = 0
         var timelines = 0
@@ -134,7 +156,7 @@ class VideoPrepDeviceTest {
             }
         }
         val answer = rig.invoke(JSONObject().put("mode","video").put("timeline",true)
-            .put("prompt",VideoPrepAgent.preparationPrompt("朋友","")).put("durationMs",5000))
+            .put("persona","朋友").put("previous","").put("durationMs",5000))
         assertEquals(1,timelines)
         assertFalse(answer.has("text"))
         val chunk = service.finishTurn(answer)

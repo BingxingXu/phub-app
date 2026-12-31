@@ -94,6 +94,11 @@ struct ReviewedApp: Sendable {
 }
 
 extension ReviewedCounter {
+  static var chatServices: [[String: Any]] {
+    all.map { ["id":$0.id, "command":$0.command, "reply":$0.reply,
+               "minimum":$0.minimum, "maximum":$0.maximum] }
+  }
+
   // Reserved even in builds without an installed counter. Previous commands
   // must never fall through to remote chat after distribution changes.
   static let legacyWireCommand = "/score"

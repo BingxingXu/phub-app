@@ -664,15 +664,15 @@ import PHubSpeech
       precondition(entries.count == 2)
       for i in 0..<2 { precondition(abs((entries[i]["value"] as! Double) - curves[1][i * 12]) < 0.000001) }
       try checkpoint(video, digest: digest)
-      let pending = try await snapshot()["pendingAnalysis"] as! Row
-      precondition(pending["sound"] as? Bool == false && pending["reuseAudio"] as? Bool == true)
+      let pending = try await snapshot()["analysisJournal"] as! Row
+      precondition(pending["sound"] as? Bool == false && pending["reuseAudio"] == nil && pending["plugins"] as? [String] == [digest])
       let resume = args.merging(["restart": false]) { _, value in value }
       try write(saved.merging(["audioCurves": short]) { _, value in value })
       try await rejectAnalysis([producer], resume)
       try write(saved)
       _ = try await invoke("analyze", resume)
       let resumed = try await finished()
-      precondition((resumed["videos"] as! [Row])[0]["pendingAnalysis"] == nil)
+      precondition((resumed["videos"] as! [Row])[0]["analysisJournal"] == nil)
       let after = try read()
       precondition(after["audioCurves"] as? [[Double]] == curves && after["eventSlot"] as? Int == slot)
       precondition(MediaRevision.file(events) == eventStamp)

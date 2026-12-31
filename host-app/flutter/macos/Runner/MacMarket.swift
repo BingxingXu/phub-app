@@ -286,7 +286,7 @@ final class MacMarket {
           let local = try installed(account, market: true)
           let query = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
           guard query.count <= 256 else { throw BusinessError("invalid") }
-          online.browse(local: local, query: query, origin: origin, scope: scope,
+          online.browse(local: local, origin: origin, scope: scope,
                         source: { try self.source($0) }, current: current) { finish($0.map { $0 as Any }) }
         case "downloads":
           finish(.success(try installed(account, market: false)))

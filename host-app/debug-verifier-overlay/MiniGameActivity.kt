@@ -340,23 +340,25 @@ open class MiniGameActivity : FragmentActivity() {
     internal val canChooseStep get() = this is GodotGameActivity &&
         (publicState?.optJSONArray("actions")?.length() ?: 0) > 0
 
-    private val moves = CompanionMoves()
-    internal val autoPlay get() = moves.enabled
+    internal var autoPlay = false
+        private set
+    private var expectedMove: Long? = null
     private var moveScheduled = false
     private fun scheduleMove() {
         if (moveScheduled) return
         moveScheduled = true
-        frame.postDelayed(nextMove, 1200)
+        frame.postDelayed(nextMove, (this as GodotGameActivity).turn.delayMs)
     }
     private val nextMove = Runnable {
         moveScheduled = false
-        if (canHelp() && moves.requestPause()) {
-            frame.postDelayed(moveTimeout, 3000)
-            pause()
-        }
+        val game = this as? GodotGameActivity ?: return@Runnable
+        if (!canHelp()) return@Runnable
+        expectedMove = game.turn.arm(true) ?: return@Runnable
+        frame.postDelayed(moveTimeout, game.turn.timeoutMs)
+        pause()
     }
     private val moveTimeout = Runnable {
-        if (moves.busy) {
+        if (expectedMove != null) {
             setHelping(false)
             headline.text = "操作超时，已停止帮玩"
             resumeGame()
@@ -371,7 +373,12 @@ open class MiniGameActivity : FragmentActivity() {
         moveScheduled = false
         frame.removeCallbacks(nextMove)
         frame.removeCallbacks(moveTimeout)
-        if (moves.interrupt(enabled)) companion?.cancelLocalPrompt()
+        autoPlay = enabled
+        if (expectedMove != null) {
+            expectedMove = null
+            (this as? GodotGameActivity)?.turn?.resume()
+            companion?.cancelLocalPrompt()
+        }
     }
 
     internal fun setHelping(enabled: Boolean) {
@@ -384,37 +391,34 @@ open class MiniGameActivity : FragmentActivity() {
     private fun onHelpSnapshot(state: JSONObject) {
         if (!canHelp()) return
         if (state.optString("phase") == "end") {
-            val pausedByHost = moves.busy
+            val pausedByHost = expectedMove != null
             setHelping(false)
             if (pausedByHost) resumeGame()
             return
         }
-        if (!moves.busy && !state.optBoolean("paused") && canChooseStep &&
-            !moveScheduled) {
-            scheduleMove()
-        }
-        val revision = moves.paused(state) ?: return
-        frame.removeCallbacks(moveTimeout)
         val game = this as? GodotGameActivity ?: return
-        if (!canChooseStep) {
+        val revision = expectedMove
+        if (revision == null) {
+            if (!state.optBoolean("paused") && canChooseStep) scheduleMove()
+            return
+        }
+        frame.removeCallbacks(moveTimeout)
+        if (!game.turn.decision) {
             interruptMove()
             headline.text = "等待可选动作"
             resumeGame()
             return
         }
         headline.text = "角色正在选择…"
-        frame.postDelayed(moveTimeout, 30000)
+        frame.postDelayed(moveTimeout, game.turn.timeoutMs)
         gameCompanion().help(state) { args ->
-            if (!moves.complete(revision)) return@help
+            if (expectedMove != revision || publicState !== state) return@help
+            expectedMove = null
             frame.removeCallbacks(moveTimeout)
             val result = runCatching { JSONObject(args.firstOrNull() as String) }.getOrNull()
-            val id = result?.optString("actionId").orEmpty()
-            val options = state.getJSONArray("actions")
-            val chosen = (0 until options.length()).map { options.getJSONObject(it) }
-                .firstOrNull { it.optString("id") == id }
-            if (canHelp() && publicState === state && result?.optBoolean("ok") == true &&
-                chosen != null && game.applyAction(state.getLong("seq"), id)) {
-                val label = chosen.optString("label", id)
+            val label = if (result?.optBoolean("ok") == true)
+                game.applyAction(revision, result.optString("actionId")) else null
+            if (label != null) {
                 headline.text = "帮玩中 · $label"
                 companion?.recordAction(label)
             } else {

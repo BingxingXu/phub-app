@@ -960,6 +960,11 @@ final class MacServiceSession: NSObject {
 
   #endif
 
+  func matches(_ request: [String:Any], engine: String, role: String) -> Bool {
+    engine == "local" && role == MacRole.xiaopi.id &&
+      request["session"] as? String == id && request["serviceId"] as? String == counter.id
+  }
+
   func claim(role: String, local: Bool, onRevoke: @escaping () -> Void) -> MacScoreRead? {
     guard let entry = reader, entry.claim(role: role, local: local, onRevoke: onRevoke) else { return nil }
     publish("reading")

@@ -144,9 +144,10 @@ final class MacReplays {
     var key: String { String(name.dropLast(7)) }
     var item: [String: Any]? {
       guard let game else { return nil }
-      let mode = game.watch.map { $0 ? "旁观" : "参与" } ?? "已结束"
-      return ["id": handle, "title": app.title, "created": created,
-              "description": mode + " · " + game.result.label, "hasMemories": false]
+      var item: [String:Any] = ["id": handle, "title": app.title, "created": created,
+                                "label": game.result.label, "hasMemories": false]
+      item["watch"] = game.watch
+      return item
     }
   }
 
@@ -265,19 +266,23 @@ final class MacReplays {
       if action == "resume", row.game == nil {
         return ["entryId":app.rawValue, "selection":row.key + " " + row.version]
       }
-      if action == "replay", let game = row.game {
-        let lines = game.steps.indices.dropLast().map { "第 \($0 + 1) 步\n" + game.describe($0) }
-        return ["text": (lines + [game.result.text]).joined(separator: "\n")]
-      }
-      if (action == "read" || action == "saveMemory"), let game = row.game {
+      if ["read", "saveMemory", "replay"].contains(action), let game = row.game {
+        var page = try BundledRig.host("replay", [
+          "turns": game.steps.indices.map(game.describe), "result":game.result.text,
+          "evidence":game.evidence, "step":args["step"] as? Int ?? 0, "full":action == "replay"
+        ])
+        page.removeValue(forKey:"ok")
+        if action == "replay" { return page }
         var lines = [String:String]()
         for turn in game.steps {
           for event in turn {
             if let seat = event.seat, let line = event.line { lines[seat] = line }
           }
         }
-        let step = min(game.steps.count, max(0, args["step"] as? Int ?? 0))
-        return ["entryId":app.rawValue, "bindings":game.bindings ?? [:], "lines":lines, "step": step, "count": game.steps.count, "text": game.describe(step), "evidence": game.evidence]
+        page["entryId"] = app.rawValue
+        page["bindings"] = game.bindings ?? [:]
+        page["lines"] = lines
+        return page
       }
       lock.lock()
       defer { lock.unlock() }
@@ -324,6 +329,6 @@ final class MacReplays {
       }
     }
     names = next
-    return ["gameEntries":Array(withGames), "hasGames":!names.isEmpty, "items":rows.sorted { $0.0 > $1.0 }.map { $0.1 }]
+    return ["gameEntries":Array(withGames), "hasGames":!names.isEmpty, "items":(action == "recent" ? rows.sorted { $0.0 > $1.0 } : rows).map { $0.1 }]
   }
 }

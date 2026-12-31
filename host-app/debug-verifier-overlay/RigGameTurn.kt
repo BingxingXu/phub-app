@@ -95,7 +95,7 @@ internal class RigGameSession(private val exchange: (JSONObject) -> JSONObject =
     private var state: JSONObject? = null
     private var failed = false
 
-    private fun step(action: String, fields: JSONObject = JSONObject()): JSONObject? {
+    fun step(action: String, fields: JSONObject = JSONObject()): JSONObject? {
         if (failed) return null
         return try {
             val result = exchange(fields.put("op", "session").put("action", action).put("state", state))

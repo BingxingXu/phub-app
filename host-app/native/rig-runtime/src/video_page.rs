@@ -175,7 +175,6 @@ impl Page {
     }
     fn model(&mut self, body: &Value) -> io::Result<Value> {
         check(self.stage == 4 || self.stage == 6)?;
-        let first = self.stage == 4;
         check(body["messages"].is_array() && body["tools"].is_array())?;
         let labels: Vec<_> = self
             .anchors
@@ -184,9 +183,7 @@ impl Page {
             .map(|(i, t)| format!("F{} {}ms", i + 1, t))
             .collect();
         let start = std::time::Instant::now();
-        let reply = raw_exchange(json!({"op":"videoModel","labels":labels,
-            "body":{"messages":body["messages"],"tools":body["tools"],"stream":false,
-                "tool_choice":if first {"required"} else {"none"}}}))?;
+        let reply = raw_exchange(json!({"op":"videoModel","labels":labels,"body":body}))?;
         self.usage.push(json!({"ms":start.elapsed().as_millis(),"tokens":reply["usage"]["total_tokens"].as_u64()}));
         self.stage += 1;
         Ok(reply)
@@ -237,17 +234,11 @@ impl Page {
 pub(super) fn intercept(req: &Value) -> Option<io::Result<Value>> {
     PAGE.with(|page| page.borrow_mut().as_mut().map(|p| p.handle(req)))
 }
-fn preparation_prompt(previous: &str) -> String {
-    let rules = include_str!("video_preparation.txt").trim();
-    let previous: String = previous.chars().take(200).collect();
-    format!("{rules}\n前段摘要仅供衔接：{previous}")
-}
-
 pub(super) async fn prepare(input: Value) -> Result<Value, &'static str> {
     let page = Page::new(&input).map_err(|_| "window")?;
     let _ = PAGE.with(|p| p.replace(Some(page)));
     let _guard = Reset;
-    let prompt = preparation_prompt(input["previous"].as_str().unwrap_or_default());
+    let prompt = video::preparation_prompt(input["previous"].as_str().unwrap_or_default(), "");
     let answer = video::run(json!({"prompt":prompt,"meta":input["meta"],"webContext":input["webContext"],"offsetMs":input["offsetMs"],"durationMs":input["duration"]})).await?;
     PAGE.with(|p| {
         p.borrow()
@@ -289,7 +280,9 @@ mod tests {
 
 #[test]
 fn preparation_keeps_the_shared_frame_contract_and_bounds_context() {
-    let prompt = preparation_prompt(&"段".repeat(201));
+    let prompt = video::preparation_prompt(&"段".repeat(201), &"语".repeat(451));
+    assert!(prompt.contains(&"语".repeat(450)));
+    assert!(!prompt.contains(&"语".repeat(451)));
     for rule in [
         "video_inspect",
         "focus",

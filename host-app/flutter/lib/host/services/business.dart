@@ -7,8 +7,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'account_policy.dart';
 import 'avatar_runtime.dart';
 import 'chat_state.dart';
+import 'chat_ffi.dart' show counterDecision;
 import 'chat_store.dart';
 import 'role_transport.dart';
 import 'refresh_state.dart';
@@ -17,9 +19,11 @@ import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
 import 'local_apps.dart';
 import 'role_chat.dart';
+import 'role_directory.dart';
 import 'speech_api.dart';
 import 'tiny_asr.dart';
 import 'service_catalog.dart';
+import 'service_inventory.dart';
 import 'distribution.dart';
 import 'service_worker.dart';
 import 'video_queue.dart';
@@ -104,7 +108,9 @@ class StoreItem {
       title = row['title'] as String,
       description = row['description'] as String? ?? '',
       available = row['available'] == true || row['packageUrl'] is String,
-      installed = copy != null || row['installed'] == true,
+      installed =
+          row['private'] != true && (copy != null || row['installed'] == true),
+      verifiedAt = row['verifiedAt'] as int? ?? 0,
       bytes = row['bytes'] as int? ?? 0,
       reason = row['packageUrl'] is String ? null : row['reason'] as String?;
   final LocalEntry? copy;
@@ -112,7 +118,7 @@ class StoreItem {
   final String? iconUrl, kind;
   final String id, target, title, description;
   final bool available, installed, remote, ownerOnly;
-  final int bytes;
+  final int bytes, verifiedAt;
   final String? reason;
 }
 
@@ -465,6 +471,7 @@ class Business extends ChangeNotifier {
   Future<void> Function(String page, String? roleId)? androidRouter;
   VoidCallback? showTasks;
 
+  List _privateServices = const [];
   Map<String, dynamic>? score;
   bool scoreExpanded = false;
 
@@ -676,6 +683,112 @@ class Business extends ChangeNotifier {
     return result;
   }
 
+  // The committing adapter still verifies its on-disk revision. Prevent a
+  // second editor or chat turn from using the same uncommitted snapshot.
+  final _roleWrites = <String>{};
+  Future<Map<String, dynamic>> _writeRole(Map<String, Object?> args) async {
+    final owner = scope;
+    if (args['action'] == 'install' || args['action'] == 'update') {
+      if (!signedIn) throw PlatformException(code: 'unauthorized');
+      final id = args['id'];
+      if (args['page'] != 'role.directory' ||
+          id is! String ||
+          id.trim().isEmpty ||
+          id.startsWith('local:') ||
+          roles.any((role) => role.id == id) != (args['action'] == 'update')) {
+        throw PlatformException(code: 'invalid');
+      }
+    }
+    if (busy || !_roleWrites.add(owner)) throw PlatformException(code: 'busy');
+    try {
+      return Map<String, dynamic>.from(await _call<Map>('hostRoles', args));
+    } finally {
+      _roleWrites.remove(owner);
+    }
+  }
+
+  final _accountPolicy = AccountPolicy();
+  int _replayRevision = 0;
+  final _listedReplays = <String>{};
+  final _memoryOffers = <(String, String, int, String)>{};
+
+  Future<Map<String, dynamic>> _replay(Map<String, Object?> args) async {
+    final owner = scope;
+    final action = args['action'];
+    final id = args['id'],
+        step = args['step'],
+        seat = args['seat'],
+        text = args['text'];
+    if (!const {'list', 'read', 'delete', 'saveMemory'}.contains(action) ||
+        (action != 'list' && (id is! String || id.isEmpty)) ||
+        ((action == 'read' || action == 'saveMemory') &&
+            (step is! int || step < 0)) ||
+        (action == 'saveMemory' &&
+            (seat is! String ||
+                text is! String ||
+                text.trim().isEmpty ||
+                text.runes.length > 120 ||
+                !_memoryOffers.contains((owner, id, step, seat))))) {
+      throw PlatformException(code: 'invalid');
+    }
+    if (action == 'delete' && !_listedReplays.contains(id)) {
+      throw PlatformException(code: 'stale_entry');
+    }
+    if (action == 'list' || action == 'delete') _listedReplays.clear();
+    final revision = ++_replayRevision;
+    _memoryOffers.clear();
+    final result = Map<String, dynamic>.from(
+      await _call<Map>('hostManagement', args),
+    );
+    if (_closed || owner != scope) {
+      throw PlatformException(code: 'account_changed');
+    }
+    if (revision != _replayRevision) throw PlatformException(code: 'cancelled');
+    if (action == 'list' || action == 'delete') {
+      final ids = <String>{};
+      final items = <Map>[];
+      for (final raw in (result['items'] as List? ?? const [])) {
+        if (raw is! Map ||
+            raw['id'] is! String ||
+            (raw['id'] as String).isEmpty ||
+            !ids.add(raw['id']) ||
+            (raw['created'] != null && raw['created'] is! int)) {
+          throw PlatformException(code: 'invalid');
+        }
+        final item = Map<String, dynamic>.from(raw);
+        if (item.containsKey('label')) {
+          final mode = switch (item['watch']) {
+            true => '旁观',
+            false => '参与',
+            _ => '已结束',
+          };
+          item['description'] = "$mode · ${item['label']}";
+        }
+        items.add(item);
+      }
+      items.sort(
+        (a, b) =>
+            (b['created'] as int? ?? 0).compareTo(a['created'] as int? ?? 0),
+      );
+      _listedReplays.addAll(ids);
+      result['items'] = items;
+    }
+    if (action == 'read' || action == 'saveMemory') {
+      final actual = result['step'], count = result['count'];
+      if (actual is! int || count is! int || actual < 0 || actual > count) {
+        throw PlatformException(code: 'invalid');
+      }
+      for (final row
+          in (result['offers'] as List? ?? const []).whereType<Map>()) {
+        final key = row['seat'];
+        if (key is String && key.isNotEmpty) {
+          _memoryOffers.add((owner, id as String, actual, key));
+        }
+      }
+    }
+    return result;
+  }
+
   Future<Map<String, dynamic>> androidCall(
     String method,
     Map<String, Object?> args,
@@ -717,10 +830,47 @@ class Business extends ChangeNotifier {
     if (!allowed || args.containsKey('scope')) {
       throw PlatformException(code: 'unavailable');
     }
+    final page = args['page'];
+    if (method == 'hostAccount') {
+      final result = await _accountPolicy.invoke(
+        scope,
+        signedIn,
+        args,
+        (request) => _call<Map>(method, request),
+      );
+      if (args['action'] == 'save' || result['redeemed'] == true) {
+        accountRevision++;
+      }
+      return result;
+    }
+    if (method == 'hostSettings' &&
+        page is String &&
+        preferenceChoices.containsKey(page)) {
+      if (args['action'] != 'read' &&
+          (args['action'] != 'set' ||
+              !preferenceChoices[page]!.contains(args['value']))) {
+        throw PlatformException(code: 'invalid');
+      }
+      final result = await _call<Map>(method, args);
+      return {'value': hostPreference(page, result['value'])};
+    }
+    if (method == 'hostManagement' && args['page'] == 'apps.replays') {
+      return _replay(args);
+    }
     if (method == 'hostSettings' &&
         args['page'] == 'profile.lexicon' &&
         _sharedLexicon) {
       return _lexiconSettings(args);
+    }
+    if (method == 'hostRoles' &&
+        const {
+          'save',
+          'remove',
+          'install',
+          'update',
+          'writeMemory',
+        }.contains(args['action'])) {
+      return _writeRole(args);
     }
     if (method == 'hostRoles' &&
         args['action'] == 'speak' &&
@@ -762,9 +912,15 @@ class Business extends ChangeNotifier {
       return videos.call(args);
     }
     final result = Map<String, dynamic>.from(await _call<Map>(method, args));
-    if (method == 'hostAccount' &&
-        (args['action'] == 'save' || result['redeemed'] == true)) {
-      accountRevision++;
+    if (method == 'hostManagement' &&
+        args['page'] == 'services' &&
+        result['items'] is List) {
+      result['items'] = serviceInventory((result['items'] as List).cast<Map>());
+    }
+    if (method == 'hostRoles' &&
+        args['page'] == 'role.directory' &&
+        args['action'] == 'list') {
+      return roleDirectory(result);
     }
     return result;
   }
@@ -1121,8 +1277,9 @@ class Business extends ChangeNotifier {
         if (_closed || revision != _revision) return;
         speech = prefs;
       }
-      appearance = s['appearance'] as String? ?? 'auto';
-      language = s['language'] as String? ?? '';
+      appearance = hostPreference('profile.appearance', s['appearance']);
+      language = hostPreference('profile.language', s['language']);
+      _privateServices = s['privateServices'] as List? ?? const [];
       customReady = s['customReady'] == true;
       appVersion = s['appVersion'] as String? ?? '';
       companionRole = s['companionRole'] as String? ?? '';
@@ -1132,10 +1289,10 @@ class Business extends ChangeNotifier {
       if (refreshChat || changedOwner) inboxRevision++;
       signedIn = s['signedIn'] == true;
       name = s['name'] as String;
-      model = s['model'] as String;
       engine = s['engine'] as String;
       localReady = s['localReady'] == true;
-      cloudReady = s['cloudReady'] == true;
+      cloudReady = signedIn && s['cloudReady'] == true;
+      model = _modelLabel(s);
       _roleVoice.clear();
       for (final row in (s['roles'] as List).cast<Map>()) {
         if (row['voice'] is bool) {
@@ -1226,6 +1383,13 @@ class Business extends ChangeNotifier {
     _chatVersion = 0;
     _localOwner = storageKey = scope = name = model = roleId = '';
     streaming.clear();
+    _marketReads.clear();
+    _marketRows.clear();
+    _listedReplays.clear();
+    _accountPolicy.reset();
+    _memoryOffers.clear();
+    _replayRevision++;
+    _privateServices = const [];
     customReady = false;
     signedIn = localReady = cloudReady = voice = loadingHistory = hasMore =
         false;
@@ -1356,7 +1520,8 @@ class Business extends ChangeNotifier {
     int durationMs = 0,
   }) async {
     text = text.trim();
-    if ((text.isEmpty && attachment == null) ||
+    if (_roleWrites.contains(scope) ||
+        (text.isEmpty && attachment == null) ||
         busy ||
         pickingImage ||
         roleId.isEmpty ||
@@ -1386,7 +1551,6 @@ class Business extends ChangeNotifier {
     final transport = _transportForTurn = createTransport();
     final question = text.isEmpty ? '请描述这张图片。' : text;
     Uint8List? jpeg;
-    var private = false;
     messages = [
       ...previous,
       ChatLine(
@@ -1399,10 +1563,6 @@ class Business extends ChangeNotifier {
     ];
     _update();
     try {
-      final context = _sharedLexicon && photo == null
-          ? await _lexiconHint(text, previous)
-          : '';
-      if (request != _turn || _closed) return;
       final customVoice = speech.active(SpeechKind.tts);
       final voiceRevision = _voiceRevision;
       final agent = _agent = createChatTurn();
@@ -1413,109 +1573,151 @@ class Business extends ChangeNotifier {
           key == selected &&
           sourceEngine == engine &&
           store == _store;
-      final result = await agent.run(
-        {
-          if (customVoice != null) 'externalSpeech': true,
-          ..._target(selected),
+      final policy = {
+        'text': question,
+        'role': key.role,
+        'engine': sourceEngine,
+        'attachment': photo != null || recording != null || wav != null,
+        'services': _privateServices,
+        'serviceId': score?['serviceId'],
+        'reading': score?['reading'] == true,
+        'session': score?['session'],
+      };
+      Map? checkCounter([Map? receipt]) {
+        final decision = counterDecision({...policy, 'receipt': ?receipt});
+        if (!current()) throw PlatformException(code: 'cancelled');
+        if (decision?['error'] case final String code) {
+          throw PlatformException(code: code);
+        }
+        return decision;
+      }
+
+      final counter = question.startsWith('/') ? checkCounter() : null;
+      final private = counter != null;
+      Future<Map> readCounter(Map grant) async {
+        final receipt = await _call<Map>('readCounter', {
+          ..._target(key),
           'requestId': request,
-          'text': text.isEmpty ? '请描述这张图片。' : text,
-          if (context.isNotEmpty && supports('chatScene')) 'scene': context,
-          'attachment': ?photo?.token,
-          'recording': ?recording,
-        },
-        (input) {
-          if (!current()) throw PlatformException(code: 'cancelled');
-          if (private) {
-            return _call<Map>('privateCommand', {
-              ...input,
-              'engine': sourceEngine,
-            });
-          }
-          if (input['toolReply'] case final String reply) {
-            return Future.value({'text': reply});
-          }
-          return transport.generate(
-            input: input,
-            engine: sourceEngine,
-            jpeg: jpeg,
-            access: (refresh) {
-              if (!current()) throw PlatformException(code: 'cancelled');
-              return _call<Map>('modelAccess', {
-                ..._target(key),
-                'engine': sourceEngine,
+          'engine': sourceEngine,
+          'session': grant['session'],
+          'serviceId': grant['serviceId'],
+        });
+        if (score?['session'] != grant['session'] ||
+            score?['serviceId'] != grant['serviceId']) {
+          throw PlatformException(code: 'cancelled');
+        }
+        return checkCounter(receipt)!;
+      }
+
+      final context = !private && _sharedLexicon && photo == null
+          ? await _lexiconHint(text, previous)
+          : '';
+      if (!current()) return;
+      final result = private
+          ? await readCounter(counter)
+          : await agent.run(
+              {
+                if (customVoice != null) 'externalSpeech': true,
+                ..._target(selected),
                 'requestId': request,
-                'hasImage': photo != null,
-                if (refresh) 'refresh': true,
-              });
-            },
-            delta: agent.delta,
-          );
-        },
-        (piece) {
-          if (!current()) return;
-          streaming.append(piece);
-        },
-        (step) {
-          if (current()) _step(step);
-        },
-        readContext: () async {
-          if (!current()) throw PlatformException(code: 'cancelled');
-          final history = previous
-              .where((line) => !line.temporary)
-              .toList()
-              .reversed
-              .take(18)
-              .toList()
-              .reversed;
-          final raw = await _call<Map>('roleData', {
-            ..._target(key),
-            'engine': sourceEngine,
-            'text': question,
-            'hasImage': photo != null,
-            'attachment': ?photo?.token,
-          });
-          if (!current()) throw PlatformException(code: 'cancelled');
-          private = raw['private'] == true;
-          if (private) return raw;
-          if (raw['engine'] != sourceEngine) {
-            throw PlatformException(code: 'cancelled');
-          }
-          jpeg = raw['jpeg'] as Uint8List?;
-          if (photo != null && jpeg == null) {
-            throw PlatformException(code: 'invalid');
-          }
-          var examples = const <String>[];
-          if (raw['keywords'] case final Map entries) {
-            final keywords = <String, List<String>>{
-              for (final item in entries.entries)
-                item.key as String: List<String>.from(item.value),
-            };
-            final library = _library ??= ChatLexicon(
-              await rootBundle.loadString(lexiconAsset),
+                'text': text.isEmpty ? '请描述这张图片。' : text,
+                if (context.isNotEmpty && supports('chatScene'))
+                  'scene': context,
+                'attachment': ?photo?.token,
+                'recording': ?recording,
+              },
+              (input) {
+                if (!current()) throw PlatformException(code: 'cancelled');
+                if (input['toolReply'] case final String reply) {
+                  return Future.value({'text': reply});
+                }
+                return transport.generate(
+                  input: input,
+                  engine: sourceEngine,
+                  jpeg: jpeg,
+                  access: (refresh) {
+                    if (!current()) throw PlatformException(code: 'cancelled');
+                    _requireModel(sourceEngine, role: key.role);
+                    return _call<Map>('modelAccess', {
+                      ..._target(key),
+                      'revision': ?input['contextRevision'],
+                      'engine': sourceEngine,
+                      'requestId': request,
+                      'hasImage': photo != null,
+                      if (refresh) 'refresh': true,
+                    });
+                  },
+                  delta: agent.delta,
+                );
+              },
+              (piece) {
+                if (!current()) return;
+                streaming.append(piece);
+              },
+              (step) {
+                if (current()) _step(step);
+              },
+              readContext: () async {
+                if (!current()) throw PlatformException(code: 'cancelled');
+                final history = previous
+                    .where((line) => !line.temporary)
+                    .toList()
+                    .reversed
+                    .take(18)
+                    .toList()
+                    .reversed;
+                final raw = await _call<Map>('roleData', {
+                  ..._target(key),
+                  'engine': sourceEngine,
+                  'hasImage': photo != null,
+                  'attachment': ?photo?.token,
+                });
+                if (!current()) throw PlatformException(code: 'cancelled');
+                if (raw['engine'] != sourceEngine) {
+                  throw PlatformException(code: 'cancelled');
+                }
+                jpeg = raw['jpeg'] as Uint8List?;
+                if (photo != null && jpeg == null) {
+                  throw PlatformException(code: 'invalid');
+                }
+                var examples = const <String>[];
+                if (raw['keywords'] case final Map entries) {
+                  final keywords = <String, List<String>>{
+                    for (final item in entries.entries)
+                      item.key as String: List<String>.from(item.value),
+                  };
+                  final library = _library ??= ChatLexicon(
+                    await rootBundle.loadString(lexiconAsset),
+                  );
+                  final persona =
+                      [
+                        raw['prompt'],
+                        raw['original'],
+                        raw['description'],
+                      ].whereType<String>().firstWhere(
+                        (s) => s.trim().isNotEmpty,
+                        orElse: () => '',
+                      );
+                  examples = library.examples(question, persona, [
+                    for (final line in history)
+                      if (line.role == 'assistant') line.text,
+                  ], keywords);
+                }
+                final search = photo == null
+                    ? await transport.search(raw['searchUrl'], question)
+                    : null;
+                if (!current()) throw PlatformException(code: 'cancelled');
+                return {
+                  ...raw,
+                  'history': [
+                    for (final line in history)
+                      {'role': line.role, 'text': line.text},
+                  ],
+                  if (search != null) 'search': [search],
+                  if (examples.isNotEmpty) 'examples': examples,
+                };
+              },
             );
-            final persona = [raw['prompt'], raw['original'], raw['description']]
-                .whereType<String>()
-                .firstWhere((s) => s.trim().isNotEmpty, orElse: () => '');
-            examples = library.examples(question, persona, [
-              for (final line in history)
-                if (line.role == 'assistant') line.text,
-            ], keywords);
-          }
-          final search = photo == null
-              ? await transport.search(raw['searchUrl'], question)
-              : null;
-          if (!current()) throw PlatformException(code: 'cancelled');
-          return {
-            ...raw,
-            'history': [
-              for (final line in history)
-                {'role': line.role, 'text': line.text},
-            ],
-            if (search != null) 'search': [search],
-            if (examples.isNotEmpty) 'examples': examples,
-          };
-        },
-      );
       if (!current()) throw PlatformException(code: 'cancelled');
       final reply = result['text'] as String;
       if (reply.trim().isEmpty) throw const FormatException();
@@ -1726,9 +1928,40 @@ class Business extends ChangeNotifier {
     }
   }
 
+  String _modelLabel(Map state) {
+    final names = state['models'] as Map?;
+    final label = (names == null ? state['model'] : names[engine]) as String?;
+    if (label != null && label.trim().isNotEmpty) return label;
+    return switch (engine) {
+      'custom' => '自定义 API 未配置',
+      'cloud' => 'PHub 云端',
+      _ => '未安装本地模型',
+    };
+  }
+
+  // Recheck the active account on every credential request, including retry.
+  // A missing provider never implicitly switches the conversation to another.
+  void _requireModel(Object? route, {String? role}) {
+    final error = switch (route) {
+      'local' => localReady ? null : 'model_missing',
+      'custom' => customReady ? null : 'unavailable',
+      'cloud' =>
+        signedIn && cloudReady && !(role?.startsWith('local:') ?? false)
+            ? null
+            : 'unauthorized',
+      _ => 'invalid',
+    };
+    if (error != null) throw PlatformException(code: error);
+  }
+
   Future<void> configure(Map<String, Object?> settings) async {
     final owner = scope;
-    if (settings.containsKey('engine')) await cancel();
+    if (settings.containsKey('engine')) {
+      _requireModel(settings['engine']);
+      await cancel();
+      if (owner != scope) return;
+      _requireModel(settings['engine']);
+    }
     if (owner != scope) return;
     await _call<bool>('settings', settings);
     await refresh();
@@ -1981,13 +2214,68 @@ class Business extends ChangeNotifier {
     }
   }
 
+  // Offers and downloads have separate, owner-scoped handles. A later
+  // query invalidates the older response even when the transport cannot cancel.
+  final _marketReads = <bool, int>{};
+  final _marketRows = <bool, List<StoreItem>>{};
+  final _marketWrites = <(String, String)>{};
+  int _marketSequence = 0;
+
+  StoreItem _marketItem(bool downloaded, String id) {
+    final matches = _marketRows[downloaded]
+        ?.where((row) => row.id == id)
+        .toList();
+    if (id.isEmpty || matches == null || matches.length != 1) {
+      throw PlatformException(code: 'stale_entry');
+    }
+    return matches.single;
+  }
+
   Future<List<StoreItem>> items(
     bool downloaded,
     String query, {
     String? selection,
   }) async {
+    final ticket = ++_marketSequence;
+    _marketReads[downloaded] = ticket;
+    _marketRows.remove(downloaded);
+    final rows = await _listMarket(downloaded, query, selection: selection);
+    if (_marketReads[downloaded] != ticket) {
+      throw PlatformException(code: 'cancelled');
+    }
+    final handles = <String>{};
+    if (rows.any((r) => r.id.isEmpty || !handles.add(r.id))) {
+      throw PlatformException(code: 'invalid');
+    }
+    if (downloaded && rows.any((r) => r.verifiedAt != 0)) {
+      rows.sort((a, b) => b.verifiedAt.compareTo(a.verifiedAt));
+    }
+    _marketRows[downloaded] = List.unmodifiable(rows);
+    return rows;
+  }
+
+  Future<List<StoreItem>> _listMarket(
+    bool downloaded,
+    String query, {
+    String? selection,
+  }) async {
+    if (query.length > 256) throw PlatformException(code: 'invalid');
+    final search = selection == null && !downloaded
+        ? query.trim().toLowerCase()
+        : '';
     final identity = scope;
-    Future<List<StoreItem>> offers(List rows) async {
+    bool matches(Map row) =>
+        search.isEmpty ||
+        ['title', 'description', 'kind', 'id'].any(
+          (key) =>
+              row[key] is String &&
+              (row[key] as String).toLowerCase().contains(search),
+        );
+    Future<List<StoreItem>> offers(List raw) async {
+      if (_closed || scope != identity) {
+        throw PlatformException(code: 'account_changed');
+      }
+      final rows = raw.whereType<Map>().where(matches).toList();
       if (downloaded && !Platform.isAndroid) {
         final copies = await localEntries();
         if (_closed || scope != identity) {
@@ -2007,32 +2295,25 @@ class Business extends ChangeNotifier {
               }, copy: copy),
         ];
       }
-      if (!rows.any((r) => r is Map && r['packageUrl'] is String)) {
-        return rows.map((r) => StoreItem(r as Map)).toList();
+      if (!rows.any((r) => r['packageUrl'] is String)) {
+        return rows.map((r) => StoreItem(r)).toList();
       }
       final copies = {
         for (final e in await localEntries())
-          if (e.release != null) (e.project, e.release): e,
+          if (e.project != null) e.project: e,
       };
       if (_closed || scope != identity) {
         throw PlatformException(code: 'account_changed');
       }
-      return [
-        for (final row in rows.whereType<Map>())
-          StoreItem(
-            row,
-            copy: row['packageUrl'] is String
-                ? copies[(
-                    PublicPackage(
-                      row['packageUrl'],
-                      row['packageRelease'],
-                      row['packageBuild'],
-                    ).project,
-                    row['packageRelease'] as String?,
-                  )]
-                : null,
-          ),
-      ];
+      return rows.map((row) {
+        final item = StoreItem(row);
+        final offer = item.package;
+        if (offer == null || item.ownerOnly) return item;
+        final copy = copies[offer.project];
+        return copy != null && copy.matches(offer)
+            ? StoreItem(row, copy: copy)
+            : item;
+      }).toList();
     }
 
     final data = _call<List>(downloaded ? 'downloads' : 'market', {
@@ -2062,15 +2343,23 @@ class Business extends ChangeNotifier {
     }
     return [
       for (final row in personal.whereType<Map>())
-        if (row['private'] == true) StoreItem(row),
+        if (row['private'] == true && matches(row)) StoreItem(row),
       ...await offers(standard),
     ];
   }
 
-  Future<bool> openPrivate(String id) => _call<bool>('openPrivate', {'id': id});
+  Future<bool> openPrivate(String id) async {
+    if (!signedIn || !_marketItem(false, id).ownerOnly) {
+      throw PlatformException(code: 'unauthorized');
+    }
+    return _call<bool>('openPrivate', {'id': id});
+  }
 
   Future<String> privateTarget(StoreItem item) async {
-    if (!item.ownerOnly || !signedIn || !supports('privateMarket')) {
+    if (!item.ownerOnly ||
+        !signedIn ||
+        !supports('privateMarket') ||
+        _marketItem(false, item.id).target != item.target) {
       throw PlatformException(code: 'unauthorized');
     }
     final target = await _call<String>('openPrivate', {'id': item.id});
@@ -2080,8 +2369,34 @@ class Business extends ChangeNotifier {
     return target;
   }
 
-  Future<bool> changeItem(bool remove, String id) =>
-      _call<bool>(remove ? 'remove' : 'download', {'id': id});
+  Future<bool> changeItem(bool remove, String id) async {
+    final item = _marketItem(remove, id);
+    if (item.ownerOnly ||
+        item.copy != null ||
+        item.package != null ||
+        (!remove && !item.available)) {
+      throw PlatformException(code: 'unavailable');
+    }
+    final key = (scope, id);
+    if (!_marketWrites.add(key)) throw PlatformException(code: 'busy');
+    try {
+      final changed = await _call<bool>(remove ? 'remove' : 'download', {
+        'id': id,
+      });
+      if (changed) {
+        // No in-flight snapshot can describe the newly committed records.
+        _marketReads.clear();
+        _marketRows[remove] = [
+          for (final row in _marketRows[remove] ?? const <StoreItem>[])
+            if (row.id != id) row,
+        ];
+      }
+      return changed;
+    } finally {
+      _marketWrites.remove(key);
+    }
+  }
+
   Future<List<Map>> connectedItems(bool services) async {
     if (services && usesServiceInventory) {
       return ((await _servicePage('list', null))['items'] as List).cast<Map>();
@@ -2093,10 +2408,8 @@ class Business extends ChangeNotifier {
               .where((row) => row['remembered'] == true)
               .toList()
         : (await _call<List>(services ? 'services' : 'devices')).cast<Map>();
-    if (!services &&
-        supports('bleProbe') &&
-        signedIn &&
-        supports('serviceCatalog')) {
+    if (services) return serviceInventory(rows);
+    if (supports('bleProbe') && signedIn && supports('serviceCatalog')) {
       await _catalog.devices.decorate(rows);
       if (owner != scope || _closed) {
         throw PlatformException(code: 'account_changed');

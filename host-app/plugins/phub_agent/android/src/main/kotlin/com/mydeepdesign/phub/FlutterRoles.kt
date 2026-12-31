@@ -168,8 +168,9 @@ internal class FlutterRoles(
                 .onSuccess { reactions.putAll(it) }.onFailure { partial = true }
         }
         checkOwner()
-        val installed = businessRoles(activity, owner).associateBy { it.id }
-        return mapOf("rows" to market.values.map { summary(installed[it.id] ?: it, it.id in installed) },
+        val installed = businessRoles(activity, owner).filter { it.id in market }
+        return mapOf("rows" to market.values.map { summary(it, false) },
+            "installedRows" to installed.map { summary(it, true) },
             "more" to (cursor != null), "partial" to partial)
     }
 
@@ -290,14 +291,14 @@ internal class FlutterRoles(
         val scenario = if (args.containsKey("scenario")) text("scenario", HostChatLimits.MAX_USER_CHARS)
             else edit.card.scenarioEdit
         val card = edit.card.copy(name = name, greeting = text("greeting", 8000),
-            scenarioEdit = scenario.takeUnless { it == edit.card.scenario }.orEmpty())
+            scenarioEdit = scenario)
         val id = card.id
         if (!edit.creating && local(id) != edit.card) throw BusinessFailure("account_changed")
         if (!edit.ready) throw BusinessFailure("avatar_pending")
         val model = edit.model.copy(defaults = edit.model.defaults.copy(
             scale = setting(args, "scale", .55f, 1.65f), motion = setting(args, "motion", .25f, 1f)))
         val live = args["live"] as? Boolean ?: invalid()
-        val out = prefs.edit().putString("prompt:$account:$id", prompt.takeUnless { it.isBlank() || it == original(card).trim() })
+        val out = prefs.edit().putString("prompt:$account:$id", prompt.ifEmpty { null })
             .also { prefsEdit ->
                 val selected = voice(args["voice"])?.key
                 val current = VoiceChoice.role(activity, account, id)?.key
@@ -323,16 +324,15 @@ internal class FlutterRoles(
         if (edit.creating) invalid()
         val db = HostAgentStore(activity, account, "", "")
         val id = edit.card.id
-        if (args["action"] != "memories") {
-            val item = db.experiences(id).firstOrNull { it.id == args["memory"] } ?: invalid()
+        if (args["action"] == "writeMemory") {
             checkOwner()
-            when (args["action"]) {
-                "deleteMemory" -> db.deleteExperience(item.id)
-                "revokeMemory" -> db.modifyExperience(item.id, item.text, false)
-                "approveMemory" -> db.modifyExperience(item.id,
-                    (args["text"] as? String)?.trim()?.takeIf(::validExperience) ?: invalid(), true)
-                else -> invalid()
-            }
+            val deleting = args["delete"] == true
+            val changed = db.writeMemory(id, args["memory"] as? String ?: invalid(),
+                args["expectedText"] as? String ?: invalid(),
+                args["expectedApproval"] as? Boolean ?: invalid(),
+                if (deleting) null else (args["text"] as? String ?: invalid()),
+                if (deleting) false else (args["approved"] as? Boolean ?: invalid()))
+            if (!changed) throw BusinessFailure("busy")
         }
         return mapOf("rows" to db.experiences(id).map {
             mapOf("id" to it.id, "text" to it.text, "approved" to it.approved)
@@ -379,7 +379,7 @@ internal class FlutterRoles(
             "motion" -> withContext(Dispatchers.Main.immediate) {
                 texture?.previewMotion(setting(args, "motion", .25f, 1f), true)
             }
-            "memories", "deleteMemory", "approveMemory", "revokeMemory" -> return memories(edit, args)
+            "memories", "writeMemory" -> return memories(edit, args)
             else -> invalid()
         }
         return emptyMap()
@@ -425,9 +425,9 @@ internal class FlutterRoles(
                     page == "role.directory" && action in setOf("favorite", "like") -> {
                         val card = published(id)
                         val updated = feedback(listOf(card.id), action, args["enabled"] as? Boolean ?: invalid())
-                        reactions[card.id] = updated[card.id] ?: invalid()
-                        val local = known(card.id)
-                        summary(local ?: card, local != null)
+                        val state = updated[card.id] ?: invalid()
+                        reactions[card.id] = state
+                        mapOf("liked" to state.liked, "favorite" to state.favorite, "likes" to state.likes)
                     }
                     page == "role.directory" && action in setOf("install", "update") -> {
                         install(published(id), action == "update")

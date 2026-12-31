@@ -82,13 +82,12 @@ inline void CheckResume(const std::string& saved,const std::string& requested,
 }
 
 namespace wire {
-inline Map PendingAnalysis(const std::string& plan,const std::vector<Hook>& hooks,bool prepared,bool available) {
-  const auto mode=RestoreMode(plan,hooks,prepared,available);
-  if (mode==Restore::invalid) return {};
+inline Map AnalysisJournal(const std::string& plan) {
+  if (plan.empty() || plan=="0" || (plan.size()-1)%64 ||
+      (plan[0]!='0' && plan[0]!='1')) return {};
   List selected;
   for (size_t i=1;i<plan.size();i+=64) selected.emplace_back(plan.substr(i,64));
   Map row{{V("sound"),V(plan[0]=='1')},{V("plugins"),V(std::move(selected))}};
-  if (mode==Restore::reuseAudio) row[V("reuseAudio")]=V(true);
   return row;
 }
 template<class T> const T& PlanField(const Map& fields,const std::string& key) {

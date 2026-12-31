@@ -37,15 +37,6 @@ class WatchToolsTest {
         assertTrue(http.isCanceled())
     }
 
-    @Test fun preparationKeepsTheSharedFrameContractAndBoundsContext() {
-        val prompt = VideoPrepAgent.preparationPrompt("语".repeat(451), "段".repeat(201))
-        for (rule in listOf("video_inspect", "focus", "帧编号", "summary", "cues", "前段摘要仅供衔接")) {
-            assertTrue(rule, prompt.contains(rule))
-        }
-        assertTrue(prompt.contains("语".repeat(450)) && !prompt.contains("语".repeat(451)))
-        assertTrue(prompt.endsWith("段".repeat(200)) && !prompt.contains("段".repeat(201)))
-    }
-
     @Test fun signedResourcesStayProtectedInSelectedFields() {
         val raw = """{"data":{"items":[{"url":"//cdn.example.org/a.json?auth_key=secret"}]}}"""
         assertThrows(IllegalArgumentException::class.java) {

@@ -75,6 +75,30 @@ void main() {
         ),
       );
       expect(entry.id, isNot(copy.id));
+      final restored = (await library.list()).singleWhere(
+        (e) => e.id == copy.id,
+      );
+      expect(restored.build, 'build');
+      expect(
+        restored.matches(
+          PublicPackage(
+            'https://example.com/distribution/v1/apps/project/manifest',
+            'release',
+            'other',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        restored.matches(
+          PublicPackage(
+            'https://example.com/distribution/v1/apps/project/manifest',
+            'release',
+            'build',
+          ),
+        ),
+        isTrue,
+      );
       final args = await library.launch(entry);
       expect(jsonDecode(args['manifest'] as String)['networkHosts'], [
         'api.example.com',

@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 /** Only the host sees credentials, local model files, images and cancellation handles. */
 internal object RigWatchTurn {
-    data class Reply(val text: String, val bullet: Boolean)
+    data class Reply(val text: String, val bullet: Boolean, val tool: JSONObject?)
 
     fun run(input: JSONObject, call: HostChatCall, model: (JSONObject) -> JSONObject): Reply {
         check(VideoPrepAgent.available && !call.isCancelled)
@@ -22,7 +22,7 @@ internal object RigWatchTurn {
             model(JSONObject().put("messages", messages).put("stream", false))
         }.invoke(input.put("mode", "watch"))
         check(invoked && !call.isCancelled && !result.has("error"))
-        return Reply(result.getString("text"), result.getBoolean("bullet"))
+        return Reply(result.getString("text"), result.getBoolean("bullet"), result.optJSONObject("tool"))
     }
 
     fun local(owner: Activity, body: JSONObject, call: HostChatCall, auto: Boolean,

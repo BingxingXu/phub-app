@@ -79,8 +79,9 @@ for file in (out/'sdk').rglob('*.replay'):
 assert len(cases)==2 and all(len(case['expected'])==9 for case in cases)
 (out/'cases.json').write_text(json.dumps(cases))
 PY
-swiftc -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
-  native/distribution/{ReviewedApp,generated/Catalog}.swift macos/Runner/MacReplays.swift \
+bash ../native/rig-runtime/agent-dylib.sh "${PHUB_RIG_LIB:-../native/rig-runtime/target/debug/libphub_rig_runtime.a}" "$out/libPHubRig.dylib"
+swiftc -D PHUB_TASK_TEST -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
+  native/distribution/{ReviewedApp,generated/Catalog}.swift macos/Runner/{MacAccount,MacReplays}.swift \
   native/tests/ReplayFormat.swift -o "$out/replay"
 "$out/replay" "$out"
 python3 -B windows/helpers/review.py "$out"

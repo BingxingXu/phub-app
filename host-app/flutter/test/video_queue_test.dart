@@ -43,6 +43,92 @@ void main() {
     return queue;
   }
 
+  test('local journals only reuse current scores and reject replaced or unprepared hooks', () async {
+    state.addAll({
+      'mediaVersion': 2,
+      'analysisExtensions': [
+        {'id': 'voices', 'digest': 'rev1', 'audio': true},
+        {
+          'id': 'script',
+          'digest': 'rev2',
+          'inputs': ['words'],
+        },
+      ],
+    });
+    final journal = {
+      'sound': false,
+      'plugins': ['rev1'],
+    };
+    clip.addAll({'local': true, 'active': false, 'analysisJournal': journal});
+    final queue = start();
+    Future<Map> read() async =>
+        ((await queue.call({'action': 'read'}))['videos'] as List).single;
+    expect((await read())['pendingAnalysis'], isNull);
+    clip['audioReusable'] = true;
+    final resumed = await read();
+    expect(resumed.containsKey('analysisJournal'), false);
+    expect(resumed['pendingAnalysis'], {...journal, 'reuseAudio': true});
+    clip['analysisJournal'] = {
+      ...journal,
+      'plugins': ['rev2'],
+    };
+    expect((await read())['pendingAnalysis'], isNull);
+    clip['prep'] = {'ready': true};
+    expect((await read())['pendingAnalysis'], clip['analysisJournal']);
+    for (final ids in [
+      ['rev1', 'rev1'],
+      ['rev3'],
+      ['voices'],
+    ]) {
+      clip['analysisJournal'] = {...journal, 'plugins': ids};
+      expect((await read())['pendingAnalysis'], isNull);
+    }
+    clip.remove('analysisJournal');
+    clip['pendingAnalysis'] = journal;
+    final denied = await read();
+    expect(denied['pendingAnalysis'], isNull);
+    expect(denied['interruptedAnalysis'], isTrue);
+  });
+
+  test('shared track presentation resolves digests and hides stale recovery during preparation', () async {
+    state.addAll({
+      'mediaVersion': 2,
+      'analysisExtensions': [
+        {'id': 'sound', 'name': '声音分析', 'digest': 'audio'},
+        {'id': 'analysis', 'name': '镜头', 'digest': 'abc'},
+      ],
+    });
+    clip.addAll({
+      'local': true,
+      'active': false,
+      'prep': {'stage': 'prepare'},
+      'pendingAnalysis': {
+        'plugins': ['abc'],
+      },
+      'resultSources': [
+        'audio',
+        'abc',
+        'abc',
+        {'id': 'deleted', 'name': '旧分析'},
+        'unknown12',
+      ],
+    });
+    final queue = start();
+    Future<Map> read() async =>
+        ((await queue.call({'action': 'read'}))['videos'] as List).single;
+    final row = await read();
+    expect(row['pendingAnalysis'], isNull);
+    expect(row['producers'], [
+      {'id': 'sound', 'name': '声音分析'},
+      {'id': 'analysis', 'name': '镜头'},
+      {'id': 'deleted', 'name': '旧分析'},
+      {'id': 'unknown12', 'name': '已移除的扩展 · unknown1'},
+    ]);
+    clip.remove('prep');
+    expect((await read())['pendingAnalysis'], clip['pendingAnalysis']);
+    expect(clip.containsKey('producers'), false);
+  });
+
   testWidgets(
     'cancelling during a legacy progress read prevents the second stage',
     (t) async {

@@ -19,6 +19,7 @@ mod role_context;
 mod search;
 mod skill;
 mod skill_session;
+mod host;
 mod tasks;
 pub use skill_session::{phub_skill_free, phub_skill_start, phub_skill_step};
 pub use tasks::{phub_task_call, phub_task_free};
@@ -50,7 +51,8 @@ impl Drop for Scope {
         HOST.set(None)
     }
 }
-fn exchange(req: Value) -> io::Result<Value> {
+fn exchange(mut req: Value) -> io::Result<Value> {
+    video::prepare_model(&mut req)?;
     if let Some(result) = game::intercept(&req) {
         return result;
     }
@@ -277,6 +279,9 @@ pub unsafe extern "C" fn phub_rig_run(
         let result = serde_json::from_slice::<Value>(request)
             .map_err(|_| "invalid")
             .and_then(|req| {
+                if req["mode"] == "videoPlan" {
+                    return video::plan(&req);
+                }
                 if req["mode"] == "coach" {
                     return coach::step(req);
                 }

@@ -16,8 +16,14 @@ inc="${JSON_INCLUDE:-$PWD/.cache/include}"
 flags=(-std=c++17 -Wall -Wextra -Werror -isystem "$inc" -I"$out")
 "${CXX:-c++}" "${flags[@]}" tests/storage_schema.cpp -o "$out/schema"
 "$out/schema"
+rig_libs=("${PHUB_RIG_LIB:-../../native/rig-runtime/out/libphub_rig_runtime.a}")
+if [[ $(uname -s) == Darwin ]]; then
+  rig_libs+=(-framework CoreFoundation -framework Security -Wl,-dead_strip)
+else
+  rig_libs+=(-ldl -lpthread -lm)
+fi
 echo 'PASS storage schema isolation'
-"${CXX:-c++}" "${flags[@]}" tests/owner_market.cpp -o "$out/owner"
+"${CXX:-c++}" "${flags[@]}" tests/owner_market.cpp "${rig_libs[@]}" -o "$out/owner"
 "$out/owner"
 "${CXX:-c++}" "${flags[@]}" tests/installed_icons.cpp -o "$out/icons"
 "$out/icons"
@@ -25,12 +31,6 @@ echo 'PASS storage schema isolation'
 "$out/roles"
 "${CXX:-c++}" "${flags[@]}" helpers/lynx/game_session_test.cpp -o "$out/game"
 "$out/game"
-rig_libs=("${PHUB_RIG_LIB:-../../native/rig-runtime/out/libphub_rig_runtime.a}")
-if [[ $(uname -s) == Darwin ]]; then
-  rig_libs+=(-framework CoreFoundation -framework Security -Wl,-dead_strip)
-else
-  rig_libs+=(-ldl -lpthread -lm)
-fi
 "${CXX:-c++}" "${flags[@]}" tests/game_protocol.cpp "${rig_libs[@]}" -o "$out/protocol"
 "$out/protocol"
 echo 'PASS game sessions, replay projection and Godot status'

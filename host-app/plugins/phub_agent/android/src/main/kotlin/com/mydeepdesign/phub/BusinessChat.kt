@@ -137,13 +137,15 @@ internal class BusinessChat(
         checkOwner()
         val local = installed()
         val engine = engine()
-        val model = when {
-            engine == "custom" -> HostCustomModel(activity, owner.local).saved?.model ?: "自定义 API 未配置"
-            engine == "cloud" -> preferences.getString("model-$account", null) ?: "PHub 云端"
-            else -> (local?.spec ?: LocalFiles.qwen).description
-        }
+        val custom = HostCustomModel(activity, owner.local).saved
         mapOf(
-            "engine" to engine, "model" to model,
+            "engine" to engine,
+            "models" to mapOf(
+                "local" to local?.spec?.description.orEmpty(),
+                "custom" to custom?.model.orEmpty(),
+                "cloud" to preferences.getString("model-$account", null).orEmpty(),
+            ),
+            "customReady" to (custom != null),
             "cloudReady" to cloud,
             "localReady" to (local != null),
             "voice" to preferences.getBoolean(voiceKey, true),
@@ -355,6 +357,9 @@ internal class BusinessChat(
         return selected
     }
 
+    private fun revision(card: HostCharacter, edit: String?): String =
+        HostServicePolicy.sha256Hex(org.json.JSONObject(card.chatRoleData(edit)).toString().toByteArray())
+
     private fun roleData(args: Map<*, *>): Map<String, Any> {
         checkOwner()
         val card = role(args)
@@ -374,6 +379,7 @@ internal class BusinessChat(
         }
         checkOwner()
         return card.chatRoleData(edit).toMutableMap().apply {
+            put("revision", revision(card, edit))
             put("engine", selected)
             put("searchUrl", RigSearch(activity, account).searchUrl())
             put("memories", memories)
@@ -395,6 +401,10 @@ internal class BusinessChat(
                     if (request.call.isCancelled) throw HostChatCancelledException()
                     if (HostOwner.read(activity) != owner) throw BusinessFailure("account_changed")
                     selectedEngine(args)
+                    val current = role(args)
+                    if (args["revision"] != revision(current, rolePromptEdit(activity, account, current.id))) {
+                        throw HostChatCancelledException()
+                    }
                 }
                 verify()
                 val card = role(args)

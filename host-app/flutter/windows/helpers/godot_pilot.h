@@ -190,9 +190,11 @@ class GodotPilot {
         if (consent==Consent::companion) {
           listening_=true;
           Say(L"陪玩已开启，切出游戏自动停止");
-        } else if (!work_ && Active() && page.Arm()) {
+        } else if (!work_ && Active()) {
+          const auto timeout=page.Arm();
+          if (!timeout) return {};
           waiting_=true;
-          pauseUntil_=now+3000;
+          pauseUntil_=now+timeout;
           Show(L"等待游戏暂停",L"取消帮玩");
           return "pause\n";
         }

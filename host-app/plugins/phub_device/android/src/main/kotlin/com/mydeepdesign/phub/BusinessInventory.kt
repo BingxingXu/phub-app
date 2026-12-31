@@ -55,26 +55,19 @@ internal class BusinessInventory(
         val names = installedServiceNames(context, account)
         val info = context.getSharedPreferences("installed-service-info:$account", Context.MODE_PRIVATE)
         val installed = HostServiceBroker.get(context).installer.inventory(account)
-        val records = installed.map { it.first }
-        val pair = legacyDevicePair(records)
-        val counterpart = pair?.market
-        val legacy = pair?.local
         val bindings = BindingStore(context).load(account).groupBy { it.serviceId }
         for ((record, enabled) in installed) {
-            if (counterpart != null && record == legacy) continue
             if (record.accountId != account || record.serviceId in setOf(HostAvatarService.ID, VideoService.ID)) continue
             val title = inventoryTitle(names[record.serviceId], tr(R.string.host_installed_miniservice))
             val version = inventoryTitle(record.version, "—")
             val device = record.deviceProfileFile.isNotEmpty()
-            val description = info.getString("${record.serviceId}.description", null)?.takeIf { it.isNotBlank() }
-                ?: if (device) "蓝牙设备服务，配对后供已授权的小程序调用。" else "供已授权的小程序调用的本地服务。"
-            val previous = if (record == counterpart && legacy != null) {
-                mapOf("legacyId" to handle("service", legacy.installationId), "legacyVersion" to legacy.version)
-            } else emptyMap()
+            val description = info.getString("${record.serviceId}.description", null).orEmpty()
             val selected = if (device) HostServiceBroker.get(context).installer.deviceEnabled(account, record.serviceId) else enabled
             val bound = bindings[record.serviceId].orEmpty()
                 .map { handle("device", it.deviceId) }
-            add(row("service", record.installationId, title, description, selected) + previous +
+            add(row("service", record.installationId, title, description, selected) +
+                mapOf("retired" to (LEGACY_DEVICE_SERVICE_ID.isNotEmpty() && record.serviceId == LEGACY_DEVICE_SERVICE_ID),
+                    "apiDigest" to record.apiDigest, "profileDigest" to record.profileDigest) +
                 mapOf("bound" to bound, "canEnable" to device) +
                 mapOf("version" to version, "apiVersion" to record.apiVersion, "device" to device,
                     "publisher" to info.getString("${record.serviceId}.publisher", null).orEmpty()))

@@ -37,11 +37,6 @@ internal data class HostDownloadRecord(
     val nativeCanvas: Boolean = false,
 )
 
-internal data class HostDownloadedEntry(
-    val record: HostDownloadRecord,
-    val present: Boolean,
-)
-
 internal data class HostDeleteOutcome(
     val record: HostDownloadRecord?,
     val payloadDeleted: Boolean,

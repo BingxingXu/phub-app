@@ -1,9 +1,11 @@
 import '../strings.dart';
 import '../widgets/host_glass.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../services/account_policy.dart';
 import '../services/business.dart';
 import 'profile_route.dart';
 
@@ -400,8 +402,7 @@ class _AccountPageState extends State<_AccountPage> {
     if (busy || !current) return;
     final address = email.text.trim();
     if (!google) {
-      final validation =
-          !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(address)
+      final validation = !validEmail(address)
           ? context.tr('请输入有效邮箱。')
           : mode != 'recover' && password.text.isEmpty
           ? context.tr('请输入密码。')
@@ -476,7 +477,9 @@ class _AccountPageState extends State<_AccountPage> {
             suffixIcon: IconButton(
               tooltip: reveal ? context.tr('隐藏密码') : context.tr('显示密码'),
               onPressed: busy ? null : () => setState(() => reveal = !reveal),
-              icon: Icon(reveal ? CupertinoIcons.eye_slash : CupertinoIcons.eye),
+              icon: Icon(
+                reveal ? CupertinoIcons.eye_slash : CupertinoIcons.eye,
+              ),
             ),
           ),
           onSubmitted: (_) => submit(),

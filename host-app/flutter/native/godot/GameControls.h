@@ -64,12 +64,13 @@ struct GameControls : std::enable_shared_from_this<GameControls> {
     void playOnce() {
         if (!agent.companionAllowed || expected || !foreground() || !page.visible || state.paused || !state.actions.count) return;
         [agent invoke:@"agentCompanion" arguments:@[@"invalidate",@""] reply:^(NSDictionary *){}];
-        expected = state.revision + 1;
+        expected = state.arm();
+        if (!expected) return;
         auto weak = weak_from_this();
         uint64_t current = ++ticket;
         send(@"pause");
         change();
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, state.timeoutMs*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             auto owner = weak.lock();
             if (!owner || owner->ticket != current || !owner->expected || owner->deciding) return;
             owner->stop();
@@ -94,13 +95,19 @@ struct GameControls : std::enable_shared_from_this<GameControls> {
             else { legacyEvent(); change(); }
             return;
         }
-        if (deciding || !foreground() || !state.paused || state.revision != expected || !state.actions.count) {
+        if (deciding || !foreground() || !state.decision) {
             stop();
             return;
         }
         deciding = true;
         auto weak = weak_from_this();
         uint64_t current = ticket;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, state.timeoutMs*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            auto owner = weak.lock();
+            if (!owner || owner->ticket != current || !owner->deciding) return;
+            owner->stop();
+            owner->change(@"操作超时");
+        });
         NSDictionary *input = @{@"observation":state.fields[@"observation"], @"actions":state.actions};
         NSData *bytes = [NSJSONSerialization dataWithJSONObject:input options:0 error:nil];
         NSString *packet = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
@@ -109,17 +116,13 @@ struct GameControls : std::enable_shared_from_this<GameControls> {
             if (!owner || owner->ticket != current) return;
             auto &game = owner->state;
             NSString *key = reply[@"actionId"];
-            bool legal = [reply[@"ok"] boolValue] && [key isKindOfClass:NSString.class] &&
-                game.consume(owner->expected,key,owner->agent.companionAllowed && owner->foreground());
-            if (!game.resume()) legal = false;
+            NSString *command = [reply[@"ok"] boolValue] && [key isKindOfClass:NSString.class]
+                ? game.commit(owner->expected,key,owner->agent.companionAllowed && owner->foreground()) : nil;
+            const bool legal = game.resume() && command != nil;
             owner->expected = 0;
             owner->deciding = false;
             ++owner->ticket;
-            if (legal) {
-                // IDs have passed the ASCII allowlist. No prompts or model
-                // output are serialized onto the engine control channel.
-                owner->send([NSString stringWithFormat:@"{\"type\":\"act\",\"seq\":%lld,\"id\":\"%@\"}",game.revision,key]);
-            }
+            if (legal) owner->send(command);
             owner->send(@"resume");
             owner->change(legal ? nil : @"本次未操作");
         }];

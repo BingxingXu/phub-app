@@ -17,6 +17,18 @@ fn required<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 
 fn run(v: &Value) -> Result<Value> {
     let op = required(v, "op")?;
+    if op == "videoCheckpoint" {
+        return Ok(super::video::checkpoint(v).unwrap_or(Value::Null));
+    }
+    if op == "counter" {
+        return Ok(counter(v).unwrap_or_else(|code| json!({"error":code})));
+    }
+    if op == "roleMemory" {
+        return Ok(super::role_context::memory(v).unwrap_or_else(|| json!({"error":"invalid"})));
+    }
+    if op == "roleEdit" {
+        return Ok(super::role_context::edit(v).unwrap_or_else(|error| json!({"error":error})));
+    }
     if op == "context" {
         return Ok(super::role_context::chat(v).unwrap_or_else(|error| json!({"error":error})));
     }
@@ -166,4 +178,55 @@ pub unsafe extern "C" fn phub_chat_free(p: *mut c_char) {
     if !p.is_null() {
         drop(unsafe { CString::from_raw(p) });
     }
+}
+
+/// Only trusted host metadata is accepted here. The score tool cannot supply
+/// a template, select a worker, or substitute another worker's receipt.
+fn counter(v: &Value) -> std::result::Result<Value, &'static str> {
+    let text = v["text"].as_str().ok_or("invalid")?.trim();
+    let rows = v["services"].as_array().ok_or("invalid")?;
+    let exact = rows.iter().find(|s| s["command"] == text);
+    let Some(row) = exact else {
+        if text.eq_ignore_ascii_case("/score")
+            || rows.iter().any(|s| {
+                s["command"]
+                    .as_str()
+                    .is_some_and(|c| c.eq_ignore_ascii_case(text))
+            })
+        {
+            return Err("unavailable");
+        }
+        return Ok(Value::Null);
+    };
+    if v["attachment"] != false {
+        return Err("invalid");
+    }
+    if v["engine"] != "local" || v["role"] != "phub.builtin.xiaopi" {
+        return Err("score_local_only");
+    }
+    let id = row["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("invalid")?;
+    if v["serviceId"] != id
+        || v["reading"] != true
+        || v["session"].as_str().is_none_or(str::is_empty)
+    {
+        return Err("score_grant_required");
+    }
+    if let Some(receipt) = v.get("receipt") {
+        let value = receipt["value"].as_i64().ok_or("failed")?;
+        let min = row["minimum"].as_i64().ok_or("failed")?;
+        let max = row["maximum"].as_i64().ok_or("failed")?;
+        let answer = value.to_string();
+        let template = row["reply"]
+            .as_str()
+            .filter(|s| s.matches("{0}").count() == 1)
+            .ok_or("failed")?;
+        if !(min..=max).contains(&value) || receipt["answer"] != answer {
+            return Err("failed");
+        }
+        return Ok(json!({"text":template.replace("{0}",&answer),"temporary":true}));
+    }
+    Ok(json!({"serviceId":id,"session":v["session"]}))
 }

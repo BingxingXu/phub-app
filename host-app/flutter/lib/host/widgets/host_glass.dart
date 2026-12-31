@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../strings.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -96,9 +97,8 @@ class HostAppBar extends StatelessWidget implements PreferredSizeWidget {
       title: Semantics(
         header: true,
         child: DefaultTextStyle(
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.w700),
+          style: Theme.of(context).textTheme.titleMedium!
+              .copyWith(fontWeight: FontWeight.w700),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           child: title,
@@ -589,8 +589,9 @@ class HomeHeader extends StatelessWidget {
     this.open, {
     super.key,
     this.downloads,
+    this.replays,
   });
-  final VoidCallback? downloads;
+  final VoidCallback? downloads, replays;
   final String title, market;
   final VoidCallback? open;
 
@@ -608,6 +609,18 @@ class HomeHeader extends StatelessWidget {
             ),
           ),
         ),
+        if (replays != null) ...[
+          HostPanel(
+            shape: const LiquidOval(),
+            child: IconButton(
+              tooltip: context.tr('对局回放'),
+              onPressed: replays,
+              color: Theme.of(context).colorScheme.primary,
+              icon: const Icon(CupertinoIcons.play_circle),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
         if (downloads != null) ...[
           HostPanel(
             shape: const LiquidOval(),

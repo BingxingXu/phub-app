@@ -16,6 +16,7 @@ path=folder/'review.json'
 path.write_text(json.dumps([row]))
 (folder/'Catalog.swift').write_text(dict(generated(load(path)))[GENERATED/'Catalog.swift'])
 PY
-swiftc -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/Catalog.swift" \
+bash ../native/rig-runtime/agent-dylib.sh "${PHUB_RIG_LIB:-../native/rig-runtime/target/debug/libphub_rig_runtime.a}" "$out/libPHubRig.dylib"
+swiftc -D PHUB_TASK_TEST -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/Catalog.swift" \
   macos/Runner/{MacAccount,HostScanner}.swift native/tests/OwnerMarketTests.swift -o "$out/test"
 "$out/test"

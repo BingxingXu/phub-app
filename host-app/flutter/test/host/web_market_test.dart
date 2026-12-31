@@ -250,6 +250,12 @@ void main() {
       await mount(t);
       await tab(t, section);
       await tap(t, find.byTooltip(title));
+      if (target == 'apps') {
+        expect(arguments('webMarket'), isEmpty);
+        expect(arguments('market').single['scope'], owner);
+        expect(arguments('hostAccount'), isEmpty);
+        return;
+      }
       expect(arguments('webMarket'), [
         {'tab': target, 'scope': owner},
       ]);
@@ -267,14 +273,15 @@ void main() {
     expect(find.text('下载管理'), findsNothing);
     await tab(t, '应用');
     await tap(t, find.byTooltip('应用市场'));
-    expect(arguments('webMarket'), hasLength(1));
-    await tap(t, find.byTooltip('下载管理'));
+    expect(arguments('webMarket'), isEmpty);
+    expect(arguments('market'), hasLength(1));
+    await tap(t, find.text('下载管理'));
     expect(arguments('downloads'), hasLength(1));
-    await tap(t, find.text('应用市场'));
-    expect(arguments('webMarket').map((a) => a['tab']), ['apps', 'apps']);
-    expect(arguments('downloads'), hasLength(2));
     expect(find.text('还没有下载的应用'), findsOneWidget);
-    expect(arguments('market'), isEmpty);
+    await tap(t, find.text('应用市场'));
+    expect(arguments('market'), hasLength(2));
+    await tap(t, find.text('浏览完整市场'));
+    expect(arguments('webMarket').single['tab'], 'apps');
   });
 
   testWidgets('role updates are explicit and keep the existing conversation', (
@@ -411,6 +418,7 @@ void main() {
     await mount(t);
     await tab(t, '应用');
     await tap(t, find.byTooltip('应用市场'));
+    await tap(t, find.text('浏览完整市场'));
     await tap(t, find.widgetWithText(FilledButton, '新建独立对话'));
     expect(arguments('hostRoles').map((a) => a['action']), ['select']);
     expect(arguments('newThread'), isEmpty);

@@ -106,7 +106,8 @@ queue.async {
 precondition(done.wait(timeout:.now()+5) == .success)
 print("PASS market approval preflight, bounded payload and withdrawn approval")
 SWIFT
-swiftc macos/Runner/{MacAccount,PublicMarket}.swift -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/"{Catalog,main}.swift -o "$out/apple"
+bash ../native/rig-runtime/agent-dylib.sh "${PHUB_RIG_LIB:-../native/rig-runtime/target/debug/libphub_rig_runtime.a}" "$out/libPHubRig.dylib"
+swiftc -D PHUB_TASK_TEST macos/Runner/{MacAccount,PublicMarket}.swift -module-cache-path ios/.generated/roles/cache native/distribution/ReviewedApp.swift "$out/"{Catalog,main}.swift -o "$out/apple"
 args=(python3 -B native/distribution/approval.py "$out/desktop.json" "$out/approval.json" "$out")
 "${args[@]}" > "$out/input"
 openssl dgst -sha256 -sign "$out/test.key" -out "$out/signature" "$out/input"

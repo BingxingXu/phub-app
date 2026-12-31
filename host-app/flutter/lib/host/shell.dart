@@ -207,9 +207,6 @@ class _HostShellState extends ConsumerState<HostShell>
   }
 
   Future<void> store([bool downloads = false]) async {
-    if (!downloads && b.supports('webMarket')) {
-      return b.openNativePage('market');
-    }
     final scope = b.scope;
     await pushProfilePage<void>(
       context,

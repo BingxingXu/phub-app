@@ -311,11 +311,223 @@ class FlutterRuntimeTest {
         }
     }
 
+    /** Read-only flows from the normal isolated guest shell. No BLE scan or device grants. */
+    @Test fun sharedHostPages() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
+        check(documents().isEmpty() && engines() == 0)
+        inst.uiAutomation.serviceInfo
+        val home = launch()
+        fun shown(label: String) = visibleNodes(home).any { it.hasLabel(label, false) }
+        fun back(label: String) {
+            main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+            await("back to $label") { shown(label) }
+        }
+        try {
+            await("guest inbox") { shown("我的角色") }
+            click(home, "设备", exact = true)
+            await("service inventory") { shown("已安装的服务") && shown("视频服务") }
+            trace("SHARED services and device inventory")
+            click(home, "我的", exact = true)
+            click(home, "账号管理")
+            await("guest account") { shown("未登录") && shown("登录") }
+            click(home, "登录", exact = true)
+            // Flutter exposes field labels as hintText on recent Android versions.
+            await("login form") {
+                val fields = visibleNodes(home).filter { it.isEditable && it.isEnabled }
+                fields.size == 2 && fields.any { it.isPassword } && shown("登录 PHub")
+            }
+            back("未登录")
+            back("外观")
+            trace("SHARED guest account and login form")
+            click(home, "外观")
+            await("appearance options") { shown("跟随系统") && shown("深色") && shown("浅色") }
+            back("账号管理")
+            click(home, "语言")
+            await("language options") { shown("English") && shown("简体中文") }
+            back("账号管理")
+            trace("SHARED appearance and language")
+            openApps(home)
+            click(home, "下载管理")
+            await("download list") { shown("还没有下载的应用") || shown("左滑应用可移除下载") }
+            check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
+            trace("SHARED scoped download list")
+        } finally {
+            main { if (!home.isDestroyed && !home.isFinishing) home.finish() }
+            await("host pages closed") { main { home.isDestroyed } && engines() == 0 }
+        }
+    }
+
+    @Test fun sharedMarketAndReplay() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        check(HostOwner.read(app) == HostOwner(HOST_GUEST, null) && engines() == 0)
+        inst.uiAutomation.serviceInfo
+        val archive = HostAgentStore(app, HOST_GUEST, agentId(), "fixture")
+        // The store has a retention cap. Never displace even one existing game.
+        val fixture = if (archive.replays().isEmpty()) {
+            val title = "回放验证"
+            val handle = archive.create(org.json.JSONObject(), org.json.JSONObject().put("title", title))
+            archive.finish(handle.getString("handle"), org.json.JSONObject().put("label", "记录完成"))
+            archive.replays().single { it.title == title }.game
+        } else null
+        val home = launch()
+        fun shown(label: String, exact: Boolean = false) = visibleNodes(home).any { it.hasLabel(label, exact) }
+        try {
+            openApps(home)
+            click(home, "应用市场")
+            await("live catalog") { shown("探索市场") && (shown("下载", true) || shown("打开", true)) }
+            trace("P1 Flutter catalog with live offers")
+            click(home, "下载管理")
+            await("download inventory") { shown("还没有下载的应用") || shown("左滑应用可移除下载") }
+            trace("P1 download inventory")
+            main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+            click(home, "对局回放")
+            if (fixture != null) {
+                click(home, "回放验证")
+                await("public replay") { shown("查看总结") && shown("记录完成") }
+                trace("P1 public replay detail")
+            } else {
+                await("replay list") { shown(archive.replays().first().title) }
+                trace("P1 existing replay list")
+            }
+        } finally {
+            main { if (!home.isDestroyed) home.finish() }
+            if (fixture != null) archive.deleteReplay(fixture, false)
+        }
+    }
+
+    // Only an empty, isolated guest library can be used for this live download.
+    @Test fun downloadRoundTrip() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveDownload") == "true")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        check(HostOwner.read(app) == HostOwner(HOST_GUEST, null) && engines() == 0)
+        val library = HostDownloadStore(app)
+        check(library.load(HOST_GUEST).isEmpty())
+        inst.uiAutomation.serviceInfo
+        val home = launch()
+        fun shown(label: String) = visibleNodes(home).any { it.hasLabel(label, false) }
+        try {
+            openApps(home)
+            click(home, "应用市场")
+            click(home, "下载", exact = true)
+            await("download result") { check(!shown("重试")); shown("安装完成") }
+            val copy = library.load(HOST_GUEST).single()
+            check(library.isPresent(copy))
+            trace("P1 signed payload verified and recorded")
+            click(home, "完成", exact = true)
+            await("installed offer") { visibleNodes(home).any { it.hasLabel("打开", true) } }
+            click(home, "下载管理")
+            await("stored copy") { shown(copy.name) && shown("左滑应用可移除下载") }
+            check(library.load(HOST_GUEST).single() == copy)
+            await("remove action") {
+                visibleNodes(home).firstOrNull { it.isDismissable }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_DISMISS) == true
+            }
+            await("confirm removal") { shown("仅移除下载文件") }
+            click(home, "移除", exact = true)
+            await("empty library") { shown("还没有下载的应用") }
+            check(library.load(HOST_GUEST).isEmpty())
+            trace("P1 downloads and confirmed removal")
+        } finally {
+            main { if (!home.isDestroyed) home.finish() }
+        }
+    }
+
+    // Opt-in only. Read two lines from a private FIFO in the isolated debug app sandbox.
+
+    @Test fun accountRoundTrip() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveAccount") == "true")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        val input = File(app.cacheDir, "account-round-trip")
+        val values = try {
+            check(android.system.OsConstants.S_ISFIFO(android.system.Os.lstat(input.path).st_mode))
+            input.readLines()
+        } finally { check(input.delete()) }
+        check(values.size == 2 && values.all { it.isNotBlank() })
+        val store = HostSessionStore(app)
+        check(store.load() == null && engines() == 0)
+        val remembered = store.lastLocalAccountId()
+        inst.uiAutomation.serviceInfo
+        var home = launch()
+        fun shown(label: String) = visibleNodes(home).any { it.hasLabel(label, false) }
+        fun recreated() {
+            await("new owner engine") {
+                val live = main {
+                    androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                        .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+                        .singleOrNull { it.javaClass.name == flutter && it !== home }
+                }
+                if (live == null || !main { live.hasWindowFocus() }) false else {
+                    home = live
+                    true
+                }
+            }
+        }
+        try {
+            click(home, "我的", exact = true)
+            click(home, "账号管理")
+            click(home, "登录", exact = true)
+            await("login") { shown("登录 PHub") && visibleNodes(home).count { it.isEditable && it.isEnabled } == 2 }
+            for ((i,value) in values.withIndex()) {
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+                }
+                fun field() = visibleNodes(home).singleOrNull { it.isEditable && it.isEnabled && it.isPassword == (i == 1) }
+                await("focus login field $i") {
+                    val node = field() ?: return@await false
+                    if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    node.isFocused
+                }
+                await("set login field $i") { field()?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) == true }
+                if (i == 0) await("email entered") { field()?.text?.contains(value) == true }
+                SystemClock.sleep(350)
+            }
+            trace("P1 login form filled")
+            click(home, "登录", exact = true)
+            await("session persisted") {
+                val errors = listOf("请输入有效邮箱", "请输入密码", "无法登录", "网络不可用", "请求过于频繁", "请检查输入", "操作失败")
+                errors.firstOrNull { shown(it) }?.let { error("Login page: $it") }
+                store.load() != null
+            }
+            recreated()
+            trace("P1 login and owner change")
+            val client = HostAuthClient(requireNotNull(hostClientConfig.authOrigin), hostClientConfig.authKey, store)
+            val session = checkNotNull(client.restore())
+            val fresh = client.refreshAfterUnauthorized(session.accessToken)
+            check(session.userId == fresh.userId && session.loginId == fresh.loginId &&
+                session.refreshToken != fresh.refreshToken && store.load() == fresh)
+            trace("P1 refresh rotation persisted")
+            openApps(home)
+            click(home, "应用市场")
+            await("signed in offers") {
+                shown("探索市场") && visibleNodes(home).any { it.hasLabel("下载", true) || it.hasLabel("打开", true) }
+            }
+            trace("P1 signed-in market")
+            main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+            click(home, "我的", exact = true)
+            await("signed-in account card") { shown("积分余额") || shown("账号管理") }
+            click(home, if (shown("积分余额")) "积分余额" else "账号管理")
+            click(home, "退出登录")
+            click(home, "退出", exact = true)
+            await("guest owner restored") { store.load() == null }
+            recreated()
+            await("guest shell") { shown("我的角色") }
+            if (remembered == null && store.lastLocalAccountId() == session.userId) {
+                app.getSharedPreferences("workbench_host_local_account", 0).edit()
+                    .remove("last_account_id").commit()
+            }
+            trace("P1 logout to guest")
+        } finally {
+            main { if (!home.isDestroyed) home.finish() }
+        }
+    }
+
     @Test fun directRigChat() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
         check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
-        val auth = HostSessionStore(app)
-        check(auth.load() == null && auth.lastLocalAccountId() == null)
+        check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
         check(documents().isEmpty() && engines() == 0)
         check(app.getSharedPreferences("chat-settings", 0).getString("rig-engine-$HOST_GUEST", "local") == "local")
         val role = BuiltinRole.card(app).id
@@ -372,8 +584,8 @@ class FlutterRuntimeTest {
         check(BuildConfig.DEBUG && BuildConfig.PHUB_FLUTTER_HOST &&
             app.packageName in setOf("com.mydeepdesign.phub.community.parity.minigametest",
                 "com.mydeepdesign.phub.community.rigchat.minigametest"))
-        val auth = HostSessionStore(app)
-        fun guest() = check(auth.load() == null && auth.lastLocalAccountId() == null)
+        // Sign-out retains the last ID. Only the active owner may scope a draft.
+        fun guest() = check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
         guest()
         check(engines() == 0 && documents().isEmpty())
         inst.uiAutomation.serviceInfo
@@ -450,8 +662,8 @@ class FlutterRuntimeTest {
             main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
             await("back from library") { visibleNodes(home).any { it.hasLabel("我的角色", true) } }
             for ((tab, marker, file) in listOf(
-                Triple("应用", "应用市场", "apps"),
-                Triple("设备", "服务市场", "devices"),
+                Triple("应用", "最近使用", "apps"),
+                Triple("设备", "管理设备", "devices"),
                 Triple("我的", "账号管理", "profile"),
             )) {
                 guest()

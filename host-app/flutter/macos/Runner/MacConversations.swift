@@ -282,7 +282,7 @@ final class MacConversations {
             "original":role.original ?? (role.id == MacRole.xiaopi.id ? role.persona : ""),
             "prompt":role.promptEdit, "greeting":role.greeting ?? "",
             "scenario":role.scenario ?? "", "scenarioEdit":role.scenarioEdit ?? "",
-            "memories":includeMemories ? memories.prefix(3).map { $0.text } : []]
+            "memories":includeMemories ? memories.prefix(32).map { $0.text } : []]
   }
 
   func outputText(_ args: [String:Any]) throws -> String {
@@ -920,6 +920,16 @@ extension MacConversations {
   }
 
   // Keep prompts out of list responses. Only the editor needs the complete text.
+  private func revision(_ role: MacRole) -> String {
+    let photo = role.photo.map { Self.hash($0.base64EncodedString()) } ?? ""
+    let model = role.model.map { "\($0.key)|\($0.scale)|\($0.motion)|\($0.live)" } ?? ""
+    let bindings = (role.seatBindings ?? [:]).map { $0.key + ":" + $0.value.version }.sorted().joined(separator:"|")
+    let prefix = photo + (role.narration ?? "") + model + bindings
+    let fields = [prefix, role.id, role.name, role.persona, role.greeting ?? "",
+                  role.original ?? "", role.scenario ?? "", role.scenarioEdit ?? ""]
+    return Self.hash(directory.lastPathComponent + fields.joined(separator:"\0"))
+  }
+
   func localRoles(_ args: [String: Any], tables: [ReviewedApp] = ReviewedApp.tables) throws -> [String: Any] {
     func seatOptions(_ role: MacRole?) -> [String:Any] {
       let options = tables.map { app -> [String:Any] in
@@ -928,15 +938,6 @@ extension MacConversations {
       }
       if options.count == 1 { return options[0] }
       return ["seatApps":options]
-    }
-    func revision(_ role: MacRole) -> String {
-      let photo = role.photo.map { Self.hash($0.base64EncodedString()) } ?? ""
-      let model = role.model.map { "\($0.key)|\($0.scale)|\($0.motion)|\($0.live)" } ?? ""
-      let bindings = (role.seatBindings ?? [:]).map { $0.key + ":" + $0.value.version }.sorted().joined(separator:"|")
-      let prefix = photo + (role.narration ?? "") + model + bindings
-      let fields = [prefix, role.id, role.name, role.persona, role.greeting ?? "",
-                    role.original ?? "", role.scenario ?? "", role.scenarioEdit ?? ""]
-      return Self.hash(directory.lastPathComponent + fields.joined(separator:"\0"))
     }
     func existing() throws -> MacRole {
       guard let id = args["id"] as? String, id != MacRole.xiaopi.id,
@@ -957,7 +958,7 @@ extension MacConversations {
       }]
     case ("role.create", "begin") where args["id"] == nil:
       return seatOptions(nil).merging(["name":"", "prompt":"", "scenario":"", "originalScenario":""]) { _, new in new }
-    case ("role.edit", let action?) where ["memories","deleteMemory","approveMemory","revokeMemory"].contains(action):
+    case ("role.edit", let action?) where ["memories","writeMemory"].contains(action):
       let role = try existing()
       var list = preferences.experiences ?? []
       if action != "memories" {
@@ -965,9 +966,13 @@ extension MacConversations {
               let index = list.firstIndex(where: { $0.id == id && $0.role == role.id })
         else { throw GuestInputError.invalid }
         var item = list.remove(at:index)
-        if action != "deleteMemory" {
-          item.approved = action == "approveMemory"
-          if item.approved { item.text = try memoryText(args) }
+        guard let previous = args["expectedText"] as? String, item.text == previous,
+              let approved = args["expectedApproval"] as? Bool, item.approved == approved
+        else { throw GuestInputError.invalid }
+        if args["delete"] as? Bool != true {
+          guard let value = args["approved"] as? Bool else { throw GuestInputError.invalid }
+          item.approved = value
+          item.text = try memoryText(args)
           list.insert(item,at:0)
         }
         try update { $0.experiences = list }
@@ -1277,11 +1282,8 @@ extension MacConversations {
     guard args["engine"] as? String == engine else { throw GuestInputError.invalid }
     let image = try attachment(args, role: role.id)
     guard (args["hasImage"] as? Bool ?? false) == (image != nil) else { throw GuestInputError.invalid }
-    if let text = args["text"] as? String, ReviewedCounter.isPrivate(text) {
-      guard image == nil else { throw GuestInputError.invalid }
-      return ["private": true]
-    }
     var data = roleData(role: role, engine: engine, includeMemories: engine == "local" || signedIn)
+    data["revision"] = revision(role)
     data["searchUrl"] = RigSearch(Self.hash(owner)).searchURL
     if let image { data["jpeg"] = FlutterStandardTypedData(bytes: image) }
     return data
@@ -1294,11 +1296,14 @@ extension MacConversations {
     let engine = preferences.engine ?? "local"
     guard args["engine"] as? String == engine, let id = args["requestId"] as? String,
           (1...128).contains(id.utf8.count) else { throw GuestInputError.invalid }
+    guard let expected = args["revision"] as? String,
+          roles.contains(where: { $0.id == role && revision($0) == expected })
+    else { throw BusinessError("cancelled") }
     let cloud = preferences.cloudModel, local = preferences.localModel
     let finish: (Result<[String:String],BusinessError>) -> Void = { [weak self] result in
       guard let self, current(), (self.preferences.engine ?? "local") == engine,
             self.preferences.cloudModel == cloud, self.preferences.localModel == local,
-            self.roles.contains(where: { $0.id == role })
+            self.roles.contains(where: { $0.id == role && self.revision($0) == expected })
         else { return reply(FlutterError(code: "account_changed", message: nil, details: nil)) }
       switch result {
       case .success(let access): reply(access)

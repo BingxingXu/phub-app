@@ -1368,12 +1368,11 @@ final class AppleVideos {
             let hasFrames = trace["frames"] as? Bool == true
             let external = trace["extensions"] as? [Row] ?? []
             let previous = (hasFrames ? [Self.brightnessID] : []) + external.compactMap { $0["id"] as? String }
-            var producers = [[String: String]]()
-            func add(_ id: String) { producers.append(["id": id, "name": MediaTimeline.names[id]!]) }
+            var producers: [Any] = []
             let prepared = state["ready"] as? Bool == true
-            if prepared { add(MediaTimeline.preparation) }
-            if hasAudio { add(MediaTimeline.audio) }
-            if hasFrames { add(MediaTimeline.brightness) }
+            if prepared { producers.append(MediaTimeline.preparation) }
+            if hasAudio { producers.append(MediaTimeline.audio) }
+            if hasFrames { producers.append(MediaTimeline.brightness) }
             for ext in external {
               guard let digest = ext["id"] as? String, let name = ext["name"] as? String else { continue }
               producers.append(["id": ext["producer"] as? String ?? digest, "name": name])
@@ -1393,7 +1392,7 @@ final class AppleVideos {
               "active": active, "analyzing": active, "local": true, "bytes": item.bytes,
               "percent": preparing ? -1 : status?.percent ?? 100,
               "tracks": previous.count + (hasAudio ? 3 : 0) + (prepared ? 3 : 0),
-              "analysis": !trace.isEmpty, "producers": producers,
+              "analysis": !trace.isEmpty, "resultSources": producers,
               "state": active ? "分析中" : status?.failed == true ? "分析失败" : item.audio == nil ? "已下载" : "已下载 · 音视频分轨",
               "sound": active ? (status?.active == true && job?.sound == true) : hasAudio,
               "plugins": active ? (status?.active == true ? job?.selected ?? [] : []) : previous
@@ -1406,12 +1405,8 @@ final class AppleVideos {
               row["error"] = "部分扩展分析失败"
               row["plugins"] = previous + failed
             }
-            if !active, var plan = Journal.pending(item) {
-              if plan["sound"] as? Bool == false, let ids = plan["plugins"] as? [String],
-                 available.contains(where: { $0.readsAudio && ids.contains($0.id) }) {
-                plan["reuseAudio"] = true
-              }
-              row["pendingAnalysis"] = plan
+            if !active, let plan = Journal.pending(item) {
+              row["analysisJournal"] = plan
             }
             if VideoPreparation.supported || !state.isEmpty { row["prep"] = state }
             rows.append(row)

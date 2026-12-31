@@ -218,7 +218,6 @@ final class DeviceMarket: Sendable {
     guard term.utf8.count <= 512 else { throw Failure.invalid }
     return try Product.all.compactMap { app in
       let id = app.rawValue
-      if !downloads && !term.isEmpty && !"\(app.title) \(id)".localizedCaseInsensitiveContains(term) { return nil }
       let file = try destination(app)
       let size = try file.flatMap { try regularSize($0) }
       if downloads && size == nil { return nil }

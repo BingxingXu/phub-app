@@ -1,0 +1,141 @@
+use phub_rig_runtime::{phub_task_call, phub_task_free};
+use serde_json::{Value, json};
+use std::ffi::CStr;
+
+fn core(op: &str, mut req: Value) -> Value {
+    req["cmd"] = json!("hostCore");
+    req["op"] = json!(op);
+    let buf = serde_json::to_vec(&req).unwrap();
+    unsafe {
+        let ptr = phub_task_call(buf.as_ptr(), buf.len());
+        assert!(!ptr.is_null());
+        let reply = serde_json::from_slice(CStr::from_ptr(ptr).to_bytes()).unwrap();
+        phub_task_free(ptr);
+        reply
+    }
+}
+const ID: &str = "ff391f09-2ab1-4623-84a0-66fa45aa920c";
+
+#[test]
+fn grants_keep_password_exact_and_never_echo_on_failure() {
+    let req = core(
+        "grant",
+        json!({"action":"password","email":" a@b.com ","password":" p "}),
+    );
+    assert_eq!(req["path"], "auth/v1/token?grant_type=password");
+    assert_eq!(req["body"], json!({"email":"a@b.com","password":" p "}));
+    assert_eq!(
+        core(
+            "grant",
+            json!({"action":"recover","email":"a@b.com","password":"secret"})
+        )["body"],
+        json!({"email":"a@b.com"})
+    );
+    assert_eq!(
+        core("grant", json!({"action":"bad","password":"secret"})),
+        json!({"ok":false,"error":"invalid"})
+    );
+}
+#[test]
+fn rotation_preserves_identity_and_rejects_invalid_tokens() {
+    let mut input = json!({"now":10,"response":{"access_token":"a","refresh_token":"b","expires_in":100,"user":{"id":ID,"user_metadata":{"name":" Bob "}}}});
+    let previous = core("session", input.clone());
+    assert_eq!(previous["name"], "Bob");
+    assert_eq!(previous["expiry"], 110);
+    input["previous"] = previous;
+    input["response"]["user"] = Value::Null;
+    assert_eq!(core("session", input.clone())["id"], ID);
+    input["response"]["user"] = json!({"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"});
+    assert_eq!(core("session", input.clone())["ok"], false);
+    input["response"]["user"] = Value::Null;
+    input["response"]["access_token"] = json!("x\r\ny");
+    assert_eq!(core("session", input)["ok"], false);
+}
+#[test]
+fn refresh_once_even_after_concurrent_rotation() {
+    for (expiry, force, rotated, refresh) in [
+        (160, false, false, true),
+        (161, false, false, false),
+        (161, true, false, true),
+        (161, true, true, false),
+    ] {
+        assert_eq!(
+            core(
+                "refresh",
+                json!({"expiry":expiry,"now":100,"force":force,"rotated":rotated})
+            )["refresh"],
+            refresh
+        );
+    }
+    for (status, code) in [
+        (401, "unauthorized"),
+        (429, "rate_limited"),
+        (500, "failed"),
+    ] {
+        assert_eq!(core("authStatus", json!({"status":status}))["code"], code);
+    }
+}
+#[test]
+fn bounded_catalog_for_public_and_owner() {
+    let page = |next: Value, seen: Value, private: bool| {
+        core(
+            "catalog",
+            json!({"next":next,"visited":seen,"private":private,"count":50}),
+        )
+    };
+    assert_eq!(page(json!("a"), json!([]), false)["cursor"], "a");
+    assert_eq!(page(json!("a"), json!(["a"]), false)["ok"], false);
+    assert_eq!(page(json!("a"), json!([]), true)["ok"], false);
+    assert_eq!(page(json!(ID), json!([]), true)["cursor"], ID);
+    assert_eq!(page(json!("a"), json!(vec!["b"; 99]), false)["ok"], false);
+    assert_eq!(page(Value::Null, json!([]), false)["ok"], true);
+}
+#[test]
+fn replay_only_exports_public_turns() {
+    let mut req = json!({"turns":["first","last"],"result":"won","step":9,"evidence":[0,0,2],"private":"secret"});
+    let reply = core("replay", req.clone());
+    assert_eq!(reply["step"], 2);
+    assert_eq!(reply["text"], "won");
+    assert_eq!(reply["evidence"], json!([0]));
+    req["full"] = json!(true);
+    assert_eq!(
+        core("replay", req)["text"],
+        "第 1 步\nfirst\n第 2 步\nlast\nwon"
+    );
+}
+
+#[test]
+fn replay_archive_only_reads_public_captions() {
+    let raw = json!({"events":[[{"line":"start","hidden":"secret","highlight":true}],[{"summary":"end"}]],"outcome":{"label":"won","key":"secret"},"step":0});
+    let page = core("replay", raw);
+    assert_eq!(page["text"], "start");
+    assert_eq!(page["evidence"], json!([0]));
+    assert!(!page.to_string().contains("secret"));
+}
+
+#[test]
+fn market_copy_requires_the_current_verified_revision() {
+    for (valid, key, digest, installed) in [
+        (true, "k", "d", true),
+        (true, "other", "d", false),
+        (true, "k", "old", false),
+        (false, "k", "d", false),
+    ] {
+        let state = core(
+            "copy",
+            json!({"valid":valid,"key":key,"digest":digest,"wantedKey":"k","wantedDigest":"d"}),
+        );
+        assert_eq!(state["installed"], installed);
+    }
+    assert_eq!(
+        core("copy", json!({"valid":true,"key":"","wantedKey":""}))["installed"],
+        false
+    );
+    assert_eq!(
+        core(
+            "copy",
+            json!({"valid":true,"key":"release","wantedKey":"release","digest":"build","wantedDigest":"build","private":true})
+        )["installed"],
+        false
+    );
+}

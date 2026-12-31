@@ -25,3 +25,30 @@ Object? _exchange(Map<String, Object?> input) => using((arena) {
 
 Future<Object?> chatData(Map<String, Object?> input) =>
     Isolate.run(() => _exchange(input));
+
+/// Match a slash command or verify a single receipt against the bundled
+/// command descriptors. Both operations are pure and need no worker isolate.
+Map? counterDecision(Map<String, Object?> input) =>
+    _exchange({...input, 'op': 'counter'}) as Map?;
+
+/// Receives only the dependency list and journal, never the media or credentials.
+Map? videoCheckpoint(Map<String, Object?> input) =>
+    _exchange({...input, 'op': 'videoCheckpoint'}) as Map?;
+
+/// Pure, bounded validation on save. No database or IO on the UI isolate.
+Map normalizeRoleEdit({
+  required String name,
+  required String prompt,
+  required String scenario,
+  required String greeting,
+  required String original,
+  required String originalScenario,
+}) => _exchange({
+  'op': 'roleEdit',
+  'name': name,
+  'prompt': prompt,
+  'scenario': scenario,
+  'greeting': greeting,
+  'original': original,
+  'originalScenario': originalScenario,
+}) as Map;

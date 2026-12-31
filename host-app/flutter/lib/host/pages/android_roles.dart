@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/business.dart';
+import '../services/chat_ffi.dart' show normalizeRoleEdit, chatData;
 import '../services/host_state.dart';
 
 part 'android_roles_editor.dart';
@@ -458,9 +459,8 @@ class _LibraryState extends ConsumerState<_Library> {
         if (api.basic && row['local'] == true) {
           final installed = await _RoleBridge(b, 'roles').call('list');
           if (!mounted || !api.current) return;
-          row['revision'] = _rows(
-            installed['rows'],
-          ).firstWhere((r) => r['id'] == id)['revision'];
+          row['revision'] = _rows(installed['rows'])
+              .firstWhere((r) => r['id'] == id)['revision'];
         }
       } else {
         rows.removeWhere((item) => item['id'] == id);

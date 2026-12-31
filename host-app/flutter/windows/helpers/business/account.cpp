@@ -167,7 +167,9 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
     if (status == 409) throw Failure{"profile_conflict"};
     if (status == 422) throw Failure{"invalid_code"};
     if (status == 400) throw Failure{"invalid"};
-  } else if (status == 400 || status == 401 || status == 403 || status == 422) throw Failure{"auth_rejected"};
+  } else if (HostCore("authStatus", {{"status",status}}).at("code") == "unauthorized") {
+    throw Failure{"auth_rejected"};
+  }
   if (status < 200 || status >= 300) throw Failure{"failed"};
   if (discard) return {};
   if (chat) {
@@ -210,36 +212,10 @@ bool Token(const std::string& s) {
       s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~+/=") == std::string::npos;
 }
 
-Account Parse(const Json& obj) {
-  const auto& user = obj.at("user");
-  auto id = user.at("id").get<std::string>();
-  if (id.size() != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' ||
-      id.find_first_not_of("0123456789abcdefABCDEF-") != std::string::npos) throw Failure{"failed"};
-  for (size_t i = 0; i < id.size(); ++i) {
-    if (id[i] == '-' && i != 8 && i != 13 && i != 18 && i != 23) throw Failure{"failed"};
-    if (id[i] >= 'A' && id[i] <= 'F') id[i] = static_cast<char>(id[i] + ('a' - 'A'));
-  }
-  Account result;
-  result.owner = Owner(id);
-  result.id = id;
-  if (user.contains("email") && user.at("email").is_string()) result.email = user.at("email").get<std::string>();
-  result.access = obj.at("access_token").get<std::string>();
-  result.refresh = obj.at("refresh_token").get<std::string>();
-  if (!Token(result.access) || !Token(result.refresh)) throw Failure{"failed"};
-  const auto lifetime = obj.value("expires_in", 3600LL);
-  if (lifetime < 0 || lifetime > 365LL * 24 * 3600) throw Failure{"failed"};
-  result.expires = obj.value("expires_at", Now() + lifetime);
-  const auto metadata = user.value("user_metadata", Json::object());
-  for (const char* key : {"full_name", "name", "display_name", "preferred_username"}) {
-    if (metadata.contains(key) && metadata.at(key).is_string()) {
-      result.name = metadata.at(key).get<std::string>();
-      if (!result.name.empty()) break;
-    }
-  }
-  if (result.name.empty() && user.contains("email") && user.at("email").is_string())
-    result.name = user.at("email").get<std::string>();
-  if (result.name.empty() || result.name.size() > 512) result.name = "PHub";
-  return result;
+Json Grant(Json fields, bool discard = false) {
+  const auto plan = HostCore("grant", std::move(fields));
+  const auto path = Wide("/" + plan.at("path").get<std::string>());
+  return Request(path.c_str(), plan.at("body"), "", L"POST", false, discard);
 }
 }  // namespace
 
@@ -443,24 +419,32 @@ void LiveWire::Run(const std::string& owner, const std::string& title) {
 }
 #endif
 
-bool Account::Expired() const { return SignedIn() && expires <= Now(); }
+bool Account::Expired() const {
+  return SignedIn() && HostCore("refresh", {{"expiry", expires}, {"now", Now()}}).at("refresh").get<bool>();
+}
 
 Account Authenticate(const std::string& email, const std::string& password, const Account* previous) {
   if (!LoginConfigured()) throw Failure{"unavailable"};
-  const auto response = previous
-      ? Request(L"/auth/v1/token?grant_type=refresh_token", {{"refresh_token", previous->refresh}})
-      : Request(L"/auth/v1/token?grant_type=password", {{"email", email}, {"password", password}});
-  auto next = Parse(response);
-  if (next.Expired() || (previous && next.owner != previous->owner)) throw Failure{"auth_rejected"};
+  Json fields = previous ? Json{{"action","refresh_token"},{"refresh_token",previous->refresh}}
+                         : Json{{"action","password"},{"email",email},{"password",password}};
+  Json input{{"response",Grant(std::move(fields))},{"now",Now()}};
+  if (previous) input["previous"] = {{"id",previous->id},{"name",previous->name},{"email",previous->email}};
+  auto session = HostCore("session",std::move(input));
+  Account next;
+  next.id = session.at("id").get<std::string>();
+  std::transform(next.id.begin(),next.id.end(),next.id.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+  next.owner = Owner(next.id);
+  next.email = session.at("email").get<std::string>();
+  next.access = session.at("access").get<std::string>();
+  next.refresh = session.at("refresh").get<std::string>();
+  next.expires = session.at("expiry").get<long long>();
+  next.name = session.at("name").get<std::string>();
   return next;
 }
 
 void RequestMail(const std::string& action, const std::string& email, const std::string& password) {
   if (!LoginConfigured() || (action != "signup" && action != "recover")) throw Failure{"invalid"};
-  Json body{{"email", email}};
-  if (action == "signup") body["password"] = password;
-  // Never accept an implicit session from registration.
-  Request(action == "signup" ? L"/auth/v1/signup" : L"/auth/v1/recover", body, "", L"POST", false, true);
+  Grant({{"action",action},{"email",email},{"password",password}}, true);
 }
 
 namespace {
@@ -689,10 +673,9 @@ bool PrepareMarketLaunch(const std::string& owner,const std::string& target,std:
   } catch (...) { return false; }
 }
 
-std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::string& query,
+std::vector<MarketOffer> BrowseMarket(const std::string& owner,
                                      const std::set<std::string>& supported, const std::atomic<bool>& cancelled) {
   const auto copies = MarketCopies(owner);
-  const auto filter = Lower(query);
   const auto root = ReleaseSite();
   std::vector<MarketOffer> results;
   std::set<std::string> cursors, apps;
@@ -721,7 +704,6 @@ std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::strin
       if (item.contains("description") && item.at("description").is_string()) row.description = Bounded(item, "description", 1024);
       if (!std::regex_match(app, uuid) || !std::regex_match(row.release, uuid) ||
           !std::regex_match(row.build, uuid) || row.title.empty() ||
-          Lower(row.title + " " + row.description).find(filter) == std::string::npos ||
           !apps.insert(Lower(app)).second) continue;
       row.key = Digest("market-v1|" + owner + "|" + root + "|" + app + "|" + row.release + "|" + row.build);
       const auto target = packages::MarketTarget(app,row.title);
@@ -742,15 +724,14 @@ std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::strin
         for (const auto& copy : copies) {
           if (copy.target != row.target) continue;
           row.revision = copy.revision;
-          row.installed = copy.valid && copy.key == row.key && copy.digest == row.digest;
+          row.installed = HostCore("copy", {{"valid",copy.valid},{"key",copy.key},{"wantedKey",row.key},
+              {"digest",copy.digest},{"wantedDigest",row.digest}}).at("installed").get<bool>();
         }
       }
       results.push_back(std::move(row));
     }
-    if (!page.contains("nextCursor") || page.at("nextCursor").is_null()) break;
-    cursor = page.at("nextCursor").get<std::string>();
-    if (cursor.size() > 512 || cursor.find_first_not_of(" \r\n\t") == std::string::npos ||
-        !cursors.insert(cursor).second || cursors.size() >= 100) throw Failure{"invalid"};
+    cursor = CatalogCursor(page, cursors, false);
+    if (cursor.empty()) break;
   } while (true);
   return results;
 }

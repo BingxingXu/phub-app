@@ -28,6 +28,7 @@ class LocalEntry extends HostEntry {
     String title,
     int bytes, {
     this.release,
+    this.build,
     this.project,
   }) : super.decode({
          'entryId': project == null ? 'local-$digest' : 'market-$project',
@@ -40,7 +41,11 @@ class LocalEntry extends HostEntry {
          'bytes': bytes,
        });
   final String owner, digest;
-  final String? release, project;
+  final String? release, project, build;
+  bool matches(PublicPackage offer) =>
+      project == offer.project &&
+      release == offer.release &&
+      build == offer.build;
 }
 
 Future<Uint8List> _zipRelease(Archive archive) =>
@@ -156,6 +161,7 @@ class LocalApps {
               row['bytes'],
               project: project,
               release: project == null ? null : row['release'],
+              build: project == null ? null : row['build'] as String?,
             ),
           );
         }
@@ -365,6 +371,7 @@ class LocalApps {
           'bytes': info.size,
           'digest': info.hash,
           'release': ?offer?.release,
+          'build': ?offer?.build,
           'manifest': ?declarationHash,
         }),
         flush: true,
@@ -390,6 +397,7 @@ class LocalApps {
         title ?? info.name,
         info.size,
         release: offer?.release,
+        build: offer?.build,
         project: offer?.project,
       );
     } finally {
@@ -418,7 +426,9 @@ class LocalApps {
       final meta = jsonDecode(await record.readAsString());
       if (entry.project != null) {
         _check(
-          meta['release'] == entry.release && meta['digest'] == entry.digest,
+          meta['release'] == entry.release &&
+              meta['build'] == entry.build &&
+              meta['digest'] == entry.digest,
         );
       }
       final pin = meta['manifest'];
@@ -440,6 +450,15 @@ class LocalApps {
   Future<void> remove(LocalEntry entry) async {
     _check(entry.owner == owner);
     final dir = _folder(entry.digest, entry.project);
+    if (entry.project != null) {
+      final meta =
+          jsonDecode(await File('${dir.path}.json').readAsString()) as Map;
+      _check(
+        meta['release'] == entry.release &&
+            meta['build'] == entry.build &&
+            meta['digest'] == entry.digest,
+      );
+    }
     if (await dir.exists()) await dir.delete(recursive: true);
     await File('${dir.path}.json').delete();
   }

@@ -13,9 +13,8 @@ String? probeModel(Object? bytes) {
         .decode(bytes.cast<int>())
         .replaceAll(RegExp(r'^[\x00 ]+|[\x00 ]+$'), '');
     if (text.isEmpty ||
-        RegExp(
-          r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]',
-        ).hasMatch(text)) {
+        RegExp(r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]')
+            .hasMatch(text)) {
       return null;
     }
     return text;
@@ -152,25 +151,9 @@ _Driver? _driver(_Json row, String origin, _DeviceProfiles profiles) {
   );
 }
 
-bool _matches(_Driver driver, Map probe) {
-  if (probeModel(probe['modelBytes']) != driver.model) return false;
-  final gatt = driver.gatt;
-  final services = (probe['services'] as List).cast<Map>();
-  final service = services
-      .where((s) => s['uuid'] == gatt['serviceUuid'].toLowerCase())
-      .firstOrNull;
-  if (service == null) return false;
-  final chars = (service['characteristics'] as List).cast<Map>();
-  bool supports(String field, int mask) {
-    final id = (gatt[field] as String).toLowerCase();
-    final item = chars.where((c) => c['uuid'] == id).firstOrNull;
-    return item != null && (item['properties'] as int) & mask != 0;
-  }
-
-  return supports('writeUuid', 0x04 | 0x08) &&
-      supports('notifyUuid', 0x10 | 0x20) &&
-      (gatt['readUuid'] == null || supports('readUuid', 0x02));
-}
+bool _matches(_Driver driver, Map probe) =>
+    probeModel(probe['modelBytes']) == driver.model &&
+    matchesGatt(driver.gatt, probe['services']);
 
 // Only the trusted Flutter shell sees options. The native side retains the
 // actual device identifier and consumes the expiring probe ticket on commit.

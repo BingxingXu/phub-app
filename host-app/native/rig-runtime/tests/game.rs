@@ -348,3 +348,44 @@ fn opaque_legacy_progress_and_invalid_publications_never_start_models() {
         page.step(json!({"action":"publish","snapshot":snapshot}), "invalid");
     }
 }
+
+#[test]
+fn host_move_requires_consent_fresh_pause_and_timely_callback() {
+    let mut page = Page::default();
+    let publish = |seq, paused, now| {
+        json!({"action":"publish","nowMs":now,"strict":true,
+        "snapshot":{"seq":seq,"paused":paused,"observation":"方向","actions":[{"id":"west","label":"左"}]}})
+    };
+    let arm = |now, active| json!({"action":"arm","active":active,"nowMs":now});
+    let commit =
+        |seq, now| json!({"action":"commit","seq":seq,"id":"west","active":true,"nowMs":now});
+    page.step(arm(0, true), "invalid");
+    page.step(publish(1, false, 0), "accepted");
+    page.step(arm(1, false), "inactive");
+    let armed = page.step(arm(2, true), "accepted");
+    assert_eq!(armed["expected"], 2);
+    assert_eq!(armed["timeoutMs"], 3000);
+    page.step(arm(3, true), "busy");
+    assert_eq!(page.step(publish(2, true, 4), "accepted")["decision"], true);
+    assert_eq!(
+        page.step(commit(2, 5), "accepted")["command"],
+        json!({"type":"act","seq":2,"id":"west"})
+    );
+    page.step(commit(2, 6), "invalid");
+    page.step(publish(3, false, 7), "accepted");
+    page.step(arm(8, true), "accepted");
+    assert_eq!(
+        page.step(publish(4, true, 3008), "accepted")["decision"],
+        false
+    );
+    page.step(commit(4, 3009), "invalid");
+    page.step(publish(5, false, 3010), "accepted");
+    page.step(arm(3011, true), "accepted");
+    page.step(publish(6, true, 3012), "accepted");
+    page.step(commit(6, 33012), "invalid");
+    page.step(publish(7, false, 34000), "accepted");
+    page.step(arm(34001, true), "accepted");
+    page.step(publish(8, true, 34002), "accepted");
+    page.step(json!({"action":"resume"}), "accepted");
+    page.step(commit(8, 34003), "invalid");
+}

@@ -330,7 +330,7 @@ final class DeviceBusiness {
       guard case .success(let value) = result, let rows = value as? [DeviceMarket.Row] else { return finish(result) }
       guard self.catalogVersion == version else { return fail("cancelled") }
       queue.async {
-        online.browse(local: rows, query: query, origin: origin, scope: expected, source: { id in
+        online.browse(local: rows, origin: origin, scope: expected, source: { id in
           guard catalog.contains(id) else { throw BusinessError("unavailable") }
           return try store.lynxEntry(id)
         }, current: valid) { result in
@@ -433,11 +433,11 @@ final class DeviceBusiness {
       let custom = PHHasRig() ? HostCustomModel.read(Self.account(auth)) : nil
       if Self.supportsRemote { capabilities.append("profile.api") }
       let available = weight != nil
-      let localName = weight?.displayName ?? "本设备暂无可用模型"
       reply(["scope": scope, "storageKey": MacConversations.hash(Self.account(auth)),
              "name": auth?.session?.name ?? "访客", "signedIn": auth?.session != nil, "roles": store.roleSummaries,
-             "customReady": custom != nil,
-             "model": engine == "custom" ? (custom?.model ?? "自定义 API") : engine == "cloud" ? (store.preferences.cloudModel ?? "PHub 云端") : localName,
+             "privateServices": ReviewedCounter.chatServices, "customReady": custom != nil,
+             "models": ["local": weight?.displayName ?? "", "custom": custom?.model ?? "",
+                        "cloud": store.preferences.cloudModel ?? ""],
              "engine": engine, "localReady": available, "cloudReady": cloudReady,
              "voice": store.preferences.voice, "appearance": HostPreferences.value("profile.appearance"),
              "language": HostPreferences.value("profile.language"),
@@ -907,7 +907,7 @@ final class DeviceBusiness {
         guard let token = args["token"] as? String else { throw GuestInputError.invalid }
         store.discardChatImage(token)
         return reply(true)
-      case "roleData", "modelAccess", "privateCommand", "pickChatImage":
+      case "roleData", "modelAccess", "readCounter", "pickChatImage":
         guard let role = store.roles.first(where: { $0.id == args["role"] as? String }) else { return fail("invalid") }
         guard args["thread"] == nil else { throw GuestInputError.invalid }
         if call.method == "roleData" {
@@ -936,15 +936,14 @@ final class DeviceBusiness {
           }
         }
         guard pending == nil, !installing, !benchmark.busy else { return fail("busy") }
-        guard let id = args["requestId"] as? String, (1...128).contains(id.utf8.count),
-              let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              (1...2000).contains(text.unicodeScalars.count) else { return fail("invalid") }
-        guard args["attachment"] == nil, args["hasImage"] as? Bool != true else { return fail("invalid") }
-        guard let counter = ReviewedCounter.all.first(where: { $0.command == text }) else { return fail("unavailable") }
-        guard engine == "local", role.id == MacRole.xiaopi.id else { return fail("score_local_only") }
+        guard let id = args["requestId"] as? String, (1...128).contains(id.utf8.count) else { return fail("invalid") }
+        guard let service = services, service.matches(args, engine: engine, role: role.id) else {
+          return fail("score_grant_required")
+        }
+        let text = service.counter.command
         guard scoreReady else { return fail("model_missing") }
         let turn = DeviceTurn()
-        guard services?.counter.command == text, let grant = services?.claim(role: role.id, local: true, onRevoke: { [weak self, weak turn] in
+        guard let grant = service.claim(role: role.id, local: true, onRevoke: { [weak self, weak turn] in
           if let self, let turn, self.pending?.turn === turn { self.cancel() }
         }) else { return fail("score_grant_required") }
         scoreRead = grant
@@ -954,8 +953,8 @@ final class DeviceBusiness {
           self.pending = nil
           self.scoreRead = nil
           defer { self.services?.release(grant) }
-          guard grant.valid, let value = grant.value, answer == String(value) else { return fail("failed") }
-          reply(["text": counter.reply.replacingOccurrences(of: "{0}", with: String(value)), "temporary": true])
+          guard grant.valid, let value = grant.value, let answer else { return fail("failed") }
+          reply(["answer":answer, "value":value])
         }
       default: fail("unavailable")
       }

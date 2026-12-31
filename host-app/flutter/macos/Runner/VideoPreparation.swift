@@ -614,7 +614,9 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         let length = source.duration.seconds
         guard length.isFinite, (10...86400).contains(length) else { return }
         let total = Int(length * 1000)
-        let count = (total + 89999) / 90000
+        let plan = try rig(JSONSerialization.data(withJSONObject: ["mode": "videoPlan", "durationMs": total]))
+        guard let spans = plan["spans"] as? [[Int]], !spans.isEmpty else { throw BusinessError("invalid") }
+        let count = spans.count
         error = "语音识别失败，请检查 ASR 设置"
         try check("检查语音模型")
         var previous = ""
@@ -641,8 +643,9 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         generator = image
         for i in 0..<count {
           try autoreleasepool {
-            offset = total * i / count
-            duration = total * (i + 1) / count - offset
+            guard spans[i].count == 2 else { throw BusinessError("invalid") }
+            offset = spans[i][0]
+            duration = spans[i][1] - offset
             progress = "\(i+1)/\(count)"
             error = "无法识别对白或解码画面"
             try check(progress + " · 本地识别对白")
@@ -718,10 +721,6 @@ final class CompanionIndex: RigJob, @unchecked Sendable {
 // v3 uses one serial Rust mailbox across all pages. Only request.raw is
 // supplied by a page. Scope, commands, pump results and keys stay in the host.
 private extension BundledRig {
-  typealias TaskCall = @convention(c) (UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?
-  typealias TaskFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
-  static let taskCall = library.flatMap { dlsym($0,"phub_task_call") }.map { unsafeBitCast($0,to:TaskCall.self) }
-  static let taskFree = library.flatMap { dlsym($0,"phub_task_free") }.map { unsafeBitCast($0,to:TaskFree.self) }
   static func task(_ args: RigJob.Row) -> String? {
     guard let taskCall, let taskFree, let bytes = try? JSONSerialization.data(withJSONObject:args),
       let output = bytes.withUnsafeBytes({ taskCall($0.bindMemory(to:UInt8.self).baseAddress,$0.count) })

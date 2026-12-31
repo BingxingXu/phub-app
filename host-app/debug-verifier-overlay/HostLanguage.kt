@@ -39,6 +39,3 @@ internal object HostLanguage {
 
 internal fun tr(@androidx.annotation.StringRes id: Int, vararg args: Any): String =
     HostLanguage.context().getString(id, *args)
-
-private fun languages() = linkedMapOf("" to tr(R.string.host_system_default), "zh" to "简体中文", "en" to "English")
-internal fun languageLabel(activity: Activity) = languages().getValue(HostLanguage.selection(activity))

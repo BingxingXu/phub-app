@@ -333,7 +333,7 @@ final class HostScanner {
     }
   }
 
-  private func resolve(_ locator: ScanLocator, auth: MacAccount, signed: Bool, retry: Bool,
+  private func resolve(_ locator: ScanLocator, auth: MacAccount, signed: Bool, retry: Bool, rejected: String? = nil,
                        valid: @escaping () -> Bool, match: @escaping Match) {
     if signed && auth.session == nil {
       let expires = ProcessInfo.processInfo.systemUptime + 120
@@ -355,7 +355,7 @@ final class HostScanner {
           return self.resolve(locator, auth: auth, signed: true, retry: true, valid: valid, match: match)
         }
         if signed && status == 401 && retry {
-          return self.resolve(locator, auth: auth, signed: true, retry: false, valid: valid, match: match)
+          return self.resolve(locator, auth: auth, signed: true, retry: false, rejected: access, valid: valid, match: match)
         }
         guard status == 200 else {
           return self.complete(.failure(BusinessError(status == 401 ? "session_expired" : "scan_failed")))
@@ -372,7 +372,7 @@ final class HostScanner {
       }
       self.request = loader.start(locator.url, token: signed ? access : nil)
     }
-    if signed { auth.token(force: !retry, send) } else { send(.success("")) }
+    if signed { auth.token(rejected: rejected, send) } else { send(.success("")) }
   }
 }
 
@@ -401,14 +401,14 @@ final class OwnerMarket {
     }
     let valid = { current() && auth.session?.id == user }
     let fetch: Fetch = { url, finish in
-      func send(_ retry: Bool) {
+      func send(_ retry: Bool, rejected: String? = nil) {
         guard valid() else { return finish(.failure(BusinessError("account_changed"))) }
-        auth.token(force: retry) { result in
+        auth.token(rejected: rejected) { result in
           guard valid() else { return finish(.failure(BusinessError("account_changed"))) }
           guard case .success(let token) = result else { return finish(.failure(BusinessError("session_expired"))) }
           let loader = ScanRequest { status, data in
             guard valid() else { return finish(.failure(BusinessError("account_changed"))) }
-            if status == 401 && !retry { return send(true) }
+            if status == 401 && !retry { return send(true, rejected: token) }
             guard status == 200 else {
               return finish(.failure(BusinessError(status == 0 ? "offline" : "unauthorized")))
             }
@@ -498,11 +498,12 @@ final class OwnerMarket {
             found.append(item)
           }
         }
-        if let next = body["nextCursor"], !(next is NSNull) {
-          guard let id = next as? String, UUID(uuidString:id) != nil, visited.count < 99,
-                visited.insert(id.lowercased()).inserted else { return fail("invalid") }
-          return page(id)
-        }
+        do {
+          if let id = try BundledRig.cursor(body["nextCursor"], visited, rows.count, owner: true) {
+            visited.insert(id)
+            return page(id)
+          }
+        } catch { return fail("invalid") }
         guard !opening else { return fail("unauthorized") }
         let visible: [Row] = found.map { entry in
           let handle = UUID().uuidString

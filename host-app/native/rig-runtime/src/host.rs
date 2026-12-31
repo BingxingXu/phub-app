@@ -1,0 +1,229 @@
+//! Stateless host policy. No task scope, network, credentials cache or disk access.
+//! Only fixed error codes are allowed across this boundary.
+use serde_json::{Value, json};
+type Result<T> = std::result::Result<T, &'static str>;
+fn string(value: &Value) -> Result<&str> {
+    value.as_str().ok_or("invalid")
+}
+fn uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+fn token(v: &Value) -> Result<&str> {
+    let s = string(v)?;
+    if (1..=16384).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.~+/=".contains(&b))
+    {
+        Ok(s)
+    } else {
+        Err("invalid")
+    }
+}
+fn grant(v: &Value) -> Result<Value> {
+    let action = string(&v["action"])?;
+    let (path, body) = match action {
+        "refresh_token" => (
+            "token?grant_type=refresh_token",
+            json!({"refresh_token":token(&v["refresh_token"])?}),
+        ),
+        "id_token" => (
+            "token?grant_type=id_token",
+            json!({"provider":"google","id_token":token(&v["id_token"])?,"nonce":token(&v["nonce"])?}),
+        ),
+        "password" | "signup" | "recover" => {
+            let email = string(&v["email"])?.trim();
+            if !email.contains('@') || email.len() > 320 || email.chars().any(char::is_control) {
+                return Err("invalid");
+            }
+            let mut body = json!({"email":email});
+            if action != "recover" {
+                let password = string(&v["password"])?;
+                if !(1..=4096).contains(&password.encode_utf16().count()) {
+                    return Err("invalid");
+                }
+                body["password"] = json!(password);
+            }
+            (
+                if action == "password" {
+                    "token?grant_type=password"
+                } else {
+                    action
+                },
+                body,
+            )
+        }
+        _ => return Err("invalid"),
+    };
+    Ok(json!({"path":format!("auth/v1/{path}"),"body":body}))
+}
+fn label(v: &Value) -> Option<&str> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+fn profile(user: &Value, prev: &Value) -> Result<Value> {
+    let old = prev["id"].as_str();
+    let id = match user.get("id") {
+        Some(value) => string(value)?,
+        None => old.ok_or("invalid")?,
+    };
+    if !uuid(id) || old.is_some_and(|s| !s.eq_ignore_ascii_case(id)) {
+        return Err("invalid");
+    }
+    let email = label(&user["email"])
+        .or_else(|| label(&prev["email"]))
+        .unwrap_or("");
+    let name = ["full_name", "name", "display_name", "preferred_username"]
+        .iter()
+        .find_map(|key| label(&user["user_metadata"][*key]))
+        .or_else(|| label(&prev["name"]))
+        .unwrap_or(if email.is_empty() { "PHub" } else { email });
+    Ok(
+        json!({"id":old.unwrap_or(id),"email":email,"name":name.chars().take(128).collect::<String>()}),
+    )
+}
+fn seconds(v: &Value) -> Result<i64> {
+    v.as_i64().filter(|t| *t >= 0).ok_or("invalid")
+}
+fn session(v: &Value) -> Result<Value> {
+    let raw = &v["response"];
+    let mut out = profile(&raw["user"], &v["previous"])?;
+    let now = seconds(&v["now"])?;
+    let expiry = if let Some(at) = raw.get("expires_at") {
+        seconds(at)?
+    } else {
+        let life = raw
+            .get("expires_in")
+            .map(seconds)
+            .transpose()?
+            .unwrap_or(3600);
+        now.checked_add(life).ok_or("invalid")?
+    };
+    if expiry <= now || expiry - now > 365 * 86400 {
+        return Err("invalid");
+    }
+    out["expiry"] = json!(expiry);
+    out["access"] = json!(token(&raw["access_token"])?);
+    out["refresh"] = json!(token(&raw["refresh_token"])?);
+    Ok(out)
+}
+// A platform can verify its local file, but only an exact revision may stand
+// in for a public offer. Private offers always need a new owner authorization.
+fn copy(v: &Value) -> Result<Value> {
+    let exact = |local: &str, wanted: &str| label(&v[wanted]).is_some() && v[local] == v[wanted];
+    let installed = v["valid"] == true
+        && v["private"] != true
+        && exact("key", "wantedKey")
+        && exact("digest", "wantedDigest");
+    Ok(json!({"installed":installed}))
+}
+
+fn catalog(v: &Value) -> Result<Value> {
+    let visited = v["visited"].as_array().ok_or("invalid")?;
+    if visited.len() >= 100 || seconds(&v["count"])? > 50 {
+        return Err("invalid");
+    }
+    if v["next"].is_null() {
+        return Ok(json!({"cursor":null}));
+    }
+    let cursor = string(&v["next"])?;
+    if visited.len() >= 99
+        || visited.contains(&v["next"])
+        || (v["private"] == true
+            && visited.iter().any(|s| {
+                s.as_str()
+                    .is_some_and(|old| old.eq_ignore_ascii_case(cursor))
+            }))
+        || cursor.trim().is_empty()
+        || cursor.len() > 512
+        || cursor.chars().any(char::is_control)
+        || (v["private"] == true && !uuid(cursor))
+    {
+        return Err("invalid");
+    }
+    Ok(json!({"cursor":cursor}))
+}
+fn caption(event: &Value) -> Option<&str> {
+    ["summary", "line", "label", "text"]
+        .iter()
+        .find_map(|key| label(&event[*key]))
+}
+
+// Android stores per-turn arrays of public events. Never stringify unrecognized fields.
+fn public_archive(v: &Value) -> Result<Value> {
+    let mut lines = Vec::new();
+    let mut evidence = Vec::new();
+    for (i, turn) in v["events"].as_array().ok_or("invalid")?.iter().enumerate() {
+        let events = turn.as_array().ok_or("invalid")?;
+        if events.iter().any(|event| event["highlight"] == true) {
+            evidence.push(i)
+        }
+        let line = events
+            .iter()
+            .filter_map(caption)
+            .collect::<Vec<_>>()
+            .join("\n");
+        lines.push(if line.is_empty() {
+            format!("第 {} 步", i + 1)
+        } else {
+            line
+        });
+    }
+    replay(
+        &json!({"turns":lines,"evidence":evidence,"step":v["step"],"full":v["full"],
+        "result":caption(&v["outcome"]).unwrap_or("已完成")}),
+    )
+}
+fn replay(v: &Value) -> Result<Value> {
+    if v.get("events").is_some() {
+        return public_archive(v);
+    }
+
+    let turns = v["turns"].as_array().ok_or("invalid")?;
+    let result = string(&v["result"])?;
+    let count = turns.len();
+    if count > 16384 || !turns.iter().all(Value::is_string) {
+        return Err("invalid");
+    }
+    if v["full"] == true {
+        use std::fmt::Write;
+        let mut text = String::new();
+        for (i, line) in turns.iter().enumerate() {
+            writeln!(&mut text, "第 {} 步\n{}", i + 1, string(line)?).map_err(|_| "invalid")?;
+        }
+        text.push_str(result);
+        return Ok(json!({"text":text}));
+    }
+    let step = v["step"].as_i64().unwrap_or(0).clamp(0, count as i64) as usize;
+    let evidence: std::collections::BTreeSet<_> = v["evidence"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .filter(|&i| i < count as u64)
+        .collect();
+    let text = turns.get(step).and_then(Value::as_str).unwrap_or(result);
+    Ok(json!({"text":text,"step":step,"count":count,"evidence":evidence}))
+}
+pub fn run(v: &Value) -> Result<Value> {
+    match string(&v["op"])? {
+        "grant" => grant(v),
+        "session" => session(v),
+        "profile" => profile(&v["user"], &v["previous"]),
+        "authStatus" => Ok(
+            json!({"code":match seconds(&v["status"])?{200..=299=>"ok",400|401|403|422=>"unauthorized",429=>"rate_limited",_=>"failed"}}),
+        ),
+        "refresh" => Ok(
+            json!({"refresh":seconds(&v["expiry"])?<=seconds(&v["now"])?.saturating_add(60)||(v["force"]==true&&v["rotated"]!=true)}),
+        ),
+        "copy" => copy(v),
+        "catalog" => catalog(v),
+        "replay" => replay(v),
+        _ => Err("invalid"),
+    }
+}

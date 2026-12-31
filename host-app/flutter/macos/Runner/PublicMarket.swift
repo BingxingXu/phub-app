@@ -109,7 +109,7 @@ final class PublicMarket {
     let revision = UUID()
     iconRevision = revision
     let directory = PublicMarket(io: io, allowUpdates: allowUpdates, fetch: fetch)
-    directory.browse(local: local, query: "", origin: origin, scope: scope, source: source, current: current) { result in
+    directory.browse(local: local, origin: origin, scope: scope, source: source, current: current) { result in
       guard current(), revision == self.iconRevision else { return finish(.failure(BusinessError("cancelled"))) }
       if case .failure(let error) = result { return finish(.failure(error)) }
       let matches = Dictionary(grouping: directory.offers.values, by: \.target)
@@ -205,7 +205,11 @@ final class PublicMarket {
           verified.removeValue(forKey: "packageUrl")
           verified["iconUrl"] = offer.icon
           if let grant = offer.approval {
-            verified["installed"] = item["_installedDigest"] as? String == grant.digest
+            let state = try? BundledRig.host("copy", [
+              "valid":true, "key":offer.target, "wantedKey":item["target"] ?? "",
+              "digest":item["_installedDigest"] ?? "", "wantedDigest":grant.digest
+            ])
+            verified["installed"] = state?["installed"] as? Bool ?? false
             verified["bytes"] = grant.bytes
             verified["description"] = "线上市场 · 已审核更新"
           }
@@ -258,12 +262,13 @@ final class PublicMarket {
           let items = page["apps"] as? [Row], items.count <= 50
         else { return done(.failure(BusinessError("invalid"))) }
         let result = rows + items
-        guard let next = page["nextCursor"], !(next is NSNull) else {
-          return done(.success(result))
-        }
-        guard let value = next as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-          value.utf8.count <= 512, !visited.contains(value), visited.count < 99
-        else { return done(.failure(BusinessError("invalid"))) }
+        let value: String
+        do {
+          guard let next = try BundledRig.cursor(page["nextCursor"], visited, items.count) else {
+            return done(.success(result))
+          }
+          value = next
+        } catch { return done(.failure(BusinessError("invalid"))) }
         self.fetchCatalog(origin, revision: revision, cursor: value, visited: visited.union([value]),
                           rows: result, current: current, done: done)
       }
@@ -317,7 +322,8 @@ final class PublicMarket {
     return checked
   }
 
-  func browse(local: [Row], query: String, origin: URL?, scope: String,
+  // Catalog filtering is shared in Dart. Keep the external label for signed package preflight.
+  func browse(local: [Row], query _: String = "", origin: URL?, scope: String,
               source: @escaping (String) throws -> Data, current: @escaping () -> Bool,
               finish: @escaping (Result<[Row], BusinessError>) -> Void) {
     let revision = UUID()
@@ -329,11 +335,7 @@ final class PublicMarket {
         row.removeValue(forKey: "_installedDigest")
         return row
       }
-      finish(.success(visible.filter { row in
-        query.isEmpty || ["title", "description", "id"].contains {
-          (row[$0] as? String ?? "").localizedCaseInsensitiveContains(query)
-        }
-      }))
+      finish(.success(visible))
     }
     guard let site = origin, site.scheme == "https", site.host != nil, site.user == nil,
       site.password == nil, site.query == nil, site.fragment == nil

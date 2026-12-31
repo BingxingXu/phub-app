@@ -89,7 +89,7 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
     private var snapshot: ((JSONObject) -> Unit)? = null
     private var visible = false
     private var connected = false
-    private val turn = GodotTurn()
+    internal val turn = GodotTurn()
 
     internal val runtime = object : MiniGameRuntime {
         override fun onShow() { turn.resume(); visible = true; syncVisibility() }
@@ -339,13 +339,12 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
         }
     }
 
-    internal fun applyAction(version: Long, id: String): Boolean {
-        if (bridge == null) return false
-        val active = connected && !visible && canHelp() && !isDestroyed &&
+    internal fun applyAction(version: Long, id: String): String? {
+        val active = bridge != null && connected && !visible && canHelp() && !isDestroyed &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-        if (!turn.consume(version, id, active)) return false
-        send("act", version, id)
-        return true
+        val result = turn.commit(version, id, active) ?: return null
+        command(result.getJSONObject("command").toString().toByteArray())
+        return result.getString("label")
     }
 
     private fun receiveRig(packet: String) {

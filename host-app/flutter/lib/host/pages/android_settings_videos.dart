@@ -476,7 +476,8 @@ extension _VideoSettings on _SettingsState {
         context.tr('已备课')
       else if (v['local'] == true && data['prepSupported'] == true)
         context.tr('可备课'),
-    if (v['pendingAnalysis'] != null) context.tr('有未完成的分析'),
+    if (v['pendingAnalysis'] != null || v['interruptedAnalysis'] == true)
+      context.tr('有未完成的分析'),
     if (v['tracks'] > 0) context.tr('{0} 条轨道', [v["tracks"]]),
   ].join(' · ');
 
@@ -936,6 +937,7 @@ extension _VideoSettings on _SettingsState {
     final registry = _media.registry;
     final extensions = registry.extensions;
     final pending = v['pendingAnalysis'] as Map?;
+    final interrupted = pending != null || v['interruptedAnalysis'] == true;
     final saved = pending == null
         ? null
         : <String>{
@@ -995,7 +997,7 @@ extension _VideoSettings on _SettingsState {
                     : () => _startPlan(
                         {...args, 'plan': single},
                         hasPrep,
-                        pending: pending != null,
+                        pending: interrupted,
                         replace: true,
                       ),
               ),
@@ -1185,7 +1187,7 @@ extension _VideoSettings on _SettingsState {
             ),
           if (selection.unavailable.isNotEmpty)
             note(context.tr('分析项已变化或不可用。恢复原选择和模型后可继续。')),
-          if (!active && pending != null) ...[
+          if (!active && interrupted) ...[
             note(
               samePlan
                   ? context.tr('继续时会复用已保存的采样和声音分数。')
@@ -1200,7 +1202,7 @@ extension _VideoSettings on _SettingsState {
           ],
           if (!active)
             button(
-              pending != null
+              interrupted
                   ? context.tr('从头分析')
                   : failed && _media.supportsSessions
                   ? context.tr('重试分析')
@@ -1212,7 +1214,7 @@ extension _VideoSettings on _SettingsState {
                   : () => _startPlan(
                       plan,
                       hasPrep,
-                      pending: pending != null,
+                      pending: interrupted,
                       replace: analyzed,
                     ),
             ),
