@@ -38,6 +38,8 @@ dependencies:
   permission_handler: 12.0.3
   flutter_slidable: ^5.3.0
   window_manager: ^0.7.2
+  record: ^7.2.0
+  file_selector_android: ^0.5.2+13
 hooks:
   user_defines:
     cnativeapi:

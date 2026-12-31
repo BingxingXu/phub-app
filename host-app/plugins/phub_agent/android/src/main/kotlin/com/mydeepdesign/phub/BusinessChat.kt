@@ -92,7 +92,6 @@ internal class BusinessChat(
         } finally { picking = null }
     }
 
-    private val recorder = ChatRecorder(activity)
     private var active: AccessRequest? = null
     private val settingsLock = Mutex()
     var avatar: AvatarTexture? = null
@@ -152,7 +151,6 @@ internal class BusinessChat(
             "capabilities" to buildList {
                 add("voice")
                 add("replayVoice")
-                add("recordChatVoice")
                 add("chatScene")
                 add("allConversations")
                 add("pickChatImage")
@@ -244,7 +242,6 @@ internal class BusinessChat(
 
     override fun onPause(owner: LifecycleOwner) {
         avatar?.running = false
-        recorder.cancel()
         stop()
     }
 
@@ -256,7 +253,6 @@ internal class BusinessChat(
         avatar = null
         picking?.cancel()
         picker.unregister()
-        recorder.dispose()
         attachment = null
         active?.call?.cancel()
         stop()
@@ -268,16 +264,6 @@ internal class BusinessChat(
         checkOwner()
         return try {
             when (method) {
-                "startRecording" -> {
-                    requireIdle()
-                    stop()
-                    withContext(Dispatchers.IO) { role(args) }
-                    checkOwner()
-                    recorder.start()
-                }
-                "recordingLevel" -> recorder.level()
-                "finishRecording" -> recorder.finish()
-                "cancelRecording" -> { recorder.cancel(); true }
                 "roleData" -> withContext(Dispatchers.IO) { roleData(args) }
                 "modelAccess" -> modelAccess(args)
                 "speakText" -> speakText(args)

@@ -416,24 +416,23 @@ class _ChatPageState extends State<ChatPage> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (b.supports('recordChatVoice'))
-          IconButton(
-            tooltip: context.tr(_voiceMode ? '键盘输入' : '语音输入'),
-            icon: Icon(
-              _voiceMode ? CupertinoIcons.keyboard : CupertinoIcons.waveform,
-            ),
-            color: Theme.of(context).colorScheme.primary,
-            onPressed: b.transcribing && !b.busy
-                ? null
-                : () {
-                    if (_voiceMode) {
-                      _editText();
-                      return;
-                    }
-                    _focus.unfocus();
-                    setState(() => _voiceMode = true);
-                  },
+        IconButton(
+          tooltip: context.tr(_voiceMode ? '键盘输入' : '语音输入'),
+          icon: Icon(
+            _voiceMode ? CupertinoIcons.keyboard : CupertinoIcons.waveform,
           ),
+          color: Theme.of(context).colorScheme.primary,
+          onPressed: b.transcribing && !b.busy
+              ? null
+              : () {
+                  if (_voiceMode) {
+                    _editText();
+                    return;
+                  }
+                  _focus.unfocus();
+                  setState(() => _voiceMode = true);
+                },
+        ),
         if (b.supports('pickChatImage'))
           IconButton(
             tooltip: context.tr('添加图片'),
@@ -447,7 +446,7 @@ class _ChatPageState extends State<ChatPage> {
                   },
           ),
         Expanded(
-          child: _voiceMode && b.supports('recordChatVoice')
+          child: _voiceMode
               ? VoiceInput(
                   key: ValueKey((b.scope, b.selected, b.engine)),
                   business: b,

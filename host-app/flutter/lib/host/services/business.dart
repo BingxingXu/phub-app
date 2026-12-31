@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'chat_recorder.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
@@ -173,10 +176,13 @@ class Business extends ChangeNotifier {
     this.createChatTurn = RoleChatTurn.new,
     this.createTransport = RoleTransport.new,
     this.createStore,
-  }) : _port = channel ?? const MethodChannel('phub/business/v1') {
+    ChatRecorder? recorder,
+  }) : _recorder = recorder ?? ChatRecorder(),
+       _port = channel ?? const MethodChannel('phub/business/v1') {
     _port.setMethodCallHandler(_incoming);
   }
   final MethodChannel _port;
+  final ChatRecorder _recorder;
   final RoleChatTurn Function() createChatTurn;
   final RoleTransport Function() createTransport;
   RoleChatTurn? _agent;
@@ -252,7 +258,12 @@ class Business extends ChangeNotifier {
       if (_replaying != null) await stopVoice();
       if (owner != scope || key != selected) return false;
       error = null;
-      return await _call<bool>('startRecording', _target(key));
+      final started = await _recorder.start();
+      if (started && (_closed || owner != scope || key != selected)) {
+        await cancelRecording();
+        return false;
+      }
+      return started;
     } catch (e) {
       if (owner == scope && key == selected) {
         error = businessError(e);
@@ -262,13 +273,13 @@ class Business extends ChangeNotifier {
     }
   }
 
-  Future<int> recordingLevel() => _call<int>('recordingLevel');
+  Future<int> recordingLevel() async => _recorder.peak;
 
   Future<void> cancelRecording() async {
     try {
-      await _call<bool>('cancelRecording');
+      await _recorder.cancel();
     } on PlatformException {
-      // The native lifecycle also stops capture on pause or account change.
+      // The recording session is discarded even if hardware teardown fails.
     }
   }
 
@@ -311,10 +322,10 @@ class Business extends ChangeNotifier {
         api == _transcriber;
     _update();
     try {
-      final clip = await _call<Map>('finishRecording');
+      final clip = await _recorder.finish();
       if (!current()) return;
       if (config != null && (!await confirm(config.base) || !current())) return;
-      final wav = clip['wav'] as Uint8List;
+      final wav = clip.wav;
       final text = (await recognizeRecording(
         wav,
         api,
@@ -328,7 +339,7 @@ class Business extends ChangeNotifier {
       } else {
         await send(
           text,
-          recording: clip['token'] as String,
+          recording: clip.token,
           wav: wav,
           durationMs: (wav.length - 44) ~/ 32,
         );
@@ -1410,6 +1421,7 @@ class Business extends ChangeNotifier {
 
   void _reset({bool keepDrafts = false}) {
     _roleDirectory = RoleDirectory();
+    unawaited(cancelRecording());
     _ble?.dispose();
     _ble = null;
     _videoQueue?.close();
@@ -2482,6 +2494,7 @@ class Business extends ChangeNotifier {
       _call<bool>('verifyLaunch', {'id': id});
   @override
   void dispose() {
+    unawaited(cancelRecording());
     _ble?.dispose();
     _videoQueue?.close();
     if (score != null) unawaited(scoreAction('close').catchError((_) {}));
