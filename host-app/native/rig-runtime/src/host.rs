@@ -212,6 +212,8 @@ fn replay(v: &Value) -> Result<Value> {
 }
 pub fn run(v: &Value) -> Result<Value> {
     match string(&v["op"])? {
+        "chatModels" => super::provider::models(v),
+        "modelAccess" => super::provider::access(v),
         "roleSave" => {
             // An empty override means reset. Reject unnormalised whitespace
             // on a local record that has no catalog default to restore.

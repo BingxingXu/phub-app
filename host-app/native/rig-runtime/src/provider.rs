@@ -5,6 +5,69 @@ use serde_json::{Value, json};
 type Result<T> = std::result::Result<T, &'static str>;
 const REPLY_LIMIT: usize = 2 << 20;
 
+/// Stable partition before deduplication so a recommended duplicate wins.
+/// The first eligible row is also the default used for unattended requests.
+pub(super) fn models(input: &Value) -> Result<Value> {
+    let rows = input["rows"].as_array().ok_or("invalid")?;
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for recommended in [true, false] {
+        for row in rows {
+            if !matches!(row["type"].as_str(), Some("chat" | "vision"))
+                || !matches!(row.get("enabled"), None | Some(Value::Bool(true)))
+                || row["tags"]
+                    .as_array()
+                    .is_some_and(|tags| tags.iter().any(|t| t == "recommended"))
+                    != recommended
+            {
+                continue;
+            }
+            let Some(id) = row["model_id"].as_str() else {
+                continue;
+            };
+            if !valid_model(id) || !seen.insert(id) {
+                continue;
+            }
+            let label = row["display_name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id);
+            models.push(json!({"id":id,"label":label.chars().take(200).collect::<String>()}));
+        }
+    }
+    Ok(json!({"default":models.first().map(|m|&m["id"]),"models":models}))
+}
+
+fn valid_model(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
+}
+
+/// Input comes from the authenticated store and current profile. Never accept
+/// a provider URL or credential from the chat request or a tool invocation.
+pub(super) fn access(v: &Value) -> Result<Value> {
+    if v["engine"] != v["requested"] {
+        return Ok(json!({"deny":"cancelled"}));
+    }
+    let Some(role) = v["role"].as_str().filter(|r| !r.is_empty()) else {
+        return Ok(json!({"deny":"invalid"}));
+    };
+    let Ok(source) = route(v["engine"].as_str().unwrap_or("")) else {
+        return Ok(json!({"deny":"invalid"}));
+    };
+    if source != "cloud" {
+        return Ok(json!({"source":source,"refresh":false}));
+    }
+    if v["signedIn"] != true || role.starts_with("local:") {
+        return Ok(json!({"deny":"unauthorized"}));
+    }
+    let selected = v["model"].as_str().unwrap_or("").trim();
+    if !selected.is_empty() && !valid_model(selected) {
+        return Ok(json!({"deny":"invalid"}));
+    }
+    Ok(json!({"source":source,"model":selected,"refresh":v["refresh"]==true}))
+}
+
 pub(super) fn route(name: &str) -> Result<&str> {
     match name {
         "cloud" | "custom" | "local" => Ok(name),

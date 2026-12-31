@@ -131,10 +131,15 @@ internal class HostNewApi(
         val type = if (voice) "eq.tts" else "in.(chat,vision)"
         val rows = JSONArray(supabase(token, "rest/v1/ai_models?select=model_id,display_name,type,tags,enabled" +
             "&type=$type&enabled=eq.true&order=sort_order.asc,display_name.asc", call))
+        if (!voice) {
+            val models = HostCore.call("chatModels", JSONObject().put("rows", rows)).getJSONArray("models")
+            return (0 until models.length()).map { models.getJSONObject(it).let { row ->
+                row.getString("id") to row.getString("label")
+            } }
+        }
         return (0 until rows.length()).map { rows.getJSONObject(it) }.filter { row ->
             row.optBoolean("enabled", true) && row.optString("model_id").isNotBlank() &&
-                if (voice) row.optString("type") == "tts" && !row.tagged("reference-only")
-                else row.optString("type") in setOf("chat", "vision")
+                row.optString("type") == "tts" && !row.tagged("reference-only")
         }.sortedByDescending { it.tagged("recommended") }.distinctBy { it.getString("model_id") }.map {
             val id = it.getString("model_id")
             id to it.optString("display_name").ifBlank { id }

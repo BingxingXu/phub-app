@@ -75,7 +75,7 @@ enum class AuthOp { none, login, refresh, logout, mail, page, directory, service
 struct Job {
   bool scoring = false;
   bool cloudAccess = false, localAccess = false, refreshKey = false, vision = false;
-  std::string role, cloudModel;
+  std::string role, cloudModel, selectedCloudModel;
   uint64_t roleRevision = 0;
   local::VerifiedModel files;
   local::CustomModel endpoint;
@@ -161,7 +161,7 @@ struct Job {
       } else if (!source.empty()) {
         local::Install(source, cancelled, weight);
       } else if (cloudAccess) {
-        endpoint = local::CloudAccess(account, cloudModel, role, cancelled, refreshKey);
+        endpoint = local::CloudAccess(account, selectedCloudModel, role, cancelled, refreshKey);
       } else if (localAccess) {
         files = local::VerifyModel(weight, vision, cancelled);
       } else if (scoring) {
@@ -2973,24 +2973,32 @@ struct WindowsBusiness::Impl {
       if (method == "modelAccess") {
         if (Text(args,"revision") != std::to_string(role.revision)) throw Failure{"cancelled"};
         if (!available) throw Failure{"unavailable"};
-        if (selectedEngine == "local") {
+        const auto plan = local::HostCore("modelAccess",{{"engine",guest.engine},{"requested",Text(args,"engine")},
+          {"role",role.id},{"signedIn",CloudReady()},{"model",guest.cloudModel},
+          {"refresh",args.count(Value("refresh")) && Argument<bool>(args,"refresh")}});
+        if (plan.contains("deny")) {
+          if (plan.at("deny") == "unauthorized") throw Failure{"unauthorized"};
+          throw Failure{"invalid"};
+        }
+        if (plan.at("source") == "local") {
           next->localAccess = true;
           next->account.owner = account.owner;
           next->weight = local::SelectedWeight(guest.localModel);
           next->vision = Argument<bool>(args, "hasImage");
           return Start(std::move(next), reply);
         }
-        if (selectedEngine == "custom") {
+        if (plan.at("source") == "custom") {
           const auto endpoint = local::CustomModel::Load(account.owner);
           if (endpoint.model.empty() || endpoint.revision != customRevision) throw Failure{"cancelled"};
           if (!CheckAccount() || Text(args, "scope") != scope) throw Failure{"account_changed"};
           return reply->Success(ModelCredentials(endpoint));
         }
-        if (selectedEngine != "cloud" || !CloudReady()) throw Failure{"unauthorized"};
+        if (plan.at("source") != "cloud") throw Failure{"unauthorized"};
         next->cloudAccess = true;
         next->cloudModel = guest.cloudModel;
+        next->selectedCloudModel = plan.at("model").get<std::string>();
         next->account = account;
-        next->refreshKey = args.count(Value("refresh")) && Argument<bool>(args, "refresh");
+        next->refreshKey = plan.at("refresh").get<bool>();
         return Start(std::move(next), reply);
       }
 #ifdef PHUB_SCORE

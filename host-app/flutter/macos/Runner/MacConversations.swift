@@ -1308,12 +1308,16 @@ extension MacConversations {
                           current: @escaping () -> Bool, reply: @escaping FlutterResult) throws {
     guard owns(owner) else { throw BusinessError("account_changed") }
     let engine = preferences.engine ?? "local"
-    guard args["engine"] as? String == engine, let id = args["requestId"] as? String,
+    guard let id = args["requestId"] as? String,
           (1...128).contains(id.utf8.count) else { throw GuestInputError.invalid }
     guard let expected = args["revision"] as? String,
           roles.contains(where: { $0.id == role && revision($0) == expected })
     else { throw BusinessError("cancelled") }
     let cloud = preferences.cloudModel, local = preferences.localModel
+    let plan = try BundledRig.host("modelAccess", ["engine":engine,"requested":args["engine"] as? String ?? "",
+      "role":role, "signedIn":auth?.configured == true && auth?.session != nil,
+      "model":cloud ?? "", "refresh":args["refresh"] as? Bool == true])
+    if let code = plan["deny"] as? String { throw BusinessError(code) }
     let finish: (Result<[String:String],BusinessError>) -> Void = { [weak self] result in
       guard let self, current(), (self.preferences.engine ?? "local") == engine,
             self.preferences.cloudModel == cloud, self.preferences.localModel == local,
@@ -1324,14 +1328,13 @@ extension MacConversations {
       case .failure(let error): reply(FlutterError(code: error.code, message: nil, details: nil))
       }
     }
-    if engine == "local" {
+    if plan["source"] as? String == "local" {
       guard let weight else { throw BusinessError("model_missing") }
       let image = args["hasImage"] as? Bool == true
       guard !image || vision else { throw BusinessError("vision_missing") }
       return weight.modelAccess(image: image, done: finish)
     }
-    try HostCustomModel.modelAccess(args, owner: owner, engine: engine, auth: auth,
-        selected: cloud, available: available, role: role, done: finish)
+    try HostCustomModel.modelAccess(plan, owner: owner, auth: auth, available: available, done: finish)
   }
 }
 #endif

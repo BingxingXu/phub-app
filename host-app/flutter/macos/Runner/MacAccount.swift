@@ -875,15 +875,8 @@ extension MacAccount {
   }
 
   static func parseChatModels(_ rows: [[String: Any]]) -> [[String: String]] {
-    var seen = Set<String>()
-    func recommended(_ row: [String: Any]) -> Bool { (row["tags"] as? [String])?.contains("recommended") == true }
-    return rows.sorted { recommended($0) && !recommended($1) }.compactMap { row in
-      guard ["chat", "vision"].contains(row["type"] as? String ?? ""), (row["enabled"] as? Bool) != false,
-            let id = row["model_id"] as? String, (1...512).contains(id.utf8.count),
-            !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, seen.insert(id).inserted else { return nil }
-      let label = (row["display_name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      return ["id": id, "label": label.isEmpty ? id : String(label.prefix(200))]
-    }
+    let result = try? BundledRig.host("chatModels", ["rows":rows])
+    return result?["models"] as? [[String:String]] ?? []
   }
 
   private func catalogRequest(_ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,

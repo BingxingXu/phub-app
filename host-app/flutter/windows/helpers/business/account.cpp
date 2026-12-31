@@ -898,13 +898,7 @@ static Json ModelCatalog(Account& account) {
   auto rows = Authorized(account, L"/rest/v1/ai_models?select=model_id,display_name,type,tags,enabled"
       L"&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc",
       L"GET", nullptr, nullptr, nullptr, 0, true);
-  if (!rows.is_array()) throw Failure{"failed"};
-  auto& models = rows.get_ref<Json::array_t&>();
-  std::stable_partition(models.begin(), models.end(), [](const Json& row) {
-    return row.contains("tags") && row["tags"].is_array() &&
-        std::find(row["tags"].begin(), row["tags"].end(), "recommended") != row["tags"].end();
-  });
-  return rows;
+  return HostCore("chatModels", {{"rows",std::move(rows)}}).at("models");
 }
 
 CustomModel CloudAccess(Account& account, const std::string& model, const std::string& role,
@@ -932,7 +926,7 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
   if (model.empty() && cached.fallback.empty()) {
     auto rows = ModelCatalog(account);
     if (rows.empty()) throw Failure{"unavailable"};
-    cached.fallback = rows.front().at("model_id").get<std::string>();
+    cached.fallback = rows.front().at("id").get<std::string>();
   }
   CustomModel endpoint{cached.address, model.empty() ? cached.fallback : model, cached.key, ""};
   CustomPath(endpoint);
@@ -1093,15 +1087,8 @@ void AccountPage::Run(Account& account) {
   if (!account.SignedIn()) throw Failure{"unauthorized"};
   if (page == "profile.model") {
     const auto rows = ModelCatalog(account);
-    if (!rows.is_array()) throw Failure{"failed"};
-    std::set<std::string> seen;
-    for (const auto& row : rows) {
-      if (!row.is_object() || (row.value("type", "") != "chat" && row.value("type", "") != "vision") || !row.value("enabled", true)) continue;
-      auto id = row.value("model_id", "");
-      if (id.size() > 512 || id.find_first_not_of(" \t\r\n") == std::string::npos || !seen.insert(id).second) continue;
-      auto label = row.value("display_name", "");
-      models.emplace_back(id, label.empty() || label.size() > 800 ? id : label);
-    }
+    for (const auto& row : rows)
+      models.emplace_back(row.at("id").get<std::string>(), row.at("label").get<std::string>());
     return;
   }
   auto fetch = [&](const wchar_t* path, const wchar_t* verb, const Json& body) {

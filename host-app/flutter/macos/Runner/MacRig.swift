@@ -364,18 +364,17 @@ struct HostCustomModel: Codable {
 
     // Return credentials only to the scoped Flutter host, never to a game
     // channel, a role card, settings, or a persisted conversation.
-    static func modelAccess(_ args: [String:Any], owner: String, engine: String, auth: MacAccount?,
-                            selected: String?, available: Bool, role: String,
+    static func modelAccess(_ plan: [String:Any], owner: String, auth: MacAccount?, available: Bool,
                             done: @escaping (Result<[String:String],BusinessError>) -> Void) throws {
         guard available else { throw BusinessError("unavailable") }
-        if engine == "custom" {
+        if plan["source"] as? String == "custom" {
             guard let endpoint = read(owner) else { throw BusinessError("unavailable") }
             return done(.success(endpoint.access))
         }
-        guard engine == "cloud", let auth, auth.configured, auth.session != nil,
-              !role.hasPrefix("local:") else { throw BusinessError("unauthorized") }
-        if args["refresh"] as? Bool == true { auth.invalidateModelCredentials() }
-        auth.chatAccess(model: selected) { result in
+        guard plan["source"] as? String == "cloud", let auth,
+              let model = plan["model"] as? String else { throw BusinessError("unauthorized") }
+        if plan["refresh"] as? Bool == true { auth.invalidateModelCredentials() }
+        auth.chatAccess(model: model.isEmpty ? nil : model) { result in
             done(result.flatMap { access in
                 let base = access.base.lastPathComponent == "v1" ? access.base : access.base.appendingPathComponent("v1")
                 guard let endpoint = try? Self(address: base.absoluteString, model: access.model, secret: access.key)

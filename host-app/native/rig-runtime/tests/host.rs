@@ -208,3 +208,55 @@ fn role_store_uses_editor_limits_defaults_and_removal_policy() {
     }
     assert_eq!(core("roleRemove", json!({"id":"market"}))["ok"], false);
 }
+
+#[test]
+fn model_catalog_rejects_disabled_and_non_chat_defaults_before_stable_ranking() {
+    let reply = core(
+        "chatModels",
+        json!({"rows":[
+            {"type":"tts","model_id":"voice","tags":["recommended"]},
+            {"type":"chat","model_id":"gone","enabled":false},
+            {"type":"chat","model_id":"a","display_name":" A "},
+            {"type":"chat","model_id":"b"},
+            {"type":"vision","model_id":"b","display_name":" Photo ","tags":["recommended"]},
+            {"type":"vision","model_id":"c","display_name":" "},
+            {"type":"chat","model_id":"bad\nmodel"},
+            {"type":"chat","model_id":"z".repeat(513)}
+        ]}),
+    );
+    assert_eq!(
+        reply["models"],
+        json!([{"id":"b","label":"Photo"},{"id":"a","label":"A"},{"id":"c","label":"c"}])
+    );
+    assert_eq!(reply["default"], "b");
+    assert_eq!(core("chatModels", json!({"rows":[]}))["models"], json!([]));
+}
+
+#[test]
+fn model_access_is_bound_to_the_current_role_engine_and_session() {
+    let mut req = json!({"role":"public","requested":"cloud","engine":"cloud","signedIn":true,
+        "refresh":true,"model":" selected "});
+    let read = |v: &Value| core("modelAccess", v.clone());
+    assert_eq!(read(&req)["source"], "cloud");
+    assert_eq!(read(&req)["refresh"], true);
+    assert_eq!(read(&req)["model"], "selected");
+    req["signedIn"] = json!(false);
+    assert_eq!(read(&req)["deny"], "unauthorized");
+    req["signedIn"] = json!(true);
+    req["role"] = json!("local:test");
+    assert_eq!(read(&req)["deny"], "unauthorized");
+    req["engine"] = json!("custom");
+    assert_eq!(read(&req)["deny"], "cancelled");
+    req["requested"] = json!("custom");
+    assert_eq!(
+        read(&req),
+        json!({"ok":true,"source":"custom","refresh":false})
+    );
+    req["engine"] = json!("local");
+    req["requested"] = json!("local");
+    assert_eq!(read(&req)["source"], "local");
+    assert_eq!(read(&req)["refresh"], false);
+    req["engine"] = json!("other");
+    req["requested"] = json!("other");
+    assert_eq!(read(&req)["deny"], "invalid");
+}
