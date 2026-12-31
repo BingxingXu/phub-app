@@ -746,6 +746,65 @@ void main() {
     },
   );
 
+  test('chat rechecks background work after leaving model settings', () async {
+    state['capabilities'] = ['flutterPages', 'profile.model'];
+    await business.refresh();
+    var working = true;
+    native['hostSettings'] = (args) {
+      expect(args['page'], 'profile.model');
+      return {'working': working};
+    };
+    native['settings'] = (_) => true;
+    await business.androidCall('hostSettings', {
+      'page': 'profile.model',
+      'action': 'benchmark',
+      'id': 'qwen',
+    });
+    Future<void> select() => business.configure({'engine': 'local'});
+    await expectLater(
+      select(),
+      throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'busy')),
+    );
+    expect(requests('settings'), isEmpty);
+    working = false;
+    await select();
+    expect(requests('hostSettings').map((e) => e.arguments['action']), [
+      'benchmark',
+      'read',
+      'read',
+    ]);
+    expect(requests('settings'), hasLength(1));
+  });
+
+  test(
+    'engine selection excludes concurrent transfers until written',
+    () async {
+      state['capabilities'] = ['flutterPages', 'profile.model'];
+      await business.refresh();
+      final pending = Completer<bool>();
+      native['settings'] = (_) => pending.future;
+      native['hostSettings'] = (_) => {'working': true};
+      final selecting = business.configure({'engine': 'local'});
+      await Future<void>.delayed(Duration.zero);
+      try {
+        await expectLater(
+          business.androidCall('hostSettings', {
+            'page': 'profile.model',
+            'action': 'download',
+            'id': 'qwen',
+          }),
+          throwsA(
+            isA<PlatformException>().having((e) => e.code, 'code', 'busy'),
+          ),
+        );
+        expect(requests('hostSettings'), isEmpty);
+      } finally {
+        pending.complete(true);
+        await selecting;
+      }
+    },
+  );
+
   test('model selection rejects stale and unknown routes before cancelling or writing', () async {
     native['settings'] = (args) {
       state['engine'] = args['engine'];

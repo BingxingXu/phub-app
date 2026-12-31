@@ -634,6 +634,10 @@ class Business extends ChangeNotifier {
   void closeLocalService() => _catalog.cancel();
 
   final _modelTasks = ModelTasks();
+  Future<Map> _readModelStatus() => _call<Map>('hostSettings', {
+    'page': 'profile.model',
+    'action': 'read',
+  });
   BleManager? _ble;
   BleManager get _radio {
     final owner = scope;
@@ -1021,6 +1025,7 @@ class Business extends ChangeNotifier {
       final result = await _modelTasks.run(
         action,
         () => _call<Map>(method, args),
+        readStatus: _readModelStatus,
       );
       return Map<String, dynamic>.from(result);
     }
@@ -2068,14 +2073,18 @@ class Business extends ChangeNotifier {
   Future<void> configure(Map<String, Object?> settings) async {
     final owner = scope;
     if (settings.containsKey('engine')) {
-      if (_modelTasks.busy) throw PlatformException(code: 'busy');
-      _requireModel(settings['engine']);
-      await cancel();
-      if (owner != scope) return;
-      _requireModel(settings['engine']);
+      await _modelTasks.run('select', () async {
+        _requireModel(settings['engine']);
+        await cancel();
+        if (owner != scope) throw PlatformException(code: 'account_changed');
+        _requireModel(settings['engine']);
+        await _call<bool>('settings', settings);
+        return const {};
+      }, readStatus: _readModelStatus);
+    } else {
+      await _call<bool>('settings', settings);
     }
     if (owner != scope) return;
-    await _call<bool>('settings', settings);
     await refresh();
   }
 
@@ -2307,7 +2316,7 @@ class Business extends ChangeNotifier {
         await _modelTasks.run(op, () async {
           await _call<bool>(op, {'id': ?modelId});
           return const {};
-        });
+        }, readStatus: _readModelStatus);
       } else {
         await _call<bool>(op, {'id': ?modelId});
       }

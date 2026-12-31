@@ -6,6 +6,31 @@ import 'package:phub_desktop/host/services/model_tasks.dart';
 
 void main() {
   test(
+    'incomplete polls and account changes cannot release a pending job',
+    () async {
+      final jobs = ModelTasks();
+      await jobs.run('benchmark', () async => {'working': true});
+      var started = false;
+      Future<Map> start() async {
+        started = true;
+        return {};
+      }
+
+      await expectLater(
+        jobs.run('select', start, readStatus: () async => {}),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'busy')),
+      );
+      expect(jobs.busy, isTrue);
+      final reply = Completer<Map>();
+      final old = jobs.run('import', start, readStatus: () => reply.future);
+      jobs.clear();
+      reply.complete({'working': false});
+      await expectLater(old, throwsA(isA<PlatformException>()));
+      expect(started, isFalse);
+    },
+  );
+
+  test(
     'background work is exclusive until a fresh read confirms completion',
     () async {
       final jobs = ModelTasks();
