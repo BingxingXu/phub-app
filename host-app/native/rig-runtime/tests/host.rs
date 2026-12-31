@@ -555,3 +555,43 @@ fn service_release_matches_signed_offer_and_rechecks_admission_before_install() 
     req["until"] = json!(50);
     assert_eq!(check(&req), "policy_expired");
 }
+
+#[test]
+fn local_video_journal_requires_original_media_and_complete_sample_blocks() {
+    let key = "b".repeat(64);
+    let journal = json!({"stamp":key,"audioReady":true,"plugins":["a".repeat(64)],"sound":true});
+    let restore = |saved: Value| core("videoJournal", json!({"stamp":key,"saved":saved}));
+    assert_eq!(restore(journal.clone())["journal"]["audioReady"], true);
+    for (name, value) in [
+        ("stamp", json!("c".repeat(64))),
+        ("destination", json!("cloud")),
+        ("sound", json!(false)),
+        ("plugins", json!([])),
+    ] {
+        let mut stale = journal.clone();
+        stale[name] = value;
+        assert!(restore(stale)["journal"].is_null());
+    }
+    let track = json!({"source":{"checkpoint":key},"values":vec![0.3;16],"labels":{"15":"last"},"kind":"curve","id":"marker"});
+    let sample = |track: &Value| {
+        core(
+            "videoSamples",
+            json!({"track":track,"key":key,"id":"marker","kind":"curve","count":20}),
+        )["resume"]
+            == true
+    };
+    assert!(sample(&track));
+    for (name, value) in [
+        ("source", json!({})),
+        ("kind", json!("event")),
+        ("id", json!("other")),
+        ("labels", json!({"16":"out"})),
+        ("values", json!(vec![1.1; 16])),
+        ("values", json!(vec![0.0; 15])),
+        ("values", json!(vec![0.1; 32])),
+    ] {
+        let mut stale = track.clone();
+        stale[name] = value;
+        assert!(!sample(&stale));
+    }
+}

@@ -469,6 +469,8 @@ pub fn run(v: &Value) -> Result<Value> {
         "marketItems" => market_items(v),
         "catalog" => catalog(v),
         "serviceRelease" => Ok(crate::service_release::release(v)),
+        "videoJournal" => Ok(json!({"journal":crate::video_resume::journal(v)})),
+        "videoSamples" => Ok(json!({"resume":crate::video_resume::samples(v).unwrap_or(false)})),
         "videoRestore" => Ok(json!({"plan":crate::video_resume::restore(v)})),
         "videoAdvance" => crate::video_resume::advance(v),
         "videoBegin" => video_begin(v),

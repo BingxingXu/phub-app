@@ -14,6 +14,58 @@ import org.json.JSONArray
 class VideoLibraryTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private val code get() = context.assets.open("video-hooks/brightness.js").bufferedReader().use { it.readText() }
+
+    @Test fun journalCodecRejectsCloudStage() {
+        val frame = VideoHook(code)
+        val audio = VideoHook(code.replace("video.frames.read","video.audio.read")
+            .replace("frames.analyze","audio.ready").replace("example.brightness","demo.voice"))
+        val plan = VideoPlan(true,setOf(frame.digest,audio.digest))
+        val pending = AnalysisResume("a".repeat(64),plan)
+        assertNull(AnalysisResume.parse(pending.encode().replace(frame.digest,VideoTimeline.AI),pending.stamp))
+    }
+
+    @Test fun journalCodecRejectsChangedMediaAndTruncatedState() {
+        val hook = VideoHook(code)
+        val plan = VideoPlan(false,setOf(hook.digest))
+        val stamp = "a".repeat(64)
+        val resume = AnalysisResume(stamp,plan)
+        assertEquals(resume,AnalysisResume.parse(resume.encode(),stamp))
+        assertNull(AnalysisResume.parse(resume.encode(),"b".repeat(64)))
+        assertNull(AnalysisResume.parse(resume.encode().dropLast(1),stamp))
+        assertNull(AnalysisResume.parse(resume.encode().replace(hook.digest,"../file"),stamp))
+    }
+
+    @Test fun v2DoesNotSilentlyChangeScriptIntervalOrAcceptOldCheckpoints() {
+        val script = """// {"apiVersion":2,"id":"demo","name":"Note","version":"1","hook":"tracks.analyze","intervalMs":1000,"permissions":["video.tracks.read"],"inputs":["dialogue"],"output":{"id":"marker","kind":"event","name":"Note"}}"""
+        assertThrows(IllegalArgumentException::class.java) { VideoHook(script).sampleCount(10000001) }
+        assertEquals(10000,VideoHook(script).sampleCount(10000000))
+        val folder = File(context.cacheDir,"sample-"+java.util.UUID.randomUUID()).apply { check(mkdirs()) }
+        try {
+            val file = folder.resolve("video.mp4").apply { writeText("stream") }
+            val stamp = folder.resolve("media.sha256").apply { writeText("a".repeat(64)) }
+            val hook = VideoHook(code)
+            val partial = folder.resolve("progress.partial")
+            val rows = VideoTrack("light",FloatArray(16))
+            val key = hook.checkpointKey(file,240000)!!
+            partial.writeText(rows.encode())
+            assertNull(hook.resume(partial,key,24))
+            partial.writeText(hook.progressTrack(key,rows.values,emptyMap()).encode())
+            assertEquals(16,hook.resume(partial,key,24)!!.values.size)
+            assertNull(hook.resume(partial,hook.checkpointKey(file,230000),23))
+            val prep = folder.resolve("prep.json").apply { writeText("A") }
+            val imported = VideoHook(script)
+            val before = imported.checkpointKey(file,240000)
+            prep.writeText("B")
+            assertNotEquals(before,imported.checkpointKey(file,240000))
+            assertEquals(key,hook.checkpointKey(file,240000))
+            stamp.writeText("b".repeat(64))
+            assertNull(hook.resume(partial,hook.checkpointKey(file,240000),24))
+            partial.writeText("{")
+            assertNull(hook.resume(partial,key,24))
+        } finally { folder.deleteRecursively() }
+    }
+
     @Test fun rustPublicationRestoresCancelledAndInterruptedAudio() {
         val root = File(context.cacheDir,"publish-"+java.util.UUID.randomUUID()).apply { check(mkdirs()) }
         val output = root.resolve("analysis").apply { check(mkdirs()) }

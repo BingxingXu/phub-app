@@ -11,6 +11,10 @@ struct Plan {
     #[serde(default)]
     reuse_audio: bool,
 }
+fn digest(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+}
+
 fn decode(value: &Value) -> Option<Value> {
     let mut plan = if let Some(raw) = value.as_str() {
         if raw.len() > 2113 || raw.len() % 64 != 1 || !raw.is_ascii() {
@@ -41,10 +45,7 @@ fn decode(value: &Value) -> Option<Value> {
         || (!plan.sound && plan.plugins.is_empty())
         || (plan.sound && plan.reuse_audio)
         || plan.plugins.windows(2).any(|p| p[0] == p[1])
-        || plan
-            .plugins
-            .iter()
-            .any(|id| id.len() != 64 || !id.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')))
+        || plan.plugins.iter().any(|id| !digest(id))
     {
         return None;
     }
@@ -101,4 +102,46 @@ pub(crate) fn advance(input: &Value) -> Result<Value, &'static str> {
         next = Value::Null
     }
     Ok(json!({"plan":next,"ready":scored && retain}))
+}
+
+// Decode the flat journal without accepting any persisted model or endpoint.
+pub(crate) fn journal(input: &Value) -> Option<Value> {
+    let mut plan = input["saved"].clone();
+    let fields = plan.as_object_mut()?;
+    let stamp = fields.remove("stamp")?;
+    let ready = fields.remove("audioReady")?.as_bool()?;
+    if !digest(stamp.as_str()?) || stamp != input["stamp"] {
+        return None;
+    }
+    let mut restored = decode(&plan)?;
+    if ready && (restored["sound"] != true || restored["plugins"].as_array()?.is_empty()) {
+        return None;
+    }
+    restored["audioReady"] = json!(ready);
+    Some(restored)
+}
+
+// The source key binds the script, media, sampling interval and permitted
+// inputs. Only complete 16-sample checkpoints may seed a resumed worker.
+pub(crate) fn samples(input: &Value) -> Option<bool> {
+    let track = &input["track"];
+    let values = track["values"].as_array()?;
+    let count = input["count"].as_u64()?;
+    Some(
+        digest(input["key"].as_str()?)
+            && track["source"]["checkpoint"] == input["key"]
+            && track["id"] == input["id"].as_str()?
+            && track["kind"] == input["kind"].as_str()?
+            && (1..=10000).contains(&values.len())
+            && values.len() as u64 <= count
+            && values.len() % 16 == 0
+            && values
+                .iter()
+                .all(|v| v.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)))
+            && track["labels"].as_object()?.iter().all(|(k, v)| {
+                v.is_string()
+                    && k.parse::<usize>()
+                        .is_ok_and(|i| i < values.len() && i.to_string() == *k)
+            }),
+    )
 }
