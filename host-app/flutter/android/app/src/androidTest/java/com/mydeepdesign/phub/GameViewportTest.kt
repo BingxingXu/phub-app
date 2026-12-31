@@ -1,5 +1,6 @@
 package com.mydeepdesign.phub
 
+import android.graphics.Bitmap
 import android.view.MotionEvent
 import android.view.View.MeasureSpec
 import android.widget.Button
@@ -10,6 +11,56 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GameViewportTest {
+    @Test fun flatBackdropDropsStrayPixelsButPreservesGradientAndSideEdges() {
+        val sample = Bitmap.createBitmap(6, 2, Bitmap.Config.ARGB_8888)
+        val sky = 0xff7ccfe2.toInt()
+        val gradient = IntArray(6) { sky + it }
+        sample.eraseColor(sky)
+        sample.setPixel(2, 0, -1)
+        sample.setPixels(gradient, 0, 6, 0, 1, 6, 1)
+        sample.smoothGameSkyline()
+        for (x in gradient.indices) {
+            assertEquals(sky, sample.getPixel(x, 0))
+            assertEquals(gradient[x], sample.getPixel(x, 1))
+        }
+        sample.setPixels(gradient, 0, 6, 0, 0, 6, 1)
+        sample.smoothGameSkyline()
+        for (x in gradient.indices) assertEquals(gradient[x], sample.getPixel(x, 0))
+    }
+
+    @Test fun cutoutMovesControlsWithoutCroppingGodotOrCoveringLegacyCanvas() {
+        launchRuntimeFixture().use { scenario ->
+            scenario.onActivity { host ->
+                val theme = HostTheme(host)
+                val page = FrameLayout(host)
+                val frame = FrameLayout(host)
+                val bar = host.gameBar(theme, {}, {})
+                val height = theme.dp(GAME_BAR_DP)
+                page.addView(frame, FrameLayout.LayoutParams(-1, -1))
+                page.addView(bar, FrameLayout.LayoutParams(-1, height))
+                for (fullScene in listOf(true, false)) {
+                    val surface = FrameLayout(host)
+                    frame.addView(surface, FrameLayout.LayoutParams(-1, -1).apply {
+                        topMargin = if (fullScene) 0 else height
+                    })
+                    for (inset in listOf(theme.dp(36), 0, theme.dp(24))) {
+                        val side = if (inset == 0) theme.dp(28) else 0
+                        bar.positionGameControls(frame, inset, fullScene, side, 0)
+                        page.measure(MeasureSpec.makeMeasureSpec(theme.dp(360), MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(theme.dp(720), MeasureSpec.EXACTLY))
+                        page.layout(0, 0, page.measuredWidth, page.measuredHeight)
+                        assertEquals(inset, bar.top)
+                        assertEquals(inset + height, bar.bottom)
+                        assertEquals(if (fullScene) 0 else bar.bottom, surface.top)
+                        assertEquals(if (fullScene) 0 else side, surface.left)
+                        assertEquals(page.height, surface.bottom)
+                    }
+                    frame.removeView(surface)
+                }
+            }
+        }
+    }
+
     @Test fun companionEntryKeepsMiniappMenuReachable() {
         launchRuntimeFixture().use { scenario ->
             scenario.onActivity { host ->
@@ -103,7 +154,8 @@ class GameViewportTest {
                         assertEquals(top, page.top)
                         assertEquals(0, replyView.top)
                         assertEquals(bar.height, replyView.bottom)
-                        assertTrue(replyView.left >= theme.dp(56))
+                        // With the integrated overlay the buddy lives in the end capsule.
+                        assertEquals(theme.dp(if (BuildConfig.RUNTIME_OVERLAY) 12 else COMPANION_WIDTH_DP + 12), replyView.left)
                         assertTrue(replyView.right <= capsule.left)
                         assertEquals(1, replyView.maxLines)
                         assertEquals(reply.isNotEmpty(), replyView.isShown)

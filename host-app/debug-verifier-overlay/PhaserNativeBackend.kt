@@ -1,7 +1,15 @@
 package __PACKAGE__
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
+import android.graphics.drawable.ShapeDrawable
+import android.os.Build
+import android.view.PixelCopy
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -15,6 +23,19 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.media.MediaDataSource
 import org.json.JSONObject
+
+// A single passing particle on a flat sky must not stretch into a vertical
+// streak. Leave detailed edges (including gradients) intact.
+internal fun Bitmap.smoothGameSkyline() {
+    val row = IntArray(width)
+    getPixels(row, 0, width, 0, 0, width, 1)
+    row.sort()
+    val dominant = row[width / 2]
+    if (row.count { it == dominant } * 3 >= width * 2) {
+        row.fill(dominant)
+        setPixels(row, 0, width, 0, 0, width, 1)
+    }
+}
 
 /** Activity, overlay and host port run on main. Only the game thread enters the VM. */
 internal class PhaserNativeBackend(
@@ -49,6 +70,44 @@ internal class PhaserNativeBackend(
     @Volatile private var closed = false
     @Volatile private var handle = 0L
     private var sounds: PhaserSounds? = null
+
+    // Responsive games can put buttons at y=0. Extend the rendered edges under
+    // the controls and cutouts without scaling or translating the touch surface.
+    private var edgeDirty = true
+    private val refreshEdge = Runnable {
+        val target = view.target
+        if (!closed && presentation.running && target?.isValid == true) {
+            val topOnly = Build.VERSION.SDK_INT >= 26 && container.paddingLeft == 0 && container.paddingRight == 0
+            val sample = Bitmap.createBitmap(96, if (topOnly) 1 else 96, Bitmap.Config.ARGB_8888)
+            val epoch = presentation.epoch
+            val copied = PixelCopy.OnPixelCopyFinishedListener { result ->
+                if (closed || presentation.epoch != epoch || view.target !== target) return@OnPixelCopyFinishedListener
+                if (result == PixelCopy.SUCCESS) {
+                    sample.smoothGameSkyline()
+                    val shader = BitmapShader(sample, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    shader.setLocalMatrix(Matrix().apply {
+                        setScale(stage.width.toFloat() / sample.width, stage.height.toFloat() / sample.height)
+                        postTranslate(stage.left.toFloat(), stage.top.toFloat())
+                    })
+                    container.background = ShapeDrawable().apply {
+                        paint.isFilterBitmap = true
+                        paint.shader = shader
+                    }
+                }
+            }
+            // Surface destruction can race the validity check.
+            try {
+                if (Build.VERSION.SDK_INT >= 26 && topOnly) {
+                    PixelCopy.request(target, Rect(0, 0, canvas.width, 1), sample, copied, main)
+                } else {
+                    PixelCopy.request(target, sample, copied, main)
+                }
+            } catch (_: IllegalArgumentException) {
+                // The next surface will request its own background.
+            }
+        }
+    }
+
     private var gpuTarget = false // Only read and written on the game thread.
 
     override fun mount(session: MiniGameSession) {
@@ -65,6 +124,7 @@ internal class PhaserNativeBackend(
         stage.addView(background, FrameLayout.LayoutParams(-1, -1))
         stage.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             resize(right - left, bottom - top, 1f)
+            edgeDirty = true
         }
         view.onGameKey = { code, event ->
             send(JSONObject().put("type", "key").put("keyCode", code)
@@ -125,6 +185,7 @@ internal class PhaserNativeBackend(
                 PhaserJni.visible(handle, true)
             }
         }
+        edgeDirty = true
         port.visibility(true) // Deliver any deferred LAN result after the VM receives onShow.
         resize(stage.width, stage.height, 1f)
         while (deferred.isNotEmpty()) {
@@ -139,6 +200,7 @@ internal class PhaserNativeBackend(
         inFlight = true
         val epoch = presentation.epoch
         val events = view.drain()
+        if (events.isNotEmpty()) edgeDirty = true
         enqueue {
             val frame = PhaserJni.step(handle, frameTimeNanos / 1000L, events)
             if (frame > 0) {
@@ -155,7 +217,15 @@ internal class PhaserNativeBackend(
                 }
                 if (frame > 0 && presentation.presented(epoch)) {
                     PhaserNativeStats.ready.incrementAndGet()
+                    edgeDirty = true
                     ready()
+                }
+                // A heavy scene change may take several frames. Sample only after
+                // submission and coalesce drag events instead of reading every frame.
+                if (canvas.responsive && frame > 0 && edgeDirty) {
+                    edgeDirty = false
+                    main.removeCallbacks(refreshEdge)
+                    main.postDelayed(refreshEdge, 100)
                 }
                 choreographer.postFrameCallback(this)
             }
@@ -244,6 +314,8 @@ internal class PhaserNativeBackend(
         closed = true
         choreographer.removeFrameCallback(this)
         if (::port.isInitialized) port.close()
+        main.removeCallbacks(refreshEdge)
+        if (canvas.responsive) container.background = null
         container.removeView(stage)
         if (!::worker.isInitialized) return
         // Interrupt is the one cross-thread operation, serialized by JNI's registry.

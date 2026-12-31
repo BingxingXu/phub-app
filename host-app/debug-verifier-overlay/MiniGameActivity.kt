@@ -11,6 +11,9 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.Window
+import android.view.WindowManager.LayoutParams
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -57,6 +60,17 @@ internal fun godotDecisionFailure(result: JSONObject?): String {
     }
 }
 
+// Godot receives the bar bounds through window_info_v1. Legacy Phaser canvases
+// reserve their own control row and must keep their existing input coordinates.
+internal fun View.positionGameControls(frame: FrameLayout, top: Int, fullScene: Boolean, left: Int = 0, right: Int = 0) {
+    val params = layoutParams as FrameLayout.LayoutParams
+    if (params.topMargin != top) {
+        params.topMargin = top
+        layoutParams = params
+    }
+    if (!fullScene) frame.setPadding(left, top, right, 0)
+}
+
 open class MiniGameActivity : FragmentActivity() {
     private data class PreparedGame(
         val session: MiniGameSession, val script: String, val showStatusBar: Boolean, val canvas: PhaserCanvas?,
@@ -94,6 +108,8 @@ open class MiniGameActivity : FragmentActivity() {
     private lateinit var frame: FrameLayout
     private lateinit var status: Button
     private lateinit var buddy: TextView
+    protected lateinit var gameBarView: FrameLayout
+        private set
     private lateinit var headline: TextView
     private lateinit var reply: CompanionNotice
 
@@ -187,7 +203,7 @@ open class MiniGameActivity : FragmentActivity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             maxLines = 2
         }
-        val bar = gameBar(theme, ::showMenu, { leave() }, background = chromeColor) {
+        gameBarView = gameBar(theme, ::showMenu, { leave() }, background = chromeColor) {
             addView(buddy, FrameLayout.LayoutParams(theme.dp(COMPANION_WIDTH_DP), -1, Gravity.START).apply {
                 marginStart = theme.dp(8)
             })
@@ -195,7 +211,7 @@ open class MiniGameActivity : FragmentActivity() {
             reply = CompanionNotice(this@MiniGameActivity)
             addView(reply, companionSlot(theme))
         }
-        root.addView(bar, FrameLayout.LayoutParams(-1, theme.dp(GAME_BAR_DP)))
+        root.addView(gameBarView, FrameLayout.LayoutParams(-1, theme.dp(GAME_BAR_DP)))
         status = Button(this).apply {
             setOnClickListener {
                 if (this@MiniGameActivity is GodotGameActivity) leave(true) else {
@@ -207,7 +223,7 @@ open class MiniGameActivity : FragmentActivity() {
         frame.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         // Keep the cutout and IME clear, but draw through the system gesture area.
         gameViewport = installGameViewport(root)
-        if (this is GodotGameActivity) configureGodotCutout(bar, chromeColor)
+        if (this is GodotGameActivity) enableImmersiveBar()
         request = pending.remove(intent.getStringExtra("ticket"))
         if (SlotProcess.index != null) {
             // The task owner must reverify a lost launch, never resurrect a stale WebView.
@@ -217,6 +233,62 @@ open class MiniGameActivity : FragmentActivity() {
         }
         onBackPressedDispatcher.addCallback(this) { leave() }
         if (this is GodotGameActivity) receiveLaunch { start(null) } else start(savedInstanceState)
+    }
+
+    private fun enableImmersiveBar() {
+        val bar = gameBarView
+        if (bar.background == null) return // A native retry reuses the same bar.
+        bar.background = null
+        val theme = HostTheme(this)
+        headline.apply {
+            setPadding(theme.dp(10), 0, theme.dp(10), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0x73000000)
+                cornerRadius = theme.dp(16).toFloat()
+            }
+            layoutParams = companionSlot(theme).apply {
+                width = FrameLayout.LayoutParams.WRAP_CONTENT
+                height = theme.dp(32)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isStatusBarContrastEnforced = false
+        // A fullscreen window using the default cutout policy can be letterboxed
+        // before the game ever receives its insets. Allow the scene to reach the edge.
+        if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30)
+                LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        val minBarWidth = theme.dp(256) // companion, title and actions
+        ViewCompat.setOnApplyWindowInsetsListener(gameViewport) { view, insets ->
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            val left = maxOf(bars.left, cutout.left)
+            val right = maxOf(bars.right, cutout.right)
+            var top = maxOf(bars.top, cutout.top)
+            var start = 0
+            var end = 0
+            // Share the row with a corner camera when the controls fit beside it.
+            // Wide notches keep the full safe inset. Keep the actions clear of both.
+            val hole = insets.displayCutout?.boundingRects?.singleOrNull { it.top < cutout.top }
+            if (hole != null && bars.top < cutout.top) {
+                when {
+                    view.width - right - hole.right >= minBarWidth -> start = (hole.right - left).coerceAtLeast(0)
+                    hole.left - left >= minBarWidth -> end = (view.width - right - hole.left).coerceAtLeast(0)
+                }
+                if (start > 0 || end > 0) top = maxOf(bars.top, cutout.top - bar.layoutParams.height)
+            }
+            bar.setPadding(left + start, 0, right + end, 0)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(0, 0, 0, maxOf(ime.bottom, cutout.bottom))
+            bar.positionGameControls(frame, top, this is GodotGameActivity, left, right)
+            insets
+        }
+        ViewCompat.requestApplyInsets(gameViewport)
+        gameViewport.addOnLayoutChangeListener { view, l, _, r, _, oldL, _, oldR, _ ->
+            if (r - l != oldR - oldL) ViewCompat.requestApplyInsets(view)
+        }
     }
 
     private fun leave(reload: Boolean = false) {
@@ -601,6 +673,7 @@ open class MiniGameActivity : FragmentActivity() {
                     else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 }
                 createAgentContext(launch.user, launch.agentConfig, launch.info)
+                if (canvas?.responsive == true) enableImmersiveBar()
                 this@MiniGameActivity.showStatusBar = showStatusBar
                 gameSystemBars(frame, showStatusBar)
                 val ready = { gameReady(number, launch.user, launch.info) }

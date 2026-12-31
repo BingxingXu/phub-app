@@ -16,7 +16,6 @@ import android.os.Messenger
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.view.View
-import android.view.WindowManager.LayoutParams
 import android.widget.FrameLayout
 import androidx.fragment.app.FragmentContainerView
 import java.io.File
@@ -112,45 +111,6 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
         // Never restore a GodotFragment or an authority from saved Activity state.
         restored = savedInstanceState != null
         super.onCreate(null)
-    }
-
-    internal fun configureGodotCutout(bar: View, chromeColor: Int) {
-        if (android.os.Build.VERSION.SDK_INT < 28) return
-        // A fullscreen window using the default cutout policy can be letterboxed
-        // before the game ever receives its insets. Paint the chrome to the edge.
-        window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30)
-                LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            else LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
-        gameViewport.setBackgroundColor(chromeColor)
-        val minBarWidth = HostTheme(this).dp(256) // companion, title and actions
-        ViewCompat.setOnApplyWindowInsetsListener(gameViewport) { view, insets ->
-            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            val left = maxOf(bars.left, cutout.left)
-            val right = maxOf(bars.right, cutout.right)
-            var top = maxOf(bars.top, cutout.top)
-            var start = 0
-            var end = 0
-            // Share the row with a corner camera when the controls fit beside it.
-            // Wide notches keep the full safe inset. The game always starts below both.
-            val hole = insets.displayCutout?.boundingRects?.singleOrNull { it.top < cutout.top }
-            if (hole != null && bars.top < cutout.top) {
-                when {
-                    view.width - right - hole.right >= minBarWidth -> start = (hole.right - left).coerceAtLeast(0)
-                    hole.left - left >= minBarWidth -> end = (view.width - right - hole.left).coerceAtLeast(0)
-                }
-                if (start > 0 || end > 0) top = maxOf(bars.top, cutout.top - bar.layoutParams.height)
-            }
-            bar.setPadding(start, 0, end, 0)
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            view.setPadding(left, top, right, maxOf(ime.bottom, cutout.bottom))
-            insets
-        }
-        gameViewport.addOnLayoutChangeListener { view, l, _, r, _, oldL, _, oldR, _ ->
-            if (r - l != oldR - oldL) ViewCompat.requestApplyInsets(view)
-        }
     }
 
     @Suppress("DEPRECATION")
@@ -266,9 +226,7 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
         this.snapshot = snapshot
         val surface = FragmentContainerView(this).apply { id = View.generateViewId() }
         gameSurface = surface
-        frame.addView(surface, 0, FrameLayout.LayoutParams(-1,-1).apply {
-            topMargin = HostTheme(this@GodotGameActivity).dp(GAME_BAR_DP)
-        })
+        frame.addView(surface, 0, FrameLayout.LayoutParams(-1, -1))
         val engine = GodotFragment()
         fragment = engine
         supportFragmentManager.beginTransaction().add(surface.id, engine).commitNow()
@@ -402,8 +360,8 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
             emitSignal("host_event", JSONObject().put("type", type).put("seq", 0).put("id", id).toString())
         }
 
-        // Only games that opt in receive geometry. Rects are relative to the
-        // game surface, which already starts below the PHub control bar.
+        // The scene draws behind the controls. SDK layout coordinates are relative
+        // to that whole surface, including the non-interactive area at its top.
         private val bounds = Rect()
         private val playerRect = Rect()
         private val safe = Rect()
@@ -465,6 +423,7 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             safe.set(0, 0, decor.width, decor.height)
             if (inset != null) safe.set(inset.left, inset.top, decor.width - inset.right, decor.height - inset.bottom)
+            safe.top = maxOf(safe.top, bounds.top + gameBarView.bottom)
             if (!safe.intersect(bounds)) return
             val player = companionPlayer()
             (player?.parent as? AvatarLayer)?.setDockingAreas(docking)
