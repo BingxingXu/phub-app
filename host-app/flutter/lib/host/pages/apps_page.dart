@@ -725,12 +725,42 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
     );
     if (yes != true || !mounted) return;
     await _command(row.handle, () async {
+      final business = widget.business;
+      final owner = business?.scope;
       if (_stored) {
-        await widget.business!.hideVisit(row);
+        await business!.hideVisit(row);
       } else {
         await widget.host.hideRecent(row.handle);
       }
-      if (mounted) await _refresh();
+      if (!mounted) return;
+      await _refresh();
+      if (!mounted ||
+          !_stored ||
+          business == null ||
+          owner != business.scope ||
+          !row.handle.startsWith('game:') ||
+          !business.supports('publicReplays')) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('已从最近使用中移除')),
+          action: SnackBarAction(
+            label: context.tr('撤销'),
+            onPressed: () {
+              if (!mounted ||
+                  business != widget.business ||
+                  owner != business.scope) {
+                return;
+              }
+              _command(row.handle, () async {
+                await business.restoreGameVisit(row);
+                if (mounted) await _refresh();
+              });
+            },
+          ),
+        ),
+      );
     });
   }
 

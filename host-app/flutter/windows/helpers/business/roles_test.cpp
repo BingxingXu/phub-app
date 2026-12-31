@@ -1,4 +1,5 @@
 #include "roles.h"
+#include "replay_memory.h"
 #include "game_rig.h"
 #include "../packages.h"
 #include "../../../native/lynx/GameFeedback.h"
@@ -290,6 +291,13 @@ int main() {
     selected.Remove(a,selected.Get(a).revision);
     assert(selected.RolesFor("sample-companion").companion == kBuiltin);
     played.RolesFor("sample-table").seats[a] = {"A",std::string(32,'a')};
+    nlohmann::json archive = {{"bindings",{{"A",std::string(32,'a')}}},
+        {"steps",nlohmann::json::array({{{"seat","A"},{"line","最后一次"}}})}};
+    auto page = ReplayMemory(played,"sample-table","棋局",archive,false,"","");
+    assert(page.at("offers").size()==1 && !page.contains("write"));
+    auto approved = ReplayMemory(played,"sample-table","棋局",archive,true,"A"," 新经历 ");
+    assert(approved.at("write").at("role")==a && approved.at("write").at("text")=="新经历");
+    Reject([&] { ReplayMemory(played,"other","棋局",archive,true,"A","经历"); });
     const auto game = "game:" + std::string(32,'b');
     for (char i='1'; i<='4'; ++i)
       played.AddExperience({std::string(32,i),game,a,std::string("line") + i,true});

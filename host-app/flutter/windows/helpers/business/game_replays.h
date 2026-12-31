@@ -28,18 +28,18 @@ class GameReplays {
       GameArchive(owner,app.id,[&](std::string& raw) {
         auto rows = raw.empty() ? J::array() : J::parse(raw);
         if (!rows.is_array()) throw Failure{"storage_error"};
-        const bool write = action == "delete" || action == "hide";
+        const bool write = action == "delete" || action == "hide" || action == "restore";
         if (action != "list") {
           const auto it = std::find_if(rows.begin(),rows.end(),[&](const J& row) {
             return packages::GameHandle(app.id,row.at("version").get<std::string>()) == handle;
           });
           if (it == rows.end()) throw Failure{"stale_entry"};
-          if (visits ? (action!="hide" && action!="resume" && action!="replay") :
+          if (visits ? (action!="hide" && action!="restore" && action!="resume" && action!="replay") :
                        (action!="read" && action!="delete")) throw Failure{"invalid"};
           const auto plan = HostCore("replayAction", {{"action",action},{"finished",it->contains("steps")},
               {"hidden",it->value("hidden",false)}});
           const auto next = plan.at("next").get<std::string>();
-          if (next=="hide") (*it)["hidden"] = true;
+          if (next=="hide" || next=="restore") (*it)["hidden"] = next=="hide";
           else if (next=="resume" && it->contains("records")) return false;
           else if (!it->contains("steps") || !it->at("steps").is_array() || it->at("steps").empty()) throw Failure{"invalid"};
           else if (next=="full" || next=="page") {

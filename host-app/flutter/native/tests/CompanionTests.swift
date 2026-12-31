@@ -127,6 +127,9 @@ struct CompanionTests {
     _ = try records.handle(["action":"hide","id":ids["alpha"]!])
     let shown = try records.handle(["action":"recent"])["items"] as! [[String:Any]]
     precondition(shown.count == 2 && shown.allSatisfy { $0["entryId"] as? String == "beta" })
+    _ = try records.handle(["action":"restore","id":ids["alpha"]!])
+    let restored = try records.handle(["action":"recent"])["items"] as! [[String:Any]]
+    precondition(restored.count == 4)
     let left = try records.handle(["action":"delete","id":ids["alpha"]!])["items"] as! [[String:Any]]
     precondition(left.count == 1 && left[0]["title"] as? String == "beta")
     print("Table bindings, identical files, memory offers, resume, hide and deletion PASS")

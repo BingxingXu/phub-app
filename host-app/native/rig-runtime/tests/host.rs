@@ -673,3 +673,59 @@ fn local_model_choice_does_not_replace_an_explicit_missing_weight() {
     assert_eq!(choose("", json!([]))["deny"], "model_missing");
     assert_eq!(choose("../bad", json!(["../bad"]))["deny"], "model_missing");
 }
+
+#[test]
+fn replay_memory_requires_a_unique_current_binding_and_explicit_approval() {
+    let mut v = json!({"title":"试局", "bindings":{"A":{"id":"one","version":"v1"}, "B":"v2"},
+        "roles":[{"id":"one","version":"v1","name":"甲"},{"id":"two","seat":"B","version":"v2","name":"乙"}],
+        "events":[[{"seat":"A","line":"早"},{"seat":"B","private":"secret"}],{"seat":"A","line":"🌱".repeat(140)}]});
+    let page = core("replayMemory", v.clone());
+    assert_eq!(
+        page["offers"][0]["text"].as_str().unwrap().chars().count(),
+        120
+    );
+    assert_eq!(
+        page["offers"][1],
+        json!({"seat":"B","name":"乙","text":"在《试局》中，我扮演了 B 席。"})
+    );
+    assert!(!page.to_string().contains("secret") && page.get("write").is_none());
+    v["save"] = json!(true);
+    v["seat"] = json!("A");
+    v["text"] = json!("  回顾🌱 ");
+    assert_eq!(
+        core("replayMemory", v.clone())["write"],
+        json!({"role":"one","text":"回顾🌱","approved":true})
+    );
+    for bad in ["", "   ", "a\0b", &"a".repeat(121)] {
+        v["text"] = json!(bad);
+        assert_ne!(core("replayMemory", v.clone())["ok"], true);
+    }
+    v["text"] = json!("合法");
+    for roles in [
+        json!([]),
+        json!([{"id":"one","name":"甲","version":"other"}]),
+        json!([{"id":"another","name":"甲","version":"v1","seat":"A"}]),
+        json!([{"id":"one","name":"甲","version":"v1"},{"id":"one","name":"乙","version":"v1"}]),
+    ] {
+        v["roles"] = roles;
+        assert_ne!(core("replayMemory", v.clone())["ok"], true);
+    }
+    v["save"] = json!(false);
+    v["bindings"] = json!({});
+    assert_eq!(core("replayMemory", v)["offers"], json!([]));
+}
+
+#[test]
+fn replay_seat_binding_requires_matching_version_and_seat() {
+    let mut v = json!({"title":"比赛","bindings":{"A":"session"},"roles":[
+        {"seat":"B","id":"one","version":"session","name":"甲"}],
+        "events":[{"seat":"A","line":"第一次"},{"seat":"A","line":"最后一句"}]});
+    assert_eq!(core("replayMemory", v.clone())["offers"], json!([]));
+    v["roles"][0]["seat"] = json!("A");
+    assert_eq!(
+        core("replayMemory", v.clone())["offers"][0]["text"],
+        "在《比赛》中，我扮演了 A 席。最后一句"
+    );
+    v["roles"][0]["version"] = json!("changed");
+    assert_eq!(core("replayMemory", v)["offers"], json!([]));
+}

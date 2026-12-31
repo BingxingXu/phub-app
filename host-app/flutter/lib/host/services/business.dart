@@ -2124,6 +2124,13 @@ class Business extends ChangeNotifier {
     await _visit('hide', row.handle);
   }
 
+  Future<void> restoreGameVisit(RecentGame row) async {
+    if (!row.handle.startsWith('game:') || !supports('publicReplays')) {
+      throw PlatformException(code: 'unavailable');
+    }
+    await _visit('restore', row.handle);
+  }
+
   Future<String> visitReplay(RecentGame row) async {
     final data = await _visit('replay', row.handle);
     return data['text'] as String;

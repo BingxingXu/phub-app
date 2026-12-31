@@ -10,6 +10,7 @@
 #include "storage.h"
 #ifdef PHUB_GAME_SESSION
 #include "game_replays.h"
+#include "replay_memory.h"
 #endif
 #ifdef PHUB_SCORE
 #include "score_session.h"
@@ -2309,44 +2310,36 @@ struct WindowsBusiness::Impl {
         nlohmann::json game;
         Value result = local::GameReplays::Page(account.owner,false,"read",id,Argument<int32_t>(args,"step"),
                                                 nullptr,nullptr,&game);
-        const auto bindings = game.value("bindings",nlohmann::json::object());
-        List offers;
-        auto collect = [&](const local::Guest& guest) {
-          for (const auto& [role,binding] : guest.RolesFor(table->app.id).seats) {
-            const auto& seat = binding.first;
-            if (!bindings.contains(seat) || bindings.at(seat) != binding.second) continue;
-            std::string line;
-            for (const auto& event : game.at("steps")) {
-              if (event.contains("seat") && event.at("seat") == seat && event.contains("line") && event.at("line").is_string())
-                line = event.at("line").get<std::string>();
-            }
-            offers.emplace_back(Map{{Value("seat"),Value(seat)},{Value("name"),Value(guest.Get(role).name)},
-              {Value("text"),Value(std::string("在《")+table->app.title+"》中，我扮演了 " + seat + " 席。" + line)}});
-          }
-        };
+        nlohmann::json plan;
         if (action == "saveMemory") {
           local::UpdateGuest(account.owner,[&](local::Guest& guest) {
-            const auto& seat = Text(args,"seat");
-            for (const auto& [role,binding] : guest.RolesFor(table->app.id).seats) {
-              if (binding.first == seat && bindings.contains(seat) && bindings.at(seat) == binding.second) {
-                guest.AddExperience({local::Scope(),id,role,Text(args,"text"),true});
-                collect(guest);
-                return;
-              }
-            }
-            throw Failure{"invalid"};
+            plan = local::ReplayMemory(guest,table->app.id,table->app.title,game,true,Text(args,"seat"),Text(args,"text"));
+            const auto& write = plan.at("write");
+            guest.AddExperience({local::Scope(),id,write.at("role").get<std::string>(),
+                write.at("text").get<std::string>(),write.at("approved").get<bool>()});
           });
-          std::get<Map>(result).emplace(Value("message"),Value("已保存角色经历"));
-        } else collect(local::LoadGuest(account.owner));
+          std::get<Map>(result).emplace(Value("message"),Value(plan.at("message").get<std::string>()));
+        } else {
+          plan = local::ReplayMemory(local::LoadGuest(account.owner),table->app.id,table->app.title,game,false,"","");
+        }
+        List offers;
+        for (const auto& row : plan.at("offers")) {
+          offers.emplace_back(Map{{Value("seat"),Value(row.at("seat").get<std::string>())},
+              {Value("name"),Value(row.at("name").get<std::string>())},
+              {Value("text"),Value(row.at("text").get<std::string>())}});
+        }
         std::get<Map>(result).emplace(Value("offers"),Value(offers));
         return reply->Success(result);
       }
-      if (action == "delete" && Argument<bool>(args,"also")) {
-        local::GameReplays::Page(account.owner,false,"read",id,0);
+      if (action == "delete" && local::HostCore("replayAction",{{"action",action},{"finished",true},
+          {"also",Argument<bool>(args,"also")}}).at("dropMemory").get<bool>()) {
+        local::GameReplays::Page(account.owner,false,"delete",id,0);
         local::UpdateGuest(account.owner,[&](local::Guest& guest) {
           auto& items = guest.experiences;
           items.erase(std::remove_if(items.begin(),items.end(),[&](const auto& e){return e.game == id;}),items.end());
         });
+        const auto updated = local::LoadGuest(account.owner);
+        return reply->Success(local::GameReplays::Page(account.owner,false,"list","",0,nullptr,nullptr,nullptr,&updated));
       }
       if (action != "list" && action != "delete") throw Failure{"invalid"};
       const auto guest = local::LoadGuest(account.owner);
@@ -2356,7 +2349,7 @@ struct WindowsBusiness::Impl {
     if (method == "visits") {
       const auto& action = Text(args, "action");
 #ifdef PHUB_GAME_SESSION
-      if ((action == "hide" || action == "replay") && Text(args,"handle").rfind("game:",0) == 0)
+      if ((action == "hide" || action == "restore" || action == "replay") && Text(args,"handle").rfind("game:",0) == 0)
         return reply->Success(local::GameReplays::Page(account.owner,true,action,Text(args,"handle"),0));
 #endif
       if (action != "list" && action != "hide" && action != "resolve") throw Failure{"invalid"};

@@ -366,7 +366,7 @@ final class DeviceBusiness {
         request = ["action": "recent"]
       } else {
         guard let handle = args["handle"] as? String, handle.hasPrefix("game:"),
-              ["resume", "hide", "replay"].contains(action) else { return fail("invalid") }
+              ["resume", "hide", "restore", "replay"].contains(action) else { return fail("invalid") }
         request = ["action": action, "id": String(handle.dropFirst(5))]
       }
     } else if !["list", "read", "saveMemory", "delete"].contains(action) { return fail("invalid") }

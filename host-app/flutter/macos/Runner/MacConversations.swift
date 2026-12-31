@@ -269,12 +269,6 @@ final class MacConversations {
     return ["companionRole":companionRole(app), "entryId":app]
   }
 
-  private func memoryText(_ args: [String:Any]) throws -> String {
-    let text = (args["text"] as? String ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
-    guard !text.isEmpty, text.unicodeScalars.count <= 120, !text.contains("\0") else { throw GuestInputError.invalid }
-    return text
-  }
-
   // Only the current role and approved memories cross the channel.
   func roleData(role: MacRole, engine: String, includeMemories: Bool) -> [String:Any] {
     let memories = (preferences.experiences ?? []).filter { $0.approved && $0.role == role.id }
@@ -295,42 +289,45 @@ final class MacConversations {
   // Called on the main queue after the replay reader has revalidated its handle.
   func replayResult(_ raw: [String:Any], args: [String:Any]) throws -> [String:Any] {
     var result = raw
+    let deleting = args["action"] as? String == "delete"
+    if deleting, let game = args["id"] as? String {
+      let plan = try BundledRig.host("replayAction", ["action":"delete","finished":true,
+        "also":args["also"] as? Bool ?? false])
+      if plan["dropMemory"] as? Bool == true {
+        try update { $0.experiences?.removeAll { $0.game == game } }
+      }
+    }
     if var items = raw["items"] as? [[String:Any]] {
       let games = Set((preferences.experiences ?? []).map { $0.game })
       for i in items.indices { items[i]["hasMemories"] = games.contains(items[i]["id"] as? String ?? "") }
       result["items"] = items
     }
-    guard let game = args["id"] as? String else { return result }
-    if args["action"] as? String == "delete", args["also"] as? Bool == true {
-      try update { $0.experiences?.removeAll { $0.game == game } }
-      return result
-    }
+    guard !deleting, let game = args["id"] as? String else { return result }
     let entry = result.removeValue(forKey:"entryId") as? String ?? ReviewedApp.onlyTable?.rawValue
     let versions = result.removeValue(forKey:"bindings") as? [String:String] ?? [:]
-    let lines = result.removeValue(forKey:"lines") as? [String:String] ?? [:]
-    var offers = [[String:String]]()
+    let events = result.removeValue(forKey:"events") as? [[String:String]] ?? []
     let saving = args["action"] as? String == "saveMemory"
-    for seat in versions.keys.sorted() {
-      guard let entry, let app = ReviewedApp.lookup(entry), app.role == .table,
-            let role = preferences.roles.first(where: {
-              guard let binding = $0.seatBindings?[entry] else { return false }
-              return binding.seat == seat && binding.version == versions[seat]
-            }) else { continue }
-      let title = app.title
-      let draft = "在《" + title + "》中，我扮演了 " + seat + " 席。" + (lines[seat] ?? "")
-      offers.append(["seat":seat,"name":role.name,"text":String(draft.unicodeScalars.prefix(120))])
-      if saving, args["seat"] as? String == seat {
-        let item = Experience(id: UUID().uuidString, game: game, role: role.id,
-                              text: try memoryText(args), approved:true)
-        try update {
-          if $0.experiences == nil { $0.experiences = [] }
-          $0.experiences?.insert(item,at:0)
-        }
-        result["message"] = "已保存角色经历"
-      }
+    let app = entry.flatMap { ReviewedApp.lookup($0) }
+    let roles = preferences.roles.compactMap { role -> [String:String]? in
+      guard let entry, app?.role == .table, let binding = role.seatBindings?[entry] else { return nil }
+      return ["id":role.id, "name":role.name, "seat":binding.seat, "version":binding.version]
     }
-    if saving && result["message"] == nil { throw GuestInputError.invalid }
-    result["offers"] = offers
+    guard let plan = try? BundledRig.host("replayMemory", [
+      "title":app?.title ?? "", "roles":roles, "bindings":versions, "events":events,
+      "save":saving,"seat":args["seat"] as? String ?? "", "text":args["text"] as? String ?? ""
+    ]) else { throw GuestInputError.invalid }
+    if saving {
+      guard let write = plan["write"] as? [String:Any], let role = write["role"] as? String,
+            let text = write["text"] as? String, let approved = write["approved"] as? Bool
+        else { throw GuestInputError.invalid }
+      let item = Experience(id: UUID().uuidString, game:game, role:role, text:text, approved:approved)
+      try update {
+        if $0.experiences == nil { $0.experiences = [] }
+        $0.experiences?.insert(item,at:0)
+      }
+      result["message"] = plan["message"]
+    }
+    result["offers"] = plan["offers"]
     return result
   }
 

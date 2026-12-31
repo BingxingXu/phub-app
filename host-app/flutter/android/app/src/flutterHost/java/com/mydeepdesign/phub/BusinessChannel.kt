@@ -218,12 +218,26 @@ internal class BusinessChannel(
             when (plan.getString("next")) {
                 "delete" -> archive.deleteReplay(row.game, plan.getBoolean("dropMemory"))
                 "page" -> {
-                    if (action != "read") throw BusinessFailure("invalid")
                     val page = HostCore.call("replay", org.json.JSONObject().put("events", row.steps)
                         .put("outcome", row.result).put("step", args["step"]))
                     val evidence = page.getJSONArray("evidence")
-                    return mapOf("text" to page.getString("text"), "step" to page.getInt("step"),
-                        "count" to page.getInt("count"), "evidence" to List(evidence.length()) { evidence.getInt(it) })
+                    val cards = savedRoleCards(activity, owner.local).hostedRoles()
+                    val memory = row.memoryPlan(cards, args)
+                    val offers = memory.getJSONArray("offers")
+                    val result = mutableMapOf<String, Any>("text" to page.getString("text"),
+                        "step" to page.getInt("step"), "count" to page.getInt("count"),
+                        "evidence" to List(evidence.length()) { evidence.getInt(it) },
+                        "offers" to List(offers.length()) { index ->
+                            val offer = offers.getJSONObject(index)
+                            listOf("seat", "name", "text").associateWith { offer.getString(it) }
+                        })
+                    memory.optJSONObject("write")?.let { write ->
+                        archive.confirmReplay(row, write) {
+                            sameOwner() && cards == savedRoleCards(activity, owner.local).hostedRoles()
+                        }
+                        result["message"] = memory.getString("message")
+                    }
+                    return result
                 }
                 else -> throw BusinessFailure("invalid")
             }

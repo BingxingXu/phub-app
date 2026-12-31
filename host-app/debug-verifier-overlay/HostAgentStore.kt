@@ -83,10 +83,22 @@ internal class HostAgentStore(context: Context, private val account: String, pri
         if (item.game == null) {
             db.delete("visits", "owner=? AND app=? AND touched=?", arrayOf(account, item.app, item.time.toString()))
         } else {
-            // Sessions and replays remain accessible outside the recent list.
-            db.execSQL("INSERT OR IGNORE INTO hidden_recent VALUES(?,?,?)", arrayOf(account, item.app, item.game))
+            visibility(db, item.app, item.game, item.finished, "hide")
         }
         Unit
+    }
+
+    private fun visibility(db: SQLiteDatabase, appId: String, game: String, finished: Boolean, action: String) {
+        val args = arrayOf(account, appId, game)
+        val hidden = db.rawQuery("SELECT 1 FROM hidden_recent WHERE owner=? AND app=? AND game=?", args)
+            .use { it.moveToFirst() }
+        if (action == "restore" && !hidden) return
+        val plan = HostCore.call("replayAction", JSONObject().put("action", action)
+            .put("finished", finished).put("hidden", hidden))
+        when (plan.getString("next")) {
+            "restore" -> db.delete("hidden_recent", "owner=? AND app=? AND game=?", args)
+            "hide" -> db.execSQL("INSERT INTO hidden_recent VALUES(?,?,?)", args)
+        }
     }
 
     // The host shows one visit per app. Only that app can enumerate its sessions.
@@ -159,7 +171,7 @@ internal class HostAgentStore(context: Context, private val account: String, pri
         val game = data.getString("game")
         db.execSQL("INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?)",
             arrayOf(account,app,game,System.currentTimeMillis(),AgentLedger(data).revision,body))
-        db.delete("hidden_recent", "owner=? AND app=? AND game=?", key + game)
+        visibility(db, app, game, false, "restore")
         selected = game
     }
 
@@ -220,7 +232,16 @@ internal class HostAgentStore(context: Context, private val account: String, pri
         }
         val ledger = load(db,handle)
         agentCheck(ledger.progress() == null)
-        val body = JSONObject().put("seal",fingerprint).put("steps",ledger.publicSteps()).put("result",result)
+        // Retain only the binding; grants, credentials and hidden turns stay out of the archive.
+        val bindings = JSONObject()
+        ledger.data.getJSONObject("grant").optJSONObject("roles")?.let { roles ->
+            for (seat in roles.keys()) {
+                val role = roles.getJSONObject(seat)
+                bindings.put(seat, JSONObject().put("id", role.optString("id"))
+                    .put("version", role.optString("version")))
+            }
+        }
+        val body = JSONObject().put("bindings",bindings).put("seal",fingerprint).put("steps",ledger.publicSteps()).put("result",result)
             .put("title",ledger.data.getJSONObject("grant").optString("title",app))
             .put("watch",ledger.data.getJSONObject("spec").optJSONArray("seats")?.let { seats ->
                 (0 until seats.length()).none { seats.getJSONObject(it).getString("controller")=="human" }
@@ -239,18 +260,33 @@ internal class HostAgentStore(context: Context, private val account: String, pri
                 while (rows.moveToNext()) {
                     val data = JSONObject(rows.getString(2))
                     add(PublicReplay(rows.getString(0),data.getString("title"),rows.getLong(1),data.getJSONArray("steps"),
-                        data.optJSONObject("result") ?: JSONObject().put("result",data.get("result")),data.optBoolean("watch"),rows.getInt(3) != 0))
+                        data.optJSONObject("result") ?: JSONObject().put("result",data.get("result")),data.optBoolean("watch"),rows.getInt(3) != 0,
+                        data.optJSONObject("bindings") ?: JSONObject()))
                 }
             }
         }
     }
 
+    fun confirmReplay(row: PublicReplay, write: JSONObject, current: () -> Boolean) = transaction { db ->
+        db.rawQuery("SELECT created,body FROM replay WHERE owner=? AND game=?",arrayOf(account,row.game)).use {
+            require(it.moveToFirst() && it.getLong(0) == row.created)
+            val stored = JSONObject(it.getString(1)).getJSONObject("bindings")
+            require(canonicalAgentJSON(stored) == canonicalAgentJSON(row.bindings))
+        }
+        require(current() && write.getBoolean("approved"))
+        insertExperience(db, row.game, write.getString("role"), write.getString("text"))
+    }
+
     fun saveExperience(game: String, role: String, text: String): String = transaction { db ->
+        insertExperience(db, game, role, text)
+    }
+
+    private fun insertExperience(db: SQLiteDatabase, game: String, role: String, text: String): String {
         require(validExperience(text))
         val id = agentId()
         db.execSQL("INSERT INTO experience VALUES(?,?,?,?,?,1,?)",
             arrayOf<Any>(account,id,game,role,text,System.currentTimeMillis()))
-        id
+        return id
     }
 
     fun modifyExperience(id: String, text: String, approved: Boolean) = transaction { db ->

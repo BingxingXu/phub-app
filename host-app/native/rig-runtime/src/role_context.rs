@@ -166,6 +166,76 @@ pub(super) fn memory(v: &Value) -> Option<Value> {
 
 /// Called under the backing store's write lock. The adapter must select the
 /// current row by owner and role, never by the supplied memory ID alone.
+/// Archive bindings are either opaque seat revisions (Apple and Windows)
+/// or a role id paired with its action version (Android). Never infer a role
+/// from a display name or let a caller nominate the destination of a write.
+pub(super) fn replay_memory(v: &Value) -> Result<Value> {
+    let bindings = v["bindings"].as_object().ok_or("invalid")?;
+    let roles = v["roles"].as_array().ok_or("invalid")?;
+    let title = first(v, &["title"])?;
+    let mut lines = std::collections::BTreeMap::new();
+    for turn in v["events"].as_array().ok_or("invalid")? {
+        let events = turn
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(turn));
+        for event in events {
+            if let (Some(seat), Some(line)) = (event["seat"].as_str(), event["line"].as_str()) {
+                lines.insert(seat, line);
+            }
+        }
+    }
+    let mut offers = Vec::new();
+    let mut write = None;
+    for (seat, binding) in bindings {
+        if seat.trim().is_empty() || seat.contains('\0') {
+            continue;
+        }
+        let mut matches = roles.iter().filter(|role| {
+            if !role["version"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty())
+                || !role["id"].as_str().is_some_and(|s| !s.trim().is_empty())
+            {
+                return false;
+            }
+            if binding.is_string() {
+                role["seat"] == seat.as_str() && role["version"] == *binding
+            } else {
+                role["id"] == binding["id"] && role["version"] == binding["version"]
+            }
+        });
+        let Some(role) = matches.next() else { continue };
+        if matches.next().is_some() {
+            continue;
+        }
+        let name = first(role, &["name"])?;
+        if name.is_empty() {
+            continue;
+        }
+        let line = lines.get(seat.as_str()).copied().unwrap_or("");
+        let draft: String = format!("在《{title}》中，我扮演了 {seat} 席。{line}")
+            .chars()
+            .filter(|c| *c != '\0')
+            .take(120)
+            .collect();
+        offers.push(json!({"seat":seat,"name":name,"text":draft}));
+        if v["save"] == true && v["seat"] == seat.as_str() {
+            let text = first(v, &["text"])?;
+            if !valid_memory(text) {
+                return Err("invalid");
+            }
+            write = Some(json!({"role":role["id"],"text":text,"approved":true}));
+        }
+    }
+    let mut result = json!({"offers":offers});
+    if v["save"] == true {
+        result["write"] = write.ok_or("stale_entry")?;
+        result["message"] = json!("已保存角色经历");
+    }
+    Ok(result)
+}
+
 pub(super) fn memory_commit(v: &Value) -> Result<Value> {
     let current = &v["current"];
     if !v["memory"].as_str().is_some_and(|s| !s.is_empty())

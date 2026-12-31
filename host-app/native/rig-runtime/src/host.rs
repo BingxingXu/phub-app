@@ -479,6 +479,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "videoAdvance" => crate::video_resume::advance(v),
         "videoBegin" => video_begin(v),
         "videoJob" => video_job(v),
+        "replayMemory" => super::role_context::replay_memory(v),
         "replayAction" => replay_action(v),
         "replay" => replay(v),
         _ => Err("invalid"),

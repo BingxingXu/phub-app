@@ -259,10 +259,11 @@ private struct MacBusinessTests {
     precondition(MacConversations(account:"seat-other",base:base).companionRole == MacRole.xiaopi.id)
     do { _ = try store.selectCompanion(["id":"missing"]); preconditionFailure("uninstalled role") }
     catch GuestInputError.invalid {}
-    let raw: [String:Any] = ["bindings":["A":version], "lines":["A":"旧报纸", "D":"个人投票"]]
+    let raw: [String:Any] = ["bindings":["A":version], "events":[["seat":"A","line":"旧报纸"], ["seat":"D","line":"个人投票"]]]
     var request = ["action":"saveMemory","id":"record","seat":"A","text":"回忆"]
     let first = try store.replayResult(raw,args:["id":"record","action":"read"])
-    precondition(first["bindings"] == nil && first["lines"] == nil && !first.description.contains("个人投票"))
+    precondition(first["bindings"] == nil && first["events"] == nil && !first.description.contains("个人投票"))
+    precondition((first["offers"] as? [[String:String]])?.first?["text"]?.hasSuffix("旧报纸") == true)
     let other = MacConversations(account:"seat-other",base:base)
     do { _ = try other.replayResult(raw,args:request); preconditionFailure("different owner") }
     catch GuestInputError.invalid {}

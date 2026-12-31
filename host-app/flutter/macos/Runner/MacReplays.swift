@@ -247,7 +247,7 @@ final class MacReplays {
   }
 
   func handle(_ args: [String: Any]) throws -> [String: Any] {
-    guard let action = args["action"] as? String, ["list", "read", "saveMemory", "delete", "recent", "replay", "hide", "resume"].contains(action) else {
+    guard let action = args["action"] as? String, ["list", "read", "saveMemory", "delete", "recent", "replay", "hide", "restore", "resume"].contains(action) else {
       throw Failure.invalid
     }
     if action != "list" && action != "recent" {
@@ -276,23 +276,22 @@ final class MacReplays {
         ])
         page.removeValue(forKey:"ok")
         if next == "full" { return page }
-        var lines = [String:String]()
-        for turn in game.steps {
-          for event in turn {
-            if let seat = event.seat, let line = event.line { lines[seat] = line }
-          }
-        }
         page["entryId"] = app.rawValue
         page["bindings"] = game.bindings ?? [:]
-        page["lines"] = lines
+        page["events"] = game.steps.flatMap { turn in
+          turn.compactMap { event -> [String:String]? in
+            guard let seat = event.seat, let line = event.line else { return nil }
+            return ["seat":seat,"line":line]
+          }
+        }
         return page
       }
       lock.lock()
       defer { lock.unlock() }
       guard !revoked else { throw Failure.unavailable }
       var hidden = Set(defaults.stringArray(forKey: hiddenKey) ?? [])
-      if next == "hide" {
-        hidden.insert(row.key)
+      if next == "hide" || next == "restore" {
+        if next == "hide" { hidden.insert(row.key) } else { hidden.remove(row.key) }
         defaults.set(Array(hidden), forKey: hiddenKey)
         return [:]
       }

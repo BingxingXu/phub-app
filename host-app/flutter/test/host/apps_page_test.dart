@@ -417,6 +417,65 @@ void main() {
     },
   );
 
+  testWidgets('Hidden game can be restored without opening it', (t) async {
+    const port = MethodChannel('phub/restore-test/v1');
+    final b = Business(channel: port);
+    var hidden = false;
+    messenger.setMockMethodCallHandler(port, (call) async {
+      if (call.method == 'state') {
+        return {
+          'scope': 'owner',
+          'roles': [],
+          'name': '访客',
+          'model': '',
+          'engine': 'local',
+          'capabilities': ['apps.home', 'storedVisits', 'publicReplays'],
+        };
+      }
+      final args = call.arguments as Map;
+      if (args['action'] == 'list') {
+        return {
+          'items': [
+            if (!hidden)
+              {
+                'entryId': 'ice',
+                'handle': 'game:sample',
+                'label': 'ABCD',
+                'time': 1000,
+                'steps': 3,
+                'finished': true,
+              },
+          ],
+        };
+      }
+      expect(args['handle'], 'game:sample');
+      expect(args['action'], hidden ? 'restore' : 'hide');
+      hidden = !hidden;
+      return {};
+    });
+    addTearDown(() {
+      b.dispose();
+      messenger.setMockMethodCallHandler(port, null);
+    });
+    await b.refresh();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AppsPage(embedded: true, business: b)),
+      ),
+    );
+    await t.pumpAndSettle();
+    final row = find.byKey(const ValueKey('game:sample'));
+    await t.longPress(row);
+    await t.pumpAndSettle();
+    await t.tap(find.text('移除'));
+    await t.pumpAndSettle();
+    expect(row, findsNothing);
+    await t.tap(find.text('撤销'));
+    await t.pumpAndSettle();
+    expect(row, findsOneWidget);
+    expect(hidden, isFalse);
+  });
+
   testWidgets('Stored visits survive closed tasks and resolve before launch', (
     t,
   ) async {

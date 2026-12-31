@@ -585,7 +585,7 @@ final class MacBusiness {
       if action != "list" && !handle.hasPrefix("game:") { return reply(try visits.handle(args)) }
       let store = replays ?? MacReplays(owner: owner, tables:market.included(.table))
       replays = store
-      if let action, ["hide", "replay"].contains(action), handle.hasPrefix("game:") {
+      if let action, ["hide", "restore", "replay"].contains(action), handle.hasPrefix("game:") {
         store.request(["action": action, "id": String(handle.dropFirst(5))]) { result in
           finish(result.mapError { _ in BusinessError("unavailable") }.map { $0 as Any })
         }
