@@ -49,7 +49,7 @@ internal class FlutterManagement(
         val id = args["id"] as? String
         val action = args["action"] as? String ?: "list"
         return when (args["page"]) {
-            "serviceCatalog" -> catalog.call(action, id, args["version"] as? String)
+            "serviceCatalog" -> catalog.call(action, id, args["version"] as? String, args["cursor"] as? String)
             "services" -> withContext(Dispatchers.IO) {
                 if (action == "detail") {
                     val detail = inventory.serviceDetail(id)

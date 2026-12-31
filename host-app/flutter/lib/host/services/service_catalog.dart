@@ -308,6 +308,66 @@ class ServiceApproval {
   }
 }
 
+/// A page is committed only after every row and the continuation are valid.
+/// Android retains its opaque, account-bound install handles in the broker.
+class ServicePages {
+  ServicePages(this.retiredId, {this.scoped = false});
+  final String retiredId;
+  final bool scoped;
+  final _items = <String, _Json>{};
+  final _visited = <String>{};
+  String? _next;
+
+  void clear() {
+    _items.clear();
+    _visited.clear();
+    _next = null;
+  }
+
+  String cursor(String action) {
+    if (action == 'catalog') return '';
+    _check(action == 'more' && _next != null);
+    return _next!;
+  }
+
+  Map<String, dynamic> accept(String cursor, Map data) {
+    _check(cursor.isEmpty || cursor == _next);
+    _check(data['services'] is List);
+    final rows = <String, _Json>{};
+    for (final row in data['services'] as List) {
+      if (row is! Map) throw PlatformException(code: 'service_invalid');
+      final key = row['serviceId'];
+      if (key == retiredId || _reserved.contains(key)) continue;
+      final handle = scoped ? row['handle'] : key;
+      final name = row['name'];
+      if (key is! String ||
+          !_uuid.hasMatch(key) ||
+          handle is! String ||
+          handle.isEmpty ||
+          rows.containsKey(handle) ||
+          name is! String ||
+          name.trim().isEmpty ||
+          name.trim().length > 120 ||
+          !_admission.contains(row['visibility'])) {
+        throw PlatformException(code: 'service_invalid');
+      }
+      rows[handle] = {
+        'id': handle,
+        'title': name.trim(),
+        'publisher': row['publisher'] as String?,
+        'description': row['description'] as String?,
+      };
+    }
+    final next = data['nextCursor'] as String?;
+    _check(next == null || (next.trim().isNotEmpty && next.length <= 512));
+    if (cursor.isEmpty) clear();
+    _visited.add(cursor);
+    _items.addAll(rows);
+    _next = _visited.contains(next) ? null : next;
+    return {'items': _items.values.toList(), 'more': _next != null};
+  }
+}
+
 class ServiceCatalog {
   ServiceCatalog(
     this.transport, {
@@ -334,8 +394,7 @@ class ServiceCatalog {
   final _DeviceProfiles _profiles;
   late final devices = DeviceBindings._(this);
   final ServiceTransport transport;
-  final _items = <String, _Json>{};
-  String? _next;
+  late final _pages = ServicePages(_profiles.retiredId);
   int _epoch = 0;
   bool _busy = false;
   ({
@@ -358,8 +417,7 @@ class ServiceCatalog {
     _active = null;
     _epoch++;
     _offer = null;
-    _items.clear();
-    _next = null;
+    _pages.clear();
   }
 
   Future<Map<String, dynamic>> call(String action, String? id) async {
@@ -402,33 +460,9 @@ class ServiceCatalog {
     final offer = _offer;
     if (action != 'list') _offer = null;
     if (action == 'catalog' || action == 'more') {
-      final cursor = action == 'catalog' ? '' : _next!;
+      final cursor = _pages.cursor(action);
       final data = _json(_bytes(await send('catalog', cursor)));
-      final rows = <String, _Json>{};
-      for (final row in (data['services'] as List).cast<_Json>()) {
-        final key = row['serviceId'] as String,
-            name = (row['name'] as String).trim();
-        if (key == _profiles.retiredId || _reserved.contains(key)) continue;
-        _check(
-          _uuid.hasMatch(key) &&
-              !rows.containsKey(key) &&
-              name.isNotEmpty &&
-              name.length <= 120 &&
-              _admission.contains(row['visibility']),
-        );
-        rows[key] = {
-          'id': key,
-          'title': name,
-          'publisher': row['publisher'] as String?,
-          'description': row['description'] as String?,
-        };
-      }
-      final next = data['nextCursor'] as String?;
-      _check(next == null || (next.trim().isNotEmpty && next.length <= 512));
-      if (cursor.isEmpty) _items.clear();
-      _items.addAll(rows);
-      _next = next == cursor ? null : next;
-      return {'items': _items.values.toList(), 'more': _next != null};
+      return _pages.accept(cursor, data);
     }
     final example = action == 'example';
     final opening = action == 'open' || example;
@@ -438,7 +472,7 @@ class ServiceCatalog {
       id = dependency?.id;
     }
     if (action == 'resolve' || opening) {
-      if (action == 'resolve') _check(_items.containsKey(id));
+      if (action == 'resolve') _check(_pages._items.containsKey(id));
       _check(
         id != null &&
             _uuid.hasMatch(id) &&
@@ -548,7 +582,7 @@ class ServiceCatalog {
         _check(epoch == _epoch && !session.closed);
         return {'session': session};
       }
-      final row = _items[id]!;
+      final row = _pages._items[id]!;
       final caps = device ? _capabilities(m) : null;
       final random = Random.secure();
       final ticket = base64UrlEncode(

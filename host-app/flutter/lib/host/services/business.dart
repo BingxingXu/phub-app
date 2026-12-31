@@ -657,6 +657,10 @@ class Business extends ChangeNotifier {
   }
 
   final _deviceInstall = ServiceApproval();
+  final _devicePages = ServicePages(
+    const String.fromEnvironment('PHUB_RETIRED_DEVICE_ID'),
+    scoped: true,
+  );
   bool get usesServiceInventory =>
       supports('builtInServices') || supports('serviceCatalog');
 
@@ -842,8 +846,12 @@ class Business extends ChangeNotifier {
         args['page'] == 'serviceCatalog' &&
         supports('androidPlugins')) {
       final action = args['action'];
+      if (args.containsKey('scope') || args.containsKey('cursor')) {
+        throw PlatformException(code: 'invalid');
+      }
       if (action == 'cancel') {
         _deviceInstall.revoke();
+        _devicePages.clear();
       } else if (!signedIn) {
         throw PlatformException(code: 'unauthorized');
       } else if (action == 'install') {
@@ -854,10 +862,25 @@ class Business extends ChangeNotifier {
         _deviceInstall.revoke();
       }
       final generation = _deviceInstall.generation;
-      final result = Map<String, dynamic>.from(await _call<Map>(method, args));
+      final cursor = action == 'catalog' || action == 'more'
+          ? _devicePages.cursor(action as String)
+          : null;
+      final result = Map<String, dynamic>.from(
+        await _call<Map>(
+          method,
+          cursor == null
+              ? args
+              : {
+                  'page': 'serviceCatalog',
+                  'action': 'catalog',
+                  if (cursor.isNotEmpty) 'cursor': cursor,
+                },
+        ),
+      );
       if (generation != _deviceInstall.generation) {
         throw PlatformException(code: 'cancelled');
       }
+      if (cursor != null) return _devicePages.accept(cursor, result);
       if (action == 'resolve' || action == 'resolveMarket') {
         _deviceInstall.offer(result['ticket'] as String);
       }
@@ -1428,6 +1451,7 @@ class Business extends ChangeNotifier {
   }
 
   void _reset({bool keepDrafts = false}) {
+    _devicePages.clear();
     _roleDirectory = RoleDirectory();
     unawaited(cancelRecording());
     _ble?.dispose();

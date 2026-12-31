@@ -137,6 +137,34 @@ void main() {
     },
   );
 
+  test('device catalog can only advance with the server cursor and drops it on cancel', () async {
+    state['capabilities'] = ['androidPlugins', 'flutterPages'];
+    await business.refresh();
+    const port = MethodChannel('phub/device/v1');
+    addTearDown(() => messenger.setMockMethodCallHandler(port, null));
+    final sent = <Object?>[];
+    messenger.setMockMethodCallHandler(port, (call) async {
+      final args = call.arguments as Map;
+      if (args['action'] == 'cancel') return {};
+      expect(args['action'], 'catalog');
+      sent.add(args['cursor']);
+      return {'services': [], 'nextCursor': 'page-${sent.length}'};
+    });
+    Future<Map> invoke(String action, {String? cursor}) => business.androidCall(
+      'hostManagement',
+      {'page': 'serviceCatalog', 'action': action, 'cursor': ?cursor},
+    );
+    await invoke('catalog');
+    await expectLater(
+      invoke('more', cursor: 'forged'),
+      throwsA(isA<PlatformException>()),
+    );
+    await invoke('more');
+    await invoke('cancel');
+    await expectLater(invoke('more'), throwsA(isA<PlatformException>()));
+    expect(sent, [null, 'page-1']);
+  });
+
   test('cloud errors distinguish rate limits, credit and availability', () {
     final messages = {
       for (final code in [
