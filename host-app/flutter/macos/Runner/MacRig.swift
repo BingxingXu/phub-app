@@ -200,7 +200,7 @@ extension BundledRig {
         return unsafeBitCast(symbol, to: Step.self)
     }()
 
-    private static func exchange(_ value: [String:Any]) throws -> [String:Any] {
+    fileprivate static func exchange(_ value: [String:Any]) throws -> [String:Any] {
         guard let provider else { throw BusinessError("unavailable") }
         let data = try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes)
         var output = Data(count: 4 * 1024 * 1024)
@@ -244,29 +244,57 @@ final class CompanionProvider {
                       reply: @escaping (String?) -> Void) -> (() -> Void)? {
         guard current() else { return nil }
         let provider = CompanionProvider()
-        func send(_ url: URLRequest) {
-            guard !provider.cancelled, current() else { return reply(nil) }
-            let delegate = RigCloud { [weak provider] text in
-                guard let provider, !provider.cancelled else { return }
-                provider.cancel()
-                reply(current() ? text : nil)
+        provider.startRequest(request, auth:auth, owner:owner, selected:selected,
+                              current:current, reply:reply, previous:nil)
+        return { provider.cancel() }
+    }
+
+    // The main queue owns the session. Rust decides whether a new credential
+    // may be requested, and checks its destination before URLSession sees it.
+    private func startRequest(_ request: CompanionChannel.Request, auth: MacAccount?, owner: String,
+                              selected: String?, current: @escaping () -> Bool,
+                              reply: @escaping (String?) -> Void, previous: [String:Any]?) {
+        guard !cancelled, current(),
+              let plan = try? BundledRig.host("modelAccess", [
+                "role":request.role, "engine":request.engine, "requested":request.engine,
+                "model":selected ?? "", "signedIn":auth?.session != nil && auth?.configured == true,
+                "refresh":previous != nil
+              ]), let route = plan["source"] as? String else { return reply(nil) }
+        func send(_ url: URLRequest, model: String) {
+            guard !cancelled, current(), let address = url.url?.absoluteString else { return reply(nil) }
+            var input: [String:Any] = ["op":"attempt","route":route,"model":model,"url":address]
+            input["previous"] = previous
+            guard let target = try? BundledRig.exchange(input) else { return reply(nil) }
+            let delegate = RigCloud { [weak self] status, text in
+                guard let self, !self.cancelled else { return }
+                self.network?.finishTasksAndInvalidate()
+                self.network = nil
+                guard current(), let step = try? BundledRig.exchange([
+                    "op":"received", "target":target, "status":status
+                ]) else { return reply(nil) }
+                if step["refresh"] as? Bool == true {
+                    self.startRequest(request, auth:auth, owner:owner, selected:selected,
+                                      current:current, reply:reply, previous:target)
+                } else {
+                    reply(text)
+                }
             }
             let session = delegate.session()
-            provider.network = session
+            network = session
             session.dataTask(with: url).resume()
         }
-        if request.engine == "custom", let endpoint = HostCustomModel.read(owner),
+        if route == "custom", let endpoint = HostCustomModel.read(owner),
            let url = try? endpoint.request(persona:request.persona, prompt:request.prompt) {
-            send(url)
-        } else if request.engine == "cloud", let auth, auth.configured, auth.session != nil {
-            auth.chatAccess(model:selected) { result in
-                guard !provider.cancelled, current(), let access = try? result.get(),
+            send(url, model:endpoint.model)
+        } else if route == "cloud", let auth {
+            if plan["refresh"] as? Bool == true { auth.invalidateModelCredentials() }
+            auth.chatAccess(model:plan["model"] as? String) { result in
+                guard !self.cancelled, current(), let access = try? result.get(),
                       let url = try? RigCloud.request(origin:access.base, token:access.key, model:access.model,
                           role:request.role, persona:request.persona, prompt:request.prompt) else { return reply(nil) }
-                send(url)
+                send(url, model:access.model)
             }
-        } else { return nil }
-        return { provider.cancel() }
+        } else { reply(nil) }
     }
 
     private func cancel() {
@@ -307,8 +335,8 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var buffer = Data()
     private var status = 0
     private var exceeded = false
-    private let reply: (String?) -> Void
-    init(reply: @escaping (String?) -> Void) { self.reply = reply }
+    private let reply: (Int, String?) -> Void
+    init(reply: @escaping (Int, String?) -> Void) { self.reply = reply }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -334,7 +362,7 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         // Declining an HTTP error in didReceive also produces a cancellation.
         let complete = status != 0 && !exceeded && (error == nil || status != 200)
         let text = complete ? try? BundledRig.gameReply(status: status, data: buffer) : nil
-        DispatchQueue.main.async { [reply] in reply(text) }
+        DispatchQueue.main.async { [reply,status] in reply(status, text) }
     }
 }
 

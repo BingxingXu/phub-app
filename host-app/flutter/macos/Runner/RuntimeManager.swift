@@ -34,7 +34,7 @@ final class RuntimeManager {
       s.companion.cancel()
       write("companion-engine " + engine, to: s)
     }
-    write("weight " + (gameWeight?() ?? "qwen"), to: s)
+    write("weight " + (gameWeight?() ?? (s.entry.helper == "Godot" ? "missing" : "qwen")), to: s)
   }
   var gameWeight: (() -> String?)?
   func refreshCompanionAccess() {

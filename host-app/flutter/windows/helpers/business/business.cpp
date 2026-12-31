@@ -825,10 +825,17 @@ struct WindowsBusiness::Impl {
   Value ModelSettings() {
     const auto guest = local::LoadGuest(account.owner);
     List rows;
-    for (const auto& model : models)
+    std::vector<std::string> ids;
+    for (const auto& model : models) {
+      ids.push_back(model.first);
       rows.emplace_back(Map{{Value("id"), Value(model.first)}, {Value("label"), Value(model.second)}});
+    }
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto choice = local::HostCore("chatChoice",
+        {{"ids",ids},{"updated",guest.catalogUpdated},{"now",now}});
     Map result{{Value("engine"), Value(guest.engine)}, {Value("cloud"), Value(CloudReady())},
-               {Value("cloudModels"), Value(rows)}, {Value("cloudRefresh"), Value(models.empty())}};
+               {Value("cloudModels"), Value(rows)}, {Value("cloudRefresh"), Value(choice.at("refreshCatalog").get<bool>())}};
     if (!guest.cloudModel.empty()) result.emplace(Value("selected"), Value(guest.cloudModel));
     const int selectedIndex = local::SelectedWeight(guest.localModel);
     if (guest.engine == "local" && selectedIndex >= 0)
@@ -1458,6 +1465,14 @@ struct WindowsBusiness::Impl {
           return result->Success(Value(state));
         }
         if (page.page == "profile.model") {
+          local::UpdateGuest(account.owner, [&](local::Guest& guest) {
+            std::vector<std::string> ids;
+            for (const auto& item : page.models) ids.push_back(item.first);
+            const auto choice = local::HostCore("chatChoice",{{"ids",ids}});
+            guest.catalogDefault = choice.at("model").get<std::string>();
+            guest.catalogUpdated = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+          });
           models = page.models;
           return result->Success(ModelSettings());
         }
@@ -2907,9 +2922,7 @@ struct WindowsBusiness::Impl {
       if (method == "modelAccess") {
         if (Text(args,"revision") != std::to_string(role.revision)) throw Failure{"cancelled"};
         if (!available) throw Failure{"unavailable"};
-        std::vector<std::string> ids;
-        for (const auto& item : models) ids.push_back(item.first);
-        const auto plan = local::HostCore("modelAccess",{{"engine",guest.engine},{"requested",Text(args,"engine")},{"ids",ids},
+        const auto plan = local::HostCore("modelAccess",{{"engine",guest.engine},{"requested",Text(args,"engine")},
           {"role",role.id},{"signedIn",CloudReady()},{"model",guest.cloudModel},
           {"refresh",args.count(Value("refresh")) && Argument<bool>(args,"refresh")}});
         if (plan.contains("deny")) {

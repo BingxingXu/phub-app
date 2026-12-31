@@ -169,12 +169,10 @@ internal class HostNewApi(
         return requireNotNull(HostCustomModel.Endpoint.parse(access.base.toString(), selected, access.key))
     }
 
-    fun game(token: String, model: String?, message: GameMessage, call: HostChatCall): String =
-        infer(token, call) { access ->
-            val endpoint = endpoint(access, model, call)
-            RigGameProvider.send("cloud", endpoint.model, message, call) { body ->
-                endpoint.chatCall(body, false, okhttp3.Call.Factory { inference.hostCall(it) })
-            }
+    fun game(token: String, model: String?, message: GameMessage, call: HostChatCall,
+             current: () -> Unit = {}): String =
+        RigGameProvider.send("cloud", message, call, current, okhttp3.Call.Factory { inference.hostCall(it) }) { refresh ->
+            modelAccess(token, model, call, refresh)
         }
 
     fun chat(token: String, messages: List<HostChatMessagePayload>, scenario: String?,

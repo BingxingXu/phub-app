@@ -95,6 +95,9 @@ class Guest {
   std::string Narration(const std::string& id) const;
   bool ValidNarration(const std::string& key) const;
   std::string engine = "local", cloudModel, localModel, systemVoice;
+  // Only the display snapshot crosses processes, never a credential.
+  std::string catalogDefault;
+  int64_t catalogUpdated = 0;
   static Guest Read(const std::string& document);
   std::string Write() const;
   const std::vector<Role>& Roles() const { return roles_; }

@@ -164,8 +164,8 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
     if (step.at("code") == "rate_limited") throw Failure{"rate_limited"};
     if (step.at("next") != "persist") throw Failure{"failed"};
   }
-  if (custom && status == 401 && custom->revision.empty()) throw Failure{"model_auth"};
-  if (chat && status != 200) return chat->Response(status,{});
+  if (chat && chat->Refresh(status)) return nullptr;
+  if (!chat && custom && status == 401 && custom->revision.empty()) throw Failure{"model_auth"};
   if (!api && !bearer.empty() && status == 401) throw Failure{"unauthorized"};
   if (custom && status != 200 && status != 429) throw Failure{"failed"};
   if (status == 429) throw Failure{"rate_limited"};
@@ -887,14 +887,21 @@ std::string CustomModel::Video(const std::string& raw,const std::atomic<bool>& c
   return Request(path.c_str(),body,"",L"POST",true,false,nullptr,0,nullptr,this,nullptr,&cancelled).dump();
 }
 
+// A null result is the one-shot renewal instruction from Rig, never a
+// provider response (the successful result is always a decoded string).
+static Json SendGame(GameProvider& provider,const CustomModel& endpoint,
+                     const std::string& system,const std::string& input) {
+  const auto path=CustomPath(endpoint);
+  provider.Bind(endpoint.address,endpoint.model);
+  auto body=provider.Body(endpoint.model,system,input);
+  return Request(path.c_str(),body,"",L"POST",true,false,nullptr,0,&provider,&endpoint);
+}
+
 std::string CustomModel::Send(const std::string& system,const std::string& input,
                               const std::atomic<bool>& cancelled) const {
-  auto path = CustomPath(*this);
-  // Cloud endpoints come from CloudAccess. Saved custom endpoints always
-  // carry their account-scoped revision, which is checked before dispatch.
-  GameProvider provider(cancelled,revision.empty());
-  auto body = provider.Body(model,system,input);
-  return Request(path.c_str(), body, "", L"POST", true, false, nullptr, 0, &provider, this).get<std::string>();
+  if (revision.empty()) throw Failure{"invalid"};
+  GameProvider provider(cancelled,false);
+  return SendGame(provider,*this,system,input).get<std::string>();
 }
 
 static Json ModelCatalog(Account& account) {
@@ -925,7 +932,14 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
     cached = {account.access, plan.at("base").get<std::string>()+"/chat/completions",
               data.at("apiKey").get<std::string>(), GetTickCount64()+plan.at("ttlSeconds").get<ULONGLONG>()*1000};
   }
-  auto selected=model;
+  const auto profile=LoadGuest(account.owner);
+  const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+  const auto plan=HostCore("modelAccess",{{"requested","cloud"},{"engine",profile.engine},
+      {"role",role},{"signedIn",account.SignedIn()},{"model",model},
+      {"ids",Json::array({profile.catalogDefault})},{"updated",profile.catalogUpdated},{"now",now}});
+  if (plan.contains("deny")) throw Failure{"cancelled"};
+  auto selected=plan.at("model").get<std::string>();
   if (selected.empty()) {
     auto catalog=ModelCatalog(account);
     if (!catalog.at("default").is_string()) throw Failure{"unavailable"};
@@ -941,15 +955,23 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
 // requests a validated endpoint and keeps its entire model exchange in Dart.
 std::string CloudChat(Account& account,const std::string& model,const std::string& role,
                       const std::string& system,const std::string& input,const std::atomic<bool>& cancelled) {
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    auto endpoint = CloudAccess(account, model, role, cancelled, attempt != 0);
-    try {
-      return endpoint.Send(system,input,cancelled);
-    } catch (Failure error) {
-      if (std::string(error.code) != "model_auth") throw;
-    }
+  GameProvider provider(cancelled,true);
+  auto check=[&] {
+    provider.Check();
+    if (RestoreAccount().owner!=account.owner) throw Failure{"cancelled"};
+    auto current=LoadGuest(account.owner);
+    if (current.engine!="cloud" || current.cloudModel!=model) throw Failure{"cancelled"};
+  };
+  bool refresh=false;
+  for (;;) {
+    check();
+    auto endpoint=CloudAccess(account,model,role,cancelled,refresh);
+    check();
+    const auto result=SendGame(provider,endpoint,system,input);
+    check();
+    if (!result.is_null()) return result.get<std::string>();
+    refresh=true;
   }
-  throw Failure{"model_auth"};
 }
 
 std::vector<uint8_t> RoleModelPackage(Account& account, const Card& card) {

@@ -115,9 +115,8 @@ internal class BusinessChat(
 
     private fun installed(): Model? {
         if (LocalFiles.supported(activity)) {
-            val chosen = HostCustomModel(activity).local
-            val available = chosen ?: LocalFiles.models.firstOrNull { it.ready(activity) }
-            if (available != null && available.ready(activity)) {
+            val available = HostCustomModel(activity).dialogueWeight(activity)
+            if (available != null) {
                 return Model(available, available.file(activity))
             }
         }
@@ -127,7 +126,9 @@ internal class BusinessChat(
                 "com.mydeepdesign.phub.community.minigametest",
                 "com.mydeepdesign.phub.community.rigchat.minigametest")) {
             val test = File(activity.cacheDir, "rig-qw08.gguf")
-            if (test.length() == LocalFiles.qwen.size) return Model(LocalFiles.qwen, test)
+            if (test.length() == LocalFiles.qwen.size &&
+                HostCustomModel(activity).dialogueWeight(activity, LocalFiles.qwen) == LocalFiles.qwen)
+                return Model(LocalFiles.qwen, test)
         }
         return null
     }
@@ -396,12 +397,9 @@ internal class BusinessChat(
                     }
                 }
                 verify()
-                val catalog = owner.signedIn?.takeIf { engine() == "cloud" && selected.isNullOrBlank() }?.let { user ->
-                    CloudCatalog.decode(preferences.getString(CloudCatalog.key(user,false),null))
-                        .takeIf { it.fresh(System.currentTimeMillis()) }
-                }
-                val plan = HostCore.call("modelAccess", org.json.JSONObject()
-                    .put("ids",catalog?.let { org.json.JSONArray(it.models.map { m -> m.first }) })
+                val snapshot = owner.signedIn?.takeIf { engine() == "cloud" && selected.isNullOrBlank() }
+                    ?.let { preferences.chatSnapshot(it) } ?: org.json.JSONObject()
+                val plan = HostCore.call("modelAccess", snapshot
                     .put("requested", args["engine"]).put("engine", engine())
                     .put("role", role(args).id).put("signedIn", cloud)
                     .put("model", selected)

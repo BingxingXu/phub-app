@@ -15,6 +15,7 @@ class GameProvider {
   using Json = nlohmann::json;
   const std::atomic<bool>& cancelled;
   const char* route;
+  Json target;
 
   Json Call(Json request) const {
     Check();
@@ -28,7 +29,7 @@ class GameProvider {
     auto result = Json::parse(out.data(),out.data()+n);
     if (result.contains("error")) {
       for (auto code : {"unauthorized","rate_limited","provider_unavailable","custom_http",
-                        "model","empty_reply","incomplete_stream"})
+                        "model","empty_reply","incomplete_stream","cancelled","payment_required","invalid_endpoint"})
         if (result.at("error")==code) throw Failure{code};
       throw Failure{"failed"};
     }
@@ -37,6 +38,12 @@ class GameProvider {
  public:
   GameProvider(const std::atomic<bool>& stop,bool cloud) : cancelled(stop),route(cloud?"cloud":"custom") {}
   void Check() const { if (cancelled) throw Failure{"cancelled"}; }
+  void Bind(const std::string& url,const std::string& model) {
+    target=Call({{"op","attempt"},{"url",url},{"model",model},{"previous",target}});
+  }
+  bool Refresh(uint32_t status) const {
+    return Call({{"op","received"},{"target",target},{"status",status}}).at("refresh").get<bool>();
+  }
   Json Body(const std::string& model,const std::string& system,const std::string& input) const {
     ValidateGameInput(input);
     if (model.empty() || system.size()>128*1024) throw Failure{"invalid"};

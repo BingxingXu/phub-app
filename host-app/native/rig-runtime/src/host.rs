@@ -436,6 +436,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "chatChoice" => super::provider::choice_plan(v),
         "cloudCredentials" => super::provider::credentials(v),
         "chatModels" => super::provider::models(v),
+        "localChoice" => super::provider::local_choice(v),
         "modelAccess" => super::provider::access(v),
         "roleSave" => {
             // An empty override means reset. Reject unnormalised whitespace

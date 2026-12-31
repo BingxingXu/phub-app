@@ -364,7 +364,7 @@ internal class FlutterSettings(
         }
         val engine = prefs.getString(engineKey, "local")
         val models = LocalFiles.models
-        val local = if (engine == "local") custom.local ?: models.firstOrNull { it.ready(activity) } else null
+        val local = if (engine == "local") custom.dialogueWeight(activity) else null
         return mapOf(
             "local" to local?.name, "engine" to engine, "supported" to LocalFiles.supported(activity),
             "models" to models.map { item ->

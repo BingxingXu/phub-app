@@ -2,6 +2,7 @@
 #include "../../../native/shared/recent_progress.h"
 #include "../packages.h"
 #include "storage.h"
+#include "host_core.h"
 #include "../../../native/voice/speech.h"
 #include "benchmark.h"
 #include <bcrypt.h>
@@ -240,11 +241,13 @@ int WeightIndex(const std::string& id) {
 }
 
 int SelectedWeight(const std::string& id) {
-  const int saved = WeightIndex(id);
-  if (ModelPresent(saved)) return saved;
+  // Loading the catalog also restores installed companion updates.
+  (void)WeightIndex(id);
+  std::vector<std::string> ids;
   for (int i = 0; i < phub_weight_count(); ++i)
-    if (*phub_weight_info(i).title && ModelPresent(i)) return i;
-  return -1;
+    if (*phub_weight_info(i).title && ModelPresent(i)) ids.emplace_back(phub_weight_info(i).id);
+  const auto choice=HostCore("localChoice",{{"model",id},{"ids",ids}});
+  return choice.contains("model") ? WeightIndex(choice.at("model").get<std::string>()) : -1;
 }
 
 bool RemovableWeight(int index) {

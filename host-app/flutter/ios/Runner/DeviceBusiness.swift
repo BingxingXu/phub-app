@@ -73,7 +73,9 @@ final class DeviceBusiness {
       oldValue?.gameBackground = nil
       oldValue?.gameWeight = nil
       oldValue?.companionEngine = nil
+      oldValue?.godotEngine = nil
       oldValue?.startCompanion = nil
+      runtime?.godotEngine = { [weak self] in self?.engine }
       runtime?.companionEngine = { [weak self] in
         guard let self else { return nil }
         return self.engine == "local" && self.useAppleForGame ? "apple" : self.engine

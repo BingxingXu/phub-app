@@ -62,10 +62,22 @@ pub(super) fn choice_plan(v: &Value) -> Result<Value> {
         Value::String(id) => id.trim(),
         _ => return Ok(json!({"deny":"invalid"})),
     };
+    // A clock rollback also invalidates the snapshot. Saved explicit choices
+    // remain authoritative even while the display list is being refreshed.
+    let fresh = match (v.get("updated"), v.get("now")) {
+        (None, None) => true,
+        (Some(updated), Some(now)) => updated
+            .as_u64()
+            .zip(now.as_u64())
+            .and_then(|(at, now)| now.checked_sub(at))
+            .is_some_and(|age| age < 6 * 3600 * 1000),
+        _ => false,
+    };
     let default = ids
         .iter()
         .filter_map(Value::as_str)
-        .find(|id| valid_model(id));
+        .find(|id| valid_model(id))
+        .filter(|_| fresh);
     let pinned = !selected.is_empty();
     if pinned
         && (!valid_model(selected) || (v["save"] == true && !ids.iter().any(|id| id == selected)))
@@ -73,7 +85,7 @@ pub(super) fn choice_plan(v: &Value) -> Result<Value> {
         return Ok(json!({"deny":"invalid"}));
     }
     Ok(
-        json!({"selection":pinned.then_some(selected),"default":default,
+        json!({"selection":pinned.then_some(selected),"default":default,"refreshCatalog":default.is_none(),
         "model":if pinned {selected} else {default.unwrap_or("")}}),
     )
 }
@@ -83,6 +95,18 @@ pub(super) fn choice_plan(v: &Value) -> Result<Value> {
 pub(super) fn credentials(input: &Value) -> Result<Value> {
     let raw = input["baseUrl"].as_str().ok_or("invalid_endpoint")?;
     let key = input["apiKey"].as_str().ok_or("invalid_endpoint")?;
+    let url = https(raw)?;
+    if !(1..=8192).contains(&key.len()) || !key.bytes().all(|c| (33..=126).contains(&c)) {
+        return Err("invalid_endpoint");
+    }
+    let mut base = url.as_str().trim_end_matches('/').to_owned();
+    if !base.ends_with("/v1") {
+        base.push_str("/v1");
+    }
+    Ok(json!({"base":base,"ttlSeconds":300}))
+}
+
+fn https(raw: &str) -> Result<url::Url> {
     let url = url::Url::parse(raw).map_err(|_| "invalid_endpoint")?;
     if raw.len() > 2048
         || raw
@@ -95,16 +119,84 @@ pub(super) fn credentials(input: &Value) -> Result<Value> {
         || url.port() == Some(0)
         || url.query().is_some()
         || url.fragment().is_some()
-        || !(1..=8192).contains(&key.len())
-        || !key.bytes().all(|c| (33..=126).contains(&c))
+        || !raw
+            .get(..8)
+            .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        || raw[8..].starts_with('/')
+        || raw[8..]
+            .split('/')
+            .next()
+            .is_some_and(|authority| authority.contains('@'))
     {
         return Err("invalid_endpoint");
     }
-    let mut base = url.as_str().trim_end_matches('/').to_owned();
-    if !base.ends_with("/v1") {
-        base.push_str("/v1");
+    Ok(url)
+}
+
+// Kept inside the trusted HTTP adapter. Compare the exact destination before
+// sending a replacement key. Never put keys or prompts in retry state.
+fn attempt(v: &Value) -> Result<Value> {
+    let route = match v["route"].as_str() {
+        Some(r @ ("cloud" | "custom")) => r,
+        _ => return Err("invalid_provider"),
+    };
+    let model = v["model"]
+        .as_str()
+        .filter(|m| valid_model(m))
+        .ok_or("invalid_endpoint")?;
+    let raw = v["url"].as_str().ok_or("invalid_endpoint")?;
+    https(raw)?;
+    let mut target = json!({"route":route,"model":model,"url":raw,"refreshed":false});
+    if !v["previous"].is_null() {
+        if route != "cloud" || v["previous"] != target {
+            return Err("cancelled");
+        }
+        target["refreshed"] = json!(true);
     }
-    Ok(json!({"base":base,"ttlSeconds":300}))
+    Ok(target)
+}
+
+fn status_code(status: &Value) -> Result<()> {
+    match status.as_u64() {
+        Some(200) => Ok(()),
+        Some(401) => Err("unauthorized"),
+        Some(402) => Err("payment_required"),
+        Some(429) => Err("rate_limited"),
+        Some(500..=599) => Err("provider_unavailable"),
+        _ => Err("custom_http"),
+    }
+}
+
+fn received(v: &Value) -> Result<Value> {
+    let target = &v["target"];
+    if target["refreshed"] == false && target["route"] == "cloud" && v["status"] == 401 {
+        attempt(target)?;
+        return Ok(json!({"refresh":true}));
+    }
+    status_code(&v["status"])?;
+    Ok(json!({"refresh":false}))
+}
+
+/// The caller supplies only the ids for files it can open. A missing explicit
+/// selection does not grant permission to use any other installed weight.
+pub(super) fn local_choice(v: &Value) -> Result<Value> {
+    let selected = match &v["model"] {
+        Value::Null => "",
+        Value::String(id) => id.as_str(),
+        _ => return Err("invalid"),
+    };
+    let ids = v["ids"].as_array().ok_or("invalid")?;
+    let available = ids.iter().filter_map(Value::as_str).find(|id| {
+        (1..=128).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            && (selected.is_empty() || selected == *id)
+    });
+    Ok(match available {
+        Some(id) => json!({"model":id}),
+        None => json!({"deny":"model_missing"}),
+    })
 }
 
 /// Input comes from the authenticated store and current profile. Never accept
@@ -263,13 +355,13 @@ fn dispatch(v: &Value) -> Result<Value> {
         return Err("reply_limit");
     }
     match v["op"].as_str() {
+        Some("attempt") => attempt(v),
+        Some("received") => received(v),
         Some("request") => request(v),
         Some("chatChoice") => choice_plan(v),
         Some("route") => {
             let name = route(v["route"].as_str().unwrap_or_default())?;
-            Ok(
-                json!({"route":name, "local":name=="local", "refresh": name=="cloud" && v["status"]==401 && v["attempt"]==0}),
-            )
+            Ok(json!({"route":name, "local":name=="local"}))
         }
         Some("delta") => {
             let (kind, piece) = delta(body)?;
@@ -277,14 +369,10 @@ fn dispatch(v: &Value) -> Result<Value> {
                 json!({"delta":piece,"done":matches!(kind,"end"|"finish"),"end":kind=="end","sse":kind!="skip"}),
             )
         }
-        Some("response") => match v["status"].as_u64() {
-            Some(200..=299) => response(body),
-            Some(401) => Err("unauthorized"),
-            Some(402) => Err("payment_required"),
-            Some(429) => Err("rate_limited"),
-            Some(500..=599) => Err("provider_unavailable"),
-            _ => Err("custom_http"),
-        },
+        Some("response") => {
+            status_code(&v["status"])?;
+            response(body)
+        }
         _ => Err("invalid_argument"),
     }
 }
@@ -361,5 +449,71 @@ mod tests {
                 Err(error)
             );
         }
+    }
+
+    #[test]
+    fn retry_is_bound_to_the_first_cloud_target_and_never_contains_secrets() {
+        let mut req = json!({"op":"attempt","route":"cloud","url":"https://one.test/v1/chat/completions","model":"first","key":"secret"});
+        let target = dispatch(&req).unwrap();
+        assert!(!target.to_string().contains("secret"));
+        let status =
+            |t: &Value, code: u16| dispatch(&json!({"op":"received","target":t,"status":code}));
+        assert_eq!(status(&target, 200).unwrap(), json!({"refresh":false}));
+        assert_eq!(status(&target, 401).unwrap(), json!({"refresh":true}));
+        assert_eq!(status(&target, 429), Err("rate_limited"));
+        req["previous"] = target;
+        req["key"] = json!("rotated");
+        let retry = dispatch(&req).unwrap();
+        assert_eq!(status(&retry, 401), Err("unauthorized"));
+        assert_eq!(status(&retry, 200).unwrap()["refresh"], false);
+        for (key, value) in [
+            ("model", "second"),
+            ("url", "https://other.test/v1/chat/completions"),
+            ("route", "custom"),
+        ] {
+            let mut changed = req.clone();
+            changed[key] = json!(value);
+            assert_eq!(dispatch(&changed), Err("cancelled"));
+        }
+        req["previous"] = retry;
+        assert_eq!(dispatch(&req), Err("cancelled"));
+    }
+
+    #[test]
+    fn only_cloud_can_renew_and_invalid_targets_never_start() {
+        let mut req = json!({"op":"attempt","route":"custom","url":"https://example.org/v1/chat/completions","model":"m"});
+        let target = dispatch(&req).unwrap();
+        assert_eq!(
+            dispatch(&json!({"op":"received","target":target,"status":401})),
+            Err("unauthorized")
+        );
+        for bad in [
+            "http://example.org",
+            "https://me@example.org",
+            "https://example.org:0/api",
+            "https://example.org/v1?q=secret",
+        ] {
+            req["url"] = json!(bad);
+            assert_eq!(dispatch(&req), Err("invalid_endpoint"));
+        }
+        assert_eq!(
+            dispatch(
+                &json!({"op":"attempt","route":"local","url":"https://example.org","model":"m"})
+            ),
+            Err("invalid_provider")
+        );
+    }
+
+    #[test]
+    fn expired_catalog_cannot_route_a_game_or_chat_but_a_manual_choice_survives() {
+        let mut cache = json!({"op":"chatChoice","ids":["recommended"],"updated":4000,"now":4001});
+        assert_eq!(dispatch(&cache).unwrap()["model"], "recommended");
+        for now in [3999, 4000 + 6 * 3600 * 1000] {
+            cache["now"] = json!(now);
+            assert_eq!(dispatch(&cache).unwrap()["model"], "");
+            assert_eq!(dispatch(&cache).unwrap()["refreshCatalog"], true);
+        }
+        cache["model"] = json!("mine");
+        assert_eq!(dispatch(&cache).unwrap()["model"], "mine");
     }
 }

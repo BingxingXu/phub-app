@@ -147,6 +147,11 @@ void CheckCloud() {
   assert(Guest::Read(guest.Write()).systemVoice == guest.systemVoice);
   guest.localModel = "phub-v4";
   assert(Guest::Read(guest.Write()).localModel == "phub-v4");
+  guest.catalogDefault = "recommended";
+  guest.catalogUpdated = 1800000000000LL;
+  const auto cached = Guest::Read(guest.Write());
+  assert(cached.catalogDefault == "recommended" && cached.catalogUpdated == guest.catalogUpdated);
+  assert(cached.cloudModel.empty());
   guest.cloudModel = "id";
   assert(Guest::Read(guest.Write()).cloudModel == "id");
   assert(Guest::Read(guest.Write()).engine == "cloud");

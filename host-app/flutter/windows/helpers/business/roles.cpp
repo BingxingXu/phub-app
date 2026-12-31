@@ -184,7 +184,9 @@ Guest Guest::Read(const std::string& document) {
   guest.localModel = data.value("localModel", "");
   Validate(guest.localModel.size() <= 64);
   guest.cloudModel = data.value("cloudModel", "");
-  Validate(guest.cloudModel.size() <= 512);
+  guest.catalogDefault = data.value("catalogDefault", "");
+  guest.catalogUpdated = data.value("catalogUpdated", int64_t{0});
+  Validate(guest.cloudModel.size() <= 512 && guest.catalogDefault.size() <= 512);
   guest.engine = data.value("engine", "local");
   Validate(guest.engine == "local" || guest.engine == "cloud" || guest.engine == "custom");
   const auto& roles = data.at("roles");
@@ -337,6 +339,10 @@ std::string Guest::Write() const {
   if (!systemVoice.empty()) data["systemVoice"] = systemVoice;
   if (!localModel.empty()) data["localModel"] = localModel;
   if (!cloudModel.empty()) data["cloudModel"] = cloudModel;
+  if (!catalogDefault.empty()) {
+    data["catalogDefault"] = catalogDefault;
+    data["catalogUpdated"] = catalogUpdated;
+  }
   if (engine != "local") data["engine"] = engine;
   for (const auto& [id, card] : retained_) {
     data["retained"].push_back({{"id", id}, {"name", card.name}, {"persona", card.persona},

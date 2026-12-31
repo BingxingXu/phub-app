@@ -33,6 +33,14 @@ internal class HostCustomModel(activity: Activity, owner: String? = null) {
         "custom", "cloud" -> null
         else -> LocalFiles.models.find { id == it.name } ?: LocalFiles.models.first()
     }
+    fun dialogueWeight(activity: Activity, fixture: LocalFiles? = null): LocalFiles? {
+        val installed = LocalFiles.models.filter { it.ready(activity) || it == fixture }
+        val plan = HostCore.call("localChoice", JSONObject()
+            .put("model", selection.takeUnless { it == "custom" || it == "cloud" })
+            .put("ids", JSONArray(installed.map { it.name })))
+        return installed.firstOrNull { it.name == plan.optString("model") }
+    }
+
     fun selectLocal(model: LocalFiles): Boolean {
         if (!store.writeScoped("selection", model.name)) return false
         selection = model.name

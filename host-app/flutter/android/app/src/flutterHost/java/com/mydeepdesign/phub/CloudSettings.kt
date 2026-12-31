@@ -37,6 +37,13 @@ internal data class CloudCatalog(val models: List<Pair<String, String>>, val upd
     }
 }
 
+// The game host and role chat read the same per-account display snapshot.
+internal fun android.content.SharedPreferences.chatSnapshot(user: String): JSONObject {
+    val snapshot = CloudCatalog.decode(getString(CloudCatalog.key(user, false), null))
+    return JSONObject().put("ids", JSONArray(snapshot.models.map { it.first }))
+        .put("updated", snapshot.updated).put("now", System.currentTimeMillis())
+}
+
 internal fun cloudVoiceKey(user: String) = "phub-voice-$user"
 
 // Only settings previews and automatic chat narration opt into PHub.

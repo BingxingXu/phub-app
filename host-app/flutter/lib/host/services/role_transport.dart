@@ -118,27 +118,30 @@ class RoleTransport {
     Uint8List? jpeg,
     bool cloud,
   ) async {
-    (Uri, String)? target;
-    for (var attempt = 0; attempt < 2; attempt++) {
+    Map? target;
+    final route = cloud ? 'cloud' : 'custom';
+    while (true) {
       _checkActive();
-      final provider = await access(attempt > 0);
+      final provider = await access(target != null);
       _checkActive();
-      final url = Uri.parse(provider['url'] as String);
       final key = provider['key'] as String;
-      final model = provider['model'] as String;
-      if (url.scheme != 'https' ||
-          url.host.isEmpty ||
-          url.userInfo.isNotEmpty ||
-          url.hasQuery ||
-          url.hasFragment ||
-          key.length > 8192 ||
-          !RegExp(r'^[!-~]+$').hasMatch(key) ||
-          model.trim().isEmpty) {
+      if (key.length > 8192 || !RegExp(r'^[!-~]+$').hasMatch(key)) {
         throw const RigFailure('invalid_endpoint');
       }
-      // A 401 can rotate a key, never the destination of an approved turn.
-      target ??= (url, model);
-      if (target != (url, model)) throw PlatformException(code: 'cancelled');
+      try {
+        target = _wire({
+          'op': 'attempt',
+          'route': route,
+          'url': provider['url'],
+          'model': provider['model'],
+          'previous': target,
+        });
+      } on RigFailure catch (e) {
+        if (e.code == 'cancelled') throw PlatformException(code: e.code);
+        rethrow;
+      }
+      final url = Uri.parse(target['url'] as String);
+      final model = target['model'] as String;
       final req = http.Request('POST', url)
         ..followRedirects = false
         ..headers.addAll({
@@ -150,7 +153,7 @@ class RoleTransport {
           jsonEncode(
             _wire({
               'op': 'request',
-              'route': cloud ? 'cloud' : 'custom',
+              'route': route,
               'model': model,
               'stream': true,
               'system': input['system'],
@@ -164,19 +167,13 @@ class RoleTransport {
       if (_closed || reply.statusCode != 200) {
         await reply.stream.listen(null).cancel();
         _checkActive();
-        final status = reply.statusCode;
-        if (!_closed &&
-            _wire({
-                  'op': 'route',
-                  'route': cloud ? 'cloud' : 'custom',
-                  'status': status,
-                  'attempt': attempt,
-                })['refresh'] ==
-                true) {
-          continue;
-        }
         try {
-          _wire({'op': 'response', 'status': status});
+          final decision = _wire({
+            'op': 'received',
+            'target': target,
+            'status': reply.statusCode,
+          });
+          if (decision['refresh'] == true) continue;
         } on RigFailure catch (e) {
           throw PlatformException(code: e.code);
         }
@@ -196,7 +193,6 @@ class RoleTransport {
         throw const RigFailure('incomplete_reply');
       }
     }
-    throw const RigFailure('unauthorized');
   }
 
   static Future<String> decodeReply(

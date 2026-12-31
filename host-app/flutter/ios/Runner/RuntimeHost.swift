@@ -22,6 +22,7 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
   var event: (([String: Any]) -> Void)?
   // Optional business integration. The standalone task host has no model service.
   var companionEngine: (() -> String?)?
+  var godotEngine: (() -> String?)?
   var startCompanion: CompanionChannel.Start?
   private func sendModel(_ page: PHLynxController) {
     page.receiveCompanionEngine(companionEngine?() ?? "local")
@@ -41,7 +42,7 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
     for case let page as PHLynxController in cards.values { sendModel(page) }
     if #available(iOS 15.0, *) {
       for case let game as PHOrbitController in cards.values {
-        game.receiveEngine(companionEngine?() ?? "local", weight: gameWeight?() ?? "qwen")
+        game.receiveEngine(godotEngine?() ?? "local", weight: gameWeight?() ?? "")
       }
     }
   }
@@ -283,7 +284,7 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
         game.onRigClose = { [weak service] in service?.close(instance) }
       }
       game.configureOwner(gameOwner, appID: id)
-      game.receiveEngine(companionEngine?() ?? "local", weight: gameWeight?() ?? "qwen")
+      game.receiveEngine(godotEngine?() ?? "local", weight: gameWeight?() ?? "")
       let channel = CompanionChannel()
       game.onCompanion = { [weak self, weak game] frame in
         guard let self, let game, self.cards[id] === game, let start = self.startCompanion else { return }

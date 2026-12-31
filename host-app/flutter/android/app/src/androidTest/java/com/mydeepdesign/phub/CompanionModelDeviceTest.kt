@@ -47,7 +47,7 @@ class CompanionModelDeviceTest {
                 assertEquals(role, route.cards({ listOf(role) }).single())
                 val call = HostChatCall()
                 val answer = route.generate(prompt, call) {
-                    RigGame(call) { selection.chat(api, "fixture", it, call) }
+                    RigGame(call) { api.game("fixture", selection.cloudModel, it, call) }
                         .turn(JSONObject(prompt.toString()).put("engine", selection.engine))
                 }
                 assertEquals("新纪录！", answer)
@@ -101,6 +101,25 @@ class CompanionModelDeviceTest {
         assertEquals(4, sends)
     }
 
+    @Test fun cloudRefreshCannotRedirectAnExistingTurn() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        check(BuildConfig.DEBUG && app.packageName.endsWith(".minigametest"))
+        var sends = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            sends++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(401).message("fixture").body("{}".toResponseBody()).build()
+        }.build()
+        val result = runCatching {
+            RigGameProvider.send("cloud", GameMessage("角色", "游戏状态"), HostChatCall(), transport = client) { refresh ->
+                val host = if (refresh) "changed.invalid" else "original.invalid"
+                requireNotNull(HostCustomModel.Endpoint.parse("https://$host/v1", "fixture", "test-key"))
+            }
+        }
+        assertTrue(result.exceptionOrNull() is HostChatCancelledException)
+        assertEquals(1, sends)
+    }
+
     @Test fun gameProviderCustomJsonSseCancellationAndRejection() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         check(BuildConfig.DEBUG && app.packageName.endsWith(".minigametest"))
@@ -129,7 +148,7 @@ class CompanionModelDeviceTest {
                 .body(response.toResponseBody()).build()
         }.build()
         fun play(call: HostChatCall = HostChatCall()) =
-            RigGameProvider.send("custom", endpoint.model, message, call) { endpoint.chatCall(it, false, client) }
+            RigGameProvider.send("custom", message, call, transport = client) { endpoint }
         assertEquals("继续！", play())
         val delta = """data: {"choices":[{"delta":{"content":"加油"}}]}"""
         response = "$delta\n\ndata: [DONE]\n\n"

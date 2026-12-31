@@ -388,7 +388,16 @@ final class MacAccount {
   }
   private var directoryRows = [String: [String: Any]]()
   private var modelCredentials: (owner: String, base: URL, key: String, expires: TimeInterval)?
-  private var chatModels = [[String: String]]()
+  private var catalogUpdated: Int64 = 0
+  private var chatModels = [[String: String]]() {
+    didSet { catalogUpdated = Int64(Date().timeIntervalSince1970 * 1000) }
+  }
+  private func chatChoice(_ model: String?) -> [String:Any]? {
+    try? BundledRig.host("chatChoice", [
+      "model":model ?? "", "ids":chatModels.compactMap { $0["id"] },
+      "updated":catalogUpdated, "now":Int64(Date().timeIntervalSince1970 * 1000)
+    ])
+  }
   private func resetDirectory() {
     chatModels.removeAll()
     portraitGeneration += 1
@@ -876,8 +885,7 @@ extension MacAccount {
       }
     }
     func choice() -> String? {
-      let input: [String:Any] = ["model":model ?? "", "ids":self.chatModels.compactMap { $0["id"] }]
-      return (try? BundledRig.host("chatChoice", input))?["model"] as? String
+      self.chatChoice(model)?["model"] as? String
     }
     guard let selected = choice() else { return done(.failure(BusinessError("invalid"))) }
     if !selected.isEmpty { return resolve(selected) }
@@ -896,7 +904,7 @@ extension MacAccount {
                      select: (String?) throws -> Void, completion: @escaping PageReply) throws {
     guard session != nil, configured else { throw BusinessError("unauthorized") }
     func snapshot(_ name: String, _ id: String?) -> [String: Any] {
-      var result: [String: Any] = ["cloud": true, "cloudModels": chatModels, "cloudRefresh": chatModels.isEmpty, "engine": name]
+      var result: [String: Any] = ["cloud": true, "cloudModels": chatModels, "cloudRefresh": chatChoice(nil)?["refreshCatalog"] as? Bool ?? true, "engine": name]
       result["selected"] = id
       return result
     }
@@ -1124,8 +1132,11 @@ struct HostWeight: Equatable {
     static var models: [HostWeight] { all.filter { !$0.title.isEmpty } }
     static func find(_ id: String?) -> HostWeight? { models.first { $0.id == id } }
     static func selected(_ id: String?) -> HostWeight? {
-        if let item = find(id), item.file != nil { return item }
-        return models.first { $0.file != nil }
+        let installed = models.filter { $0.file != nil }
+        guard let plan = try? BundledRig.host("localChoice", [
+            "model":id ?? "", "ids":installed.map { $0.id }
+        ]), let chosen = plan["model"] as? String else { return nil }
+        return installed.first { $0.id == chosen }
     }
     var vision: HostWeight? { visionIndex < 0 ? nil : Self.all.first { $0.index == visionIndex } }
     static func importTarget(_ id: Any?, vision: Bool, fallback: HostWeight?) throws -> HostWeight {

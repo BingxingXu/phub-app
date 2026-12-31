@@ -662,3 +662,14 @@ fn credentials_have_one_base_and_no_key_in_the_response() {
         );
     }
 }
+
+#[test]
+fn local_model_choice_does_not_replace_an_explicit_missing_weight() {
+    let choose = |id: &str, ids: Value| core("localChoice", json!({"model":id,"ids":ids}));
+    let installed = json!(["qwen", "mini"]);
+    assert_eq!(choose("", installed.clone())["model"], "qwen");
+    assert_eq!(choose("mini", installed.clone())["model"], "mini");
+    assert_eq!(choose("missing", installed)["deny"], "model_missing");
+    assert_eq!(choose("", json!([]))["deny"], "model_missing");
+    assert_eq!(choose("../bad", json!(["../bad"]))["deny"], "model_missing");
+}

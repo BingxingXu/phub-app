@@ -24,6 +24,19 @@ static void CheckProvider(bool cloud) {
   fails([&]{ provider.Response(200,chunks); },"incomplete_stream");
   assert(provider.Response(200,R"({"choices":[{"message":{"content":"answer"}}]})")=="answer");
   fails([&]{ provider.Response(429,""); },"rate_limited");
+  const std::string url="https://chat.example/v1/chat/completions";
+  provider.Bind(url,"game-model");
+  assert(!provider.Refresh(200));
+  fails([&]{ provider.Refresh(429); },"rate_limited");
+  if (cloud) {
+    assert(provider.Refresh(401));
+    fails([&]{ provider.Bind(url,"another"); },"cancelled");
+    fails([&]{ provider.Bind("https://different.example/v1","game-model"); },"cancelled");
+    provider.Bind(url,"game-model");
+    fails([&]{ provider.Refresh(401); },"unauthorized");
+  } else {
+    fails([&]{ provider.Refresh(401); },"unauthorized");
+  }
   cancelled=true;
   fails([&]{ provider.Body("game-model","persona","event"); },"cancelled");
   fails([&]{ provider.Response(200,chunks); },"cancelled");
