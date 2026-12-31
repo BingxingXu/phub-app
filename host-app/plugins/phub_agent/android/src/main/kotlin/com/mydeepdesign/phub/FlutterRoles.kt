@@ -136,6 +136,7 @@ internal class FlutterRoles(
             "greeting" to card.greeting,
             "prompt" to ((if (installed) rolePromptEdit(activity, account, card.id) else null) ?: card.persona),
             "tags" to card.tags.toList(),
+            "builtin" to (installed && card.id == BuiltinRole.card(activity).id),
             "model" to (card.avatar != null), "recording" to (card.voiceHash != null),
         )
     }

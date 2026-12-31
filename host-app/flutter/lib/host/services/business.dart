@@ -863,6 +863,20 @@ class Business extends ChangeNotifier {
         _sharedLexicon) {
       return _lexiconSettings(args);
     }
+    if (method == 'hostRoles' && page == 'roles' && args['action'] == 'list') {
+      final inventory = await _call<Map>(method, args);
+      return {
+        ...Map<String, dynamic>.from(inventory),
+        'rows': [
+          for (final row in (inventory['rows'] as List).cast<Map>())
+            {
+              ...Map<String, dynamic>.from(row),
+              'local': true,
+              'editable': row['editable'] != false && row['builtin'] != true,
+            },
+        ],
+      };
+    }
     if (method == 'hostRoles' &&
         args['page'] == 'role.directory' &&
         const {'list', 'like', 'favorite'}.contains(args['action'])) {

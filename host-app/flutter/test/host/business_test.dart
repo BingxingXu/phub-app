@@ -592,6 +592,29 @@ void main() {
   });
 
   test(
+    'guest inventory can edit local roles and protects the built-in role',
+    () async {
+      state['capabilities'] = ['flutterPages', 'roles'];
+      await business.refresh();
+      native['hostRoles'] = (_) => {
+        'rows': [
+          {'id': 'builtin', 'builtin': true},
+          {'id': 'local:guest', 'name': 'Guest'},
+        ],
+      };
+      final page = await business.androidCall('hostRoles', {
+        'page': 'roles',
+        'action': 'list',
+      });
+      final rows = page['rows'] as List;
+      expect(rows.first['builtin'], isTrue);
+      expect(rows.first['local'], isTrue);
+      expect(rows.last['local'], isTrue);
+      expect(rows.last['editable'], isTrue);
+    },
+  );
+
+  test(
     'role pages retain first cards, merge tags and reject stale cursors',
     () async {
       state['capabilities'] = ['localRoles'];
