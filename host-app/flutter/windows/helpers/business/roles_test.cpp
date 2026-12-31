@@ -366,6 +366,18 @@ int main() {
   card.portrait = std::string(64, 'a');
   card.voice_hash = std::string(64, 'b');
   assert(!CardId("local:one") && !CardId("../bad") && !CardId(kBuiltin));
+  {
+    auto market = guest;
+    market.InstallCard(card);
+    market = Guest::Read(market.Write());
+    market.ArchiveRole(card.id, market.Get(card.id).revision, false);
+    market = Guest::Read(market.Write());
+    auto changed = card;
+    changed.name = "新名字";
+    changed.greeting = "市场新问候";
+    market.InstallCard(changed);
+    assert(market.Get(card.id).name == changed.name && market.Get(card.id).greeting == changed.greeting);
+  }
   guest.InstallCard(card);
   guest.InstallCard(card);
   assert(guest.Roles().size() == 34);

@@ -40,6 +40,7 @@ struct Card {
   int64_t likes = 0;
   std::string model_hash;
   double scale = .78, motion = 1, x = .93, y = .78;
+  std::string catalogName{}, catalogGreeting{};
 };
 
 struct Role {
@@ -51,6 +52,7 @@ struct Role {
   bool voice = false;
   uint64_t revision = 0;
   std::string scenario, scenarioEdit;
+  std::string catalogName{}, catalogGreeting{};
   // The editor stores the displayed value. An unchanged catalog prompt
   // must not override the raw card when Rust selects the persona.
   const std::string& EditorDefault() const { return original.empty() ? description : original; }

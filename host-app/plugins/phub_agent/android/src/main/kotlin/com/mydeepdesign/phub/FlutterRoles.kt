@@ -180,8 +180,12 @@ internal class FlutterRoles(
         if (owner.signedIn == null) throw BusinessFailure("unauthorized")
         if (card.id.startsWith("local:") || card.id == BuiltinRole.card(activity).id) invalid()
         val installed = known(card.id)
-        if (!update && installed != null) return
-        if (update && (installed == null || !library.hasUpdate(card))) invalid()
+        val old = library.avatar(card.id)
+        val plan = HostCore.call("roleAssets", JSONObject().put("action","market")
+            .put("hasModel",old.manifest != null).put("custom",library.customModel(card.id))
+            .put("incoming",card.avatar != null).put("installed", installed != null)
+            .put("update",update).put("changed",library.hasUpdate(card)))
+        if (plan.getBoolean("skip")) return
         // The user may leave the confirmation dialog open across an edit or withdrawal.
         val current = marketItemById(card.id, HostCharacter::id) { next ->
             checkOwner()
@@ -189,27 +193,27 @@ internal class FlutterRoles(
         }
         if (current != card) throw BusinessFailure("unavailable")
         checkOwner()
-        val old = library.avatar(card.id)
-        val model = when {
-            library.customModel(card.id) -> old
-            card.avatar == null -> RoleAvatar(null)
-            else -> service.installAvatar(account, card).let {
-                if (installed == null) it else it.copy(defaults = old.defaults)
+        val model = when (plan.getString("avatar")) {
+            "keep" -> old
+            "remove" -> RoleAvatar(null)
+            "replace" -> service.installAvatar(account, card).let {
+                if (plan.getBoolean("keepLayout")) it.copy(defaults = old.defaults) else it
             }
+            else -> invalid()
         }
         try {
             checkOwner()
-            service.installMedia(account, card)
-            checkOwner()
-            val edit = prefs.edit()
-            library.saveMarket(edit, card, model)
-            edit.apply()
+            service.installMedia(account, card) { edit ->
+                checkOwner()
+                if (known(card.id) != installed) throw BusinessFailure("busy")
+                library.saveMarket(edit, card, model)
+            }
         } catch (e: Exception) {
-            if (old.manifest != model.manifest) library.discard(model)
+            if (plan.getBoolean("discardNewOnFailure") && old.manifest != model.manifest) library.discard(model)
             throw e
         }
         select(card.id, true)
-        if (old.manifest != model.manifest) library.discard(old)
+        if (plan.getBoolean("releaseOld") && old.manifest != model.manifest) library.discard(old)
     }
 
     private fun remove(card: HostCharacter, reset: Boolean) {
@@ -282,9 +286,17 @@ internal class FlutterRoles(
         val id = card.id
         if (!edit.creating && local(id) != edit.card) throw BusinessFailure("account_changed")
         if (!edit.ready) throw BusinessFailure("avatar_pending")
-        val model = edit.model.copy(defaults = edit.model.defaults.copy(
-            scale = setting(args, "scale", .55f, 1.65f), motion = setting(args, "motion", .25f, 1f)))
+        val change = when {
+            edit.model.manifest == null -> "remove"
+            edit.initial.manifest == edit.model.manifest -> "keep"
+            else -> "replace"
+        }
         val live = args["live"] as? Boolean ?: invalid()
+        val plan = HostCore.call("roleAssets", JSONObject().put("action","edit")
+            .put("hasModel",edit.initial.manifest != null).put("avatar", change)
+            .put("scale",args["scale"]).put("motion",args["motion"]).put("live",live))
+        val model = if (change == "remove") edit.model else edit.model.copy(defaults = edit.model.defaults.copy(
+            scale = (args["scale"] as Number).toFloat(), motion = (args["motion"] as Number).toFloat()))
         val out = prefs.edit().putString("prompt:$account:$id", prompt.ifEmpty { null })
             .also { prefsEdit ->
                 val selected = voice(args["voice"])?.key
@@ -304,7 +316,7 @@ internal class FlutterRoles(
         library.setLiveEnabled(id, live)
         select(id, true)
         draft = null
-        if (edit.initial.manifest != model.manifest) library.discard(edit.initial)
+        if (plan.getBoolean("releaseOld")) library.discard(edit.initial)
     }
 
     private fun memories(edit: Draft, args: Map<*, *>): Map<String, Any?> {

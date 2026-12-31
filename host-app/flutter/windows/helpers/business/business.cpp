@@ -1426,10 +1426,14 @@ struct WindowsBusiness::Impl {
             try {
               local::UpdateGuest(account.owner, [&](local::Guest& guest) {
                 const auto& card = completed.card;
-                bool retained = guest.Retained(card.id);
-                for (const auto& role : guest.Roles()) if (role.id == card.id) return;
+                const auto& roles = guest.Roles();
+                const auto plan = local::HostCore("roleAssets",{{"action","market"},
+                    {"hasModel",guest.models.count(card.id)!=0},{"custom",guest.Retained(card.id)},
+                    {"installed",std::any_of(roles.begin(),roles.end(),[&](const auto& role){return role.id==card.id;})},
+                    {"incoming",!completed.modelToken.empty()}});
+                if (plan.at("skip").get<bool>()) return;
                 guest.InstallCard(card);
-                if (!retained && !completed.modelToken.empty()) {
+                if (plan.at("avatar")=="replace") {
                   if (zipToken != completed.modelToken || zipTarget != card.id || zipDigest.empty() ||
                       zipDigest != card.model_hash) throw Failure{"cancelled"};
                   guest.models[card.id] = {zipToken,card.scale,card.motion,true,{card.x,card.y,card.scale,1}};
@@ -2160,7 +2164,15 @@ struct WindowsBusiness::Impl {
           else guest.roleVoices[id] = key;
         }
         if (args.count(Value("avatar"))) {
-          const auto& change = Text(args,"avatar");
+          const auto& requested = Text(args,"avatar");
+          nlohmann::json input{{"action","edit"},{"hasModel",guest.models.count(id)!=0},{"avatar",requested}};
+          if (requested != "remove") {
+            input["scale"] = Argument<double>(args,"scale");
+            input["motion"] = Argument<double>(args,"motion");
+            input["live"] = Argument<bool>(args,"live");
+          }
+          const auto policy = local::HostCore("roleAssets",input);
+          const auto change = policy.at("avatar").get<std::string>();
           if (change == "remove") guest.models.erase(id);
           else {
             auto& model = guest.models[id];
@@ -2176,8 +2188,7 @@ struct WindowsBusiness::Impl {
             model.scale = scale;
             model.motion = Argument<double>(args,"motion");
             model.live = Argument<bool>(args,"live");
-            if (!(model.scale>=.55 && model.scale<=1.65 && model.motion>=.25 && model.motion<=1)) throw Failure{"invalid"};
-            if (change == "keep") prior.clear();
+            if (!policy.at("releaseOld").get<bool>()) prior.clear();
           }
         } else prior.clear();
         const auto mode = args.count(Value("photo")) ? Text(args, "photo") : "keep";

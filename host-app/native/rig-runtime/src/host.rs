@@ -458,6 +458,7 @@ pub fn run(v: &Value) -> Result<Value> {
             }
             Ok(json!({"retain":!reset && !id.starts_with("local:")}))
         }
+        "roleAssets" => super::role_context::assets(v),
         "roleInstall" => super::role_context::install(v),
         "memoryCommit" => super::role_context::memory_commit(v),
         "grant" => grant(v),

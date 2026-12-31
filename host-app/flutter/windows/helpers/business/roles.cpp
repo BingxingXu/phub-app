@@ -208,6 +208,8 @@ Guest Guest::Read(const std::string& document) {
       card.tags = source.at("tags").get<std::vector<std::string>>();
       // Reopening storage must not re-apply a market update to a saved edit.
       guest.AppendMarketRow(card);
+      guest.roles_.back().catalogName = source.value("catalogName", "");
+      guest.roles_.back().catalogGreeting = source.value("catalogGreeting", "");
       guest.roles_.back().original = source.value("original", card.persona);
       Validate(guest.roles_.back().original.size() <= 32000);
     }
@@ -237,6 +239,8 @@ Guest Guest::Read(const std::string& document) {
       card.name = Clean(item.at("name").get<std::string>(), 120);
       card.photo = item.value("photo", "");
       card.persona = item.at("persona").get<std::string>();
+      card.catalogName = item.value("catalogName", "");
+      card.catalogGreeting = item.value("catalogGreeting", "");
       card.greeting = item.at("greeting").get<std::string>();
       card.scenario = item.value("scenarioEdit", "");
       Validate(card.persona.size() <= 32000 && card.greeting.size() <= 32000 && card.scenario.size() <= 8000);
@@ -311,6 +315,8 @@ std::string Guest::Write() const {
     if (!role.scenarioEdit.empty()) list.back()["scenarioEdit"] = role.scenarioEdit;
     if (CardId(role.id)) {
       list.back()["original"] = role.original;
+      list.back()["catalogName"] = role.catalogName;
+      list.back()["catalogGreeting"] = role.catalogGreeting;
       list.back()["description"] = role.description;
       list.back()["portraitHash"] = role.portrait;
       list.back()["voiceHash"] = role.voice_hash;
@@ -346,7 +352,8 @@ std::string Guest::Write() const {
   if (engine != "local") data["engine"] = engine;
   for (const auto& [id, card] : retained_) {
     data["retained"].push_back({{"id", id}, {"name", card.name}, {"persona", card.persona},
-                                {"greeting", card.greeting}, {"photo", card.photo}, {"scenarioEdit", card.scenario}});
+                                {"greeting", card.greeting}, {"photo", card.photo}, {"scenarioEdit", card.scenario},
+                                {"catalogName",card.catalogName},{"catalogGreeting",card.catalogGreeting}});
   }
   return data.dump();
 }
@@ -398,12 +405,16 @@ void Guest::InstallCard(const Card& card) {
       {"description",card.description},{"greeting",card.greeting}}}};
   if (saved != retained_.end()) {
     const auto& old = saved->second;
+    if (!old.catalogName.empty())
+      request["baseline"] = {{"name",old.catalogName},{"greeting",old.catalogGreeting}};
     request["previous"] = {{"name",old.name},{"greeting",old.greeting},
                            {"promptEdit",old.persona},{"scenarioEdit",old.scenario}};
   }
   const auto fields = HostCore("roleInstall",std::move(request));
   AppendMarketRow(card);
   auto& role = roles_.back();
+  role.catalogName = card.name;
+  role.catalogGreeting = card.greeting;
   role.name = fields.at("name").get<std::string>();
   role.persona = fields.at("persona").get<std::string>();
   role.greeting = fields.at("greeting").get<std::string>();
@@ -469,6 +480,8 @@ void Guest::ArchiveRole(const std::string& id, uint64_t revision, bool reset) {
   if (!plan.at("retain").get<bool>()) { roleVoices.erase(id); models.erase(id); }
   else {
     auto& saved = retained_[id];
+    saved.catalogName = role.catalogName;
+    saved.catalogGreeting = role.catalogGreeting;
     saved.name = role.name;
     saved.photo = role.photo;
     saved.persona = role.Prompt();

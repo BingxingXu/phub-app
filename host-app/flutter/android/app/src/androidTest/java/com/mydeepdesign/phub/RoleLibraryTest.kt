@@ -19,6 +19,33 @@ import org.json.JSONObject
 class RoleLibraryTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun failedRefreshDoesNotPublishMediaOrChangeTheBoundVersion() {
+        val owner = UUID.randomUUID().toString()
+        val library = RoleLibrary(context,owner)
+        val prefs = context.getSharedPreferences("home_role_profiles",0)
+        val bytes = "portrait".toByteArray()
+        val hash = HostServicePolicy.sha256Hex(bytes)
+        val first = HostCharacter("role", "甲", "", "prompt", "", "natural", true,
+            portraitHash = hash, marketVersion = "v1")
+        try {
+            RoleMedia.install(context,owner,first, { library.saveMarket(it,first,RoleAvatar(null)) }) { _, _ -> bytes }
+            val replacement = first.copy(marketVersion = "v2", portraitHash = null)
+            assertTrue(runCatching {
+                RoleMedia.install(context,owner,replacement, { error("account changed") }) { _, _ -> error("unexpected") }
+            }.isFailure)
+            val saved = library.cards().single()
+            assertEquals("v1",saved.marketVersion)
+            assertEquals(hash,RoleMedia.portrait(context,owner,first.id))
+            assertArrayEquals(bytes,RoleMedia.read(context,owner,first.id,hash))
+            val row = PublicReplay("g","局",1L,JSONArray(),JSONObject(),false,
+                bindings = JSONObject().put("A",JSONObject().put("id","role").put("version","v1")))
+            assertEquals(1,row.memoryPlan(listOf(saved),emptyMap<String,Any>()).getJSONArray("offers").length())
+        } finally {
+            prefs.edit().also { library.remove(it,first.id) }.commit()
+            RoleMedia.remove(context,owner,first.id)
+        }
+    }
+
     @Test fun companionReadsSavedRolesAndHonorsRemovalWithRetainedProfiles() {
         val owner = UUID.randomUUID().toString()
         val library = RoleLibrary(context, owner)
@@ -111,6 +138,7 @@ class RoleLibraryTest {
             assertFalse(library.hasUpdate(update))
             assertEquals(VoiceStyle.NEUTTS, VoiceChoice.role(context,owner,role.id)?.mode)
             val saved = library.cards().single()
+            assertEquals("v2", saved.marketVersion)
             assertEquals("custom",saved.name)
             assertEquals("hello",saved.greeting)
             assertEquals("my scene",saved.scenarioEdit)

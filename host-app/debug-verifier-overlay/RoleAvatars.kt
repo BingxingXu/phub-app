@@ -71,7 +71,8 @@ internal class RoleLibrary(private val context: Context, private val owner: Stri
         val id = key.removePrefix(prefix)
         row(id)?.let { o -> HostCharacter(id,o.getString("name"),o.getString("description"),
             o.getString("persona"),o.getString("greeting"),o.getString("voice"),o.getBoolean("published"),
-            scenario = o.optString("scenario"), scenarioEdit = o.optString("scenarioEdit")) }
+            scenario = o.optString("scenario"), scenarioEdit = o.optString("scenarioEdit"),
+            marketVersion = source(id)?.optString("version").orEmpty()) }
     }.sortedBy { it.name }
 
     fun withBuiltin(): List<HostCharacter> {

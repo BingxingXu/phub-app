@@ -77,6 +77,54 @@ pub(super) fn game_context(input: &Value) -> Result<Value> {
 
 /// Apply local edits to a fresh market card. Without a published baseline
 /// retain existing local fields, including an explicitly cleared greeting.
+/// Plans only resource lifetimes. Platform storage supplies opaque identities
+/// and remains responsible for validating bytes and the selected file token.
+pub(super) fn assets(v: &Value) -> Result<Value> {
+    let has_model = v["hasModel"].as_bool().ok_or("invalid")?;
+    let avatar = match v["action"].as_str() {
+        Some("market") => {
+            let installed = v["installed"] == true;
+            let update = v["update"] == true;
+            if update && (!installed || v["changed"] != true) {
+                return Err("invalid");
+            }
+            if installed && !update {
+                return Ok(json!({"skip":true}));
+            }
+            if v["custom"] == true {
+                if has_model { "keep" } else { "remove" }
+            } else if v["incoming"] == true {
+                "replace"
+            } else {
+                "remove"
+            }
+        }
+        Some("edit") => {
+            let mode = v["avatar"].as_str().ok_or("invalid")?;
+            if !matches!(mode, "keep" | "remove" | "replace") || (mode == "keep" && !has_model) {
+                return Err("invalid");
+            }
+            if mode != "remove"
+                && (!v["scale"]
+                    .as_f64()
+                    .is_some_and(|x| (0.55..=1.65).contains(&x))
+                    || !v["motion"]
+                        .as_f64()
+                        .is_some_and(|x| (0.25..=1.0).contains(&x))
+                    || !v["live"].is_boolean())
+            {
+                return Err("invalid");
+            }
+            mode
+        }
+        _ => return Err("invalid"),
+    };
+    Ok(
+        json!({"skip":false,"avatar":avatar,"releaseOld":has_model && avatar!="keep",
+        "discardNewOnFailure":avatar=="replace","keepLayout":has_model && v["installed"]==true && v["action"]=="market" && avatar=="replace"}),
+    )
+}
+
 pub(super) fn install(v: &Value) -> Result<Value> {
     let card = &v["card"];
     let old = &v["previous"];

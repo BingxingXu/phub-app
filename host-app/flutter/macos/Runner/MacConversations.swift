@@ -78,10 +78,13 @@ extension MacConversations {
   }
 
   private func modelChange(_ args: [String:Any], role: MacRole?, installing: String? = nil) throws -> RoleModel? {
-    guard let change = args["avatar"] as? String else { return role?.model }
+    guard let requested = args["avatar"] as? String else { return role?.model }
+    var input: [String:Any] = ["action":"edit","avatar":requested,"hasModel":role?.model != nil]
+    for key in ["scale","motion","live"] { input[key] = args[key] }
+    guard let plan = try? BundledRig.host("roleAssets",input),
+          let change = plan["avatar"] as? String else { throw GuestInputError.invalid }
     if change == "remove" { return nil }
-    guard let scale = args["scale"] as? Double, (0.55...1.65).contains(scale),
-          let motion = args["motion"] as? Double, (0.25...1).contains(motion),
+    guard let scale = args["scale"] as? Double, let motion = args["motion"] as? Double,
           let live = args["live"] as? Bool else { throw GuestInputError.invalid }
     let key: String
     if change == "replace", let selection = selectedModel,
@@ -117,6 +120,7 @@ struct MacRole: Codable {
     let seat, version: String
   }
   var seatBindings: [String:Binding]?
+  var catalogDefaults: [String:String]?
   // Read-only import keys from the original preferences schema.
   var sevenSeat: String?
   var seatVersion: String?
@@ -880,10 +884,12 @@ extension MacConversations {
     guard let id = card["id"] as? String, id != MacRole.xiaopi.id,
           id.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z"#, options: .regularExpression) != nil,
           let name = card["name"] as? String, !name.isEmpty else { throw GuestInputError.invalid }
-    guard !roles.contains(where: { $0.id == id }) else { return }
     let description = card["description"] as? String ?? ""
     let prompt = card["prompt"] as? String ?? ""
     let retained = preferences.retained?[id]
+    let assets = try BundledRig.host("roleAssets", ["action":"market","hasModel":retained?.model != nil,
+      "custom":retained != nil,"installed":roles.contains { $0.id == id },"incoming":card["modelToken"] != nil])
+    if assets["skip"] as? Bool == true { return }
     var request: [String:Any] = ["card":["name":name,"greeting":card["greeting"] as? String ?? "",
       "persona":prompt,"description":description]]
     if let retained {
@@ -891,13 +897,14 @@ extension MacConversations {
       previous["greeting"] = retained.greeting
       previous["scenarioEdit"] = retained.scenarioEdit
       request["previous"] = previous
+      request["baseline"] = retained.catalogDefaults
     }
     guard let fields = try? BundledRig.host("roleInstall", request),
           let label = fields["name"] as? String, let original = fields["original"] as? String,
           let persona = fields["persona"] as? String else { throw GuestInputError.invalid }
     var model = retained?.model
     var position: [Double]?
-    if retained == nil, let token = card["modelToken"] as? String {
+    if assets["avatar"] as? String == "replace", let token = card["modelToken"] as? String {
       guard let spec = card["avatarSpec"] as? [String:Any], let bytes = selectedModel?.bytes,
             SHA256.hash(data:bytes).map({ String(format:"%02x",$0) }).joined() == spec["sha256"] as? String,
             let scale = spec["scale"] as? Double, let motion = spec["motion"] as? Double,
@@ -907,12 +914,13 @@ extension MacConversations {
       position = [x,y,scale,1]
     }
     var committed = false
-    defer { if !committed, retained == nil { removeModel(model) } }
+    defer { if !committed, assets["discardNewOnFailure"] as? Bool == true { removeModel(model) } }
     let role = MacRole(id: id, name: label, description: description,
       persona: persona, greeting: fields["greeting"] as? String,
       tags: card["tags"] as? [String], portraitHash: card["portraitHash"] as? String, original: original,
       scenario: card["scenario"] as? String, scenarioEdit: fields["scenarioEdit"] as? String, photo: retained?.photo,
-      voiceHash: card["voiceHash"] as? String, narration: retained?.narration, model: model)
+      voiceHash: card["voiceHash"] as? String, narration: retained?.narration, model: model,
+      catalogDefaults:["name":name,"greeting":card["greeting"] as? String ?? ""])
     try update {
       $0.retained?[id] = nil
       $0.roles.append(role)
@@ -1084,7 +1092,8 @@ extension MacConversations {
         guard let label = fields["name"], let persona = fields["prompt"] else { throw GuestInputError.invalid }
         let edited = MacRole(id: id, name: label, description: old.description, persona: persona, greeting: fields["greeting"],
           tags: old.tags, portraitHash: old.portraitHash, original: original, scenario: old.scenario,
-          scenarioEdit: fields["scenarioEdit"], photo: image, voiceHash: old.voiceHash, narration: voice, model: model, seatBindings: bindings)
+          scenarioEdit: fields["scenarioEdit"], photo: image, voiceHash: old.voiceHash, narration: voice, model: model, seatBindings: bindings,
+          catalogDefaults:old.catalogDefaults)
         try update { $0.roles[index] = edited }
       } else {
         try saveGuestRole(id, name: name, persona: prompt, greeting: greeting, scenario: scenarioEdit, photo: image, narration: voice, model: model, bindings: bindings)

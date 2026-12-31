@@ -346,9 +346,9 @@ internal class HostChatService(
         }
     }
 
-    fun installMedia(owner: String, role: HostCharacter) {
+    fun installMedia(owner: String, role: HostCharacter, profile: (android.content.SharedPreferences.Editor) -> Unit) {
         requireAccount(owner)
-        RoleMedia.install(appContext, owner, role) { hash, audio ->
+        RoleMedia.install(appContext, owner, role, profile) { hash, audio ->
             marketMedia(owner, role, hash, audio)
         }
     }

@@ -168,6 +168,14 @@ struct GuestRolesSmoke {
     precondition(!final.preferences.voice && final.roles[1].name == "仍能编辑")
     let card: [String: Any] = ["id": "public.one", "name": "海风", "prompt": "设定", "scenario":"原始场景",
                                "tags": ["海"], "greeting": "欢迎"]
+    let market = MacConversations(account:"defaults", base:temp)
+    try market.installCard(card)
+    let initial = try market.localRoles(["page":"role.edit","action":"begin","id":"public.one"])
+    _ = try market.localRoles(["page":"roles","action":"remove","id":"public.one",
+        "reset":false,"revision":initial["revision"] as! String])
+    let refreshed = MacConversations(account:"defaults", base:temp)
+    try refreshed.installCard(["id":"public.one","name":"新海风","greeting":"新开场","prompt":"新设定"])
+    precondition(refreshed.roles.last?.name == "新海风" && refreshed.roles.last?.greeting == "新开场")
     try final.installCard(card)
     let installedData = final.roleData(role:final.roles.last!,engine:"local",includeMemories:true)
     precondition(installedData["original"] as? String == "设定" && installedData["prompt"] as? String == "")

@@ -810,3 +810,35 @@ fn service_rollback_protects_newer_commits_and_recovers_interrupted_swaps() {
     input["target"] = json!(false);
     assert_eq!(core("servicePlan", input)["file"], "RESTORE_BACKUP");
 }
+
+#[test]
+fn role_assets_keep_user_changes_and_discard_only_the_unreferenced_package() {
+    let mut v = json!({"action":"market","hasModel":true,"custom":true,"incoming":true,"installed":true,"update":true,"changed":true});
+    assert_eq!(core("roleAssets", v.clone())["avatar"], "keep");
+    v["custom"] = json!(false);
+    assert_eq!(core("roleAssets", v.clone())["avatar"], "replace");
+    v["changed"] = json!(false);
+    assert_eq!(core("roleAssets", v)["ok"], false);
+    let create = core(
+        "roleAssets",
+        json!({"action":"market","hasModel":true,"installed":false,"incoming":true}),
+    );
+    assert_eq!(create["keepLayout"], false);
+    let mut v = json!({"action":"edit","avatar":"replace","hasModel":true,"scale":1.2,"motion":0.5,"live":true});
+    let p = core("roleAssets", v.clone());
+    assert_eq!(p["releaseOld"], true);
+    assert_eq!(p["discardNewOnFailure"], true);
+    v["avatar"] = json!("keep");
+    assert_eq!(core("roleAssets", v.clone())["releaseOld"], false);
+    v["scale"] = json!(2.0);
+    assert_eq!(core("roleAssets", v.clone())["ok"], false);
+    v["avatar"] = json!("remove");
+    assert_eq!(core("roleAssets", v)["discardNewOnFailure"], false);
+    assert_eq!(
+        core(
+            "roleAssets",
+            json!({"action":"edit","avatar":"keep","hasModel":false})
+        )["ok"],
+        false
+    );
+}
