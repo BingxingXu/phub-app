@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include "scan_locator.h"
 #include "account.h"
+#include "game_archive.h"
 #include "market_icons.h"
 #include "owner_market.h"
 #include "rig.h"
@@ -431,7 +432,7 @@ bool Account::Expired() const {
   return SignedIn() && HostCore("sessionStep", {{"phase","read"},{"expiry", expires}, {"now", Now()}}).at("next") == "refresh";
 }
 
-Account Authenticate(const std::string& email, const std::string& password, const Account* previous) {
+static Account ExchangeSession(const std::string& email, const std::string& password, const Account* previous) {
   if (!LoginConfigured()) throw Failure{"unavailable"};
   Json fields = previous ? Json{{"action","refresh_token"},{"refresh_token",previous->refresh}}
                          : Json{{"action","password"},{"email",email},{"password",password}};
@@ -442,12 +443,41 @@ Account Authenticate(const std::string& email, const std::string& password, cons
   next.id = session.at("id").get<std::string>();
   std::transform(next.id.begin(),next.id.end(),next.id.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
   next.owner = Owner(next.id);
+  next.login = previous ? previous->login : Scope();
   next.email = session.at("email").get<std::string>();
   next.access = session.at("access").get<std::string>();
   next.refresh = session.at("refresh").get<std::string>();
   next.expires = session.at("expiry").get<long long>();
   next.name = session.at("name").get<std::string>();
   return next;
+}
+
+Account Authenticate(const std::string& email, const std::string& password) {
+  return ExchangeSession(email, password, nullptr);
+}
+
+Account RefreshAccount(const Account& expected, bool rejected) {
+  // This mutex is separate from protected storage so logout can revoke in-flight work.
+  std::unique_ptr<void, decltype(&CloseHandle)> lock(
+      CreateMutexW(nullptr, FALSE, L"Local\\PHub-Business-Session-Refresh"), CloseHandle);
+  if (!lock) throw Failure{"failed"};
+  const auto status = WaitForSingleObject(lock.get(), 60000);
+  if (status != WAIT_OBJECT_0 && status != WAIT_ABANDONED) throw Failure{"busy"};
+  std::unique_ptr<void, decltype(&ReleaseMutex)> unlock(lock.get(), ReleaseMutex);
+  const auto live = RestoreAccount();
+  const auto step = HostCore("sessionStep", {{"phase","read"},{"now",Now()},{"expiry",live.expires},
+      {"expected",expected.login},{"current",live.login},{"stale",live.owner != expected.owner},
+      {"rejected",rejected},{"rotated",live.access != expected.access}});
+  if (step.at("next") == "use") return live;
+  if (step.at("next") != "refresh") throw Failure{"account_changed"};
+  try {
+    auto next = ExchangeSession("", "", &live);
+    SaveAccount(next, live);
+    return next;
+  } catch (Failure error) {
+    if (std::string(error.code) == "auth_rejected") SaveAccount({}, live);
+    throw;
+  }
 }
 
 void RequestMail(const std::string& action, const std::string& email, const std::string& password) {
@@ -460,21 +490,19 @@ Json Authorized(Account& account, const wchar_t* path, const wchar_t* verb, cons
                 std::vector<uint8_t>* media = nullptr, GameProvider* chat = nullptr, size_t media_limit = 1000000, bool supabase = false) {
   if (chat) chat->Check();
   if (!account.SignedIn()) throw Failure{"unauthorized"};
-  auto refresh = [&] {
-    auto next = Authenticate("", "", &account);
-    SaveAccount(next, account);
-    account = std::move(next);
-  };
-  if (account.Expired()) refresh();
+  if (account.Expired()) account = RefreshAccount(account);
+  if (!RestoreAccount().SameLogin(account)) throw Failure{"account_changed"};
   for (int attempt = 0; ; ++attempt) {
     try {
-      return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
+      auto response = Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
+      if (!RestoreAccount().SameLogin(account)) throw Failure{"account_changed"};
+      return response;
     } catch (Failure error) {
       if (std::string(error.code) != "unauthorized") throw;
       const auto step = HostCore("sessionStep",{{"phase","authorized"},{"attempt",attempt},{"status",401}});
       if (step.at("next") != "refresh") throw;
       if (chat) chat->Check();
-      refresh();
+      account = RefreshAccount(account, true);
     }
   }
 }
@@ -843,7 +871,7 @@ std::vector<uint8_t> RigPost(Account account,const std::string& op,const std::st
   const bool image=op=="generate" || op=="edit";
   if ((!image && op!="chat" && op!="stream") || mime.size()>200 || mime.find_first_of("\r\n")!=mime.npos ||
       body.empty() || body.size()>(52u<<20)) throw Failure{"invalid"};
-  if (cancelled || !account.SignedIn() || RestoreAccount().owner!=account.owner) throw Failure{"unauthorized"};
+  if (cancelled || !account.SignedIn() || !RestoreAccount().SameLogin(account)) throw Failure{"unauthorized"};
   const auto data=Authorized(account,L"/functions/v1/newapi-credentials",L"POST",Json::object(),nullptr,nullptr,0,true);
   auto base=data.at("baseUrl").get<std::string>();
   while(!base.empty() && base.back()=='/') base.pop_back();
@@ -853,7 +881,7 @@ std::vector<uint8_t> RigPost(Account account,const std::string& op,const std::st
   auto path=CustomPath(endpoint);
   const auto headers=Wide("Content-Type: "+mime+"\r\nAuthorization: Bearer "+endpoint.key+"\r\n");
   TaskHttp request(Wide(base),path,L"POST",image?1200000:300000,cancelled);
-  if (cancelled || RestoreAccount().owner!=account.owner) throw Failure{"cancelled"};
+  if (cancelled || !RestoreAccount().SameLogin(account)) throw Failure{"cancelled"};
   const DWORD status=request.Send(headers,body.data(),static_cast<DWORD>(body.size()));
   if (status!=200) throw Failure{status==429?"rate_limited":"model_failed"};
   std::vector<uint8_t> result;
@@ -913,7 +941,7 @@ static Json ModelCatalog(Account& account) {
 
 CustomModel CloudAccess(Account& account, const std::string& model, const std::string& role,
                         const std::atomic<bool>& cancelled, bool refresh) {
-  if (!LoginConfigured() || !account.SignedIn() || RestoreAccount().owner != account.owner)
+  if (!LoginConfigured() || !account.SignedIn() || !RestoreAccount().SameLogin(account))
     throw Failure{"unauthorized"};
   if (role != kBuiltin && !CardId(role)) throw Failure{"unauthorized"};
   struct Cached {
@@ -947,7 +975,7 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
   }
   CustomModel endpoint{cached.address, selected, cached.key, ""};
   CustomPath(endpoint);
-  if (cancelled || RestoreAccount().owner != account.owner) throw Failure{"cancelled"};
+  if (cancelled || !RestoreAccount().SameLogin(account)) throw Failure{"cancelled"};
   return endpoint;
 }
 
@@ -958,7 +986,7 @@ std::string CloudChat(Account& account,const std::string& model,const std::strin
   GameProvider provider(cancelled,true);
   auto check=[&] {
     provider.Check();
-    if (RestoreAccount().owner!=account.owner) throw Failure{"cancelled"};
+    if (!RestoreAccount().SameLogin(account)) throw Failure{"cancelled"};
     auto current=LoadGuest(account.owner);
     if (current.engine!="cloud" || current.cloudModel!=model) throw Failure{"cancelled"};
   };
@@ -1193,7 +1221,8 @@ Account RestoreAccount() {
   if (!value.is_object() || value.value("realm", "") != Owner("")) return {};
   Account account{value.at("owner").get<std::string>(), value.at("name").get<std::string>(),
                   value.at("access").get<std::string>(), value.at("refresh").get<std::string>(),
-                  value.at("expires").get<long long>(), value.at("id").get<std::string>(), value.value("email", "")};
+                  value.at("expires").get<long long>(), value.at("id").get<std::string>(), value.value("email", ""),
+                  value.value("login", value.at("owner").get<std::string>())};
   if (account.owner != Owner(account.id) || account.owner.size() != 64 || account.owner.find_first_not_of("0123456789abcdef") != std::string::npos ||
       !Token(account.access) || !Token(account.refresh)) throw Failure{"failed"};
   return account;
@@ -1202,12 +1231,16 @@ Account RestoreAccount() {
 void SaveAccount(const Account& next, const Account& expected) {
   std::string text;
   if (next.SignedIn()) {
-    text = Json{{"realm", Owner("")}, {"owner", next.owner}, {"name", next.name},
+    text = Json{{"realm", Owner("")}, {"login",next.login}, {"owner", next.owner}, {"name", next.name},
                 {"id", next.id}, {"email", next.email}, {"access", next.access}, {"refresh", next.refresh}, {"expires", next.expires}}.dump();
   }
   ReplaceSession(text, [&] {
     const auto current = RestoreAccount();
-    return current.owner == expected.owner && current.refresh == expected.refresh;
+    if (!expected.SignedIn()) return !current.SignedIn();
+    const auto decision = HostCore("sessionStep", {{"phase","commit"},{"expected",expected.login},
+        {"current",current.login},{"stale",current.owner != expected.owner},
+        {"rotated",current.refresh != expected.refresh || current.access != expected.access}});
+    return decision.at("next") == "accept";
   });
 }
 }  // namespace phub::local

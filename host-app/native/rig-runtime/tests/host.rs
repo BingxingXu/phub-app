@@ -842,3 +842,33 @@ fn role_assets_keep_user_changes_and_discard_only_the_unreferenced_package() {
         false
     );
 }
+
+#[test]
+fn session_queue_rechecks_generation_and_coalesces_late_responses() {
+    let step = |v| core("sessionStep", v)["next"].clone();
+    for phase in ["read", "commit", "exchange", "authorized"] {
+        for current in ["", "another-login"] {
+            assert_eq!(
+                step(json!({"phase":phase,"expected":"login","current":current})),
+                "cancel"
+            );
+        }
+    }
+    assert_eq!(
+        step(json!({"phase":"read","expiry":1000,"now":1,"inflight":true})),
+        "join"
+    );
+    for (rotated, action) in [(true, "use"), (false, "accept")] {
+        assert_eq!(
+            step(json!({"phase":"commit","expected":"a","current":"a","rotated":rotated})),
+            action
+        );
+    }
+    assert_eq!(
+        step(
+            json!({"phase":"exchange","grant":"refresh_token","status":401,
+        "expected":"a","current":"a","rotated":true})
+        ),
+        "use"
+    );
+}

@@ -158,7 +158,7 @@ struct Job {
       } else if (auth == AuthOp::logout) {
         local::Revoke(account);
       } else if (auth != AuthOp::none) {
-        account = local::Authenticate(email, password, auth == AuthOp::refresh ? &account : nullptr);
+        account = auth == AuthOp::refresh ? local::RefreshAccount(account) : local::Authenticate(email, password);
       } else if (!source.empty()) {
         local::Install(source, cancelled, weight);
       } else if (cloudAccess) {
@@ -1349,7 +1349,7 @@ struct WindowsBusiness::Impl {
     if (!local::LoginConfigured()) return true;
     try {
       auto saved = local::RestoreAccount();
-      const bool changed = saved.owner != account.owner;
+      const bool changed = !saved.SameLogin(account);
       if (!restored || changed || saved.refresh != account.refresh) {
         if (changed && job) job->cancelled = true;
         Switch(std::move(saved));
@@ -1370,9 +1370,6 @@ struct WindowsBusiness::Impl {
         if (!CheckAccount()) return result->Error("account_changed");
         if (completed.failure) {
           if (completed.auth != AuthOp::mail && std::string(completed.failure) == "auth_rejected") {
-            local::SaveAccount({}, account);
-            Switch({});
-            channel.InvokeMethod("stateChanged", nullptr);
             return result->Error("unauthorized");
           }
           return result->Error(completed.failure);
@@ -1498,14 +1495,18 @@ struct WindowsBusiness::Impl {
       if (completed.failure) {
         if (!refresh) return result->Error(completed.failure);
         if (std::string(completed.failure) == "auth_rejected") {
-          local::SaveAccount({}, account);
-          Switch({});
+          CheckAccount();
         } else {
           // Network failures do not erase local conversations or force a sign-out.
           retryAfter = GetTickCount64() + 60000;
         }
       } else {
-        local::SaveAccount(completed.account, account);
+        if (refresh) {
+          completed.account = local::RestoreAccount();
+          if (!completed.account.SameLogin(account)) throw Failure{"account_changed"};
+        } else {
+          local::SaveAccount(completed.account, account);
+        }
 #ifdef PHUB_SCAN
         const auto continuation = !refresh && completed.resumeScan && !account.SignedIn() &&
             scanExpiry > GetTickCount64() ? pendingScan : std::string();
@@ -1602,7 +1603,7 @@ struct WindowsBusiness::Impl {
     }
     try {
       const auto guest = local::LoadGuest(account.owner);
-      if (completed->account.owner != account.owner || selectedEngine != guest.engine ||
+      if (!completed->account.SameLogin(account) || selectedEngine != guest.engine ||
           guest.Get(completed->role).revision != completed->roleRevision)
         return result->Error("cancelled");
       if (completed->localAccess) {
@@ -2219,7 +2220,7 @@ struct WindowsBusiness::Impl {
       if (job && !CheckAccount()) throw Failure{"account_changed"};
       if (!job && local::LoginConfigured()) {
         auto saved = local::RestoreAccount();
-        if (!restored || saved.owner != account.owner || saved.refresh != account.refresh)
+        if (!restored || !saved.SameLogin(account) || saved.refresh != account.refresh)
           Switch(std::move(saved));
         if (available && account.Expired() && GetTickCount64() >= retryAfter) {
           auto next = std::make_unique<Job>();

@@ -403,12 +403,22 @@ fn expired(v: &Value, rejected: bool) -> Result<bool> {
 /// The transport owns cancellation, the per-owner lock and the secure store.
 /// Advancing the flow never needs bearer tokens, passwords or response bodies.
 fn session_step(v: &Value) -> Result<Value> {
-    if v["stale"] == true {
+    if v["stale"] == true
+        || (v.get("expected").is_some()
+            && (string(&v["expected"])?.is_empty() || v["current"] != v["expected"]))
+    {
         return Ok(json!({"next":"cancel","code":"account_changed"}));
     }
+    // A second request must join a forced (401) refresh even when the cached
+    // token still looks fresh. A late writer can only reuse the winner.
+    if v["phase"] == "commit"
+        || (v["phase"] == "exchange" && v["grant"] == "refresh_token" && v["rotated"] == true)
+    {
+        return Ok(json!({"next":if v["rotated"]==true {"use"} else {"accept"}}));
+    }
     if v["phase"] == "read" {
-        return Ok(json!({"next":if !expired(v,v["rejected"]==true)? {"use"}
-            else if v["inflight"]==true {"join"} else {"refresh"}}));
+        return Ok(json!({"next":if v["inflight"]==true {"join"}
+            else if expired(v,v["rejected"]==true)? {"refresh"} else {"use"}}));
     }
     let status = seconds(&v["status"])?;
     let code = auth_status(status);

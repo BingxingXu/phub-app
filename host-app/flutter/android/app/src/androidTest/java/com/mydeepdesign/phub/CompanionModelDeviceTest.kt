@@ -11,6 +11,49 @@ import org.junit.Test
 import java.util.UUID
 
 class CompanionModelDeviceTest {
+    @Test fun concurrentRefreshJoinsAndSameUserReloginRejectsLateResults() {
+        HostNetworkSettings.initialize(InstrumentationRegistry.getInstrumentation().targetContext)
+        val first = HostSession("old", "rotate", 0L, UUID.randomUUID().toString(), "", "test")
+        val store = object : SessionStorage {
+            @Volatile var value: HostSession? = first
+            override fun load() = value
+            override fun save(session: HostSession) { value = session }
+            override fun clear() { value = null }
+        }
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val started = java.util.concurrent.CountDownLatch(1)
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val http = OkHttpClient.Builder().addInterceptor { call ->
+            requests.incrementAndGet()
+            started.countDown()
+            check(resume.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            Response.Builder().request(call.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                .body("""{"access_token":"fresh","refresh_token":"second","expires_in":3600}""".toResponseBody()).build()
+        }.build()
+        fun client() = HostAuthClient("https://auth.invalid".toHttpUrl(), "fixture", store, http).apply { restore() }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val jobs = List(4) {
+                val auth = client()
+                pool.submit<HostSession> { auth.requireSession() }
+            }
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            resume.countDown()
+            jobs.forEach { assertEquals("fresh", it.get(5, java.util.concurrent.TimeUnit.SECONDS).accessToken) }
+            assertEquals(1, requests.get())
+            val stale = client()
+            val newLogin = first.copy(loginId = UUID.randomUUID().toString())
+            assertThrows(HostAuthMissingException::class.java) {
+                stale.authorized { store.save(newLogin) }
+            }
+            assertThrows(HostAuthMissingException::class.java) { stale.signOut() }
+            assertEquals(newLogin, store.load())
+        } finally {
+            resume.countDown()
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun gameUsesSelectedCloudModelWithoutLocalWeights() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         check(BuildConfig.DEBUG && app.packageName.endsWith(".minigametest"))

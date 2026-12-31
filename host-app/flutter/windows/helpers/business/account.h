@@ -8,6 +8,8 @@ struct Account {
   std::string owner, name, access, refresh;
   long long expires = 0;
   std::string id, email;
+  std::string login;
+  bool SameLogin(const Account& other) const { return owner == other.owner && login == other.login; }
   bool SignedIn() const { return !owner.empty(); }
   bool Expired() const;
 };
@@ -114,8 +116,8 @@ struct AccountPage {
 void RequestMail(const std::string& action, const std::string& email, const std::string& password);
 bool LoginConfigured();
 Account RestoreAccount();
-Account Authenticate(const std::string& email, const std::string& password,
-                     const Account* previous = nullptr);
+Account Authenticate(const std::string& email, const std::string& password);
+Account RefreshAccount(const Account& account, bool rejected = false);
 void SaveAccount(const Account& next, const Account& expected);
 void Revoke(const Account& account) noexcept;
 }  // namespace phub::local

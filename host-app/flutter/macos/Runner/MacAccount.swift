@@ -519,7 +519,10 @@ final class MacAccount {
       guard self.revision == generation else { return }
       let listeners = self.refreshing
       self.refreshing.removeAll()
-      listeners.forEach { $0(result) }
+      // A listener may synchronously invalidate the generation before the next runs.
+      for listener in listeners {
+        listener(self.revision == generation ? result : .failure(BusinessError("account_changed")))
+      }
     }
   }
 
@@ -555,7 +558,11 @@ final class MacAccount {
     guard let req = tokenRequest(grant, body) else { return completion(.failure(BusinessError("invalid"))) }
     let initiated = revision
     http.dataTask(with: req) { data, response, error in
-      guard self.revision == initiated else { return completion(.failure(BusinessError("account_changed"))) }
+      guard let decision = try? BundledRig.host("sessionStep", ["phase":"commit",
+          "expected":initiated.uuidString, "current":self.revision.uuidString]),
+          decision["next"] as? String == "accept" else {
+        return completion(.failure(BusinessError("account_changed")))
+      }
       guard error == nil, let response = response as? HTTPURLResponse, let data = data else {
         return completion(.failure(BusinessError("offline")))
       }

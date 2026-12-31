@@ -32,12 +32,19 @@ internal class HostAuthHttpException(val status: Int) : Exception("auth http $st
 internal class HostNetworkException(cause: Throwable) : Exception(cause)
 
 private val refreshLock = Any()
+private val refreshes = mutableMapOf<String, java.util.concurrent.CompletableFuture<HostSession>>()
+
+internal interface SessionStorage {
+    fun load(): HostSession?
+    fun save(session: HostSession)
+    fun clear()
+}
 
 private val USER_ID_PATTERN = Regex(
     "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
 )
 
-internal class HostSessionStore(context: Context) {
+internal class HostSessionStore(context: Context) : SessionStorage {
     private val appContext = context.applicationContext
     private fun invalidateGrants(next: String?) {
         val previous = load()?.userId
@@ -71,7 +78,7 @@ internal class HostSessionStore(context: Context) {
     }
 
     @Synchronized
-    fun load(): HostSession? {
+    override fun load(): HostSession? {
         val raw = secure.read() ?: return null
         return try {
             val json = JSONObject(raw)
@@ -102,7 +109,7 @@ internal class HostSessionStore(context: Context) {
     }
 
     @Synchronized
-    fun save(session: HostSession) {
+    override fun save(session: HostSession) {
         val json = JSONObject()
             .put("access_token", session.accessToken)
             .put("refresh_token", session.refreshToken)
@@ -133,7 +140,7 @@ internal class HostSessionStore(context: Context) {
 
     /** Removes the encrypted session but deliberately keeps [lastLocalAccountId]. */
     @Synchronized
-    fun clear() {
+    override fun clear() {
         try { invalidateGrants(null) } finally { secure.clear() }
     }
 
@@ -165,9 +172,10 @@ internal class HostSessionStore(context: Context) {
 internal class HostAuthClient(
     private val origin: HttpUrl,
     private val apiKey: String,
-    private val store: HostSessionStore,
+    private val store: SessionStorage,
+    private val client: OkHttpClient = http,
 ) {
-    private var session: HostSession? = null
+    @Volatile private var session: HostSession? = null
     private var restored = false
 
     @Synchronized
@@ -182,18 +190,18 @@ internal class HostAuthClient(
     @Synchronized
     fun current(): HostSession? = session
 
-    @Synchronized
-    fun requireSession(): HostSession {
-        val current = session ?: throw HostAuthMissingException()
-        if (!needsRefresh(current)) return current
-        return refreshLocked(current)
-    }
+    fun requireSession() = resolve(current() ?: throw HostAuthMissingException(), null)
 
-    @Synchronized
-    fun refreshAfterUnauthorized(usedAccessToken: String): HostSession {
-        val current = session ?: throw HostAuthMissingException()
-        if (!needsRefresh(current, usedAccessToken)) return current
-        return refreshLocked(current)
+    fun refreshAfterUnauthorized(usedAccessToken: String) =
+        resolve(current() ?: throw HostAuthMissingException(), usedAccessToken)
+
+    private fun snapshot(expected: HostSession): HostSession {
+        val live = store.load()
+        val decision = HostCore.call("sessionStep", JSONObject().put("phase", "commit")
+            .put("expected", expected.loginId).put("current", live?.loginId.orEmpty())
+            .put("stale", live?.userId != expected.userId))
+        if (live == null || decision.getString("next") != "accept") throw HostAuthMissingException()
+        return live
     }
 
     fun <T> authorized(verify: () -> Unit = {}, send: (HostSession) -> T): T {
@@ -202,15 +210,13 @@ internal class HostAuthClient(
         while (true) {
             verify()
             try {
-                return send(session)
+                return send(session).also { snapshot(session); verify() }
             } catch (error: HostApiException) {
                 val step = HostCore.call("sessionStep", JSONObject().put("phase", "authorized")
                     .put("status", error.status).put("attempt", attempt++))
                 if (step.getString("next") != "refresh") throw error
                 verify()
-                val next = refreshAfterUnauthorized(session.accessToken)
-                if (next.userId != session.userId || next.loginId != session.loginId) throw HostAuthMissingException()
-                session = next
+                session = resolve(session, session.accessToken)
             }
         }
     }
@@ -224,8 +230,12 @@ internal class HostAuthClient(
         JSONObject().put("email", email).put("password", password))
 
     private fun login(action: String, fields: JSONObject): HostSession {
+        val previous = store.load()
         val next = sessionFrom(tokenRequest(action, fields), null) ?: throw HostAuthHttpException(0)
-        persistLocked(next)
+        synchronized(refreshLock) {
+            if (store.load()?.loginId != previous?.loginId) throw HostAuthMissingException()
+            persistLocked(next)
+        }
         return next
     }
 
@@ -234,80 +244,86 @@ internal class HostAuthClient(
         tokenRequest(action, JSONObject().put("email", email).put("password", password))
     }
 
-    @Synchronized
-    fun refreshProfile(candidate: HostSession): HostSession {
-        val json = try {
-            execute(getUserRequest(candidate.accessToken))
-        } catch (error: HostAuthHttpException) {
-            if (HostCore.rejected(error.status)) clearLocked()
-            throw error
-        } catch (error: HostNetworkException) {
-            throw error
-        }
-        val profile = HostCore.call("profile", JSONObject().put("user", json).put("previous", candidate.identity()))
-        val updated = candidate.copy(email = profile.getString("email"), displayName = profile.getString("name"))
-        persistLocked(updated)
-        return updated
-    }
-
-    /** Revoke the current refresh token with local scope, then always clear local state. */
-    @Synchronized
     fun signOut() {
-        val current = session
-        if (current != null) {
-            val access = try {
-                requireSession().accessToken
-            } catch (_: Exception) {
-                current.accessToken
-            }
-            runCatching { logout(access) }
+        val expected = current() ?: return
+        val live = synchronized(refreshLock) {
+            val latest = snapshot(expected)
+            clearLocked()
+            refreshes.remove(expected.loginId)?.completeExceptionally(HostAuthMissingException())
+            latest
         }
-        clearLocked()
+        runCatching { logout(live.accessToken) }
     }
 
-    @Synchronized
-    fun discardLocalSession() {
-        clearLocked()
+    // Only the store read and publication are serialized. Never hold a lock across HTTP.
+    private fun resolve(expected: HostSession, used: String?): HostSession {
+        val key = expected.loginId
+        val pending = java.util.concurrent.CompletableFuture<HostSession>()
+        val current: HostSession
+        val ticket = synchronized(refreshLock) {
+            current = snapshot(expected)
+            val active = refreshes[key]
+            when (HostCore.call("sessionStep", JSONObject().put("phase", "read").put("now", nowSeconds())
+                .put("expiry", current.expiresAtEpochSeconds).put("rejected", used != null)
+                .put("rotated", current.accessToken != used).put("inflight", active != null)).getString("next")) {
+                "use" -> return current.also { session = it }
+                "join" -> requireNotNull(active)
+                "refresh" -> pending.also { refreshes[key] = it }
+                else -> throw HostAuthMissingException()
+            }
+        }
+        if (ticket === pending) {
+            try {
+                pending.complete(refresh(current))
+            } catch (failure: Throwable) {
+                pending.completeExceptionally(failure)
+            } finally {
+                synchronized(refreshLock) { refreshes.remove(key, pending) }
+            }
+        }
+        try {
+            ticket.get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+        return synchronized(refreshLock) { snapshot(expected).also { session = it } }
     }
 
-    // All activities and both renderers share one rotating refresh token.
-    private fun refreshLocked(fallback: HostSession): HostSession {
+    private fun refresh(fallback: HostSession): HostSession {
         if (SlotProcess.index != null) {
             val result = SlotProcess.app.hostCall("refresh", fallback.userId, android.os.Bundle().apply {
                 putString("used", fallback.accessToken)
             })
             when (val status = result.getInt("status", -1)) {
-                200 -> return store.load()?.takeIf { it.userId == fallback.userId && it.loginId == fallback.loginId }
-                    ?.also { session = it } ?: throw HostAuthMissingException()
+                200 -> return snapshot(fallback)
                 -1 -> throw HostAuthMissingException()
                 -2 -> throw HostNetworkException(IOException("Session refresh unavailable"))
                 else -> throw HostAuthHttpException(status)
             }
         }
+        val response = runCatching {
+            tokenRequest("refresh_token", JSONObject().put("refresh_token", fallback.refreshToken))
+        }
         return synchronized(refreshLock) {
-            val current = store.load()?.takeIf { it.userId == fallback.userId && it.loginId == fallback.loginId }
-                ?: throw HostAuthMissingException()
-            if (!needsRefresh(current, fallback.accessToken)) return@synchronized current.also { session = it }
-            val json = try {
-                tokenRequest("refresh_token", JSONObject().put("refresh_token", current.refreshToken))
-            } catch (error: HostAuthHttpException) {
-                val step = exchange("refresh_token", error.status, store.load() != current)
-                if (step == "clear") clearLocked()
-                throw error
+            val live = snapshot(fallback)
+            val error = response.exceptionOrNull()
+            val step = HostCore.call("sessionStep", JSONObject().put("phase", "exchange")
+                .put("grant", "refresh_token").put("rotated", live.refreshToken != fallback.refreshToken ||
+                    live.accessToken != fallback.accessToken)
+                .put("status", (error as? HostAuthHttpException)?.status ?: if (error == null) 200 else 0))
+            when (step.getString("next")) {
+                "use" -> return@synchronized live
+                "clear" -> clearLocked()
             }
-            if (store.load() != current) throw HostAuthMissingException()
-            val next = sessionFrom(json, current) ?: run {
-                clearLocked()
-                throw HostAuthHttpException(0)
-            }
+            val next = sessionFrom(response.getOrThrow(), live) ?: throw HostAuthHttpException(0)
             persistLocked(next)
             next
         }
     }
 
     private fun persistLocked(next: HostSession) {
-        session = next
         store.save(next)
+        session = next
     }
 
     private fun clearLocked() {
@@ -328,18 +344,9 @@ internal class HostAuthClient(
         return execute(request, grant)
     }
 
-    private fun exchange(grant: String, status: Int, stale: Boolean = false) =
+    private fun exchange(grant: String, status: Int) =
         HostCore.call("sessionStep", JSONObject().put("phase", "exchange").put("grant", grant)
-            .put("status", status).put("stale", stale)).getString("next")
-
-    private fun getUserRequest(accessToken: String): Request =
-        Request.Builder()
-            .url(origin.newBuilder().addPathSegments("auth/v1/user").build())
-            .header("apikey", apiKey)
-            .header("Accept", "application/json")
-            .header("Authorization", "Bearer $accessToken")
-            .get()
-            .build()
+            .put("status", status)).getString("next")
 
     private fun logout(accessToken: String) {
         val url = origin.newBuilder()
@@ -353,7 +360,7 @@ internal class HostAuthClient(
             .post("".toRequestBody(null))
             .build()
         try {
-            http.hostCall(request).execute().use { }
+            client.hostCall(request).execute().use { }
         } catch (_: IOException) {
             // The local session is still removed; an offline sign-out cannot revoke remotely.
         }
@@ -361,7 +368,7 @@ internal class HostAuthClient(
 
     private fun execute(request: Request, grant: String? = null): JSONObject {
         val text = try {
-            http.hostCall(request).execute().use { response ->
+            client.hostCall(request).execute().use { response ->
                 if (grant != null) when (exchange(grant, response.code)) {
                     "discard" -> return JSONObject()
                     "persist" -> Unit
@@ -387,11 +394,6 @@ internal class HostAuthClient(
     }
 
     private fun HostSession.identity() = JSONObject().put("id", userId).put("email", email).put("name", displayName)
-
-    private fun needsRefresh(current: HostSession, used: String? = null) =
-        HostCore.call("sessionStep", JSONObject().put("phase", "read").put("now", nowSeconds())
-            .put("expiry", current.expiresAtEpochSeconds).put("rejected", used != null)
-            .put("rotated", current.accessToken != used)).getString("next") == "refresh"
 
     private fun sessionFrom(json: JSONObject, fallback: HostSession?): HostSession? {
         val parsed = try {
