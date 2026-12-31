@@ -27,7 +27,7 @@ for framework in PHubRig PHubGodot; do
   xcrun vtool -show-build "$binary" | grep -E 'platform IOS$'
   xcrun nm -gU "$binary" >>"$out/symbols"
 done
-for symbol in PHGodotV1 phub_godot_init phub_godot_poll phub_godot_command phub_godot_reset phub_task_call phub_task_free phub_video_output phub_provider; do
+for symbol in PHGodotV1 phub_godot_init phub_godot_poll phub_godot_command phub_godot_reset phub_task_call phub_task_free phub_model_verify phub_video_output phub_provider; do
   grep -E " _$symbol$" "$out/symbols"
 done
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)

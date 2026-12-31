@@ -102,3 +102,35 @@ fn interrupted_audio_switch_recovers_and_never_overwrites_other_tracks() {
         "unrelated"
     );
 }
+
+#[test]
+fn model_verification_checks_size_digest_cancellation_and_symlinks() {
+    let folder = folder();
+    let path = folder.0.join("weight.part");
+    let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let verify = |n: u64, mut calls: i32| {
+        let bytes = serde_json::to_vec(&json!({"path":path,"size":n,"sha256":hash})).unwrap();
+        unsafe {
+            phub_rig_runtime::phub_model_verify(
+                bytes.as_ptr(),
+                bytes.len(),
+                (&mut calls as *mut i32).cast(),
+                Some(active),
+            )
+        }
+    };
+    fs::write(&path, b"abc").unwrap();
+    assert_eq!(verify(3, 10), 1);
+    assert_eq!(verify(4, 10), 0);
+    assert_eq!(verify(3, 1), 0);
+    fs::write(&path, b"abd").unwrap();
+    assert_eq!(verify(3, 10), 0);
+    #[cfg(unix)]
+    {
+        let target = folder.0.join("other");
+        fs::write(&target, b"abc").unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(target, &path).unwrap();
+        assert_eq!(verify(3, 10), 0);
+    }
+}

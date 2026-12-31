@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import java.io.File
-import java.security.MessageDigest
+import kotlinx.coroutines.isActive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import kotlinx.coroutines.sync.Mutex
@@ -39,25 +39,11 @@ internal class LocalFiles(
     // Hash on a worker at first use, then check the stamp again before each inference.
     private var verifiedFile: Pair<File, Long>? = null
 
-    @Synchronized fun verified(path: File): Boolean {
+    @Synchronized fun verified(path: File, probe: OutputProbe? = null): Boolean {
         if (!path.isFile || path.length() != size) return false
         val stamp = path to path.lastModified()
         if (verifiedFile == stamp) return true
-        val valid = try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            path.inputStream().use { input ->
-                val buffer = ByteArray(256 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            }
-            path.length() == size && path.lastModified() == stamp.second &&
-                digest.digest().joinToString("") { "%02x".format(it) } == sha
-        } catch (_: java.io.IOException) {
-            false
-        }
+        val valid = HostCore.verifyModel(path, size, sha, probe) && path.lastModified() == stamp.second
         if (valid) verifiedFile = stamp
         return valid
     }
@@ -65,8 +51,8 @@ internal class LocalFiles(
     private val lock = Mutex()
 
     suspend fun install(context: Context, uri: Uri?, progress: (Int) -> Unit) = lock.withLock {
-        if (ready(context)) return@withLock
         val dest = file(context)
+        if (uri == null && verified(dest)) return@withLock
         dest.parentFile!!.mkdirs()
         val part = File(dest.path + ".part")
         val coroutine = currentCoroutineContext()
@@ -119,17 +105,9 @@ internal class LocalFiles(
             }
         }
         progress(100)
-        val digest = MessageDigest.getInstance("SHA-256")
-        part.inputStream().use { input ->
-            val buffer = ByteArray(256 * 1024)
-            while (true) {
-                coroutine.ensureActive()
-                val n = input.read(buffer)
-                if (n == -1) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        if (part.length() != size || digest.digest().joinToString("") { "%02x".format(it) } != sha) {
+        val valid = HostCore.verifyModel(part, size, sha) { coroutine.isActive }
+        coroutine.ensureActive()
+        if (!valid) {
             part.delete()
             error(tr(R.string.host_local_invalid))
         }

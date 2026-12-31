@@ -22,6 +22,8 @@ mod skill_session;
 mod host;
 mod service_release;
 mod video_resume;
+mod model_verify;
+pub use model_verify::phub_model_verify;
 mod video_output;
 pub use video_output::phub_video_output;
 mod tasks;

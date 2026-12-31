@@ -1,6 +1,5 @@
 import Foundation
 import Security
-import CryptoKit
 import Darwin
 #if os(macOS)
 import Cocoa
@@ -501,20 +500,7 @@ extension HostWeight {
     private static var verified = [String:String]()
 
     func verify(_ file: URL, cancelled: () -> Bool) -> Bool {
-        guard let stream = InputStream(url: file) else { return false }
-        stream.open()
-        defer { stream.close() }
-        var hash = SHA256(), bytes = 0
-        var block = [UInt8](repeating: 0, count: 1024 * 1024)
-        while !cancelled() {
-            let n = stream.read(&block, maxLength: 1024 * 1024)
-            guard n >= 0 else { return false }
-            if n == 0 { break }
-            bytes += n
-            guard bytes <= size else { return false }
-            hash.update(data: Data(block.prefix(n)))
-        }
-        return !cancelled() && bytes == size && hash.finalize().map { String(format: "%02x", $0) }.joined() == digest
+        BundledRig.verifyModel(file, size:size, digest:digest, cancelled:cancelled)
     }
 
     private static func signature(_ file: URL, weight: HostWeight) -> String? {

@@ -16,10 +16,31 @@ enum BundledRig {
   static let taskCall = library.flatMap { dlsym($0,"phub_task_call") }.map { unsafeBitCast($0,to:TaskCall.self) }
   static let taskFree = library.flatMap { dlsym($0,"phub_task_free") }.map { unsafeBitCast($0,to:TaskFree.self) }
 
-  typealias VideoOutput = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?,
+  typealias FileOperation = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?,
       (@convention(c) (UnsafeMutableRawPointer?) -> Int32)?) -> Int32
   static let videoOutput = library.flatMap { dlsym($0,"phub_video_output") }
-      .map { unsafeBitCast($0,to:VideoOutput.self) }
+      .map { unsafeBitCast($0,to:FileOperation.self) }
+
+  private static let modelVerifier = library.flatMap { dlsym($0,"phub_model_verify") }
+      .map { unsafeBitCast($0,to:FileOperation.self) }
+
+  static func verifyModel(_ url: URL, size: Int, digest: String, cancelled: () -> Bool) -> Bool {
+    guard let modelVerifier, url.isFileURL,
+          let data = try? JSONSerialization.data(withJSONObject:["path":url.path,"size":size,"sha256":digest])
+    else { return false }
+    // Rust polls synchronously on the calling thread and never retains the callback.
+    return withoutActuallyEscaping(cancelled) { stop in
+      var probe = stop
+      return withUnsafeMutablePointer(to:&probe) { pointer in
+        data.withUnsafeBytes { bytes in
+          modelVerifier(bytes.bindMemory(to:UInt8.self).baseAddress,bytes.count,pointer) { raw in
+            guard let raw else { return 0 }
+            return raw.assumingMemoryBound(to:(() -> Bool).self).pointee() ? 0 : 1
+          } == 1
+        }
+      }
+    }
+  }
 
   static func publishVideo(_ url: URL, _ input: [String:Any]) throws -> Int32 {
     guard let videoOutput else { throw BusinessError("unavailable") }
@@ -1204,8 +1225,7 @@ struct HostWeight: Equatable {
             }
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             try fm.copyItem(at: source, to: staging)
-            let data = try Data(contentsOf: staging, options: .mappedIfSafe)
-            guard data.count == size, SHA256.hash(data: data).map({String(format:"%02x",$0)}).joined() == digest else {
+            guard BundledRig.verifyModel(staging, size:size, digest:digest, cancelled:{ false }) else {
                 return .failure(BusinessError("invalid"))
             }
             if fm.fileExists(atPath: destination.path) {

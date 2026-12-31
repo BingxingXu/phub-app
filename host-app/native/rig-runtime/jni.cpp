@@ -195,10 +195,7 @@ int outputActive(void *opaque) {
 }
 }
 
-extern "C" JNIEXPORT jint JNICALL
-Java_com_mydeepdesign_phub_RigTaskNative_videoOutput(JNIEnv *env, jobject, jbyteArray input, jobject probe) {
-    if (!rigLibrary()) return 0;
-    static auto publish = reinterpret_cast<decltype(&phub_video_output)>(dlsym(rigLibrary(), "phub_video_output"));
+static jint runFileOperation(JNIEnv *env, jbyteArray input, jobject probe, decltype(&phub_video_output) publish) {
     auto data = bytes(env, input, 40 * 1024 * 1024);
     if (!publish || data.empty() || env->ExceptionCheck()) return 0;
     if (!probe) return publish(data.data(), data.size(), nullptr, nullptr);
@@ -207,4 +204,18 @@ Java_com_mydeepdesign_phub_RigTaskNative_videoOutput(JNIEnv *env, jobject, jbyte
     OutputProbe check{env, probe, env->GetMethodID(cls, "active", "()Z")};
     if (!check.active || env->ExceptionCheck()) return 0;
     return publish(data.data(), data.size(), &check, outputActive);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_mydeepdesign_phub_RigTaskNative_videoOutput(JNIEnv *env, jobject, jbyteArray input, jobject probe) {
+    if (!rigLibrary()) return 0;
+    static auto publish = reinterpret_cast<decltype(&phub_video_output)>(dlsym(rigLibrary(), "phub_video_output"));
+    return runFileOperation(env, input, probe, publish);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_mydeepdesign_phub_RigTaskNative_verifyModel(JNIEnv *env, jobject, jbyteArray input, jobject probe) {
+    if (!rigLibrary()) return 0;
+    static auto verify = reinterpret_cast<decltype(&phub_model_verify)>(dlsym(rigLibrary(), "phub_model_verify"));
+    return runFileOperation(env, input, probe, verify);
 }

@@ -126,7 +126,11 @@ enum ModelDownload {
           guard started == 1 else { throw BusinessError("busy") }
           last = target
           DispatchQueue.global(qos: .utility).async {
-            phub_weight_install(root, target.index) { url, offset, size, transfer in
+            phub_weight_install(root, target.index, { path, size, digest, context, active in
+              guard let path, let digest, let active else { return 0 }
+              return BundledRig.verifyModel(URL(fileURLWithPath:String(cString:path)), size:Int(size),
+                  digest:String(cString:digest), cancelled:{ active(context) == 0 }) ? 1 : 0
+            }) { url, offset, size, transfer in
               guard let url, let target = URL(string: String(cString: url)), target.scheme == "https",
                     let transfer else { return 0 }
               return VoiceTransfer(transfer,offset: offset,size: size).fetch(target)

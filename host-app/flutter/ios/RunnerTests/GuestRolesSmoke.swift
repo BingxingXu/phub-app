@@ -12,6 +12,14 @@ struct GuestRolesSmoke {
   static func main() throws {
     let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: temp) }
+    try FileManager.default.createDirectory(at:temp, withIntermediateDirectories:true)
+    let staged = temp.appendingPathComponent("test.part")
+    try Data("abc".utf8).write(to:staged)
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    precondition(BundledRig.verifyModel(staged, size:3, digest:digest, cancelled:{ false }))
+    precondition(!BundledRig.verifyModel(staged, size:3, digest:digest, cancelled:{ true }))
+    try Data("def".utf8).write(to:staged)
+    precondition(!BundledRig.verifyModel(staged, size:3, digest:digest, cancelled:{ false }))
     do {
       func dictionary(_ action: String, owner: String = "guest", csv: Data? = nil) throws -> (Bool, Data?) {
         try HostLexicon.settings(owner: owner, action: action, enabled: true, csv: csv, root: temp)

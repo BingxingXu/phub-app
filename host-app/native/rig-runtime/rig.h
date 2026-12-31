@@ -8,6 +8,8 @@ extern "C" char *phub_task_call(const uint8_t *, size_t);
 extern "C" void phub_task_free(char *);
 // Trusted local paths only. Success bits: 1 written, 2 commit events, 4 clear journal.
 extern "C" int phub_video_output(const uint8_t *, size_t, void *, int (*)(void *));
+// Synchronous model file verification. Return 1 only for a full, uncancelled match.
+extern "C" int phub_model_verify(const uint8_t *, size_t, void *, int (*)(void *));
 // Synchronous. Only trusted host adapters supply model access and the static
 // phub_llama_v2 table. Callback runs on the caller thread and may be null for local.
 extern "C" ptrdiff_t phub_game_run(const uint8_t *, size_t, const void *, void *, RigExchange, uint8_t *, size_t);

@@ -19,6 +19,7 @@ import 'chat_store.dart';
 import 'role_transport.dart';
 import 'refresh_state.dart';
 import 'ble_manager.dart';
+import 'model_tasks.dart';
 import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
 import 'local_apps.dart';
@@ -632,6 +633,7 @@ class Business extends ChangeNotifier {
 
   void closeLocalService() => _catalog.cancel();
 
+  final _modelTasks = ModelTasks();
   BleManager? _ble;
   BleManager get _radio {
     final owner = scope;
@@ -1009,6 +1011,17 @@ class Business extends ChangeNotifier {
       if (_closed || owner != scope) {
         throw PlatformException(code: 'account_changed');
       }
+      return Map<String, dynamic>.from(result);
+    }
+    if (method == 'hostSettings' && args['page'] == 'profile.model') {
+      final action = (args['action'] ?? 'read') as String;
+      if (busy && ModelTasks.mutations.contains(action)) {
+        throw PlatformException(code: 'busy');
+      }
+      final result = await _modelTasks.run(
+        action,
+        () => _call<Map>(method, args),
+      );
       return Map<String, dynamic>.from(result);
     }
     if (method == 'hostSettings' && args['page'] == 'profile.videos') {
@@ -1457,6 +1470,7 @@ class Business extends ChangeNotifier {
     _devicePages.clear();
     _roleDirectory = RoleDirectory();
     unawaited(cancelRecording());
+    _modelTasks.clear();
     _ble?.dispose();
     _ble = null;
     _videoQueue?.close();
@@ -2054,6 +2068,7 @@ class Business extends ChangeNotifier {
   Future<void> configure(Map<String, Object?> settings) async {
     final owner = scope;
     if (settings.containsKey('engine')) {
+      if (_modelTasks.busy) throw PlatformException(code: 'busy');
       _requireModel(settings['engine']);
       await cancel();
       if (owner != scope) return;
@@ -2288,6 +2303,11 @@ class Business extends ChangeNotifier {
       if (op == 'login' &&
           (supports('flutterPages') || _accountPage('login'))) {
         await _page('login');
+      } else if (op == 'installModel' || op == 'installVision') {
+        await _modelTasks.run(op, () async {
+          await _call<bool>(op, {'id': ?modelId});
+          return const {};
+        });
       } else {
         await _call<bool>(op, {'id': ?modelId});
       }
@@ -2536,6 +2556,7 @@ class Business extends ChangeNotifier {
   @override
   void dispose() {
     unawaited(cancelRecording());
+    _modelTasks.clear();
     _ble?.dispose();
     _videoQueue?.close();
     if (score != null) unawaited(scoreAction('close').catchError((_) {}));

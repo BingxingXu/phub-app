@@ -290,7 +290,7 @@ internal class FlutterSettings(
         val key = "model-${owner.local}"
         val localModels = LocalFiles.models
         val account = owner.signedIn
-        if (modelJob?.isActive == true && action !in listOf("read","cancel")) throw BusinessFailure("busy")
+        if (modelJob?.isCompleted == false && action !in listOf("read","cancel")) throw BusinessFailure("busy")
         when (action) {
             "cloud" -> {
                 if (account == null || auth == null) throw BusinessFailure("unauthorized")
@@ -323,7 +323,7 @@ internal class FlutterSettings(
                     }
                     else -> {
                         val part = if (args["vision"] == true) requireNotNull(item.projector) else item
-                        val targets = if (uri == null && part == item) files.filterNot { it.ready(activity) } else listOf(part)
+                        val targets = if (uri == null && part == item) files else listOf(part)
                         speedCall = if (action == "benchmark") HostChatCall() else null
                         failure = false
                         speed = null
@@ -335,8 +335,9 @@ internal class FlutterSettings(
                                 checkOwner()
                                 if (action == "benchmark") {
                                     val file = item.file(activity)
-                                    check(item.verified(file))
-                                    speed = LocalEngine.benchmark(file, requireNotNull(speedCall))
+                                    val call = requireNotNull(speedCall)
+                                    check(item.verified(file) { !call.isCancelled })
+                                    speed = LocalEngine.benchmark(file, call)
                                 } else {
                                     val total = targets.sumOf { it.size }
                                     var done = 0L

@@ -25,6 +25,7 @@ internal class RigTaskNative {
         System.loadLibrary("phub_rig")
     }
 
+    external fun verifyModel(input: ByteArray, probe: OutputProbe?): Int
     external fun videoOutput(input: ByteArray, probe: OutputProbe?): Int
     private external fun call(input: ByteArray): ByteArray?
 
@@ -42,6 +43,11 @@ internal object HostCore {
         val reply = bridge.execute(input.put("cmd", "hostCore").put("op", operation))
         require(reply.optBoolean("ok")) { "Invalid host request" }
         return reply
+    }
+
+    fun verifyModel(file: java.io.File, size: Long, sha: String, probe: OutputProbe? = null): Boolean {
+        val input = JSONObject().put("path", file.absolutePath).put("size", size).put("sha256", sha)
+        return bridge.verifyModel(input.toString().toByteArray(), probe) == 1
     }
 
     fun output(file: java.io.File, action: String, text: String? = null, probe: OutputProbe? = null) {

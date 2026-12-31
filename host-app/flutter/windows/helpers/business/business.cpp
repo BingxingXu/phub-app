@@ -815,10 +815,10 @@ struct WindowsBusiness::Impl {
     const bool bundle = extra >= 0 && !local::ModelPresent(extra);
     if (!(bundle ? phub_weight_start_bundle(index) : phub_weight_start(index))) throw Failure{"busy"};
     try {
-      speaker.Run([root,index] { phub_weight_install(root.c_str(),index,local::FetchVoice); });
+      speaker.Run([root,index] { phub_weight_install(root.c_str(),index,local::VerifyWeight,local::FetchVoice); });
     } catch (...) {
       phub_weight_cancel();
-      phub_weight_install(root.c_str(),index,local::FetchVoice);
+      phub_weight_install(root.c_str(),index,local::VerifyWeight,local::FetchVoice);
       throw;
     }
   }

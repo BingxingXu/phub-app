@@ -117,10 +117,15 @@ static void CheckWeights() {
   assert(!phub_weight_catalog(dir.c_str(), updated.c_str()));
   assert(!phub_weight_catalog(dir.c_str(), (v4 + v4).c_str()));
   assert(phub_weight_catalog(dir.c_str(), nullptr) && phub_weight_count() == 8);
+  // Partial bytes must not even reach the digest verifier.
+  auto verify = [](const char*,int64_t,const char*,void*,int (*)(void*)) -> int {
+    assert(false);
+    return 0;
+  };
   assert(!phub_weight_start_bundle(4));
   assert(phub_weight_start_bundle(0) && !phub_weight_start(1) && !phub_weight_start(7));
   assert(phub_weight_state(0).mib == (532517120 + 204987232 + 524288) / 1048576);
-  phub_weight_install(dir.c_str(),0,[](const char* url,int64_t offset,int64_t size,void* tx) {
+  phub_weight_install(dir.c_str(),0,verify,[](const char* url,int64_t offset,int64_t size,void* tx) {
     assert(!offset && size==532517120 && std::strstr(url,"Qwen3.5-0.8B-Q4_K_M.gguf"));
     const uint8_t bytes[] = {1,2,3};
     assert(phub_voice_write(tx,bytes,sizeof(bytes)));
@@ -128,7 +133,7 @@ static void CheckWeights() {
   });
   assert(phub_weight_state(0).failed && !fs::exists(root/"rig-qw08.gguf"));
   assert(phub_weight_start(0));
-  phub_weight_install(dir.c_str(),0,[](const char*,int64_t offset,int64_t,void* tx) {
+  phub_weight_install(dir.c_str(),0,verify,[](const char*,int64_t offset,int64_t,void* tx) {
     assert(offset==3);
     phub_weight_cancel();
     assert(!phub_voice_write(tx,nullptr,0));

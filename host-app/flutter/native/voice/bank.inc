@@ -150,7 +150,7 @@ struct PackLock {
   ~PackLock() { close(fd); }
 #endif
 };
-void Install(Pack& pack, const fs::path& root, PhubFetchVoice fetch, bool flat) {
+void Install(Pack& pack, const fs::path& root, PhubFetchVoice fetch, bool flat, PhubVerifyWeight verify = nullptr) {
   fs::create_directories(root);
   Require(fs::is_directory(fs::symlink_status(root)));
   PackLock lock(root / (pack.folder + ".lock"));
@@ -161,7 +161,18 @@ void Install(Pack& pack, const fs::path& root, PhubFetchVoice fetch, bool flat) 
   for (const auto& part : pack.parts) {
     const auto file = staging / part.name;
     Require(!pack.cancel);
-    if (!Digest().Match(file,part,&pack.cancel)) {
+    auto matches = [&] {
+      if (!flat) return Digest().Match(file,part,&pack.cancel);
+      Require(verify && !pack.cancel);
+      if (!Regular(file) || fs::file_size(file) != static_cast<uintmax_t>(part.bytes)) return false;
+      const auto path = file.u8string();
+      const bool valid = verify(path.c_str(),part.bytes,part.hash,&pack,[](void* raw) -> int {
+        return !static_cast<Pack*>(raw)->cancel.load();
+      }) == 1;
+      Require(!pack.cancel);
+      return valid;
+    };
+    if (!matches()) {
       Require(!fs::exists(fs::symlink_status(file)) || Regular(file));
       int64_t offset = fs::exists(file) ? static_cast<int64_t>(fs::file_size(file)) : 0;
       if (offset >= part.bytes) offset = 0;
@@ -174,7 +185,7 @@ void Install(Pack& pack, const fs::path& root, PhubFetchVoice fetch, bool flat) 
         const bool ok = fetch(part.url,offset,part.bytes,&tx) != 0;
         tx.file.close();
         Require(tx.file.good() && !pack.cancel);
-        if (ok && Digest().Match(file,part,&pack.cancel)) break;
+        if (ok && matches()) break;
         // A server without range support needs a clean second request.
         Require(offset && attempt == 0);
         offset = 0;
@@ -274,7 +285,7 @@ void phub_weight_cancel() {
   std::lock_guard<std::mutex> lock(weightLock);
   for (const auto& weight : weights) weight->pack.cancel = true;
 }
-void phub_weight_install(const char* root, int index, PhubFetchVoice fetch) {
+void phub_weight_install(const char* root, int index, PhubVerifyWeight verify, PhubFetchVoice fetch) {
   std::unique_lock<std::mutex> lock(weightLock);
   auto* row = WeightAt(index);
   if (!row || !row->pack.busy) return;
@@ -282,11 +293,11 @@ void phub_weight_install(const char* root, int index, PhubFetchVoice fetch) {
   auto* extra = row->followUp;
   lock.unlock();
   try {
-    Install(main,fs::u8path(root),fetch,true);
+    Install(main,fs::u8path(root),fetch,true,verify);
     main.percent = 100;
     if (extra) {
       Require(!main.cancel);
-      Install(*extra,fs::u8path(root),fetch,true);
+      Install(*extra,fs::u8path(root),fetch,true,verify);
       extra->percent = 100;
     }
   } catch (...) { main.failed = !main.cancel; }

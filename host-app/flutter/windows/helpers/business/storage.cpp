@@ -76,33 +76,19 @@ bool Candidate(const Path& path, int index = 0) {
 // Keep the handle open without write/delete sharing until the consumer is done.
 Handle Verify(const Path& path, const std::atomic<bool>& cancelled, int index = 0) {
   const auto item = phub_weight_info(index);
-  const auto expected = static_cast<uint64_t>(item.bytes);
   const auto digestHex = item.digest;
   Require(digestHex && Candidate(path, index), "invalid");
   auto raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                          FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   Require(raw != INVALID_HANDLE_VALUE);
   Handle file(raw, CloseHandle);
-  BCRYPT_ALG_HANDLE alg{};
-  Require(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0);
-  auto close = [](BCRYPT_ALG_HANDLE handle) { BCryptCloseAlgorithmProvider(handle, 0); };
-  std::unique_ptr<void, decltype(close)> provider(alg, close);
-  BCRYPT_HASH_HANDLE hash{};
-  Require(BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) == 0);
-  std::unique_ptr<void, decltype(&BCryptDestroyHash)> cleanup(hash, BCryptDestroyHash);
-  Bytes buffer(1024 * 1024);
-  uint64_t size = 0;
-  while (true) {
-    Require(!cancelled, "cancelled");
-    DWORD read = 0;
-    Require(ReadFile(file.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr));
-    if (!read) break;
-    size += read;
-    Require(size <= expected && BCryptHashData(hash, buffer.data(), read, 0) == 0);
-  }
-  unsigned char digest[32]{};
-  Require(BCryptFinishHash(hash, digest, sizeof(digest), 0) == 0);
-  Require(size == expected && Hex(digest, sizeof(digest)) == digestHex, "invalid");
+  const auto* flag = &cancelled;
+  const auto result = VerifyWeight(path.u8string().c_str(),item.bytes,digestHex,
+      &flag, [](void* raw) -> int {
+        return !(*static_cast<const std::atomic<bool>**>(raw))->load();
+      });
+  Require(!cancelled, "cancelled");
+  Require(result == 1, "invalid");
   return file;
 }
 

@@ -62,7 +62,10 @@ int phub_weight_start(int index);
 // Reserve a main weight and its missing projector under one cancel/progress handle.
 int phub_weight_start_bundle(int index);
 void phub_weight_cancel(void);
-void phub_weight_install(const char* root, int index, PhubFetchVoice fetch);
+// Only model weights use the Rust verifier. Both callbacks are synchronous.
+typedef int (*PhubVerifyWeight)(const char* path, int64_t bytes, const char* sha256,
+                                void* context, int (*active)(void*));
+void phub_weight_install(const char* root, int index, PhubVerifyWeight verify, PhubFetchVoice fetch);
 PhubVoiceState phub_voice_state(const char* root, const char* mode);
 int phub_voice_start(const char* mode);
 void phub_voice_cancel(const char* mode);

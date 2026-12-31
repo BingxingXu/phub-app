@@ -6,6 +6,13 @@
 #include <set>
 
 namespace phub::local {
+inline int VerifyWeight(const char* path, int64_t size, const char* digest, void* context, int (*active)(void*)) noexcept {
+  try {
+    const auto payload = nlohmann::json{{"path",path},{"size",size},{"sha256",digest}}.dump();
+    return phub_model_verify(reinterpret_cast<const uint8_t*>(payload.data()),payload.size(),context,active);
+  } catch (...) { return 0; }
+}
+
 inline nlohmann::json HostCore(const char* operation, nlohmann::json input) {
   input["cmd"] = "hostCore";
   input["op"] = operation;
