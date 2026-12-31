@@ -5,6 +5,133 @@ use serde_json::{Value, json};
 type Result<T> = std::result::Result<T, &'static str>;
 const REPLY_LIMIT: usize = 2 << 20;
 
+// Keep the final display-name tie break in the database across all platforms.
+pub(super) fn catalog_query() -> Value {
+    json!({"query":"select=model_id,display_name,type,tags,enabled,sort_order&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc"})
+}
+
+/// Stable partition before deduplication so a recommended duplicate wins.
+/// The first eligible row is also the default used for unattended requests.
+pub(super) fn models(input: &Value) -> Result<Value> {
+    let rows = input["rows"].as_array().ok_or("invalid")?;
+    let mut rows: Vec<_> = rows.iter().collect();
+    rows.sort_by_key(|row| row["sort_order"].as_i64().unwrap_or(i64::MAX));
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for recommended in [true, false] {
+        for row in &rows {
+            if !matches!(row["type"].as_str(), Some("chat" | "vision"))
+                || !matches!(row.get("enabled"), None | Some(Value::Bool(true)))
+                || row["tags"]
+                    .as_array()
+                    .is_some_and(|tags| tags.iter().any(|t| t == "recommended"))
+                    != recommended
+            {
+                continue;
+            }
+            let Some(id) = row["model_id"].as_str() else {
+                continue;
+            };
+            if !valid_model(id) || !seen.insert(id) {
+                continue;
+            }
+            let label = row["display_name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id);
+            models.push(json!({"id":id,"label":label.chars().take(200).collect::<String>()}));
+        }
+    }
+    Ok(json!({"default":models.first().map(|m|&m["id"]),"models":models}))
+}
+
+fn valid_model(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
+}
+
+// Saving a new choice requires a catalog match. Reading a saved choice must
+// never silently reroute a turn when the catalog changes or is unavailable.
+pub(super) fn choice_plan(v: &Value) -> Result<Value> {
+    let ids = match v.get("ids") {
+        Some(value) => value.as_array().ok_or("invalid")?.as_slice(),
+        None => &[],
+    };
+    let selected = match &v["model"] {
+        Value::Null => "",
+        Value::String(id) => id.trim(),
+        _ => return Ok(json!({"deny":"invalid"})),
+    };
+    let default = ids
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|id| valid_model(id));
+    let pinned = !selected.is_empty();
+    if pinned
+        && (!valid_model(selected) || (v["save"] == true && !ids.iter().any(|id| id == selected)))
+    {
+        return Ok(json!({"deny":"invalid"}));
+    }
+    Ok(
+        json!({"selection":pinned.then_some(selected),"default":default,
+        "model":if pinned {selected} else {default.unwrap_or("")}}),
+    )
+}
+
+// Only called by trusted adapters, after authenticated issuance. Keep the key
+// in its original store and return only the canonical base and cache lifetime.
+pub(super) fn credentials(input: &Value) -> Result<Value> {
+    let raw = input["baseUrl"].as_str().ok_or("invalid_endpoint")?;
+    let key = input["apiKey"].as_str().ok_or("invalid_endpoint")?;
+    let url = url::Url::parse(raw).map_err(|_| "invalid_endpoint")?;
+    if raw.len() > 2048
+        || raw
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+        || url.scheme() != "https"
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port() == Some(0)
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !(1..=8192).contains(&key.len())
+        || !key.bytes().all(|c| (33..=126).contains(&c))
+    {
+        return Err("invalid_endpoint");
+    }
+    let mut base = url.as_str().trim_end_matches('/').to_owned();
+    if !base.ends_with("/v1") {
+        base.push_str("/v1");
+    }
+    Ok(json!({"base":base,"ttlSeconds":300}))
+}
+
+/// Input comes from the authenticated store and current profile. Never accept
+/// a provider URL or credential from the chat request or a tool invocation.
+pub(super) fn access(v: &Value) -> Result<Value> {
+    if v["engine"] != v["requested"] {
+        return Ok(json!({"deny":"cancelled"}));
+    }
+    let Some(role) = v["role"].as_str().filter(|r| !r.is_empty()) else {
+        return Ok(json!({"deny":"invalid"}));
+    };
+    let Ok(source) = route(v["engine"].as_str().unwrap_or("")) else {
+        return Ok(json!({"deny":"invalid"}));
+    };
+    if source != "cloud" {
+        return Ok(json!({"source":source,"refresh":false}));
+    }
+    if v["signedIn"] != true || role.starts_with("local:") {
+        return Ok(json!({"deny":"unauthorized"}));
+    }
+    let choice = choice_plan(v)?;
+    if choice.get("deny").is_some() {
+        return Ok(choice);
+    }
+    Ok(json!({"source":source,"model":choice["model"],"refresh":v["refresh"]==true}))
+}
+
 pub(super) fn route(name: &str) -> Result<&str> {
     match name {
         "cloud" | "custom" | "local" => Ok(name),
@@ -58,6 +185,24 @@ fn choice(data: &str) -> Result<Option<Value>> {
     let rows = value["choices"].as_array_mut().ok_or("model")?;
     Ok(rows.first_mut().map(Value::take))
 }
+// Only public answer text may leave the provider. In particular, a reasoning
+// field, tool arguments or a raw gateway diagnostic must never become a reply.
+fn content(value: &Value) -> Result<String> {
+    match value {
+        Value::Null => Ok(String::new()),
+        Value::String(text) => Ok(text.clone()),
+        Value::Array(parts) => {
+            let mut text = String::new();
+            for item in parts {
+                if matches!(item["type"].as_str(), Some("text" | "output_text")) {
+                    text.push_str(item["text"].as_str().ok_or("model")?);
+                }
+            }
+            Ok(text)
+        }
+        _ => Err("model"),
+    }
+}
 fn delta(line: &str) -> Result<(&'static str, String)> {
     if line
         .trim_start()
@@ -75,11 +220,7 @@ fn delta(line: &str) -> Result<(&'static str, String)> {
     let Some(row) = choice(raw)? else {
         return Ok(("part", String::new()));
     };
-    let piece = match &row["delta"]["content"] {
-        Value::Null => String::new(),
-        Value::String(s) => s.clone(),
-        _ => return Err("model"),
-    };
+    let piece = content(&row["delta"]["content"])?;
     Ok((
         if row["finish_reason"].is_null() {
             "part"
@@ -107,10 +248,7 @@ fn response(body: &str) -> Result<Value> {
     }
     if !sse {
         let row = choice(body)?.ok_or("empty_reply")?;
-        text = row["message"]["content"]
-            .as_str()
-            .ok_or("model")?
-            .to_owned();
+        text = content(&row["message"]["content"])?;
     } else if !done {
         return Err("incomplete_stream");
     }
@@ -126,6 +264,7 @@ fn dispatch(v: &Value) -> Result<Value> {
     }
     match v["op"].as_str() {
         Some("request") => request(v),
+        Some("chatChoice") => choice_plan(v),
         Some("route") => {
             let name = route(v["route"].as_str().unwrap_or_default())?;
             Ok(

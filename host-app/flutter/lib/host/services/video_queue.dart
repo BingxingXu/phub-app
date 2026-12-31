@@ -121,8 +121,9 @@ class VideoQueue {
       for (final row in entries)
         if (row['digest'] is String) row['digest']: row,
     };
+    late final registry = ExtensionRegistry.fromSnapshot(snapshot);
     late final dependencies = [
-      for (final entry in ExtensionRegistry.fromSnapshot(snapshot).extensions)
+      for (final entry in registry.extensions)
         {
           'id': entry.id,
           'digest': entry.digest,
@@ -142,14 +143,19 @@ class VideoQueue {
         row.remove('pendingAnalysis');
       } else {
         final saved = journal ?? row['pendingAnalysis'];
-        if (saved is Map && !saved.containsKey('selected')) {
-          final checked = videoCheckpoint({
-            'journal': saved,
-            'catalog': dependencies,
-            'deriveAudio': journal != null,
-            'prepared': row['prep']?['ready'] == true,
-            'reusable': row['audioReusable'] == true,
-          });
+        if (saved != null && saved is! Map) {
+          row['interruptedAnalysis'] = true;
+          row.remove('pendingAnalysis');
+        } else if (saved is Map) {
+          final checked = journal == null && saved.containsKey('selected')
+              ? (registry.checkpoint(row) == null ? null : saved)
+              : videoCheckpoint({
+                  'journal': saved,
+                  'catalog': dependencies,
+                  'deriveAudio': journal != null,
+                  'prepared': row['prep']?['ready'] == true,
+                  'reusable': row['audioReusable'] == true,
+                });
           if (checked == null) {
             // Preserve evidence of unfinished work for the restart warning.
             // The controller must never treat it as a resumable checkpoint.

@@ -68,7 +68,8 @@ class ServiceInstallInstrumentedTest {
 
     @org.junit.Before fun communityFixture() {
         val supported = context.packageName in setOf(
-            "com.mydeepdesign.phub.community", "com.mydeepdesign.phub.community.minigametest"
+            "com.mydeepdesign.phub.community", "com.mydeepdesign.phub.community.minigametest",
+            "com.mydeepdesign.phub.community.rigchat.minigametest"
         ) && android.os.Build.VERSION.SDK_INT >= 29
         if (args.containsKey("installPhase")) assertTrue(supported) else assumeTrue(supported)
     }
@@ -89,6 +90,18 @@ class ServiceInstallInstrumentedTest {
                 verifyAfterRestart()
             } finally { marker.delete(); clean() }
         }
+    }
+
+    @Test fun sharedReleaseRejectsChangedOfferBeforeDownload() = fresh {
+        val expected = ServiceInstallExpectation(id, "^1.0.0", manifest.apiVersion, manifest.buildId,
+            manifest.releaseId, HostPolicyAdmission.PUBLIC, resolvedVersion = "1.0.1")
+        val error = assertThrows(HostServiceException::class.java) {
+            installer.install(account, manifest, expected)
+        }
+        assertEquals("version_mismatch",error.code)
+        assertEquals(0,downloads.get())
+        install()
+        assertArrayEquals(asset(manifest.entrypoint),verify().code)
     }
 
     @Test fun install_commit_restart() = restartCase("commit", { install() }) {

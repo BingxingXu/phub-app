@@ -17,6 +17,26 @@ void main() {
   });
   tearDown(() => temp.deleteSync(recursive: true));
 
+  test('picker bounds input and cleans only Android selector copies', () async {
+    final dir = Directory('${temp.path}/d024ad2a-af52-3ef8-8a88-206ad55b6666')
+      ..createSync();
+    final picked = File('${dir.path}/role.JSON')..writeAsStringSync('{}');
+    expect(await LocalApps.validatePick(picked.path, ['json'], 2), picked.path);
+    await expectLater(
+      LocalApps.validatePick(picked.path, ['json'], 1),
+      throwsFormatException,
+    );
+    await expectLater(
+      LocalApps.validatePick(picked.path, ['wav'], 2),
+      throwsFormatException,
+    );
+    final outside = File('${temp.path}/role.json')..writeAsStringSync('{}');
+    await LocalApps.discardPickerCopy(outside.path, cacheDirectory: temp);
+    expect(outside.existsSync(), isTrue);
+    await LocalApps.discardPickerCopy(picked.path, cacheDirectory: temp);
+    expect(dir.existsSync(), isFalse);
+  });
+
   File package(Map<String, List<int>> entries) {
     final archive = Archive();
     entries.forEach(

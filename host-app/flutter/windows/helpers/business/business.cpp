@@ -4,6 +4,7 @@
 #include "../packages.h"
 #include "business.h"
 #include "account.h"
+#include "host_core.h"
 #include "market_icons.h"
 #include "../../runner/runtime_manager.h"
 #include "storage.h"
@@ -74,7 +75,7 @@ enum class AuthOp { none, login, refresh, logout, mail, page, directory, service
 struct Job {
   bool scoring = false;
   bool cloudAccess = false, localAccess = false, refreshKey = false, vision = false;
-  std::string role, cloudModel;
+  std::string role, cloudModel, selectedCloudModel;
   uint64_t roleRevision = 0;
   local::VerifiedModel files;
   local::CustomModel endpoint;
@@ -115,6 +116,7 @@ struct Job {
     return auth == AuthOp::directory && (page.action == "sample" || page.action == "recording");
   }
   local::Directory directory;
+  bool resetCatalog = false;
   bool enabled = false;
   local::Account account;
   std::string email, password;
@@ -159,7 +161,7 @@ struct Job {
       } else if (!source.empty()) {
         local::Install(source, cancelled, weight);
       } else if (cloudAccess) {
-        endpoint = local::CloudAccess(account, cloudModel, role, cancelled, refreshKey);
+        endpoint = local::CloudAccess(account, selectedCloudModel, role, cancelled, refreshKey);
       } else if (localAccess) {
         files = local::VerifyModel(weight, vision, cancelled);
       } else if (scoring) {
@@ -677,26 +679,11 @@ struct WindowsBusiness::Impl {
   }
   Speaker speaker;
 #ifdef PHUB_BLE
-  std::unique_ptr<local::BleSession> ble;
-  void CloseDevices() {
-    if (!ble) return;
-    KillTimer(window, reinterpret_cast<UINT_PTR>(this));
-    ble.reset();
-  }
-
   Value Devices(const Map& args) {
     if (Text(args, "page") != "devices") throw Failure{"unavailable"};
     const auto& action = Text(args, "action");
-    if (action == "close") {
-      CloseDevices();
-      return Value(Map{});
-    }
-    if (!Foreground()) {
-      CloseDevices();
-      if (action != "list" && action != "stop") throw Failure{"foreground_required"};
-      return Value(Map{{Value("status"), Value("回到 PHub 后可重新扫描。")}});
-    }
-    if (!available || !local::BleSession::Available()) throw Failure{"unavailable"};
+    if (!Foreground() && action != "radioRecords") throw Failure{"foreground_required"};
+    if (!available || !local::BleAvailable()) throw Failure{"unavailable"};
     if (action == "radioRecords" || action == "radioSave" || action == "radioForget") {
       const auto key = action == "radioRecords" ? std::string() : Text(args, "key");
       if (action != "radioRecords" &&
@@ -713,62 +700,14 @@ struct WindowsBusiness::Impl {
                                {Value("installation"),Value(links[row.first])}});
       return Value(Map{{Value("items"),Value(items)}});
     }
-    if (!ble) {
-      auto next = std::make_unique<local::BleSession>();
-      if (!SetTimer(window, reinterpret_cast<UINT_PTR>(this), 500, nullptr)) throw Failure{"unavailable"};
-      ble = std::move(next);
-    }
-    if (action == "probe") {
-      auto token = ble->Inspect(account.owner,Text(args,"id"));
-      return Value(Map{{Value("probe"),Value(token)},{Value("probing"),Value(true)}});
-    }
-    if (action == "cancelProbe") {
-      ble->CancelProbe(Text(args,"id"),Text(args,"probe"));
-      return Value(Map{});
-    }
-    if (action == "bind") {
-      ble->Bind(account.owner,Text(args,"id"),Text(args,"ticket"),Text(args,"name"),
-                args.count(Value("binding")) ? Text(args,"binding") : std::string());
-      return Value(Map{});
-    }
-    if (action == "probeStatus") {
-      const auto& job = ble->ProbeStatus(Text(args,"id"),Text(args,"probe"));
-      if (job.Active()) return Value(Map{{Value("probing"),Value(true)}});
-      List services;
-      for (const auto& service : job.services) {
-        List rows;
-        for (const auto& entry : service.characteristics)
-          rows.emplace_back(Map{{Value("uuid"),Value(entry.first)}, {Value("properties"),Value(entry.second)}});
-        services.emplace_back(Map{{Value("uuid"),Value(service.uuid)}, {Value("characteristics"),Value(std::move(rows))}});
-      }
-      return Value(Map{{Value("ticket"),Value(job.ticket)}, {Value("name"),Value(job.name)},
-          {Value("modelBytes"),Value(job.modelBytes)},
-          {Value("verified"),Value(false)}, {Value("recognition"),Value("已完成只读检测")},
-          {Value("services"),Value(std::move(services))}});
-    }
-    const bool specific = action == "connect" || action == "disconnect";
-    if (action == "remember" || action == "forget")
-      ble->Bookmark(account.owner, Text(args, "id"), action == "remember");
-    else ble->Act(action, specific ? Text(args, "id") : "", account.owner);
-    List rows;
-    ble->Rows(account.owner, [&](const auto& id, const auto& name, const auto& description, bool availableRow,
-                  bool connected, bool pendingRow, bool remembered, bool reconnectable, const std::string& binding) {
-      rows.emplace_back(Map{{Value("id"), Value(id)}, {Value("title"), Value(name)},
-                            {Value("description"), Value(description)}, {Value("available"), Value(availableRow)},
-                            {Value("connected"), Value(connected)}, {Value("pending"), Value(pendingRow)},
-                            {Value("installation"), Value(binding)}, {Value("reconnectable"), Value(reconnectable)}, {Value("remembered"), Value(remembered)}});
-    });
-    return Value(Map{{Value("items"), Value(rows)}, {Value("scanning"), Value(ble->Scanning())},
-                     {Value("status"), Value(ble->Status())}});
+    throw Failure{"invalid"};
   }
-#else
-  void CloseDevices() {}
 #endif
 #ifdef PHUB_SYSTEM_SHARE
   SystemShare share;
 #endif
   local::VerifiedModel pinnedModel;
-  local::Directory directory;
+  std::map<std::string, local::Card> directory;
   std::unique_ptr<Job> job;
   std::string selectedEngine = "local", customRevision;
 
@@ -889,7 +828,7 @@ struct WindowsBusiness::Impl {
     for (const auto& model : models)
       rows.emplace_back(Map{{Value("id"), Value(model.first)}, {Value("label"), Value(model.second)}});
     Map result{{Value("engine"), Value(guest.engine)}, {Value("cloud"), Value(CloudReady())},
-               {Value("cloudModels"), Value(rows)}};
+               {Value("cloudModels"), Value(rows)}, {Value("cloudRefresh"), Value(models.empty())}};
     if (!guest.cloudModel.empty()) result.emplace(Value("selected"), Value(guest.cloudModel));
     const int selectedIndex = local::SelectedWeight(guest.localModel);
     if (guest.engine == "local" && selectedIndex >= 0)
@@ -1270,7 +1209,6 @@ struct WindowsBusiness::Impl {
     CancelMarket();
     if (listingWorker.joinable()) listingWorker.join();
     if (listing) listing->reply->Error("cancelled");
-    CloseDevices();
     speaker.Stop();
     channel.SetMethodCallHandler(nullptr);
     if (available) RemoveWindowSubclass(window, WindowProc, reinterpret_cast<UINT_PTR>(this));
@@ -1335,19 +1273,9 @@ struct WindowsBusiness::Impl {
       if (self->speaker.voice) self->speaker.Drain();
       return 0;
     }
-#ifdef PHUB_BLE
-    if (msg == WM_TIMER && wparam == id && self->ble) {
-      try {
-        if (self->Foreground()) self->ble->Tick();
-        else self->CloseDevices();
-      } catch (...) { self->CloseDevices(); }
-      return 0;
-    }
-#endif
     if ((msg == WM_ACTIVATE && LOWORD(wparam) == WA_INACTIVE) ||
         (msg == WM_SIZE && wparam == SIZE_MINIMIZED)) {
       self->CheckService(true);
-      self->CloseDevices();
       self->StopScan();
       if (self->job && self->job->IsPreview()) self->job->cancelled = true;
       self->speaker.Stop();
@@ -1387,7 +1315,6 @@ struct WindowsBusiness::Impl {
 #ifdef PHUB_SYSTEM_SHARE
       share.Reset();
 #endif
-      CloseDevices();
 #ifdef PHUB_VIDEO_LIBRARY
       videos.Close();
 #endif
@@ -1509,10 +1436,22 @@ struct WindowsBusiness::Impl {
             if (staged) DiscardModel();
             return result->Success(Value(Map{}));
           }
-          directory = std::move(completed.directory);
-          return result->Success(CatalogRows(completed.id));
+          if (completed.resetCatalog) directory.clear();
+          for (const auto& card : completed.directory.cards) directory[card.id] = card;
+          return result->Success(CatalogRows(completed.directory, completed.id));
         }
         const auto& page = completed.page;
+        if (page.page == "profile.auth") {
+          if (page.action == "revoke") return result->Success(Value(Map{{Value("ok"), Value(true)}}));
+          List rows;
+          for (const auto& grant : page.grants) {
+            List scopes;
+            for (const auto& item : grant.scopes) scopes.emplace_back(item);
+            rows.emplace_back(Map{{Value("appId"),Value(grant.id)}, {Value("name"),Value(grant.name)},
+                                   {Value("granted"),Value(scopes)}});
+          }
+          return result->Success(Value(Map{{Value("grants"),Value(rows)}}));
+        }
         if (page.page == "profile.network") {
           auto state = NetworkSettings();
           state.emplace(Value("tested"), Value(page.tested));
@@ -1670,12 +1609,13 @@ struct WindowsBusiness::Impl {
       if (account.SignedIn()) {
         capabilities.emplace_back("profile.profile");
         capabilities.emplace_back("profile.redeem");
+        capabilities.emplace_back("profile.auth");
       } else {
         capabilities.emplace_back("login");
       }
     }
 #ifdef PHUB_BLE
-    if (available && local::BleSession::Available()) {
+    if (available && local::BleAvailable()) {
       capabilities.emplace_back("devices");
       capabilities.emplace_back("sharedBle");
       capabilities.emplace_back("bleSession");
@@ -1880,7 +1820,7 @@ struct WindowsBusiness::Impl {
       return reply->Success(Value(Map{}));
     std::string hash;
     if (Text(args, "page") == "role.directory") {
-      for (const auto& card : directory.cards) if (card.id == id) hash = card.portrait;
+      if (auto it = directory.find(id); it != directory.end()) hash = it->second.portrait;
     } else if (Text(args, "page") == "roles") {
       hash = local::LoadGuest(account.owner).Get(id).portrait;
     }
@@ -1895,9 +1835,9 @@ struct WindowsBusiness::Impl {
     return Value(std::move(tags));
   }
 
-  Value CatalogRows(const std::string& changed) {
+  Value CatalogRows(const local::Directory& page, const std::string& changed) {
     List rows;
-    for (const auto& card : directory.cards) {
+    for (const auto& card : page.cards) {
       Map row{{Value("liked"), Value(card.liked)}, {Value("favorite"), Value(card.favorite)},
               {Value("likes"), Value(card.likes)}};
       if (card.id == changed) return Value(row);
@@ -1921,8 +1861,8 @@ struct WindowsBusiness::Impl {
         {Value("revision"),Value(std::to_string(role.revision))}});
     }
     return Value(Map{{Value("rows"), Value(rows)}, {Value("installedRows"),Value(installed)},
-                     {Value("more"), Value(!directory.cursor.empty())},
-                     {Value("partial"), Value(directory.partial)}});
+                     {Value("nextCursor"), page.cursor.empty() ? Value() : Value(page.cursor)},
+                     {Value("partial"), Value(page.partial)}});
   }
 
   void Catalog(const Map& args, Reply& reply) {
@@ -1940,24 +1880,24 @@ struct WindowsBusiness::Impl {
         next->card.id = id;
         next->card.voice_hash = local::LoadGuest(account.owner).Get(id).voice_hash;
       } else {
-        auto it = std::find_if(directory.cards.begin(), directory.cards.end(), [&](const auto& c) { return c.id == id; });
-        if (it == directory.cards.end()) throw Failure{"invalid"};
+        auto it = directory.find(id);
+        if (it == directory.end()) throw Failure{"invalid"};
         if (action == "install") {
           const auto guest = local::LoadGuest(account.owner);
           for (const auto& role : guest.Roles()) if (role.id == id) return reply->Success(Value(Map{}));
         }
         if (action == "install" && args.count(Value("modelToken")))
           next->modelToken = Text(args,"modelToken");
-        next->card = *it;
+        next->card = it->second;
       }
     } else if (action == "list") {
-      if (Argument<bool>(args, "more")) {
-        if (directory.cursor.empty()) throw Failure{"invalid"};
-        next->directory = directory;
-      }
+      next->resetCatalog = !args.count(Value("cursor"));
+      if (!next->resetCatalog) next->directory.cursor = Text(args, "cursor");
     } else if (action == "like" || action == "favorite") {
-      next->directory = directory;
       next->id = Text(args, "id");
+      auto it = directory.find(next->id);
+      if (it == directory.end()) throw Failure{"invalid"};
+      next->directory.cards.push_back(it->second);
       next->enabled = Argument<bool>(args, "enabled");
     } else throw Failure{"invalid"};
     return Start(std::move(next), reply);
@@ -2064,14 +2004,20 @@ struct WindowsBusiness::Impl {
         const auto& id = Text(args,"memory");
         auto it = std::find_if(all.begin(),all.end(),[&](const auto& item){return item.id == id && item.role == role;});
         if (it == all.end()) throw Failure{"invalid"};
-        if (it->text != Text(args,"expectedText") || it->approved != Argument<bool>(args,"expectedApproval"))
-          throw Failure{"busy"};
+        nlohmann::json request{{"memory",id},{"expectedText",Text(args,"expectedText")},
+          {"expectedApproval",Argument<bool>(args,"expectedApproval")},
+          {"current",{{"id",it->id},{"text",it->text},{"approved",it->approved}}}};
+        if (args.count(Value("delete"))) request["delete"] = Argument<bool>(args,"delete");
+        if (args.count(Value("approved"))) request["approved"] = Argument<bool>(args,"approved");
+        if (args.count(Value("text"))) request["text"] = Text(args,"text");
+        const auto change = local::HostCore("memoryCommit",std::move(request));
+        if (change.value("conflict",false)) throw Failure{"busy"};
         auto entry = *it;
         all.erase(it);
-        if (!args.count(Value("delete")) || !Argument<bool>(args,"delete")) {
-          entry.approved = Argument<bool>(args,"approved");
-          entry.text = Text(args,"text");
-          guest.AddExperience(std::move(entry));
+        if (!change.value("delete",false)) {
+          entry.approved = change.at("value").at("approved").get<bool>();
+          entry.text = change.at("value").at("text").get<std::string>();
+          all.insert(all.begin(),std::move(entry));
         }
         collect(guest);
       });
@@ -2335,14 +2281,6 @@ struct WindowsBusiness::Impl {
       return reply->Success(Services(args));
 #endif
 #ifdef PHUB_BLE
-    if (method == "devices") {
-      List rows;
-      local::SavedDevices links;
-      for (const auto& entry : local::DeviceBookmarks(account.owner, {}, {}, {}, &links))
-        rows.emplace_back(Map{{Value("title"), Value(entry.second)}, {Value("installation"),Value(links[entry.first])}, {Value("connected"), Value(false)},
-                              {Value("description"), Value("未连接")}});
-      return reply->Success(Value(rows));
-    }
     if (method == "hostManagement" && Text(args,"page") == "devices") return reply->Success(Devices(args));
 #endif
 #ifdef PHUB_GAME_SESSION
@@ -2480,6 +2418,9 @@ struct WindowsBusiness::Impl {
           next->page.bio = Text(args, "bio");
           next->page.version = Text(args, "version");
           next->page.remove = args.count(Value("remove")) && Argument<bool>(args, "remove");
+        } else if (page == "profile.auth" && action == "revoke") {
+          next->page.app_id = Text(args, "appId");
+          next->page.permission = Text(args, "permission");
         } else if (page == "profile.redeem" && action == "redeem") {
           next->page.code = Text(args, "code");
         } else if (action != "read") throw Failure{"invalid"};
@@ -2752,12 +2693,14 @@ struct WindowsBusiness::Impl {
         }
         if (action == "cloud") {
           const auto& id = Text(args, "id");
-          if (!id.empty() && std::none_of(models.begin(), models.end(),
-              [&](const auto& entry) { return entry.first == id; })) throw Failure{"invalid"};
+          std::vector<std::string> ids;
+          for (const auto& item : models) ids.push_back(item.first);
+          const auto choice=local::HostCore("chatChoice",{{"save",true},{"model",id},{"ids",ids}});
+          if (choice.contains("deny")) throw Failure{"invalid"};
           if (job) throw Failure{"busy"};
           local::UpdateGuest(account.owner, [&](local::Guest& guest) {
             guest.engine = "cloud";
-            guest.cloudModel = id;
+            guest.cloudModel = choice.at("selection").is_null() ? std::string() : choice.at("selection").get<std::string>();
           });
           SelectEngine("cloud");
         } else if (action != "read") throw Failure{"invalid"};
@@ -2964,24 +2907,34 @@ struct WindowsBusiness::Impl {
       if (method == "modelAccess") {
         if (Text(args,"revision") != std::to_string(role.revision)) throw Failure{"cancelled"};
         if (!available) throw Failure{"unavailable"};
-        if (selectedEngine == "local") {
+        std::vector<std::string> ids;
+        for (const auto& item : models) ids.push_back(item.first);
+        const auto plan = local::HostCore("modelAccess",{{"engine",guest.engine},{"requested",Text(args,"engine")},{"ids",ids},
+          {"role",role.id},{"signedIn",CloudReady()},{"model",guest.cloudModel},
+          {"refresh",args.count(Value("refresh")) && Argument<bool>(args,"refresh")}});
+        if (plan.contains("deny")) {
+          if (plan.at("deny") == "unauthorized") throw Failure{"unauthorized"};
+          throw Failure{"invalid"};
+        }
+        if (plan.at("source") == "local") {
           next->localAccess = true;
           next->account.owner = account.owner;
           next->weight = local::SelectedWeight(guest.localModel);
           next->vision = Argument<bool>(args, "hasImage");
           return Start(std::move(next), reply);
         }
-        if (selectedEngine == "custom") {
+        if (plan.at("source") == "custom") {
           const auto endpoint = local::CustomModel::Load(account.owner);
           if (endpoint.model.empty() || endpoint.revision != customRevision) throw Failure{"cancelled"};
           if (!CheckAccount() || Text(args, "scope") != scope) throw Failure{"account_changed"};
           return reply->Success(ModelCredentials(endpoint));
         }
-        if (selectedEngine != "cloud" || !CloudReady()) throw Failure{"unauthorized"};
+        if (plan.at("source") != "cloud") throw Failure{"unauthorized"};
         next->cloudAccess = true;
         next->cloudModel = guest.cloudModel;
+        next->selectedCloudModel = plan.at("model").get<std::string>();
         next->account = account;
-        next->refreshKey = args.count(Value("refresh")) && Argument<bool>(args, "refresh");
+        next->refreshKey = plan.at("refresh").get<bool>();
         return Start(std::move(next), reply);
       }
 #ifdef PHUB_SCORE

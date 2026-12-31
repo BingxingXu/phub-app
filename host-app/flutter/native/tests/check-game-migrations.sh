@@ -41,21 +41,26 @@ for stage,rows in [('empty',[]),('other',others),('partial',others+[companion]),
     if stage=='both':
         runpy.run_path('windows/helpers/services.py')['generate']([],out,dest)
 PY
+source native/tests/role-runtime.sh
+if [[ $(uname -s) == Darwin ]]; then
+  bash "$role_runtime/agent-dylib.sh" "$role_archive" "$out/libPHubRig.dylib"
+fi
 for stage in empty other partial both removed restored; do
   folder="$out/$stage"
   if [[ $(uname -s) == Darwin ]]; then
-    swiftc -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
-      native/distribution/ReviewedApp.swift "$folder/Catalog.swift" macos/Runner/MacConversations.swift \
+    ln -s ../libPHubRig.dylib "$folder/libPHubRig.dylib"
+    swiftc -D PHUB_TASK_TEST -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
+      native/distribution/ReviewedApp.swift "$folder/Catalog.swift" macos/Runner/{MacAccount,MacConversations}.swift \
       native/tests/GameMigrations.swift -o "$folder/apple"
     "$folder/apple" "$out" "$stage"
   fi
   if [[ "${PHUB_SKIP_WINDOWS:-0}" != 1 ]]; then
     "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -I"$folder" -isystem "${JSON_INCLUDE:-windows/.cache/include}" \
-      windows/helpers/business/roles.cpp windows/tests/game_migrations.cpp -o "$folder/windows"
+      windows/helpers/business/roles.cpp windows/tests/game_migrations.cpp "${role_libs[@]}" -o "$folder/windows"
     "$folder/windows" "$out/roles.json" "$stage"
     if [[ "$stage" == both ]]; then
       "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -I"$folder" -isystem "${JSON_INCLUDE:-windows/.cache/include}" \
-        windows/helpers/business/{roles,roles_test}.cpp -o "$folder/roles"
+        windows/helpers/business/{roles,roles_test}.cpp "${role_libs[@]}" -o "$folder/roles"
       "$folder/roles"
     fi
   fi

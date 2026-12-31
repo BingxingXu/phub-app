@@ -16,6 +16,21 @@ enum BundledRig {
   static let taskCall = library.flatMap { dlsym($0,"phub_task_call") }.map { unsafeBitCast($0,to:TaskCall.self) }
   static let taskFree = library.flatMap { dlsym($0,"phub_task_free") }.map { unsafeBitCast($0,to:TaskFree.self) }
 
+  typealias VideoOutput = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?,
+      (@convention(c) (UnsafeMutableRawPointer?) -> Int32)?) -> Int32
+  static let videoOutput = library.flatMap { dlsym($0,"phub_video_output") }
+      .map { unsafeBitCast($0,to:VideoOutput.self) }
+
+  static func publishVideo(_ url: URL, _ input: [String:Any]) throws -> Int32 {
+    guard let videoOutput else { throw BusinessError("unavailable") }
+    var request = input
+    request["path"] = url.path
+    let data = try JSONSerialization.data(withJSONObject: request)
+    let flags = data.withUnsafeBytes { videoOutput($0.bindMemory(to: UInt8.self).baseAddress, $0.count, nil, nil) }
+    guard flags != 0 else { throw BusinessError("failed") }
+    return flags
+  }
+
   static func host(_ op: String, _ args: [String: Any]) throws -> [String: Any] {
     var request = args
     request["cmd"] = "hostCore"
@@ -28,6 +43,19 @@ enum BundledRig {
     guard let result = try JSONSerialization.jsonObject(with: Data(bytes: raw, count: strlen(raw))) as? [String: Any],
           result["ok"] as? Bool == true else { throw BusinessError("invalid") }
     return result
+  }
+
+  static func marketURL(_ origin: URL, _ cursor: String?, owner: Bool = false) -> URL? {
+    var args: [String:Any] = ["private":owner]
+    args["cursor"] = cursor
+    guard let plan = try? host("marketRequest", args), let path = plan["path"] as? String,
+          path.hasPrefix(owner ? "/api/host/market/private?" : "/api/host/market?")
+    else { return nil }
+    return URL(string:path, relativeTo:origin)?.absoluteURL
+  }
+
+  static func marketItems(_ page: [String:Any]) -> [[String:Any]]? {
+    (try? host("marketItems", page))?["apps"] as? [[String:Any]]
   }
 
   static func cursor(_ next: Any?, _ visited: Set<String>, _ count: Int, owner: Bool = false) throws -> String? {
@@ -358,8 +386,7 @@ final class MacAccount {
     }
     return ["previewOnly": true, "IMAGES": portraits.values.reduce(0) { $0 + $1.count }]
   }
-  private var directoryRows = [[String: Any]]()
-  private var cursor: String?
+  private var directoryRows = [String: [String: Any]]()
   private var modelCredentials: (owner: String, base: URL, key: String, expires: TimeInterval)?
   private var chatModels = [[String: String]]()
   private func resetDirectory() {
@@ -367,13 +394,12 @@ final class MacAccount {
     portraitGeneration += 1
     portraits.removeAll()
     directoryRows.removeAll()
-    cursor = nil
   }
 
   var pages: [String] {
     var result = ["accountPages", "profile.account"]
     if release != nil { result += ["role.directory", "profile.storage"] }
-    if configured { result += session == nil ? ["login"] : ["profile.profile", "profile.redeem"] }
+    if configured { result += session == nil ? ["login"] : ["profile.profile", "profile.redeem", "profile.auth"] }
     return result
   }
 
@@ -399,6 +425,14 @@ final class MacAccount {
     if page == "login" { return loginPage(args, action: action, completion: done) }
     guard let user = session, let release else { return done(.failure(BusinessError("unauthorized"))) }
     do {
+      if page == "profile.auth" {
+        let plan = try BundledRig.host("grantRequest", args)
+        guard let path = plan["path"] as? String, let method = plan["method"] as? String,
+              let query = plan["query"] as? String else { throw BusinessError("invalid") }
+        var components = URLComponents()
+        components.percentEncodedQuery = query.isEmpty ? nil : query
+        return catalogRequest(path, query: components.queryItems ?? [], signed: true, method: method, completion: done)
+      }
       if page == "profile.profile" && action == "pick" {
         let expected = revision
         return pick { url in
@@ -428,19 +462,11 @@ final class MacAccount {
     }
     let password = args["password"] as? String ?? ""
     if action != "password" {
-      guard let req = tokenRequest(action, ["email":email, "password":password]) else {
-        return completion(.failure(BusinessError("invalid")))
+      request(grant: action, body: ["email":email, "password":password]) { result in
+        completion(result.map { _ in [:] }.mapError {
+          $0.code == "unauthorized" ? BusinessError("auth_rejected") : $0
+        })
       }
-      let generation = revision
-      http.dataTask(with: req) { _, response, error in
-        guard self.revision == generation else { return completion(.failure(BusinessError("account_changed"))) }
-        guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
-          return completion(.failure(BusinessError("offline")))
-        }
-        // A signup response may contain a session. Only explicit login can establish it.
-        if (200..<300).contains(status) { return completion(.success([:])) }
-        completion(.failure(BusinessError(status == 429 ? "rate_limited" : "auth_rejected")))
-      }.resume()
       return
     }
     login(email: email, password: password) { result in
@@ -468,19 +494,20 @@ final class MacAccount {
 
   func token(rejected: String? = nil, _ completion: @escaping TokenReply) {
     guard let current = session else { return completion(.failure(BusinessError("unauthorized"))) }
-    guard let refresh = try? BundledRig.host("refresh", ["expiry":Int64(current.expiry),
-        "now":Int64(Date().timeIntervalSince1970), "force":rejected != nil, "rotated":rejected != current.access])["refresh"] as? Bool else {
+    guard let next = try? BundledRig.host("sessionStep", ["phase":"read","expiry":Int64(current.expiry),
+        "now":Int64(Date().timeIntervalSince1970), "rejected":rejected != nil, "rotated":rejected != current.access,
+        "inflight":!refreshing.isEmpty])["next"] as? String else {
       return completion(.failure(BusinessError("unavailable")))
     }
-    if !refresh {
-      return completion(.success(current.access))
+    switch next {
+    case "use": return completion(.success(current.access))
+    case "join": refreshing.append(completion); return
+    case "refresh": refreshing.append(completion)
+    default: return completion(.failure(BusinessError("failed")))
     }
-    refreshing.append(completion)
-    guard refreshing.count == 1 else { return }
     let generation = revision
     request(grant: "refresh_token", body: ["refresh_token": current.refresh]) { result in
       guard self.revision == generation else { return }
-      if case let .failure(error) = result, error.code == "unauthorized", self.invalidate() { return }
       let listeners = self.refreshing
       self.refreshing.removeAll()
       listeners.forEach { $0(result) }
@@ -523,8 +550,16 @@ final class MacAccount {
       guard error == nil, let response = response as? HTTPURLResponse, let data = data else {
         return completion(.failure(BusinessError("offline")))
       }
-      let status = try? BundledRig.host("authStatus", ["status":response.statusCode])["code"] as? String
-      guard status == "ok" else { return completion(.failure(BusinessError(status ?? "failed"))) }
+      guard let step = try? BundledRig.host("sessionStep", ["phase":"exchange","grant":grant,
+          "status":response.statusCode]) else { return completion(.failure(BusinessError("failed"))) }
+      switch step["next"] as? String {
+      case "discard": return completion(.success(""))
+      case "persist": break
+      case "clear":
+        if self.invalidate() { return }
+        return completion(.failure(BusinessError("unauthorized")))
+      default: return completion(.failure(BusinessError(step["code"] as? String ?? "failed")))
+      }
       guard let next = Self.parse(data, previous: self.session),
             self.save(next) else { return completion(.failure(BusinessError("failed"))) }
       completion(.success(next.access))
@@ -611,6 +646,11 @@ extension MacAccount {
     return request
   }
 
+  private static func refreshRejected(_ status: Int, _ retry: Bool) -> Bool {
+    let step = try? BundledRig.host("sessionStep", ["phase":"authorized","status":status,"attempt": retry ? 0 : 1])
+    return step?["next"] as? String == "refresh"
+  }
+
   private func perform(_ original: URLRequest, page: String, action: String, user: String,
                        revision expected: UUID, retry: Bool, rejected: String? = nil, completion: @escaping PageReply) {
     token(rejected: rejected) { token in
@@ -630,7 +670,7 @@ extension MacAccount {
         guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
           return completion(.failure(BusinessError("offline")))
         }
-        if status == 401 && retry {
+        if Self.refreshRejected(status, retry) {
           return self.perform(original, page: page, action: action, user: user,
                               revision: expected, retry: false, rejected: access, completion: completion)
         }
@@ -784,7 +824,7 @@ extension MacAccount {
   func portrait(_ args: [String: Any], installedHash: String?, completion: @escaping (Data?) -> Void) {
     guard let id = args["id"] as? String else { return completion(nil) }
     let remote = args["page"] as? String == "role.directory"
-    let hash = remote ? directoryRows.first(where: { $0["id"] as? String == id })?["portraitHash"] as? String : installedHash
+    let hash = remote ? directoryRows[id]?["portraitHash"] as? String : installedHash
     guard let hash else { return completion(nil) }
     media(id, hash: hash, voice: false, install: false, offline: !remote, completion: completion)
   }
@@ -793,7 +833,7 @@ extension MacAccount {
     guard let id = args["id"] as? String, session != nil else { return completion(nil) }
     let remote = args["page"] as? String == "role.directory" && args["action"] as? String == "recording"
     let local = args["page"] as? String == "role.edit" && args["action"] as? String == "sample"
-    let hash = remote ? directoryRows.first(where: { $0["id"] as? String == id })?["voiceHash"] as? String : installedHash
+    let hash = remote ? directoryRows[id]?["voiceHash"] as? String : installedHash
     guard remote || local, let hash else { return completion(nil) }
     media(id, hash: hash, voice: true, install: false, offline: local, completion: completion)
   }
@@ -826,24 +866,27 @@ extension MacAccount {
       }
       catalogRequest("newapi-credentials", body: [:], signed: true) { result in
         done(result.flatMap { row in
-          guard let address = row["baseUrl"] as? String, let base = URL(string: address),
-                let secret = row["apiKey"] as? String,
-                base.scheme == "https", base.host != nil, base.user == nil, base.password == nil,
-                base.query == nil, base.fragment == nil, (1...8192).contains(secret.utf8.count),
-                secret.utf8.allSatisfy({ (33...126).contains($0) })
+          guard let plan = try? BundledRig.host("cloudCredentials", row),
+                let address = plan["base"] as? String, let base = URL(string: address),
+                let ttl = plan["ttlSeconds"] as? Int, let secret = row["apiKey"] as? String
           else { return .failure(BusinessError("unavailable")) }
-          self.modelCredentials = (user, base, secret, ProcessInfo.processInfo.systemUptime + 300)
+          self.modelCredentials = (user, base, secret, ProcessInfo.processInfo.systemUptime + Double(ttl))
           return .success(ChatAccess(base: base, key: secret, model: selected))
         })
       }
     }
-    if let selected = model ?? chatModels.first?["id"], !selected.isEmpty { return resolve(selected) }
+    func choice() -> String? {
+      let input: [String:Any] = ["model":model ?? "", "ids":self.chatModels.compactMap { $0["id"] }]
+      return (try? BundledRig.host("chatChoice", input))?["model"] as? String
+    }
+    guard let selected = choice() else { return done(.failure(BusinessError("invalid"))) }
+    if !selected.isEmpty { return resolve(selected) }
     catalogRequest("models", signed: true) { result in
       switch result {
       case .failure(let error): done(.failure(error))
       case .success(let row):
         self.chatModels = row["models"] as? [[String: String]] ?? []
-        guard let first = self.chatModels.first?["id"] else { return done(.failure(BusinessError("unavailable"))) }
+        guard let first = choice(), !first.isEmpty else { return done(.failure(BusinessError("unavailable"))) }
         resolve(first)
       }
     }
@@ -853,16 +896,17 @@ extension MacAccount {
                      select: (String?) throws -> Void, completion: @escaping PageReply) throws {
     guard session != nil, configured else { throw BusinessError("unauthorized") }
     func snapshot(_ name: String, _ id: String?) -> [String: Any] {
-      var result: [String: Any] = ["cloud": true, "cloudModels": chatModels, "engine": name]
+      var result: [String: Any] = ["cloud": true, "cloudModels": chatModels, "cloudRefresh": chatModels.isEmpty, "engine": name]
       result["selected"] = id
       return result
     }
     switch args["action"] as? String {
     case "read": completion(.success(snapshot(engine, selected)))
     case "cloud":
-      guard let id = args["id"] as? String, id.isEmpty || chatModels.contains(where: { $0["id"] == id })
-      else { throw BusinessError("invalid") }
-      let choice = id.isEmpty ? nil : id
+      guard let id = args["id"] as? String else { throw BusinessError("invalid") }
+      let plan = try BundledRig.host("chatChoice", ["save":true, "model":id, "ids":chatModels.compactMap { $0["id"] }])
+      guard plan["deny"] == nil else { throw BusinessError("invalid") }
+      let choice = plan["selection"] as? String
       try select(choice)
       completion(.success(snapshot("cloud", choice)))
     case "cloudList":
@@ -877,26 +921,21 @@ extension MacAccount {
   }
 
   static func parseChatModels(_ rows: [[String: Any]]) -> [[String: String]] {
-    var seen = Set<String>()
-    func recommended(_ row: [String: Any]) -> Bool { (row["tags"] as? [String])?.contains("recommended") == true }
-    return rows.sorted { recommended($0) && !recommended($1) }.compactMap { row in
-      guard ["chat", "vision"].contains(row["type"] as? String ?? ""), (row["enabled"] as? Bool) != false,
-            let id = row["model_id"] as? String, (1...512).contains(id.utf8.count),
-            !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, seen.insert(id).inserted else { return nil }
-      let label = (row["display_name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      return ["id": id, "label": label.isEmpty ? id : String(label.prefix(200))]
-    }
+    let result = try? BundledRig.host("chatModels", ["rows":rows])
+    return result?["models"] as? [[String:String]] ?? []
   }
 
   private func catalogRequest(_ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
-                              signed: Bool, retry: Bool = true, rejected: String? = nil, mediaLimit: Int? = nil, completion: @escaping PageReply) {
+                              signed: Bool, method: String = "GET", retry: Bool = true, rejected: String? = nil, mediaLimit: Int? = nil, completion: @escaping PageReply) {
     let modelAPI = path == "models" || path == "newapi-credentials"
     let route = path == "models" ? "rest/v1/ai_models" :
       (path == "newapi-credentials" ? "functions/v1/newapi-credentials" : "api/host/" + path)
     guard let base = modelAPI ? auth : release, var parts = URLComponents(url: base.appendingPathComponent(route),
       resolvingAgainstBaseURL: false) else { return completion(.failure(BusinessError("unavailable"))) }
     if path == "models" {
-      parts.query = "select=model_id,display_name,type,tags,enabled&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc"
+      guard let query = (try? BundledRig.host("chatCatalog", [:]))?["query"] as? String
+        else { return completion(.failure(BusinessError("unavailable"))) }
+      parts.query = query
     }
     if !query.isEmpty { parts.queryItems = query }
     guard let url = parts.url else { return completion(.failure(BusinessError("invalid"))) }
@@ -909,6 +948,7 @@ extension MacAccount {
       }
       var request = URLRequest(url: url, timeoutInterval: mediaLimit == nil ? 25 : 8)
       request.setValue(mediaLimit == nil ? "application/json" : "*/*", forHTTPHeaderField: "Accept")
+      request.httpMethod = method
       if modelAPI { request.setValue(self.key, forHTTPHeaderField: "apikey") }
       if signed { request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization") }
       if let body {
@@ -921,7 +961,7 @@ extension MacAccount {
         request.setValue("application/zip", forHTTPHeaderField:"Accept")
         RolePackageTransfer { status,bytes in
           guard expected == self.revision else { return completion(.failure(BusinessError("account_changed"))) }
-          if status == 401, retry {
+          if Self.refreshRejected(status, retry) {
             return self.catalogRequest(path,query:query,signed:true,retry:false,rejected:access,mediaLimit:mediaLimit,completion:completion)
           }
           guard let bytes else { return completion(.failure(BusinessError("failed"))) }
@@ -934,8 +974,8 @@ extension MacAccount {
         guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
           return completion(.failure(BusinessError("offline")))
         }
-        if signed && status == 401 && retry {
-          return self.catalogRequest(path, query: query, body: body, signed: true, retry: false, rejected: access, mediaLimit: mediaLimit, completion: completion)
+        if signed && Self.refreshRejected(status, retry) {
+          return self.catalogRequest(path, query: query, body: body, signed: true, method: method, retry: false, rejected: access, mediaLimit: mediaLimit, completion: completion)
         }
         if path == "models", status == 200, let data, data.count <= 2 * 1024 * 1024,
            let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
@@ -956,25 +996,6 @@ extension MacAccount {
     if signed { token(rejected: rejected, send) } else { send(.success("")) }
   }
 
-  private func mergeCatalog(_ result: Result<[String: Any], BusinessError>, ids: [String], labels: Bool) -> Bool {
-    guard case let .success(value) = result, let items = value["items"] as? [[String: Any]] else { return false }
-    for item in items {
-      guard let id = item[labels ? "target_id" : "id"] as? String, ids.contains(id),
-            let index = directoryRows.firstIndex(where: { $0["id"] as? String == id }) else { continue }
-      if labels {
-        var tags = directoryRows[index]["tags"] as? [String] ?? []
-        for tag in (item["tags"] as? [String] ?? []).prefix(40) where !tags.contains(tag) { tags.append(tag) }
-        directoryRows[index]["tags"] = tags
-        directoryRows[index]["category"] = item["category"] as? String
-      } else {
-        directoryRows[index]["liked"] = item["liked"] as? Bool
-        directoryRows[index]["favorite"] = item["favorite"] as? Bool
-        directoryRows[index]["likes"] = item["likes"] as? Int
-      }
-    }
-    return true
-  }
-
   func directory(_ args: [String: Any], installed: [[String: Any]],
                  install: @escaping ([String: Any]) throws -> Void, completion: @escaping PageReply) {
     guard !pageBusy else { return completion(.failure(BusinessError("busy"))) }
@@ -990,11 +1011,11 @@ extension MacAccount {
     }
     if action != "list" {
       guard signed, let id = args["id"] as? String,
-            let index = directoryRows.firstIndex(where: { $0["id"] as? String == id }) else {
+            let entry = directoryRows[id] else {
         return done(.failure(BusinessError("invalid")))
       }
       if action == "avatarPackage" {
-        guard let spec = directoryRows[index]["avatarSpec"] as? [String:Any],
+        guard let spec = entry["avatarSpec"] as? [String:Any],
               let hash = spec["sha256"] as? String else { return done(.failure(BusinessError("invalid"))) }
         return catalogRequest("characters/\(id)/avatar",query:[URLQueryItem(name:"sha256",value:hash)],
                               signed:true,mediaLimit:67108864) { result in
@@ -1005,7 +1026,7 @@ extension MacAccount {
       }
       if action == "install" {
         if installed.contains(where: { $0["id"] as? String == id }) { return done(.success([:])) }
-        var card = directoryRows[index]
+        var card = entry
         card["modelToken"] = args["modelToken"] as? String
         return installMedia(id, card: card) { ok in
           guard self.revision == expected, ok else { return done(.failure(BusinessError("failed"))) }
@@ -1018,17 +1039,18 @@ extension MacAccount {
       }
       return catalogRequest("catalog/reactions", body: ["kind": "role", "ids": [id], "action": action,
         "enabled": enabled], signed: true) { result in
-        guard self.revision == expected, self.mergeCatalog(result, ids: [id], labels: false),
-              self.directoryRows[index][action == "like" ? "liked" : "favorite"] as? Bool == enabled
+        guard self.revision == expected,
+              case let .success(value) = result,
+              let items = value["items"] as? [[String: Any]],
+              let item = items.first(where: { $0["id"] as? String == id })
         else { return done(.failure(BusinessError("failed"))) }
-        let updated = self.directoryRows[index]
-        done(.success(updated.filter { ["liked", "favorite", "likes"].contains($0.key) }))
+        done(.success(item.filter { ["liked", "favorite", "likes"].contains($0.key) }))
       }
     }
-    let more = args["more"] as? Bool == true
+    let cursor = args["cursor"] as? String
     var query = [URLQueryItem(name: "limit", value: "20")]
-    if more {
-      guard let cursor else { return done(.failure(BusinessError("invalid"))) }
+    if let cursor {
+      guard Self.validCardID(cursor) else { return done(.failure(BusinessError("invalid"))) }
       query.append(URLQueryItem(name: "cursor", value: cursor))
     }
     catalogRequest(signed ? "characters" : "characters/catalog", query: query, signed: signed) { result in
@@ -1036,27 +1058,28 @@ extension MacAccount {
       guard case let .success(value) = result, let raw = value["characters"] as? [[String: Any]], raw.count <= 20,
             let cards = try? raw.map(Self.card) else { return done(.failure(BusinessError("failed"))) }
       let ids = cards.compactMap { $0["id"] as? String }
-      if !more { self.resetDirectory() }
-      self.directoryRows.removeAll { ids.contains($0["id"] as? String ?? "") }
-      self.directoryRows += cards
-      self.cursor = (value["nextCursor"] as? String).flatMap { Self.validCardID($0) ? $0 : nil }
-      let finish: (Bool) -> Void = { partial in
-        let rows = self.directoryRows.map { card -> [String: Any] in
-          var row = card
-          row["avatarSpec"] = nil
-          return row
-        }
-        done(.success(["rows": rows, "installedRows":installed, "more": self.cursor != nil, "partial": partial]))
+      var page: [String: Any] = ["rows":cards.map { $0.filter { $0.key != "avatarSpec" } }, "installedRows":installed]
+      page["nextCursor"] = value["nextCursor"] as? String
+      func finish() {
+        guard expected == self.revision else { return done(.failure(BusinessError("account_changed"))) }
+        if cursor == nil { self.resetDirectory() }
+        for (id, card) in zip(ids,cards) { self.directoryRows[id] = card }
+        done(.success(page))
       }
-      if ids.isEmpty { return finish(false) }
+      if ids.isEmpty { return finish() }
+      func add(_ result: Result<[String: Any],BusinessError>, _ key: String) {
+        guard case let .success(data) = result, let items = data["items"] as? [[String:Any]]
+        else { page["partial"] = true; return }
+        page[key] = items
+      }
       let labels = [URLQueryItem(name: "kind", value: "role")] + ids.map { URLQueryItem(name: "id", value: $0) }
       self.catalogRequest("catalog/labels", query: labels, signed: false) { result in
         guard expected == self.revision else { return done(.failure(BusinessError("account_changed"))) }
-        let ok = self.mergeCatalog(result, ids: ids, labels: true)
-        if !signed { return finish(!ok) }
+        add(result, "labels")
+        if !signed { return finish() }
         self.catalogRequest("catalog/reactions", body: ["kind": "role", "ids": ids], signed: true) { reactions in
-          let synced = self.mergeCatalog(reactions, ids: ids, labels: false)
-          finish(!ok || !synced)
+          add(reactions, "reactions")
+          finish()
         }
       }
     }
@@ -1245,7 +1268,7 @@ extension MacAccount {
           guard expected == self.revision, self.session?.access == access else {
             return completion(.failure(BusinessError("account_changed")))
           }
-          if status == 401 && retry { return fetch(false, rejected: access) }
+          if Self.refreshRejected(status, retry) { return fetch(false, rejected: access) }
           guard let bytes else { return completion(.failure(BusinessError("failed"))) }
           completion(.success(["origin":origin,"grant":grant,"content":bytes.base64EncodedString()]))
         }.start(request)

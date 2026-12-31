@@ -44,7 +44,7 @@ internal class BusinessMarket(
             var cursor: String? = null
             while (missing.isNotEmpty()) {
                 ensureOwner()
-                val page = api.market(50, cursor)
+                val page = api.market(cursor)
                 val edit = icons.edit()
                 for (app in page.apps) if (missing.remove(app.id)) {
                     edit.putString("cover:${app.id}", app.artwork?.substringAfter('|', ""))
@@ -120,24 +120,13 @@ internal class BusinessMarket(
     private fun privateEntries(client: HostApiClient): List<HostMarketApp> {
         val user = owner.signedIn ?: return emptyList()
         val accounts = auth ?: return emptyList()
-        fun session(rejected: String? = null): String {
-            ensureOwner()
-            val value = if (rejected == null) accounts.requireSession() else accounts.refreshAfterUnauthorized(rejected)
-            if (value.userId != user) throw BusinessFailure("account_changed")
-            return value.accessToken
-        }
         val result = mutableListOf<HostMarketApp>()
         val seen = mutableSetOf<String>()
         var after: String? = null
-        var token = session()
         do {
-            ensureOwner()
-            val page = try {
-                client.privateMarket(token, after)
-            } catch (e: HostApiException) {
-                if (e.status != 401) throw e
-                token = session(token)
-                client.privateMarket(token, after)
+            val page = accounts.authorized(::ensureOwner) { session ->
+                if (session.userId != user) throw BusinessFailure("account_changed")
+                client.privateMarket(session.accessToken, after)
             }
             ensureOwner()
             result.addAll(page.apps)
@@ -155,7 +144,7 @@ internal class BusinessMarket(
             if (selection != null) {
                 val selected = marketItemById(selection, HostMarketApp::id) { cursor ->
                     ensureOwner()
-                    val page = client.market(50, cursor)
+                    val page = client.market(cursor)
                     page.apps to page.nextCursor
                 } ?: throw BusinessFailure("unavailable")
                 entries[selected.id] = selected
@@ -174,7 +163,7 @@ internal class BusinessMarket(
                 var cursor: String? = null
                 do {
                     ensureOwner()
-                    val page = client.market(50, cursor)
+                    val page = client.market(cursor)
                     page.apps.forEach(::include)
                     cursor = HostCore.next(page, cursors)
                 } while (cursor != null)
@@ -191,8 +180,8 @@ internal class BusinessMarket(
                     .put("digest", record?.buildId).put("wantedDigest", app.buildId)).getBoolean("installed")
                 val valid = app.manifestUrl != null && app.releaseId.isNotBlank() && app.buildId.isNotBlank()
                 mapOf(
-                    "id" to key, "title" to app.name.take(128), "iconUrl" to app.iconUrl,
-                    "kind" to app.kind.wire, "description" to app.description.take(1024),
+                    "id" to key, "inventoryKey" to app.id, "title" to app.name, "iconUrl" to app.iconUrl,
+                    "kind" to app.kind.wire, "description" to app.description,
                     "private" to app.ownerOnly,
                     "installed" to matchesRelease,
                     "available" to valid, "reason" to if (valid) null else "发布信息不可用",
@@ -213,7 +202,7 @@ internal class BusinessMarket(
             val byHandle = store.load(owner.local)
                 .associateBy { handle(it.appId, it.releaseId, it.buildId) }
             byHandle to byHandle.map { (key, record) ->
-                mapOf("id" to key, "title" to record.name, "iconUrl" to icons.getString(record.appId, "").orEmpty(), "bytes" to record.sizeBytes, "verifiedAt" to record.verifiedAt,
+                mapOf("id" to key, "inventoryKey" to record.appId, "title" to record.name, "iconUrl" to icons.getString(record.appId, "").orEmpty(), "bytes" to record.sizeBytes, "verifiedAt" to record.verifiedAt,
                     "available" to (api != null && store.isPresent(record)))
             }
         }

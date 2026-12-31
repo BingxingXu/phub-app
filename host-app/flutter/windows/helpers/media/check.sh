@@ -19,17 +19,18 @@ fi
 "$out/media_danmaku"
 "${CXX:-c++}" "${flags[@]}" ../native/hls/stream_test.cpp -o "$out/media_hls"
 "$out/media_hls" ../android/app/src/androidTest/assets/video-test "$out"
+source ../native/tests/role-runtime.sh
 watch=(tests/media_watch.cpp helpers/business/roles.cpp)
 if [[ -n "${PHUB_TEST_RIG_LIB:-}" ]]; then
-  watch+=(-DPHUB_TEST_RIG=1 -I../../native/rig-runtime "$PHUB_TEST_RIG_LIB")
+  watch+=(-DPHUB_TEST_RIG=1 -I../../native/rig-runtime)
 fi
-"${CXX:-c++}" "${flags[@]}" -pthread "${watch[@]}" -o "$out/media_watch"
+"${CXX:-c++}" "${flags[@]}" -pthread "${watch[@]}" "${role_libs[@]}" -o "$out/media_watch"
 "$out/media_watch"
 timeline=(tests/media_timeline.cpp)
 if [[ -n "${PHUB_TEST_VIDEO_HOOKS_LIB:-}" ]]; then
   timeline+=(-DPHUB_VIDEO_HOOKS=1 -I../../native/service-runtime/video "$PHUB_TEST_VIDEO_HOOKS_LIB")
 fi
-"${CXX:-c++}" "${flags[@]}" "${timeline[@]}" -o "$out/media_timeline"
+"${CXX:-c++}" "${flags[@]}" "${timeline[@]}" "${role_libs[@]}" -o "$out/media_timeline"
 "$out/media_timeline"
 wrapper="${FLUTTER_ROOT:-}/engine/src/flutter/shell/platform/common/client_wrapper"
 codec=("${flags[@]}")
@@ -37,7 +38,7 @@ if [[ -n "${FLUTTER_ROOT:-}" && -f "$wrapper/standard_codec.cc" ]]; then
   codec+=(-DPHUB_MEDIA_FLUTTER_CODEC=1 -isystem "$wrapper/include" -isystem "$wrapper/include/flutter"
           "$wrapper/standard_codec.cc")
 fi
-"${CXX:-c++}" "${codec[@]}" tests/media_authorized.cpp helpers/media/policy.cpp -o "$out/media_authorized"
+"${CXX:-c++}" "${codec[@]}" tests/media_authorized.cpp helpers/media/policy.cpp "${role_libs[@]}" -o "$out/media_authorized"
 "$out/media_authorized"
 if [[ "${PHUB_MEDIA_BENCHMARK:-}" == 1 ]]; then
   : "${PHUB_TEST_VIDEO_HOOKS_LIB:?Use a native release build of the Rust video hooks library}"

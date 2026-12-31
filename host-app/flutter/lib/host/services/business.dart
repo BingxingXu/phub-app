@@ -1,4 +1,8 @@
 import 'dart:async';
+
+import 'chat_recorder.dart';
+import 'market_browser.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
@@ -19,6 +23,7 @@ import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
 import 'local_apps.dart';
 import 'role_chat.dart';
+import 'rig_skill.dart' show RigFailure;
 import 'role_directory.dart';
 import 'speech_api.dart';
 import 'tiny_asr.dart';
@@ -104,6 +109,8 @@ class StoreItem {
       kind = row['kind'] as String?,
       id = row['id'] as String,
       target = row['target'] as String? ?? row['id'] as String,
+      inventoryKey =
+          (row['inventoryKey'] ?? row['target'] ?? row['id']) as String,
       remote = row['remote'] == true,
       title = row['title'] as String,
       description = row['description'] as String? ?? '',
@@ -116,43 +123,55 @@ class StoreItem {
   final LocalEntry? copy;
   final PublicPackage? package;
   final String? iconUrl, kind;
-  final String id, target, title, description;
+  final String id, target, title, description, inventoryKey;
   final bool available, installed, remote, ownerOnly;
   final int bytes, verifiedAt;
   final String? reason;
 }
 
-String businessError(Object e) =>
-    switch (e is PlatformException ? e.code : '') {
-      'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
-      'local_context' => '本地模型上下文过长，请缩短消息或角色提示词。',
-      'local_inference' => '本地模型生成失败，请检查模型后重试。',
-      'vision_missing' => '当前本地模型缺少视觉组件，请安装组件或切换模型。',
-      'microphone' => '请允许使用麦克风后再按住说话。',
-      'record_short' => '说话时间太短，请重试。',
-      'model_missing' => '请先在「我的」中安装模型或切换到可用模型。',
-      'unavailable' => '此设备暂不支持这项功能。',
-      'foreground_required' => '请将 PHub 切回前台后重试。',
-      'score_local_only' => '请切换到小皮并使用本地模型查询服务状态。',
-      'score_grant_required' => '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。',
-      'account_changed' => '账号已变更，请重新打开。',
-      'unauthorized' => '请先登录或重新授权。',
-      'speech_config' => '请填写 HTTPS 地址、模型和所需的音色 ID。',
-      'speech_key' => '请填写 API 密钥，更换地址时必须重新输入。',
-      'speech_storage' => '无法访问设备的安全存储。',
-      'speech_auth' => '语音服务拒绝了密钥，请检查权限。',
-      'speech_limit' => '语音服务额度不足或请求过于频繁。',
-      'speech_file' => '请选择不超过 25 MB 的音频文件。',
-      'speech_failed' => '语音服务请求或播放失败，请检查地址、模型和网络。',
-      'invalid_role_file' => '请选择包含角色名称和提示词的 JSON 文件。',
-      'invalid_service_file' => '请选择含有效服务 ID 的服务清单 JSON 文件。',
-      'invalid_local_app' => '请选择有效的 Lynx 应用包（.bundle 或 .zip）。',
-      'invalid' => '请检查输入或下载内容。',
-      'offline' => '网络不可用，请检查连接后重试。',
-      'busy' => '当前任务正在运行，请先停止。',
-      'cancelled' => '已取消',
-      _ => '操作未完成，请重试。',
-    };
+String businessError(Object e) => switch (e is PlatformException
+    ? e.code
+    : e is RigFailure
+    ? e.code
+    : '') {
+  'payment_required' => '当前模型额度不足，请检查账户或切换模型。',
+  'rate_limited' => '模型请求过于频繁，请稍后重试。',
+  'provider_unavailable' => '模型服务暂不可用，请切换模型或稍后重试。',
+  'custom_http' => '模型服务拒绝了请求，请检查模型设置。',
+  'model' || 'reply_limit' => '模型服务暂不可用，请切换模型或稍后重试。',
+  'timeout' => '模型响应超时，请稍后重试或切换模型。',
+  'empty_reply' => '模型没有返回可显示的内容，请重试或切换模型。',
+  'invalid_endpoint' => '模型地址或凭据无效，请检查模型设置。',
+  'incomplete_reply' => '模型未返回完整回复，请稍后重试。',
+  'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
+  'local_context' => '本地模型上下文过长，请缩短消息或角色提示词。',
+  'local_inference' => '本地模型生成失败，请检查模型后重试。',
+  'vision_missing' => '当前本地模型缺少视觉组件，请安装组件或切换模型。',
+  'microphone' => '请允许使用麦克风后再按住说话。',
+  'record_short' => '说话时间太短，请重试。',
+  'model_missing' => '请先在「我的」中安装模型或切换到可用模型。',
+  'unavailable' => '此设备暂不支持这项功能。',
+  'foreground_required' => '请将 PHub 切回前台后重试。',
+  'score_local_only' => '请切换到小皮并使用本地模型查询服务状态。',
+  'score_grant_required' => '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。',
+  'account_changed' => '账号已变更，请重新打开。',
+  'unauthorized' => '请先登录或重新授权。',
+  'speech_config' => '请填写 HTTPS 地址、模型和所需的音色 ID。',
+  'speech_key' => '请填写 API 密钥，更换地址时必须重新输入。',
+  'speech_storage' => '无法访问设备的安全存储。',
+  'speech_auth' => '语音服务拒绝了密钥，请检查权限。',
+  'speech_limit' => '语音服务额度不足或请求过于频繁。',
+  'speech_file' => '请选择不超过 25 MB 的音频文件。',
+  'speech_failed' => '语音服务请求或播放失败，请检查地址、模型和网络。',
+  'invalid_role_file' => '请选择包含角色名称和提示词的 JSON 文件。',
+  'invalid_service_file' => '请选择含有效服务 ID 的服务清单 JSON 文件。',
+  'invalid_local_app' => '请选择有效的 Lynx 应用包（.bundle 或 .zip）。',
+  'invalid' => '请检查输入或下载内容。',
+  'offline' => '网络不可用，请检查连接后重试。',
+  'busy' => '当前任务正在运行，请先停止。',
+  'cancelled' => '已取消',
+  _ => '操作未完成，请重试。',
+};
 
 /// Never reuse a previous owner’s
 /// handles, in-memory messages or pending operations across an identity change.
@@ -162,10 +181,13 @@ class Business extends ChangeNotifier {
     this.createChatTurn = RoleChatTurn.new,
     this.createTransport = RoleTransport.new,
     this.createStore,
-  }) : _port = channel ?? const MethodChannel('phub/business/v1') {
+    ChatRecorder? recorder,
+  }) : _recorder = recorder ?? ChatRecorder(),
+       _port = channel ?? const MethodChannel('phub/business/v1') {
     _port.setMethodCallHandler(_incoming);
   }
   final MethodChannel _port;
+  final ChatRecorder _recorder;
   final RoleChatTurn Function() createChatTurn;
   final RoleTransport Function() createTransport;
   RoleChatTurn? _agent;
@@ -241,7 +263,12 @@ class Business extends ChangeNotifier {
       if (_replaying != null) await stopVoice();
       if (owner != scope || key != selected) return false;
       error = null;
-      return await _call<bool>('startRecording', _target(key));
+      final started = await _recorder.start();
+      if (started && (_closed || owner != scope || key != selected)) {
+        await cancelRecording();
+        return false;
+      }
+      return started;
     } catch (e) {
       if (owner == scope && key == selected) {
         error = businessError(e);
@@ -251,13 +278,13 @@ class Business extends ChangeNotifier {
     }
   }
 
-  Future<int> recordingLevel() => _call<int>('recordingLevel');
+  Future<int> recordingLevel() async => _recorder.peak;
 
   Future<void> cancelRecording() async {
     try {
-      await _call<bool>('cancelRecording');
+      await _recorder.cancel();
     } on PlatformException {
-      // The native lifecycle also stops capture on pause or account change.
+      // The recording session is discarded even if hardware teardown fails.
     }
   }
 
@@ -300,10 +327,10 @@ class Business extends ChangeNotifier {
         api == _transcriber;
     _update();
     try {
-      final clip = await _call<Map>('finishRecording');
+      final clip = await _recorder.finish();
       if (!current()) return;
       if (config != null && (!await confirm(config.base) || !current())) return;
-      final wav = clip['wav'] as Uint8List;
+      final wav = clip.wav;
       final text = (await recognizeRecording(
         wav,
         api,
@@ -317,7 +344,7 @@ class Business extends ChangeNotifier {
       } else {
         await send(
           text,
-          recording: clip['token'] as String,
+          recording: clip.token,
           wav: wav,
           durationMs: (wav.length - 44) ~/ 32,
         );
@@ -347,13 +374,10 @@ class Business extends ChangeNotifier {
   Future<String?> tryTinyAsr() async {
     if (_importing || transcribing) return null;
     final owner = scope;
-    final native = _nativePicker;
     _importing = true;
     String path = '';
     try {
-      path = native
-          ? await _call<String>('localApps.pick', {'audio': true})
-          : await LocalApps.selectAudio();
+      path = await LocalApps.selectAudio();
       if (path.isEmpty || scope != owner || _closed) return null;
       await TinyAsr.install(speech.language);
       final result = await TinyAsr.recognize(
@@ -364,11 +388,10 @@ class Business extends ChangeNotifier {
       return result.isEmpty ? '没有识别到语音。' : result;
     } finally {
       _importing = false;
-      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
+      if (path.isNotEmpty) await LocalApps.discardPickerCopy(path);
     }
   }
 
-  bool _nativePicker = false;
   bool _importing = false;
 
   Future<List<LocalEntry>> localEntries() async {
@@ -388,13 +411,10 @@ class Business extends ChangeNotifier {
   Future<Map<String, dynamic>?> pickManifest({required bool role}) async {
     if (_importing || !ready) return null;
     final owner = scope;
-    final native = _nativePicker;
     String path = '';
     _importing = true;
     try {
-      path = native
-          ? await _call<String>('localApps.pick', {'json': true})
-          : await LocalApps.select(json: true);
+      path = await LocalApps.select(json: true);
       if (path.isEmpty || owner != scope || _closed) return null;
       final file = File(path);
       if (await file.length() > 262144) throw const FormatException();
@@ -413,7 +433,7 @@ class Business extends ChangeNotifier {
       );
     } finally {
       _importing = false;
-      if (native && path.isNotEmpty) await LocalApps.discardPickerCopy(path);
+      if (path.isNotEmpty) await LocalApps.discardPickerCopy(path);
     }
   }
 
@@ -421,7 +441,6 @@ class Business extends ChangeNotifier {
     if (_importing) return null;
     final identity = scope;
     final owner = _localOwner;
-    final native = _nativePicker;
     bool current() => !_closed && scope == identity && _localOwner == owner;
     if (!ready || !current() || owner.isEmpty) {
       throw PlatformException(code: 'unavailable');
@@ -429,9 +448,7 @@ class Business extends ChangeNotifier {
     _importing = true;
     String path = '';
     try {
-      path = native
-          ? await _call<String>('localApps.pick')
-          : await LocalApps.select();
+      path = await LocalApps.select();
       if (path.isEmpty || !current()) return null;
       final library = await LocalApps.forOwner(owner);
       if (!current()) return null;
@@ -442,7 +459,7 @@ class Business extends ChangeNotifier {
       throw PlatformException(code: 'invalid_local_app');
     } finally {
       _importing = false;
-      if (native && path.isNotEmpty) {
+      if (path.isNotEmpty) {
         await LocalApps.discardPickerCopy(path);
       }
     }
@@ -458,7 +475,12 @@ class Business extends ChangeNotifier {
     }
 
     check();
-    if (remove) return library.remove(entry);
+    if (remove) {
+      await library.remove(entry);
+      check();
+      if (entry.project != null) _retireMarket();
+      return;
+    }
     final args = await library.launch(entry);
     check();
     if (!await _call<bool>('localApps.open', args)) {
@@ -637,6 +659,11 @@ class Business extends ChangeNotifier {
     return row;
   }
 
+  final _deviceInstall = ServiceApproval();
+  final _devicePages = ServicePages(
+    const String.fromEnvironment('PHUB_RETIRED_DEVICE_ID'),
+    scoped: true,
+  );
   bool get usesServiceInventory =>
       supports('builtInServices') || supports('serviceCatalog');
 
@@ -677,7 +704,14 @@ class Business extends ChangeNotifier {
           'connected': supports('videoPreparation'),
         },
       ],
-      for (final item in scoreRows.cast<Map>()) {...item, 'builtIn': true},
+      for (final item in scoreRows.cast<Map>())
+        {
+          ...item,
+          'builtIn': true,
+          if (item['running'] is bool)
+            'description':
+                "v${item['version']} · API ${item['apiVersion']} · ${item['running'] ? '运行中' : '已停止'}",
+        },
       ...result['items'] as List,
     ];
     return result;
@@ -685,6 +719,7 @@ class Business extends ChangeNotifier {
 
   // The committing adapter still verifies its on-disk revision. Prevent a
   // second editor or chat turn from using the same uncommitted snapshot.
+  var _roleDirectory = RoleDirectory();
   final _roleWrites = <String>{};
   Future<Map<String, dynamic>> _writeRole(Map<String, Object?> args) async {
     final owner = scope;
@@ -789,10 +824,71 @@ class Business extends ChangeNotifier {
     return result;
   }
 
+  final _browser = MarketBrowser();
+  Future<Map<String, dynamic>> openMarket(String tab) {
+    final owner = scope;
+    return _browser.open(tab, signedIn, (next) async {
+      if (owner != scope || !supports('webMarket')) {
+        throw PlatformException(code: 'account_changed');
+      }
+      return Map<String, dynamic>.from(
+        await _call<Map>('webMarket', {'tab': next}),
+      );
+    });
+  }
+
+  Future<void> cancelMarketLogin() async {
+    await _call<Map>('webMarket', {'action': 'cancelLogin'});
+  }
+
   Future<Map<String, dynamic>> androidCall(
     String method,
     Map<String, Object?> args,
   ) async {
+    if (method == 'hostManagement' &&
+        args['page'] == 'serviceCatalog' &&
+        supports('androidPlugins')) {
+      final action = args['action'];
+      if (args.containsKey('scope') || args.containsKey('cursor')) {
+        throw PlatformException(code: 'invalid');
+      }
+      if (action == 'cancel') {
+        _deviceInstall.revoke();
+        _devicePages.clear();
+      } else if (!signedIn) {
+        throw PlatformException(code: 'unauthorized');
+      } else if (action == 'install') {
+        if (!_deviceInstall.consume(args['id'])) {
+          throw PlatformException(code: 'service_invalid');
+        }
+      } else {
+        _deviceInstall.revoke();
+      }
+      final generation = _deviceInstall.generation;
+      final cursor = action == 'catalog' || action == 'more'
+          ? _devicePages.cursor(action as String)
+          : null;
+      final result = Map<String, dynamic>.from(
+        await _call<Map>(
+          method,
+          cursor == null
+              ? args
+              : {
+                  'page': 'serviceCatalog',
+                  'action': 'catalog',
+                  if (cursor.isNotEmpty) 'cursor': cursor,
+                },
+        ),
+      );
+      if (generation != _deviceInstall.generation) {
+        throw PlatformException(code: 'cancelled');
+      }
+      if (cursor != null) return _devicePages.accept(cursor, result);
+      if (action == 'resolve' || action == 'resolveMarket') {
+        _deviceInstall.offer(result['ticket'] as String);
+      }
+      return result;
+    }
     if (method == 'hostManagement' &&
         usesServiceInventory &&
         !args.containsKey('scope')) {
@@ -862,6 +958,29 @@ class Business extends ChangeNotifier {
         _sharedLexicon) {
       return _lexiconSettings(args);
     }
+    if (method == 'hostRoles' && page == 'roles' && args['action'] == 'list') {
+      final inventory = await _call<Map>(method, args);
+      return {
+        ...Map<String, dynamic>.from(inventory),
+        'rows': [
+          for (final row in (inventory['rows'] as List).cast<Map>())
+            {
+              ...Map<String, dynamic>.from(row),
+              'local': true,
+              'editable': row['editable'] != false && row['builtin'] != true,
+            },
+        ],
+      };
+    }
+    if (method == 'hostRoles' &&
+        args['page'] == 'role.directory' &&
+        const {'list', 'like', 'favorite'}.contains(args['action'])) {
+      return _roleDirectory.handle(
+        args,
+        signedIn,
+        (request) => _call<Map>(method, request),
+      );
+    }
     if (method == 'hostRoles' &&
         const {
           'save',
@@ -892,22 +1011,6 @@ class Business extends ChangeNotifier {
       }
       return Map<String, dynamic>.from(result);
     }
-    if (method == 'hostManagement' &&
-        args['page'] == 'devices' &&
-        supports('bleProbe') &&
-        !supports('androidPlugins')) {
-      final owner = scope;
-      final result = await _catalog.devices.handle(args, (data) {
-        if (owner != scope || _closed) {
-          throw PlatformException(code: 'account_changed');
-        }
-        return _call<Map>(method, data);
-      });
-      if (owner != scope || _closed) {
-        throw PlatformException(code: 'account_changed');
-      }
-      return Map<String, dynamic>.from(result);
-    }
     if (method == 'hostSettings' && args['page'] == 'profile.videos') {
       return videos.call(args);
     }
@@ -916,11 +1019,6 @@ class Business extends ChangeNotifier {
         args['page'] == 'services' &&
         result['items'] is List) {
       result['items'] = serviceInventory((result['items'] as List).cast<Map>());
-    }
-    if (method == 'hostRoles' &&
-        args['page'] == 'role.directory' &&
-        args['action'] == 'list') {
-      return roleDirectory(result);
     }
     return result;
   }
@@ -1202,6 +1300,7 @@ class Business extends ChangeNotifier {
   MethodChannel _transport(String method, Map<String, Object?> data) {
     if (!supports('androidPlugins')) return _port;
     return switch ((method, data['page'])) {
+      ('webMarket', _) => const MethodChannel('phub/market-browser/v1'),
       ('hostManagement', _) => const MethodChannel('phub/device/v1'),
       ('hostSettings', 'profile.network') => const MethodChannel(
         'phub/network/v1',
@@ -1228,9 +1327,6 @@ class Business extends ChangeNotifier {
       data,
     ).invokeMethod<T>(method, {'scope': owner, ...data});
     if (_closed || owner != scope) {
-      if (method == 'localApps.pick' && value is String && value.isNotEmpty) {
-        await LocalApps.discardPickerCopy(value);
-      }
       throw PlatformException(code: 'account_changed');
     }
     if (value == null) throw PlatformException(code: 'failed');
@@ -1268,7 +1364,6 @@ class Business extends ChangeNotifier {
             createStore?.call(owner, directory) ??
             (storageKey.isEmpty ? null : ChatStore(owner, directory));
       }
-      _nativePicker = s['localAppsOwner'] is String;
       _localOwner =
           s['localAppsOwner'] as String? ?? LocalApps.storageOwner(storageKey);
       if (speech.owner != _localOwner) {
@@ -1359,6 +1454,9 @@ class Business extends ChangeNotifier {
   }
 
   void _reset({bool keepDrafts = false}) {
+    _devicePages.clear();
+    _roleDirectory = RoleDirectory();
+    unawaited(cancelRecording());
     _ble?.dispose();
     _ble = null;
     _videoQueue?.close();
@@ -1373,18 +1471,17 @@ class Business extends ChangeNotifier {
     if (_replaying != null) unawaited(stopVoice());
     _clearAgent();
     if (busy) unawaited(_stop(_turn!));
+    _deviceInstall.revoke();
     _catalog.cancel();
     speech = SpeechPreferences('');
     playback.stop();
     _transcriber?.close();
     _transcriber = null;
-    _nativePicker = false;
     _store = null;
     _chatVersion = 0;
     _localOwner = storageKey = scope = name = model = roleId = '';
     streaming.clear();
-    _marketReads.clear();
-    _marketRows.clear();
+    _retireMarket();
     _listedReplays.clear();
     _accountPolicy.reset();
     _memoryOffers.clear();
@@ -2208,7 +2305,14 @@ class Business extends ChangeNotifier {
     _importing = true;
     try {
       final library = await LocalApps.forOwner(owner);
-      return await library.download(item.package!, item.title, current);
+      if (!current()) throw PlatformException(code: 'account_changed');
+      if (!identical(_marketItem(false, item.id), item) || item.ownerOnly) {
+        throw PlatformException(code: 'stale_entry');
+      }
+      final result = await library.download(item.package!, item.title, current);
+      if (!current()) throw PlatformException(code: 'account_changed');
+      _retireMarket();
+      return result;
     } finally {
       _importing = false;
     }
@@ -2369,6 +2473,13 @@ class Business extends ChangeNotifier {
     return target;
   }
 
+  // Platform leases and release handles can change together on a successful
+  // install. A racing read must not restore the superseded download handle.
+  void _retireMarket() {
+    _marketReads.clear();
+    _marketRows.clear();
+  }
+
   Future<bool> changeItem(bool remove, String id) async {
     final item = _marketItem(remove, id);
     if (item.ownerOnly ||
@@ -2377,19 +2488,14 @@ class Business extends ChangeNotifier {
         (!remove && !item.available)) {
       throw PlatformException(code: 'unavailable');
     }
-    final key = (scope, id);
+    final key = (scope, item.inventoryKey);
     if (!_marketWrites.add(key)) throw PlatformException(code: 'busy');
     try {
       final changed = await _call<bool>(remove ? 'remove' : 'download', {
         'id': id,
       });
       if (changed) {
-        // No in-flight snapshot can describe the newly committed records.
-        _marketReads.clear();
-        _marketRows[remove] = [
-          for (final row in _marketRows[remove] ?? const <StoreItem>[])
-            if (row.id != id) row,
-        ];
+        _retireMarket();
       }
       return changed;
     } finally {
@@ -2402,12 +2508,12 @@ class Business extends ChangeNotifier {
       return ((await _servicePage('list', null))['items'] as List).cast<Map>();
     }
     final owner = scope;
-    final rows = !services && supports('sharedBle')
+    final rows = !services
         ? ((await _radio.snapshot())['items'] as List)
               .cast<Map>()
               .where((row) => row['remembered'] == true)
               .toList()
-        : (await _call<List>(services ? 'services' : 'devices')).cast<Map>();
+        : (await _call<List>('services')).cast<Map>();
     if (services) return serviceInventory(rows);
     if (supports('bleProbe') && signedIn && supports('serviceCatalog')) {
       await _catalog.devices.decorate(rows);
@@ -2422,6 +2528,7 @@ class Business extends ChangeNotifier {
       _call<bool>('verifyLaunch', {'id': id});
   @override
   void dispose() {
+    unawaited(cancelRecording());
     _ble?.dispose();
     _videoQueue?.close();
     if (score != null) unawaited(scoreAction('close').catchError((_) {}));

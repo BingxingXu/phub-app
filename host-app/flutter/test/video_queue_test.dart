@@ -88,6 +88,16 @@ void main() {
     final denied = await read();
     expect(denied['pendingAnalysis'], isNull);
     expect(denied['interruptedAnalysis'], isTrue);
+    for (final stale in [
+      'truncated',
+      {'selected': ['voices'], 'selectedDigests': {'voices': 'changed'}},
+      {'selected': ['builtin.preparation']},
+    ]) {
+      clip['pendingAnalysis'] = stale;
+      final row = await read();
+      expect(row['pendingAnalysis'], isNull);
+      expect(row['interruptedAnalysis'], isTrue);
+    }
   });
 
   test('shared track presentation resolves digests and hides stale recovery during preparation', () async {

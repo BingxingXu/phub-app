@@ -140,6 +140,27 @@ internal class HostServiceInstaller(
         )
     }
 
+    // Use the same decision for the preview and the actual transaction. Never
+    // expose the session token, raw download URL or worker capabilities to FFI.
+    fun requireRelease(manifest: ServiceManifest, expectation: ServiceInstallExpectation,
+                       requested: String, authenticated: Boolean, now: Long = clock()) {
+        fun HostPolicyAdmission.wireName() = name.lowercase().replace('_','-')
+        val expected = JSONObject().put("serviceId",expectation.serviceId)
+            .put("releaseId",expectation.releaseId).put("buildId",expectation.buildId)
+            .put("version",expectation.resolvedVersion).put("apiVersion",expectation.apiVersion)
+            .put("admission",expectation.admission?.wireName())
+        val actual = JSONObject().put("serviceId",manifest.serviceId)
+            .put("releaseId",manifest.releaseId).put("buildId",manifest.buildId)
+            .put("version",manifest.version).put("apiVersion",manifest.apiVersion)
+            .put("admission",manifest.policy.admission.wireName())
+        val code = HostCore.call("serviceRelease",JSONObject().put("expected",expected).put("actual",actual)
+            .put("requested",requested).put("range",expectation.versionRange)
+            .put("verified",expectation.admissionVerified).put("authenticated",authenticated)
+            .put("state",manifest.policy.state.name.lowercase()).put("now",now)
+            .put("until",manifest.policy.validUntilEpochMs)).getString("code")
+        if (code != "ok") throw HostServiceException(code,"service release is not installable")
+    }
+
     /**
      * Installs the exact release described by [manifest] and [expectation]. The expectation
      * is mandatory: it carries the build-declared range/API/build id, so a resolved release
@@ -155,35 +176,8 @@ internal class HostServiceInstaller(
         requireAccount(accountId)
         cancellation?.check()
         HostServicePolicy.requireApiSupported(androidApi)
-        HostServiceInstallAdmission.requireCompatible(
-            expectation,
-            manifest.serviceId,
-            manifest.releaseId,
-            manifest.buildId,
-            manifest.version,
-            manifest.apiVersion,
-        )
-        HostServiceInstallAdmission.requireInstallable(manifest.policy, expectation)
-        if (manifest.policy.admission != HostPolicyAdmission.PUBLIC && accessToken.isEmpty()) {
-            throw HostServiceException(
-                "permission_denied",
-                "restricted service admission requires an authenticated manifest fetch",
-            )
-        }
-        when (manifest.policy.state) {
-            HostServicePolicyState.REVOKED ->
-                throw HostServiceException("service_revoked", "service release is revoked")
-
-            HostServicePolicyState.WITHDRAWN ->
-                throw HostServiceException("service_unavailable", "service release is withdrawn")
-
-            HostServicePolicyState.ACTIVE -> Unit
-        }
         val now = clock()
-        val validUntil = manifest.policy.validUntilEpochMs
-        if (validUntil != null && now > validUntil) {
-            throw HostServiceException("policy_expired", "service policy has expired")
-        }
+        requireRelease(manifest,expectation,expectation.serviceId,accessToken.isNotEmpty(),now)
         if (manifest.runtimeAbi != HostServiceManifestPolicy.RUNTIME_ABI || manifest.minAndroidApi > androidApi) {
             throw HostServiceException("host_incompatible", "service runtime is not compatible with this host")
         }

@@ -490,7 +490,26 @@ val compileImageSources = tasks.register<Sync>("prepareLynxImageSources") {
 tasks.matching { it.name == "preCommunityDebugBuild" }.configureEach {
     dependsOn(demoAssets)
 }
+// Direct Gradle builds can bypass prepare.sh and pick up a pre-FFI JNI library.
+val llamaSdk = androidComponents.sdkComponents.sdkDirectory
+val verifyRigLlama = tasks.register("verifyRigLlama") {
+    val library = file("src/main/jniLibs/arm64-v8a/libphub_llm.so")
+    inputs.file(library)
+    doLast {
+        val bin = llamaSdk.get().asFile.resolve("ndk/27.0.12077973/toolchains/llvm/prebuilt")
+        val nm = bin.listFiles().orEmpty().flatMap { root ->
+            listOf(root.resolve("bin/llvm-nm"), root.resolve("bin/llvm-nm.exe"))
+        }.firstOrNull { it.isFile } ?: error("Cannot locate llvm-nm in $bin")
+        val probe = ProcessBuilder(nm.path, "-D", "--defined-only", library.path)
+            .redirectErrorStream(true).start()
+        val symbols = probe.inputStream.bufferedReader().use { it.readText() }
+        check(probe.waitFor() == 0 && symbols.lineSequence().any { it.endsWith(" T phub_llama_v2") }) {
+            "Rust role chat requires phub_llama_v2. Run bash build-llama.sh in flutter/android."
+        }
+    }
+}
 tasks.named("preBuild").configure {
+    dependsOn(verifyRigLlama)
     dependsOn(hostSources, compileImageSources, commonAssets, miniGameAssets)
     if (legacyPolicy.isFile) dependsOn(legacyResources)
     if (phaserReviewedRelease) dependsOn(reviewedResources)

@@ -30,7 +30,11 @@ class PrivateMarketTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(json.toResponseBody()).build()
         }.build()
-        val client = HostApiClient(origin, transport, transport::newCall)
+        val client = HostApiClient(origin, transport, transport::newCall) { op, input ->
+            if (op == "marketItems") input else org.json.JSONObject().put("path",
+                if (input.getBoolean("private")) "/api/host/market/private?limit=50&after=$id"
+                else "/api/host/market?limit=50")
+        }
         val public = client.market().apps.single()
         val privateApp = client.privateMarket("sample", id).apps.single()
         assertFalse(public.ownerOnly)

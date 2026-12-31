@@ -48,7 +48,14 @@ internal class BusinessChannel(
     private val webMarket = HostWebMarket(activity, owner, auth, ::current)
     private val inventory = BusinessInventory(activity.applicationContext, owner.local, scope.id)
 
-    init { channel.setMethodCallHandler(this) }
+    private val browser = MethodChannel(messenger, "phub/market-browser/v1")
+    init {
+        channel.setMethodCallHandler(this)
+        browser.setMethodCallHandler { call, result ->
+            if (call.method == "webMarket") dispatch(call, result, browserOnly = true)
+            else result.notImplemented()
+        }
+    }
 
     // HostChannel watches account changes and synchronously disposes us on the main
     // thread. Check storage on both sides of each asynchronous operation.
@@ -206,9 +213,12 @@ internal class BusinessChannel(
         if (action != "list") {
             val row = archive.replays().singleOrNull { it.game == args["id"] } ?: throw BusinessFailure("stale_entry")
             if (!sameOwner()) throw BusinessFailure("account_changed")
-            when (action) {
-                "delete" -> archive.deleteReplay(row.game, args["also"] == true)
-                "read" -> {
+            val plan = HostCore.call("replayAction", org.json.JSONObject().put("action", action)
+                .put("finished", true).put("also", args["also"] == true))
+            when (plan.getString("next")) {
+                "delete" -> archive.deleteReplay(row.game, plan.getBoolean("dropMemory"))
+                "page" -> {
+                    if (action != "read") throw BusinessFailure("invalid")
                     val page = HostCore.call("replay", org.json.JSONObject().put("events", row.steps)
                         .put("outcome", row.result).put("step", args["step"]))
                     val evidence = page.getJSONArray("evidence")
@@ -224,7 +234,10 @@ internal class BusinessChannel(
         })
     }
 
-    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) =
+        dispatch(call, result, browserOnly = false)
+
+    private fun dispatch(call: MethodCall, result: MethodChannel.Result, browserOnly: Boolean) {
         val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
         val session = store.load()
         if (!scope.accepts(session?.userId, call.method, args["scope"], session?.loginId)) {
@@ -232,27 +245,24 @@ internal class BusinessChannel(
         }
         activity.lifecycleScope.launch {
             try {
-                val value: Any = when (call.method) {
+                val value: Any = if (browserOnly) webMarket.call(args) else when (call.method) {
                     "state" -> state()
-                    "localApps.pick" -> localApps.pick(args["json"] == true, args["audio"] == true)
                     "localApps.open" -> localApps.open(args)
                     "hostAvatar" -> avatar(args)
                     "logout" -> signOut()
                     "hostScanner" -> scanner.call(args)
-                    "webMarket" -> webMarket.call(args)
                     "hostAccount" -> accounts.call(args)
                     "hostRoles" -> roleEditor.call(args)
                     "hostSettings" -> settings.call(args)
                     "hostManagement" -> if (args["page"] == "apps.replays") {
                         withContext(Dispatchers.IO) { replayPage(args) }
                     } else manager.call(args)
-                    "devices", "services" -> withContext(Dispatchers.IO) {
+                    "services" -> withContext(Dispatchers.IO) {
                         if (!sameOwner()) throw BusinessFailure("account_changed")
-                        if (call.method == "devices") inventory.devices() else inventory.services()
+                        inventory.services()
                     }
                     "installedIcons", "market", "openPrivate", "download", "downloads", "remove" -> market.call(call.method, args)
                     "roleData", "modelAccess", "cancel", "stopVoice", "speakText",
-                    "startRecording", "finishRecording", "recordingLevel", "cancelRecording",
                     "pickChatImage", "discardChatImage", "settings", "installModel" ->
                         chat.call(call.method, args)
                     else -> return@launch result.notImplemented()
@@ -280,9 +290,9 @@ internal class BusinessChannel(
         if (disposed) return
         disposed = true
         scope.close()
+        browser.setMethodCallHandler(null)
         channel.setMethodCallHandler(null)
         scanner.dispose()
-        localApps.dispose()
         settings.dispose()
         roleEditor.dispose()
         manager.dispose()

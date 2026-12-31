@@ -186,3 +186,25 @@ Java_com_mydeepdesign_phub_RigTaskNative_call(JNIEnv *env, jobject, jbyteArray i
     release(reply);
     return result;
 }
+
+namespace {
+struct OutputProbe { JNIEnv *env; jobject probe; jmethodID active; };
+int outputActive(void *opaque) {
+    auto &probe = *static_cast<OutputProbe *>(opaque);
+    return probe.env->CallBooleanMethod(probe.probe, probe.active) && !probe.env->ExceptionCheck();
+}
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_mydeepdesign_phub_RigTaskNative_videoOutput(JNIEnv *env, jobject, jbyteArray input, jobject probe) {
+    if (!rigLibrary()) return 0;
+    static auto publish = reinterpret_cast<decltype(&phub_video_output)>(dlsym(rigLibrary(), "phub_video_output"));
+    auto data = bytes(env, input, 40 * 1024 * 1024);
+    if (!publish || data.empty() || env->ExceptionCheck()) return 0;
+    if (!probe) return publish(data.data(), data.size(), nullptr, nullptr);
+    auto cls = env->GetObjectClass(probe);
+    if (!cls) return 0;
+    OutputProbe check{env, probe, env->GetMethodID(cls, "active", "()Z")};
+    if (!check.active || env->ExceptionCheck()) return 0;
+    return publish(data.data(), data.size(), &check, outputActive);
+}

@@ -91,7 +91,7 @@ xcrun vtool -show-build "$out/Runner" | grep -E 'platform IOS$'
 xcrun otool -L "$out/Runner" | grep -F '@rpath/Flutter.framework/Flutter'
 xcrun otool -L "$out/Runner" | grep -F '@rpath/PHubRig.framework/PHubRig'
 symbols=$(xcrun nm -gU "$out/PHubRig.framework/PHubRig")
-for symbol in PHHasRig PHRunLocal PHBenchmark PHRunScore phub_game_run PHHasVision phub_godot_init phub_godot_command phub_godot_poll phub_godot_reset phub_task_call phub_task_free phub_provider phub_rig_run phub_rig_coach; do
+for symbol in PHHasRig PHRunLocal PHBenchmark PHRunScore phub_game_run PHHasVision phub_godot_init phub_godot_command phub_godot_poll phub_godot_reset phub_task_call phub_task_free phub_video_output phub_provider phub_rig_run phub_rig_coach; do
   grep -E " _$symbol$" <<< "$symbols"
 done
 if [[ -n ${PHUB_IOS_LLAMA_LIB:-} ]]; then

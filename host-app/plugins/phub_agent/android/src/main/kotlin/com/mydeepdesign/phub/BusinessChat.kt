@@ -92,7 +92,6 @@ internal class BusinessChat(
         } finally { picking = null }
     }
 
-    private val recorder = ChatRecorder(activity)
     private var active: AccessRequest? = null
     private val settingsLock = Mutex()
     var avatar: AvatarTexture? = null
@@ -152,7 +151,6 @@ internal class BusinessChat(
             "capabilities" to buildList {
                 add("voice")
                 add("replayVoice")
-                add("recordChatVoice")
                 add("chatScene")
                 add("allConversations")
                 add("pickChatImage")
@@ -244,7 +242,6 @@ internal class BusinessChat(
 
     override fun onPause(owner: LifecycleOwner) {
         avatar?.running = false
-        recorder.cancel()
         stop()
     }
 
@@ -256,7 +253,6 @@ internal class BusinessChat(
         avatar = null
         picking?.cancel()
         picker.unregister()
-        recorder.dispose()
         attachment = null
         active?.call?.cancel()
         stop()
@@ -268,16 +264,6 @@ internal class BusinessChat(
         checkOwner()
         return try {
             when (method) {
-                "startRecording" -> {
-                    requireIdle()
-                    stop()
-                    withContext(Dispatchers.IO) { role(args) }
-                    checkOwner()
-                    recorder.start()
-                }
-                "recordingLevel" -> recorder.level()
-                "finishRecording" -> recorder.finish()
-                "cancelRecording" -> { recorder.cancel(); true }
                 "roleData" -> withContext(Dispatchers.IO) { roleData(args) }
                 "modelAccess" -> modelAccess(args)
                 "speakText" -> speakText(args)
@@ -396,25 +382,38 @@ internal class BusinessChat(
         active = request
         try {
             return withContext(Dispatchers.IO) {
+                val selected = preferences.getString("model-$account", null)
                 fun verify() {
                     checkOwner()
                     if (request.call.isCancelled) throw HostChatCancelledException()
                     if (HostOwner.read(activity) != owner) throw BusinessFailure("account_changed")
-                    selectedEngine(args)
+                    if (selectedEngine(args) == "cloud" && selected != preferences.getString("model-$account", null)) {
+                        throw HostChatCancelledException()
+                    }
                     val current = role(args)
                     if (args["revision"] != revision(current, rolePromptEdit(activity, account, current.id))) {
                         throw HostChatCancelledException()
                     }
                 }
                 verify()
-                val card = role(args)
-                val result = if (args["engine"] == "local") {
+                val catalog = owner.signedIn?.takeIf { engine() == "cloud" && selected.isNullOrBlank() }?.let { user ->
+                    CloudCatalog.decode(preferences.getString(CloudCatalog.key(user,false),null))
+                        .takeIf { it.fresh(System.currentTimeMillis()) }
+                }
+                val plan = HostCore.call("modelAccess", org.json.JSONObject()
+                    .put("ids",catalog?.let { org.json.JSONArray(it.models.map { m -> m.first }) })
+                    .put("requested", args["engine"]).put("engine", engine())
+                    .put("role", role(args).id).put("signedIn", cloud)
+                    .put("model", selected)
+                    .put("refresh", args["refresh"] == true))
+                if (plan.has("deny")) throw BusinessFailure(plan.getString("deny"))
+                val result = if (plan.getString("source") == "local") {
                     val model = installed() ?: throw BusinessFailure("model_missing")
                     val projector = if (args["hasImage"] == true)
                         model.spec.projector?.file(activity) ?: throw BusinessFailure("vision_missing")
                     else null
                     model.spec.verifiedAccess(model.file, projector)
-                } else remoteAccess(args, card, request.call)
+                } else remoteAccess(plan, request.call)
                 verify()
                 result
             }
@@ -424,25 +423,21 @@ internal class BusinessChat(
         }
     }
 
-    private fun remoteAccess(args: Map<*, *>, card: HostCharacter, call: HostChatCall): Map<String, String> {
-        val endpoint = when (args["engine"]) {
+    private fun remoteAccess(plan: org.json.JSONObject, call: HostChatCall): Map<String, String> {
+        val endpoint = when (plan.getString("source")) {
             "custom" -> HostCustomModel(activity, account).saved ?: throw BusinessFailure("unavailable")
             "cloud" -> {
-                if (!cloud || card.id.startsWith("local:")) throw BusinessFailure("unauthorized")
                 val client = auth ?: throw BusinessFailure("unauthorized")
-                val model = preferences.getString("model-$account", null)
+                val model = plan.getString("model")
                 fun access(session: HostSession): HostCustomModel.Endpoint {
                     if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
                     if (call.isCancelled) throw HostChatCancelledException()
-                    return HostNewApi.shared.modelAccess(session.accessToken, model, call, args["refresh"] == true)
+                    return HostNewApi.shared.modelAccess(session.accessToken, model, call, plan.getBoolean("refresh"))
                 }
-                val session = client.requireSession()
-                try {
-                    access(session)
-                } catch (failure: HostApiException) {
-                    if (failure.status != 401 || call.isCancelled) throw failure
-                    access(client.refreshAfterUnauthorized(session.accessToken))
-                }
+                client.authorized({
+                    checkOwner()
+                    if (call.isCancelled) throw HostChatCancelledException()
+                }, ::access)
             }
             else -> throw BusinessFailure("invalid")
         }

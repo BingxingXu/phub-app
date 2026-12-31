@@ -27,7 +27,7 @@ internal data class VideoTrack(
     val id: String = name, val kind: String = "curve",
     val source: JSONObject = VideoTimeline.source(VideoTimeline.AUDIO),
 ) {
-    fun save(file: File) = file.publish(encode())
+    fun save(file: File) = HostCore.output(file,"write",encode()) { !Thread.currentThread().isInterrupted }
     fun encode(): String {
         val data = JSONArray()
         values.forEach { data.put(it.toDouble()) }
@@ -38,11 +38,10 @@ internal data class VideoTrack(
     }
 
     companion object {
-        fun load(file: File): VideoTrack {
-            val json = JSONObject(file.readText())
+        fun load(file: File) = decode(JSONObject(file.readText()),file.nameWithoutExtension)
+        fun decode(json: JSONObject, key: String): VideoTrack {
             val values = json.getJSONArray("values")
             val labels = json.getJSONObject("labels")
-            val key = file.nameWithoutExtension
             val producer = if (key in VideoTimeline.audio) VideoTimeline.AUDIO else key
             require(values.length() in 1..10000)
             return VideoTrack(json.getString("name"), FloatArray(values.length()) { values.getDouble(it).toFloat() },
@@ -212,12 +211,13 @@ internal class VideoHook(val code: String) {
     }
 
     internal fun resume(partial: File, key: String?, count: Int): VideoTrack? {
-        if (key == null || !partial.isFile) return null
-        return runCatching { VideoTrack.load(partial) }.getOrNull()?.takeIf { row ->
-            row.source.optString("checkpoint") == key && row.id == trackId && row.kind == kind &&
-                row.values.size <= count && row.values.size % 16 == 0 &&
-                row.values.all { it.isFinite() && it in 0f..1f } && row.labels.keys.all { it in row.values.indices }
-        }
+        if (key == null || !partial.isFile || partial.length() !in 1L..(16L shl 20)) return null
+        return runCatching {
+            val data = JSONObject(partial.readText())
+            val decision = HostCore.call("videoSamples",JSONObject().put("track",data)
+                .put("key",key).put("id",trackId).put("kind",kind).put("count",count))
+            if (decision.getBoolean("resume")) VideoTrack.decode(data,partial.nameWithoutExtension) else null
+        }.getOrNull()
     }
     internal fun progressTrack(key: String, values: FloatArray, labels: Map<Int,String>) =
         VideoTrack(trackName,values,labels,trackId,kind,VideoTimeline.source(id,version,digest).put("checkpoint",key))

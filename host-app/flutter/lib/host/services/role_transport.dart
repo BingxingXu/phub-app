@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:http/http.dart' as http;
 
 import 'chat_ffi.dart';
@@ -41,6 +42,17 @@ Map _wire(Map message) => using((arena) {
 /// One cancellable transport per turn. Only the trusted credential accessor
 /// sees the requested provider. Model output cannot choose a URL or headers.
 class RoleTransport {
+  static String? defaultLabel(List<Map> choices) {
+    if (choices.isEmpty) return null;
+    final id = _wire({
+      'op': 'chatChoice',
+      'ids': choices.map((row) => row['id']).whereType<String>().toList(),
+    })['default'];
+    if (id is! String) return null;
+    final label = choices.where((row) => row['id'] == id).firstOrNull?['label'];
+    return label is String && label.trim().isNotEmpty ? label : id;
+  }
+
   RoleTransport({http.Client? client}) : _client = client ?? http.Client();
   final http.Client _client;
   bool _closed = false;
@@ -56,6 +68,7 @@ class RoleTransport {
     required void Function(String) delta,
     Uint8List? jpeg,
   }) {
+    _checkActive();
     final route = _wire({'op': 'route', 'route': engine});
     if (route['local'] == true) {
       return local(input, () => access(false), jpeg, delta);
@@ -94,6 +107,10 @@ class RoleTransport {
     },
   );
 
+  void _checkActive() {
+    if (_closed) throw PlatformException(code: 'cancelled');
+  }
+
   Future<Map> _complete(
     Map input,
     Future<Map> Function(bool) access,
@@ -101,21 +118,27 @@ class RoleTransport {
     Uint8List? jpeg,
     bool cloud,
   ) async {
+    (Uri, String)? target;
     for (var attempt = 0; attempt < 2; attempt++) {
+      _checkActive();
       final provider = await access(attempt > 0);
+      _checkActive();
       final url = Uri.parse(provider['url'] as String);
       final key = provider['key'] as String;
       final model = provider['model'] as String;
-      if (_closed ||
-          url.scheme != 'https' ||
+      if (url.scheme != 'https' ||
           url.host.isEmpty ||
           url.userInfo.isNotEmpty ||
           url.hasQuery ||
           url.hasFragment ||
+          key.length > 8192 ||
           !RegExp(r'^[!-~]+$').hasMatch(key) ||
           model.trim().isEmpty) {
         throw const RigFailure('invalid_endpoint');
       }
+      // A 401 can rotate a key, never the destination of an approved turn.
+      target ??= (url, model);
+      if (target != (url, model)) throw PlatformException(code: 'cancelled');
       final req = http.Request('POST', url)
         ..followRedirects = false
         ..headers.addAll({
@@ -138,8 +161,9 @@ class RoleTransport {
           ),
         );
       final reply = await _client.send(req);
-      if (reply.statusCode != 200) {
+      if (_closed || reply.statusCode != 200) {
         await reply.stream.listen(null).cancel();
+        _checkActive();
         final status = reply.statusCode;
         if (!_closed &&
             _wire({
@@ -158,7 +182,19 @@ class RoleTransport {
         }
         throw const RigFailure('model');
       }
-      return {'text': await decodeReply(reply.stream, delta)};
+      try {
+        final text = await decodeReply(reply.stream, (piece) {
+          _checkActive();
+          delta(piece);
+        });
+        _checkActive();
+        return {'text': text};
+      } on TimeoutException {
+        throw const RigFailure('timeout');
+      } on http.ClientException {
+        _checkActive();
+        throw const RigFailure('incomplete_reply');
+      }
     }
     throw const RigFailure('unauthorized');
   }
@@ -204,7 +240,12 @@ class RoleTransport {
           as String;
     }
     if (!finished || answer.toString().trim().isEmpty) {
-      throw const RigFailure('incomplete_reply');
+      if (kDebugMode) {
+        debugPrint(
+          'Role stream bytes=$count finished=$finished chars=${answer.length}',
+        );
+      }
+      throw RigFailure(finished ? 'empty_reply' : 'incomplete_reply');
     }
     return answer.toString();
   }

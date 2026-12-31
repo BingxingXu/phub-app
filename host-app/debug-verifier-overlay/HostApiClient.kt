@@ -46,12 +46,9 @@ internal data class HostMarketApp(
 }
 
 /** One page of the global published catalog. `nextCursor == null` is the last page. */
-internal data class MarketSection(val title: String, val style: String, val apps: List<HostMarketApp>)
-
 internal data class HostMarketPage(
     val apps: List<HostMarketApp>,
     val nextCursor: String?,
-    val sections: List<MarketSection>? = null,
 )
 
 /** One visible MiniService catalog row. The host never infers call rights from this list. */
@@ -103,6 +100,7 @@ internal data class HostServiceResolve(
         releaseId = releaseId,
         admission = admission,
         admissionVerified = true,
+        resolvedVersion = version,
     )
 }
 
@@ -211,6 +209,7 @@ internal class HostApiClient(
     private val origin: HttpUrl,
     private val transport: OkHttpClient,
     private val newRequestCall: (Request) -> okhttp3.Call = transport::hostCall,
+    private val marketCore: (String, JSONObject) -> JSONObject = HostCore::call,
 ) {
     constructor(origin: HttpUrl) : this(origin, http)
     @Volatile private var supportsAgentContext: Boolean? = null
@@ -237,74 +236,25 @@ internal class HostApiClient(
         return agentProtocolPayload(body, supportsAgentContext == true)
     }
 
-    /**
-     * One page of every public publication. Pagination is cursor based; the server filters
-     * by [kind] before applying the cursor, so an unfiltered cursor must not be reused after
-     * the filter changes. Callers own de-duplication and stale-page rejection. The market is
-     * public, so this request never carries an Authorization header.
-     */
-    fun market(
-        limit: Int = MARKET_PAGE_SIZE,
-        cursor: String? = null,
-        kind: HostAppKind? = null,
-    ): HostMarketPage {
-        if (limit !in 1..MARKET_PAGE_LIMIT) throw HostApiProtocolException("invalid market limit")
-        if (cursor != null && (cursor.isEmpty() || cursor.length > MAX_CURSOR_LENGTH)) {
-            throw HostApiProtocolException("invalid market cursor")
-        }
-        val builder = endpoint("api/host/market").newBuilder()
-            .addQueryParameter("limit", limit.toString())
-        if (cursor == null && kind == null) builder.addQueryParameter("sections", "1")
-        if (cursor != null) builder.addQueryParameter("cursor", cursor)
-        kind?.let { builder.addQueryParameter("kind", it.wire) }
-        val json = requestJson(
-            Request.Builder()
-                .url(builder.build())
-                .header(MINI_GAME_HEADER, "1")
-                .header("Accept", "application/json")
-                .get()
-                .build(),
-        )
-        return marketPage(json, ownerOnly = false)
-    }
+    fun market(cursor: String? = null) = marketPage(null, cursor)
 
-    // Only this separate same-origin endpoint receives the current account's credentials.
     fun privateMarket(token: String, after: String?): HostMarketPage {
         require(token.isNotBlank())
-        val url = endpoint("api/host/market/private").newBuilder()
-            .addQueryParameter("limit", MARKET_PAGE_LIMIT.toString())
-        after?.let {
-            if (!UUID_PATTERN.matches(it)) throw HostApiProtocolException("invalid private market cursor")
-            url.addQueryParameter("after", it)
-        }
-        val json = requestJson(Request.Builder().url(url.build()).authorization(token)
-            .header(MINI_GAME_HEADER, "1").get().build())
-        return marketPage(json, ownerOnly = true)
+        return marketPage(token, after)
     }
 
-    private fun marketPage(json: JSONObject, ownerOnly: Boolean): HostMarketPage {
-        val apps = json.optJSONArray("apps") ?: throw HostApiProtocolException("missing apps")
-        val sections = if (ownerOnly) null else json.optJSONArray("sections")?.let { array ->
-            (0 until minOf(array.length(), 8)).mapNotNull { index ->
-                val section = array.optJSONObject(index) ?: return@mapNotNull null
-                val style = section.optString("style")
-                val title = section.optString("title").trim().take(32)
-                if (style !in setOf("banner", "ranking", "icons") || title.isEmpty()) return@mapNotNull null
-                val items = section.optJSONArray("apps") ?: return@mapNotNull null
-                val entries = runCatching { parseMarketApps(items).distinctBy { it.id }.take(12) }.getOrNull()
-                if (entries.isNullOrEmpty()) null else MarketSection(title, style, entries)
-            }
-        }
-        val nextCursor = if (!json.has("nextCursor") || json.isNull("nextCursor")) {
-            null
-        } else {
-            val raw = json.optString("nextCursor")
-            if (raw.isBlank() || raw.length > MAX_CURSOR_LENGTH) {
-                throw HostApiProtocolException("invalid next cursor")
-            }
-            raw
-        }
-        return HostMarketPage(parseMarketApps(apps, ownerOnly), nextCursor, sections)
+    private fun marketPage(token: String?, cursor: String?): HostMarketPage {
+        val owner = token != null
+        val plan = marketCore("marketRequest", JSONObject().put("private", owner).put("cursor", cursor))
+        val url = origin.resolve(plan.getString("path")) ?: throw HostApiProtocolException("invalid market path")
+        require(url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port)
+        require(url.encodedPath == if (owner) "/api/host/market/private" else "/api/host/market")
+        val request = Request.Builder().url(url).header(MINI_GAME_HEADER, "1").header("Accept", "application/json")
+        if (token != null) request.authorization(token)
+        val page = requestJson(request.get().build())
+        val apps = marketCore("marketItems", page).getJSONArray("apps")
+        val next = if (page.isNull("nextCursor")) null else page.getString("nextCursor")
+        return HostMarketPage(parseMarketApps(apps, owner), next)
     }
 
     private fun parseMarketApps(apps: JSONArray, ownerOnly: Boolean = false): List<HostMarketApp> {
@@ -973,8 +923,6 @@ internal class HostApiClient(
         // Inference is user-initiated and can legitimately take longer than catalog reads.
         val actionHttp = http.newBuilder().retryOnConnectionFailure(false)
             .readTimeout(30, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
-        const val MARKET_PAGE_SIZE = 20
-        const val MARKET_PAGE_LIMIT = 50
         const val SERVICE_PAGE_SIZE = 20
         const val SERVICE_PAGE_LIMIT = 50
         const val MAX_CURSOR_LENGTH = 512

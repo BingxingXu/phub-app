@@ -113,6 +113,7 @@ class Guest {
  private:
   std::vector<Role> roles_;
   std::map<std::string, Card> retained_;
+  void AppendMarketRow(const Card& card);
   Role& Find(const std::string& id);
   Role& Check(const std::string& id, uint64_t revision);
 };

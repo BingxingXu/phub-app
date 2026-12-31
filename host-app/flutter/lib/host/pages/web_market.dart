@@ -22,7 +22,7 @@ Future<void> openWebMarket(
   if (!b.supports('webMarket')) return;
   FocusManager.instance.primaryFocus?.unfocus();
   try {
-    final choice = await b.androidCall('webMarket', {'tab': tab});
+    final choice = await b.openMarket(tab);
     if (!context.mounted || owner != b.scope || choice.isEmpty) return;
     if (choice['action'] == 'loginDisabled') {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -36,25 +36,14 @@ Future<void> openWebMarket(
       } finally {
         // On success Android replaces this engine and resumes the tab once.
         if (owner == b.scope && !b.signedIn) {
-          await b.androidCall('webMarket', {'action': 'cancelLogin'});
+          await b.cancelMarketLogin();
         }
       }
       return;
     }
-    final kind = choice['kind'];
-    final id = choice['id'];
-    final version = choice['version'];
-    if (choice['action'] != 'install' ||
-        !const {'app', 'role', 'service'}.contains(kind) ||
-        id is! String ||
-        id.isEmpty ||
-        (version != null && (kind != 'service' || version is! String))) {
-      throw PlatformException(code: 'invalid');
-    }
-    if (kind != 'app' && !b.signedIn) {
-      throw PlatformException(code: 'unauthorized');
-    }
-
+    final kind = choice['kind'] as String;
+    final id = choice['id'] as String;
+    final version = choice['version'] as String?;
     if (kind == 'app') {
       await showDialog<void>(
         context: context,

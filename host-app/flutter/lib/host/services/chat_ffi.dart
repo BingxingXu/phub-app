@@ -31,6 +31,17 @@ Future<Object?> chatData(Map<String, Object?> input) =>
 Map? counterDecision(Map<String, Object?> input) =>
     _exchange({...input, 'op': 'counter'}) as Map?;
 
+/// Only release metadata and authorization flags cross the boundary.
+bool serviceReleaseAllowed(
+  Map<String, Object?> input, {
+  required bool installed,
+}) =>
+    (_exchange({
+      ...input,
+      'op': installed ? 'serviceSnapshot' : 'serviceRelease',
+    }) as Map?)?['code'] ==
+    'ok';
+
 /// Receives only the dependency list and journal, never the media or credentials.
 Map? videoCheckpoint(Map<String, Object?> input) =>
     _exchange({...input, 'op': 'videoCheckpoint'}) as Map?;

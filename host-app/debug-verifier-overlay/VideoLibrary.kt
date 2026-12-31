@@ -53,12 +53,8 @@ internal data class VideoPlan(
 /** Only unfinished local work is resumable. No AI permission, model settings, or
  * media coordinates survive the foreground job. A different script is a new job. */
 internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val audioReady: Boolean = false) {
-    init {
-        require(stamp.matches(hex) && (plan.sound || plan.plugins.isNotEmpty()))
-        require(plan.plugins.size <= 33 && plan.plugins.all { it.matches(hex) })
-        require(!audioReady || plan.sound && plan.plugins.isNotEmpty())
-    }
-    fun matches(selected: VideoPlan) = selected == plan
+    fun matches(selected: VideoPlan) = !HostCore.call("videoRestore",JSONObject()
+        .put("saved",JSONObject(snapshot())).put("requested",JSONObject().also(selected::write))).isNull("plan")
     fun snapshot() = buildMap<String,Any> {
         put("sound",plan.sound)
         put("plugins",plan.plugins.sorted())
@@ -67,12 +63,11 @@ internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val a
     fun encode() = JSONObject().put("stamp",stamp).put("audioReady",audioReady).also(plan::write).toString()
 
     fun completed(id: String, hooks: List<VideoHook>): AnalysisResume? {
-        val remaining = plan.plugins - id
-        val scored = audioReady || id == VideoTimeline.AUDIO
-        val depends = hooks.any { it.audio && it.digest in remaining }
-        val sound = if (scored) depends else plan.sound
-        if (remaining.isEmpty() && !sound) return null
-        return AnalysisResume(stamp,VideoPlan(sound,remaining,plan.reuseAudio && depends),sound && scored)
+        val next = HostCore.call("videoAdvance",JSONObject().put("saved",JSONObject(snapshot()))
+            .put("ready",audioReady).put("id",id)
+            .put("audio",JSONArray(hooks.filter { it.audio }.map { it.digest })))
+        val remaining = next.optJSONObject("plan") ?: return null
+        return AnalysisResume(stamp,VideoPlan.read(remaining),next.getBoolean("ready"))
     }
 
     companion object {
@@ -81,11 +76,9 @@ internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val a
         fun fingerprint(dir: File) = dir.resolve("media.sha256")
             .takeIf { it.isFile && it.length() == 64L }?.readText()?.takeIf { it.matches(hex) }
         fun parse(raw: String, stamp: String): AnalysisResume? = runCatching {
-            val json = JSONObject(raw)
-            require(json.get("stamp") == stamp && json.get("sound") is Boolean)
-            val plan = VideoPlan.read(json)
-            require(json.getJSONArray("plugins").length() == plan.plugins.size)
-            AnalysisResume(stamp,plan,json.get("audioReady") as Boolean)
+            val saved = HostCore.call("videoJournal",JSONObject()
+                .put("saved",JSONObject(raw)).put("stamp",stamp)).optJSONObject("journal") ?: return null
+            AnalysisResume(stamp,VideoPlan.read(saved),saved.getBoolean("audioReady"))
         }.getOrNull()
         fun read(dir: File): AnalysisResume? = runCatching {
             val file = journal(dir)
@@ -94,8 +87,7 @@ internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val a
         }.getOrNull()
         fun store(dir: File, pending: AnalysisResume?) {
             val file = journal(dir)
-            if (pending == null) check(!file.exists() || file.delete())
-            else file.publish(pending.encode())
+            HostCore.output(file,if (pending == null) "clear" else "write",pending?.encode())
         }
     }
 }

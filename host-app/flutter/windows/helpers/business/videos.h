@@ -287,12 +287,8 @@ class Library {
         return wire::Inspect(action,args,ReadNotes(owner,key,fingerprint),Trace(path+L".brightness",fingerprint));
       }
       if (action=="cancel" || action=="cancelPrep" || action=="cancelAnalysis") {
-        const bool active=(action!="cancelAnalysis" && selected && preparing) ||
-                          (action!="cancelPrep" && same && busy);
-        // A delayed legacy control must not cancel a newer v2 task.
-        if (keyedJob_ || action=="cancel" || args.count(V("jobId")))
-          wire::CheckJob(args,key,job_.id,job_.token,active);
-        else Require(active);
+        wire::CheckJob(args,key,job_.id,job_.token,(selected && preparing) || (same && busy),
+                       action,keyedJob_,selected && preparing);
         if (selected) CancelPreparation();
         if (same) analysis_.reset();
         job_={};
@@ -306,18 +302,23 @@ class Library {
           local::VideoNotes(owner,key,&empty);
           if (selected) prep_.reset();
         } else {
-          auto trace=Trace(path+L".brightness",Fingerprint(path));
+          const auto version=Fingerprint(path);
+          auto trace=Trace(path+L".brightness",version);
           Require(RemoveOutput(trace,producer),"track_not_found");
           if (Tracks(Json{},trace).empty()) Require(DeleteFileW((path+L".brightness").c_str()));
-          else SaveTrace(path,trace);
+          else SaveTrace(path,{{"action","trace"},{"new",trace},{"frames",true},{"sound",true},
+                               {"path",std::filesystem::path(path+L".brightness").u8string()}},
+                         std::atomic<bool>{false},{},version);
           if (producer==audioId) for (auto suffix:{L".events-0.jsonl",L".events-1.jsonl"})
             Require(DeleteFileW((path+suffix).c_str()) || GetLastError()==ERROR_FILE_NOT_FOUND);
         }
         Require(DeleteFileW((path+L".analysis-partial").c_str()) || GetLastError()==ERROR_FILE_NOT_FOUND);
         summaries_.erase(key);
       } else if (action=="redo" || action=="analyze" || prepare) {
-        Require(!busy && !preparing,"busy");
-        Require((prepare || frames || sound || !external.empty()) && (!sound || (model.enabled && model.installed)));
+        Require(!args.count(V("jobId")) && (prepare || !args.count(V("destination"))),"invalid_plan");
+        auto token=wire::BeginJob(key,busy || preparing,prepare,frames || sound || !external.empty(),
+                                  resume,args.count(V("asrDir"))!=0);
+        Require(!sound || (model.enabled && model.installed));
         bool needNotes=false,needAudio=false;
         std::vector<Hook> hooks;
         for (const auto& hook:hooks_) if (external.count(hook.id)) {
@@ -353,7 +354,6 @@ class Library {
         }
         // Authorize and sort all stages before any model call. The local stage
         // waits on this exact preparation, never a previous successful file.
-        auto token=NewHandle();
         std::unique_ptr<Analysis> next;
         if (frames || sound || !hooks.empty()) {
           next=std::make_unique<Analysis>(key,path,root,frames,sound,std::move(hooks),resume,std::move(audioRevision),

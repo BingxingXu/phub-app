@@ -34,10 +34,15 @@ class GameReplays {
             return packages::GameHandle(app.id,row.at("version").get<std::string>()) == handle;
           });
           if (it == rows.end()) throw Failure{"stale_entry"};
-          if (visits && action == "hide") (*it)["hidden"] = true;
-          else if (visits && action == "resume" && it->contains("records")) return false;
+          if (visits ? (action!="hide" && action!="resume" && action!="replay") :
+                       (action!="read" && action!="delete")) throw Failure{"invalid"};
+          const auto plan = HostCore("replayAction", {{"action",action},{"finished",it->contains("steps")},
+              {"hidden",it->value("hidden",false)}});
+          const auto next = plan.at("next").get<std::string>();
+          if (next=="hide") (*it)["hidden"] = true;
+          else if (next=="resume" && it->contains("records")) return false;
           else if (!it->contains("steps") || !it->at("steps").is_array() || it->at("steps").empty()) throw Failure{"invalid"};
-          else if ((visits && action == "replay") || (!visits && action == "read")) {
+          else if (next=="full" || next=="page") {
             const int count = static_cast<int>(it->at("steps").size());
             J turns = J::array(), highlights = J::array();
             for (int i=0; i<count; ++i) {
@@ -57,7 +62,7 @@ class GameReplays {
             }
             response = Value(std::move(fields));
             return false;
-          } else if (!visits && action == "delete") rows.erase(it);
+          } else if (next=="delete") rows.erase(it);
           else throw Failure{"invalid"};
         }
         if (played && !rows.empty()) played->insert(app.id);

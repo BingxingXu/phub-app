@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:phub_desktop/host/services/chat_recorder.dart';
+
 import 'dart:convert';
 
 import 'package:phub_desktop/host/services/speech_api.dart';
@@ -16,9 +18,29 @@ import 'package:phub_desktop/host/pages/chat_page.dart';
 
 import 'model_fixture.dart';
 
+class _Recorder implements ChatRecorder {
+  _Recorder(this.calls);
+  final List<MethodCall> calls;
+  @override
+  int get peak => 500;
+  @override
+  Future<bool> start() async => true;
+  @override
+  Future<void> cancel() async {
+    calls.add(const MethodCall('cancelRecording'));
+  }
+
+  @override
+  Future<({String token, Uint8List wav})> finish() async {
+    calls.add(const MethodCall('finishRecording'));
+    return (token: 'clip', wav: Uint8List(44 + 32000 * 6));
+  }
+}
+
 class _VoiceBusiness extends Business {
   _VoiceBusiness({
     required super.channel,
+    required super.recorder,
     required super.createChatTurn,
     required super.createTransport,
     required super.createStore,
@@ -84,7 +106,7 @@ void main() {
           'capabilities': [
             'voice',
             'role.edit',
-            'recordChatVoice',
+
             if (images) ...['pickChatImage', 'chatScene'],
             if (replaySupported) ...['replayVoice', 'threads', 'shareText'],
           ],
@@ -100,12 +122,7 @@ void main() {
         },
         'history' => history,
         'pickChatImage' => {'token': 'picked', 'bytes': photo},
-        'finishRecording' => {
-          'token': 'clip',
-          'wav': Uint8List(44 + 32000 * 6),
-        },
-        'recordingLevel' => 500,
-        'discardChatImage' || 'startRecording' || 'cancelRecording' => true,
+        'discardChatImage' => true,
         'mediaRead' => photo,
         'speakText' => (playbacks..add(Completer<bool>())).last.future,
         'remote' ||
@@ -124,6 +141,7 @@ void main() {
     };
     messenger.setMockMethodCallHandler(channel, handle);
     business = _VoiceBusiness(
+      recorder: _Recorder(requests),
       channel: channel,
       createStore: (owner, _) => FixtureStore(owner, handle),
       createTransport: () => FixtureTransport(handle),

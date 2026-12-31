@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import org.json.JSONObject
 
 /** An editor belongs to one engine and one account. An imported ZIP stays private until
  * the preview renders and the user saves. No filesystem paths or credentials cross the bridge. */
@@ -35,9 +36,6 @@ internal class FlutterRoles(
     private val service = HostChatService(activity, api, auth)
     private val audio = FlutterRolesAudio(activity, service)
     private val market = linkedMapOf<String, HostCharacter>()
-    private val reactions = mutableMapOf<String, HostReaction>()
-    private val labels = mutableMapOf<String, CatalogLabels>()
-    private var cursor: String? = null
     private val lock = Mutex()
     private class Draft(val card: HostCharacter, val creating: Boolean, val initial: RoleAvatar) {
         val token = UUID.randomUUID().toString()
@@ -129,49 +127,37 @@ internal class FlutterRoles(
             if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
             return client.reactions(session.accessToken, "role", ids, action, enabled)
         }
-        val session = login.requireSession()
-        return try { request(session) } catch (error: HostApiException) {
-            if (error.status != 401) throw error
-            request(login.refreshAfterUnauthorized(session.accessToken))
-        }
+        return login.authorized(::checkOwner, ::request)
     }
 
     private fun summary(card: HostCharacter, installed: Boolean): Map<String, Any?> {
-        val state = reactions[card.id]
-        val metadata = labels[card.id]
         return mapOf(
             "id" to card.id, "name" to card.name, "description" to card.description,
             "greeting" to card.greeting,
             "prompt" to ((if (installed) rolePromptEdit(activity, account, card.id) else null) ?: card.persona),
-            "tags" to cleanMarketTags(card.tags + metadata?.tags.orEmpty()), "category" to metadata?.category,
-            "local" to installed, "builtin" to (card.id == BuiltinRole.card(activity).id),
+            "tags" to card.tags.toList(),
+            "builtin" to (installed && card.id == BuiltinRole.card(activity).id),
             "model" to (card.avatar != null), "recording" to (card.voiceHash != null),
-            "liked" to state?.liked, "favorite" to state?.favorite, "likes" to state?.likes,
         )
     }
 
-    private fun directory(more: Boolean): Map<String, Any?> {
+    private fun directory(next: String?): Map<String, Any?> {
         val client = api ?: throw BusinessFailure("unavailable")
-        val next = if (more) cursor ?: invalid() else null
-        val page = if (owner.signedIn == null) client.characterPage(null, next)
+        val (cards, cursor) = if (owner.signedIn == null) client.characterPage(null, next)
             else service.marketPage(account, next)
         checkOwner()
-        val ids = page.first.map { it.id }
-        if (!more) { market.clear(); reactions.clear(); labels.clear() }
-        for (card in page.first) market[card.id] = card
-        cursor = page.second
-        var partial = false
-        if (ids.isNotEmpty()) {
-            runCatching { client.catalogLabels("role", ids) }
-                .onSuccess { labels.putAll(it) }.onFailure { partial = true }
-            if (owner.signedIn != null) runCatching { feedback(ids) }
-                .onSuccess { reactions.putAll(it) }.onFailure { partial = true }
-        }
+        val ids = cards.map { it.id }
+        val labels = if (ids.isEmpty()) emptyMap() else runCatching { client.catalogLabels("role", ids) }.getOrNull()
+        val reactions = if (ids.isEmpty() || owner.signedIn == null) emptyMap() else runCatching { feedback(ids) }.getOrNull()
         checkOwner()
-        val installed = businessRoles(activity, owner).filter { it.id in market }
-        return mapOf("rows" to market.values.map { summary(it, false) },
-            "installedRows" to installed.map { summary(it, true) },
-            "more" to (cursor != null), "partial" to partial)
+        // Keep trusted media and install handles. Flutter owns the visible directory.
+        if (next == null) market.clear()
+        for (card in cards) market[card.id] = card
+        return mapOf("rows" to cards.map { summary(it, false) },
+            "installedRows" to businessRoles(activity, owner).filter { it.id in market }.map { summary(it, true) },
+            "labels" to labels?.map { (id, v) -> mapOf("target_id" to id, "category" to v.category, "tags" to v.tags) },
+            "reactions" to reactions?.map { (id, v) -> mapOf("id" to id, "liked" to v.liked, "favorite" to v.favorite, "likes" to v.likes) },
+            "nextCursor" to cursor, "partial" to (labels == null || reactions == null))
     }
 
     private fun selectMarketRole(id: String): Map<String, Any?> {
@@ -229,8 +215,9 @@ internal class FlutterRoles(
     private fun remove(card: HostCharacter, reset: Boolean) {
         val id = card.id
         if (id == BuiltinRole.card(activity).id) invalid()
+        val plan = HostCore.call("roleRemove", JSONObject().put("id", id).put("reset", reset))
         select(id, false)
-        if (!reset && !id.startsWith("local:")) return
+        if (plan.getBoolean("retain")) return
         val old = library.avatar(id)
         val edit = prefs.edit()
         library.remove(edit, id)
@@ -283,15 +270,15 @@ internal class FlutterRoles(
         (args[name] as? Number)?.toFloat()?.takeIf { it in min..max } ?: invalid()
 
     private fun save(edit: Draft, args: Map<*, *>) {
-        fun text(key: String, limit: Int) = (args[key] as? String)?.trim()?.takeIf {
-            HostChatLimits.characterCount(it) <= limit
-        } ?: invalid()
-        val name = text("name", 64).takeIf { it.isNotEmpty() } ?: invalid()
-        val prompt = text("prompt", HostChatLimits.MAX_USER_CHARS)
-        val scenario = if (args.containsKey("scenario")) text("scenario", HostChatLimits.MAX_USER_CHARS)
-            else edit.card.scenarioEdit
-        val card = edit.card.copy(name = name, greeting = text("greeting", 8000),
-            scenarioEdit = scenario)
+        val input = JSONObject()
+        for (key in listOf("name", "prompt", "greeting")) input.put(key, args[key] as? String ?: invalid())
+        input.put("scenario", if (args.containsKey("scenario")) args["scenario"] as? String ?: invalid()
+            else edit.card.scenarioEdit)
+        input.put("original", original(edit.card)).put("originalScenario", edit.card.scenario)
+        val fields = try { HostCore.call("roleSave", input) } catch (_: IllegalArgumentException) { invalid() }
+        val prompt = fields.getString("promptEdit")
+        val card = edit.card.copy(name = fields.getString("name"), greeting = fields.getString("greeting"),
+            scenarioEdit = fields.getString("scenarioEdit"))
         val id = card.id
         if (!edit.creating && local(id) != edit.card) throw BusinessFailure("account_changed")
         if (!edit.ready) throw BusinessFailure("avatar_pending")
@@ -421,12 +408,11 @@ internal class FlutterRoles(
                     page == "roles" && action == "list" -> mapOf("rows" to
                         businessRoles(activity, owner).map { summary(it, true) })
                     page == "role.directory" && action == "select" -> selectMarketRole(id as? String ?: invalid())
-                    page == "role.directory" && action == "list" -> directory(args["more"] == true)
+                    page == "role.directory" && action == "list" -> directory(args["cursor"] as? String)
                     page == "role.directory" && action in setOf("favorite", "like") -> {
                         val card = published(id)
                         val updated = feedback(listOf(card.id), action, args["enabled"] as? Boolean ?: invalid())
                         val state = updated[card.id] ?: invalid()
-                        reactions[card.id] = state
                         mapOf("liked" to state.liked, "favorite" to state.favorite, "likes" to state.likes)
                     }
                     page == "role.directory" && action in setOf("install", "update") -> {

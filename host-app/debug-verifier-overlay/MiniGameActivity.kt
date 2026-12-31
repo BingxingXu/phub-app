@@ -429,8 +429,14 @@ open class MiniGameActivity : FragmentActivity() {
         frame.postDelayed(moveTimeout, game.turn.timeoutMs)
         pause()
     }
-    private val moveTimeout = Runnable {
-        if (expectedMove != null) {
+    private val moveTimeout = object : Runnable {
+        override fun run() {
+            if (expectedMove == null) return
+            val remaining = (this@MiniGameActivity as GodotGameActivity).turn.remaining(canHelp())
+            if (remaining > 0) {
+                frame.postDelayed(this, remaining)
+                return
+            }
             setHelping(false)
             headline.text = "操作超时，已停止帮玩"
             resumeGame()

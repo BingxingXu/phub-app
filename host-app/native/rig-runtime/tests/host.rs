@@ -139,3 +139,526 @@ fn market_copy_requires_the_current_verified_revision() {
         false
     );
 }
+
+#[test]
+fn role_memory_commit_checks_owner_scoped_snapshot_and_validates_replacement() {
+    let mut v = json!({"memory":"id","expectedText":"old","expectedApproval":true,
+        "current":{"id":"id","text":"old","approved":true},"approved":true,"text":" new "});
+    assert_eq!(
+        core("memoryCommit", v.clone())["value"],
+        json!({"text":"new","approved":true})
+    );
+    v["current"]["id"] = json!("other");
+    assert_eq!(core("memoryCommit", v.clone())["conflict"], true);
+    v["current"]["id"] = json!("id");
+    v["current"]["approved"] = json!(false);
+    assert_eq!(core("memoryCommit", v.clone())["conflict"], true);
+    v["current"]["approved"] = json!(true);
+    v["text"] = json!(" ");
+    assert_eq!(core("memoryCommit", v.clone())["ok"], false);
+    v["delete"] = json!(true);
+    assert_eq!(
+        core("memoryCommit", v.clone()),
+        json!({"ok":true,"delete":true})
+    );
+    v["current"]["text"] = json!("replaced");
+    assert_eq!(core("memoryCommit", v)["conflict"], true);
+}
+
+#[test]
+fn market_role_install_keeps_only_user_changes_and_ignores_remote_overrides() {
+    let mut input = json!({"card":{"name":"New","greeting":"hello","persona":"","description":"base","scenarioEdit":"remote"},
+        "previous":{"name":"Old","greeting":"custom","promptEdit":"mine","scenarioEdit":"local"},
+        "baseline":{"name":"Old","greeting":"original"}});
+    let saved = core("roleInstall", input.clone());
+    assert_eq!(saved["name"], "New");
+    assert_eq!(saved["greeting"], "custom");
+    assert_eq!(saved["original"], "base");
+    assert_eq!(saved["persona"], "mine");
+    assert_eq!(saved["scenarioEdit"], "local");
+    input["previous"] = Value::Null;
+    let fresh = core("roleInstall", input);
+    assert_eq!(fresh["scenarioEdit"], "");
+    assert_eq!(fresh["persona"], "base");
+    assert_eq!(fresh["greeting"], "hello");
+}
+
+#[test]
+fn role_store_uses_editor_limits_defaults_and_removal_policy() {
+    let mut request = json!({"name":" Ada ","prompt":"changed","original":"base","greeting":" hi ","scenario":"scene","originalScenario":"scene"});
+    let edit = core("roleSave", request.clone());
+    assert_eq!(edit["name"], "Ada");
+    assert_eq!(edit["scenarioEdit"], "");
+    assert_eq!(edit["promptEdit"], "changed");
+    let mut blank = request.clone();
+    blank["original"] = json!("");
+    blank["prompt"] = json!(" \t ");
+    assert_eq!(core("roleSave", blank)["ok"], false);
+    request["name"] = json!("a\nb");
+    assert_eq!(core("roleSave", request)["ok"], false);
+    for (id, reset, retain) in [
+        ("market", false, true),
+        ("market", true, false),
+        ("local:1", false, false),
+    ] {
+        assert_eq!(
+            core("roleRemove", json!({"id":id,"reset":reset}))["retain"],
+            retain
+        );
+    }
+    assert_eq!(core("roleRemove", json!({"id":"market"}))["ok"], false);
+}
+
+#[test]
+fn model_catalog_rejects_disabled_and_non_chat_defaults_before_stable_ranking() {
+    let reply = core(
+        "chatModels",
+        json!({"rows":[
+            {"type":"tts","model_id":"voice","tags":["recommended"]},
+            {"type":"chat","model_id":"gone","enabled":false},
+            {"type":"chat","model_id":"a","display_name":" A "},
+            {"type":"chat","model_id":"b"},
+            {"type":"vision","model_id":"b","display_name":" Photo ","tags":["recommended"]},
+            {"type":"vision","model_id":"c","display_name":" "},
+            {"type":"chat","model_id":"bad\nmodel"},
+            {"type":"chat","model_id":"z".repeat(513)}
+        ]}),
+    );
+    assert_eq!(
+        reply["models"],
+        json!([{"id":"b","label":"Photo"},{"id":"a","label":"A"},{"id":"c","label":"c"}])
+    );
+    assert_eq!(reply["default"], "b");
+    assert_eq!(core("chatModels", json!({"rows":[]}))["models"], json!([]));
+}
+
+#[test]
+fn model_access_is_bound_to_the_current_role_engine_and_session() {
+    let mut req = json!({"role":"public","requested":"cloud","engine":"cloud","signedIn":true,
+        "refresh":true,"model":" selected "});
+    let read = |v: &Value| core("modelAccess", v.clone());
+    assert_eq!(read(&req)["source"], "cloud");
+    assert_eq!(read(&req)["refresh"], true);
+    assert_eq!(read(&req)["model"], "selected");
+    req["signedIn"] = json!(false);
+    assert_eq!(read(&req)["deny"], "unauthorized");
+    req["signedIn"] = json!(true);
+    req["role"] = json!("local:test");
+    assert_eq!(read(&req)["deny"], "unauthorized");
+    req["engine"] = json!("custom");
+    assert_eq!(read(&req)["deny"], "cancelled");
+    req["requested"] = json!("custom");
+    assert_eq!(
+        read(&req),
+        json!({"ok":true,"source":"custom","refresh":false})
+    );
+    req["engine"] = json!("local");
+    req["requested"] = json!("local");
+    assert_eq!(read(&req)["source"], "local");
+    assert_eq!(read(&req)["refresh"], false);
+    req["engine"] = json!("other");
+    req["requested"] = json!("other");
+    assert_eq!(read(&req)["deny"], "invalid");
+}
+
+#[test]
+fn session_machine_retries_once_and_never_replays_rejected_refresh_or_mail() {
+    let flow = |v| core("sessionStep", v);
+    assert_eq!(
+        flow(json!({"phase":"read","expiry":160,"now":100}))["next"],
+        "refresh"
+    );
+    assert_eq!(
+        flow(json!({"phase":"read","expiry":161,"now":100}))["next"],
+        "use"
+    );
+    for (rotated, inflight, next) in [
+        (false, false, "refresh"),
+        (false, true, "join"),
+        (true, false, "use"),
+    ] {
+        assert_eq!(
+            flow(
+                json!({"phase":"read","expiry":300,"now":100,"rejected":true,"rotated":rotated,"inflight":inflight})
+            )["next"],
+            next
+        );
+    }
+    for (status, attempt, next) in [
+        (401, 0, "refresh"),
+        (401, 1, "fail"),
+        (403, 0, "fail"),
+        (429, 0, "fail"),
+        (200, 0, "accept"),
+    ] {
+        assert_eq!(
+            flow(json!({"phase":"authorized","status":status,"attempt":attempt}))["next"],
+            next
+        );
+    }
+    for (grant, status, next) in [
+        ("password", 200, "persist"),
+        ("signup", 200, "discard"),
+        ("recover", 200, "discard"),
+        ("refresh_token", 401, "clear"),
+        ("refresh_token", 429, "fail"),
+        ("password", 401, "fail"),
+    ] {
+        assert_eq!(
+            flow(json!({"phase":"exchange","grant":grant,"status":status}))["next"],
+            next
+        );
+    }
+    assert_eq!(
+        flow(json!({"phase":"exchange","grant":"refresh_token","status":401,"stale":true}))["next"],
+        "cancel"
+    );
+    assert_eq!(
+        flow(json!({"phase":"exchange","grant":"other","status":200}))["ok"],
+        false
+    );
+}
+
+#[test]
+fn market_paths_bound_cursors_and_separate_owner_credentials() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    assert_eq!(
+        core("marketRequest", json!({"private":false,"cursor":"a&b+c /"}))["path"],
+        "/api/host/market?limit=50&cursor=a%26b%2Bc%20%2F"
+    );
+    assert_eq!(
+        core("marketRequest", json!({"private":true,"cursor":id}))["path"],
+        format!("/api/host/market/private?limit=50&after={id}")
+    );
+    for cursor in ["not-an-id", "../", ""] {
+        assert_eq!(
+            core("marketRequest", json!({"private":true,"cursor":cursor}))["ok"],
+            false
+        );
+    }
+    let item = json!({"id":id,"name":" Test ","private":true,"buildId":id,"releaseId":id,"description":"x".repeat(1150)});
+    let rows = core("marketItems", json!({"apps":[item,{"id":"evil"}]}));
+    let list = rows["apps"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["name"], "Test");
+    assert_eq!(list[0]["description"].as_str().unwrap().len(), 1024);
+    assert!(list[0]["private"].is_null());
+    assert_eq!(
+        core("marketItems", json!({"apps":vec![item;51]}))["ok"],
+        false
+    );
+}
+
+#[test]
+fn download_commit_replaces_only_the_expected_revision() {
+    let old = json!({"appId":"a","releaseId":"1","buildId":"r","directory":"a/1/r","verifiedAt":5});
+    let other =
+        json!({"appId":"b","releaseId":"1","buildId":"r","directory":"b/1/r","verifiedAt":2});
+    let new = json!({"appId":"a","releaseId":"2","buildId":"s","directory":"a/2/s","verifiedAt":9});
+    let mut request = json!({"index":{"downloads":[old,other]},"expected":old,"record":new});
+    let commit = core("downloadCommit", request.clone());
+    assert_eq!(commit["index"]["downloads"], json!([new, other]));
+    request["index"] = commit["index"].clone();
+    request["record"] = Value::Null;
+    assert_eq!(core("downloadCommit", request.clone())["ok"], false);
+    request["expected"] = new.clone();
+    assert_eq!(
+        core("downloadCommit", request.clone())["index"]["downloads"],
+        json!([other])
+    );
+    request["index"]["downloads"] = json!([new, new]);
+    assert_eq!(core("downloadCommit", request)["ok"], false);
+}
+
+#[test]
+fn replay_actions_distinguish_hidden_visits_from_saved_archives() {
+    for (action, done, hidden, ok) in [
+        ("hide", false, false, true),
+        ("resume", false, false, true),
+        ("resume", true, false, false),
+        ("replay", true, true, false),
+        ("hide", false, true, false),
+        ("read", true, true, true),
+        ("saveMemory", false, false, false),
+        ("delete", false, false, false),
+        ("delete", true, true, true),
+        ("restore", true, true, true),
+        ("restore", false, false, false),
+    ] {
+        let out = core(
+            "replayAction",
+            json!({"action":action,"finished":done,"hidden":hidden}),
+        );
+        assert_eq!(out["ok"], ok, "{action}");
+        if ok {
+            assert_eq!(out["dropMemory"], false);
+        }
+    }
+    let del = core(
+        "replayAction",
+        json!({"action":"delete","finished":true,"also":true}),
+    );
+    assert_eq!(del["dropMemory"], true);
+}
+
+#[test]
+fn video_job_cannot_cancel_newer_or_unrelated_work() {
+    let mut req = json!({"active":true,"id":"media","current":"media","action":"cancel",
+        "job":"current","jobId":"current","unified":true,"stage":"prepare"});
+    assert_eq!(core("videoJob", req.clone())["allow"], true);
+    for (key, value) in [
+        ("jobId", json!("old")),
+        ("id", json!("other")),
+        ("active", json!(false)),
+        ("jobId", Value::Null),
+        ("action", json!("cancelPrep")),
+    ] {
+        let mut invalid = req.clone();
+        invalid[key] = value;
+        assert_eq!(core("videoJob", invalid)["allow"], false);
+    }
+    req["action"] = json!("cancelPrep");
+    req["unified"] = json!(false);
+    req["jobId"] = Value::Null;
+    assert_eq!(core("videoJob", req.clone())["allow"], true);
+    req["stage"] = json!("analysis");
+    assert_eq!(core("videoJob", req)["allow"], false);
+}
+
+#[test]
+fn auth_grants_are_bounded_to_the_selected_permission() {
+    let path = |id: &str, scope: &str| {
+        core(
+            "grantRequest",
+            json!({"action":"revoke","appId":id,"permission":scope}),
+        )
+    };
+    assert_eq!(
+        core("grantRequest", json!({"action":"read"}))["path"],
+        "auth/grants"
+    );
+    assert_eq!(path(ID, "auth_base")["query"], "");
+    assert_eq!(path(ID, "auth_user")["path"], format!("auth/grants/{ID}"));
+    assert_eq!(path(ID, "auth_user")["query"], "scope=auth_user");
+    assert_eq!(path(ID, "auth_user&scope=auth_base")["error"], "invalid");
+    assert_eq!(path("../apps", "auth_base")["error"], "invalid");
+}
+
+#[test]
+fn video_begin_never_reuses_ai_consent_or_job_ids() {
+    let request =
+        json!({"id":"v","busy":false,"prepare":false,"analyze":true,"resume":true,"mailbox":false});
+    let first = core("videoBegin", request.clone());
+    let second = core("videoBegin", request.clone());
+    assert_eq!(first["jobId"].as_str().unwrap().len(), 32);
+    assert_ne!(first["jobId"], second["jobId"]);
+    for k in ["busy", "prepare", "mailbox"] {
+        let mut stale = request.clone();
+        stale[k] = json!(true);
+        assert!(core("videoBegin", stale)["jobId"].is_null());
+    }
+    let mut combined = request.clone();
+    combined["prepare"] = json!(true);
+    combined["mailbox"] = json!(true);
+    combined["resume"] = json!(false);
+    assert_eq!(core("videoBegin", combined.clone())["ok"], true);
+    combined["jobId"] = first["jobId"].clone();
+    assert_eq!(core("videoBegin", combined)["ok"], false);
+    let mut empty = request;
+    empty["analyze"] = json!(false);
+    assert_eq!(core("videoBegin", empty)["ok"], false);
+}
+
+#[test]
+fn video_resume_binds_exact_local_plan_and_advances_only_published_tracks() {
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let raw = format!("1{a}{b}");
+    let plan = json!({"sound":true,"plugins":[a,b]});
+    let restore = |saved: Value, requested: Value| {
+        core("videoRestore", json!({"saved":saved,"requested":requested}))
+    };
+    assert_eq!(restore(json!(raw), plan.clone())["plan"], plan);
+    for saved in [
+        json!(format!("1{b}{a}")),
+        json!(format!("1{a}{a}")),
+        json!(format!("0{a}{b}")),
+        json!("1junk"),
+        json!({"sound":true,"plugins":[a,b],"cloud":true}),
+    ] {
+        assert!(restore(saved, plan.clone())["plan"].is_null());
+    }
+    let advance = |saved: Value, ready: bool, id: &str| {
+        core(
+            "videoAdvance",
+            json!({"saved":saved,"ready":ready,"id":id,"audio":[b]}),
+        )
+    };
+    let scored = advance(plan.clone(), false, "builtin.audio");
+    assert_eq!(scored["ready"], true);
+    let frames = advance(scored["plan"].clone(), true, &b);
+    assert_eq!(frames["plan"], json!({"sound":false,"plugins":[a]}));
+    assert!(advance(frames["plan"].clone(), false, &a)["plan"].is_null());
+    let reused = json!({"sound":false,"plugins":[a,b],"reuseAudio":true});
+    assert_eq!(
+        advance(reused.clone(), false, &a)["plan"]["reuseAudio"],
+        true
+    );
+    assert!(
+        advance(reused, false, &b)["plan"]
+            .get("reuseAudio")
+            .is_none()
+    );
+    assert_eq!(advance(plan, false, "unknown")["ok"], false);
+}
+
+#[test]
+fn service_release_matches_signed_offer_and_rechecks_admission_before_install() {
+    let release = json!({"serviceId":ID,"apiVersion":1,"releaseId":"release","buildId":"build","version":"1.2.3","admission":"public"});
+    let mut req = json!({"expected":release,"actual":release,"requested":ID,"range":"^1.0.0","verified":true,"authenticated":true,"state":"active","now":50});
+    let check = |v: &Value| core("serviceRelease", v.clone())["code"].clone();
+    assert_eq!(check(&req), "ok");
+    for key in ["serviceId", "buildId", "releaseId", "version", "apiVersion"] {
+        let mut changed = req.clone();
+        changed["actual"][key] = json!("changed");
+        assert_eq!(check(&changed), "version_mismatch");
+    }
+    for range in ["1.2.1", "^2.0.0", "~1.1.0", "1.02.3", "*"] {
+        req["range"] = json!(range);
+        assert_ne!(check(&req), "ok");
+    }
+    req["range"] = json!("~1.2.1");
+    req["actual"]["admission"] = json!("owner-only");
+    assert_eq!(check(&req), "permission_denied");
+    req["expected"]["admission"] = json!("owner-only");
+    assert_eq!(check(&req), "ok");
+    for field in ["authenticated", "verified"] {
+        req[field] = json!(false);
+        assert_eq!(check(&req), "permission_denied");
+        req[field] = json!(true);
+    }
+    req["actual"]["admission"] = json!("allowlist");
+    req["expected"]["admission"] = Value::Null;
+    assert_eq!(check(&req), "permission_denied");
+    req["expected"]["admission"] = json!("allowlist");
+    assert_eq!(check(&req), "ok");
+    req["installed"] = json!(true);
+    req["verified"] = json!(false);
+    assert_eq!(check(&req), "permission_denied");
+    req["verified"] = json!(true);
+    req["actual"]["admission"] = json!("public");
+    assert_eq!(check(&req), "permission_denied");
+    req["expected"]["admission"] = json!("public");
+    req["state"] = json!("revoked");
+    assert_eq!(check(&req), "service_revoked");
+    req["state"] = json!("active");
+    req["until"] = json!(50);
+    assert_eq!(check(&req), "policy_expired");
+}
+
+#[test]
+fn local_video_journal_requires_original_media_and_complete_sample_blocks() {
+    let key = "b".repeat(64);
+    let journal = json!({"stamp":key,"audioReady":true,"plugins":["a".repeat(64)],"sound":true});
+    let restore = |saved: Value| core("videoJournal", json!({"stamp":key,"saved":saved}));
+    assert_eq!(restore(journal.clone())["journal"]["audioReady"], true);
+    for (name, value) in [
+        ("stamp", json!("c".repeat(64))),
+        ("destination", json!("cloud")),
+        ("sound", json!(false)),
+        ("plugins", json!([])),
+    ] {
+        let mut stale = journal.clone();
+        stale[name] = value;
+        assert!(restore(stale)["journal"].is_null());
+    }
+    let track = json!({"source":{"checkpoint":key},"values":vec![0.3;16],"labels":{"15":"last"},"kind":"curve","id":"marker"});
+    let sample = |track: &Value| {
+        core(
+            "videoSamples",
+            json!({"track":track,"key":key,"id":"marker","kind":"curve","count":20}),
+        )["resume"]
+            == true
+    };
+    assert!(sample(&track));
+    for (name, value) in [
+        ("source", json!({})),
+        ("kind", json!("event")),
+        ("id", json!("other")),
+        ("labels", json!({"16":"out"})),
+        ("values", json!(vec![1.1; 16])),
+        ("values", json!(vec![0.0; 15])),
+        ("values", json!(vec![0.1; 32])),
+    ] {
+        let mut stale = track.clone();
+        stale[name] = value;
+        assert!(!sample(&stale));
+    }
+}
+
+#[test]
+fn cloud_choice_is_shared_by_picker_and_dispatch_and_never_replaces_an_explicit_id() {
+    let catalog = core(
+        "chatModels",
+        json!({"rows":[
+          {"type":"chat","model_id":"late","sort_order":30,"tags":["recommended"]},
+          {"type":"chat","model_id":"normal","sort_order":1},
+          {"type":"vision","model_id":"first","sort_order":5,"tags":["recommended"]},
+          {"type":"tts","model_id":"voice","sort_order":0}
+        ]}),
+    );
+    assert_eq!(catalog["default"], "first");
+    let ids = json!(["first", "late", "normal"]);
+    let choose = |selected: &str, save: bool| {
+        core(
+            "chatChoice",
+            json!({"ids":ids,"model":selected,"save":save}),
+        )
+    };
+    assert_eq!(choose("", false)["model"], "first");
+    assert_eq!(choose("", true)["selection"], Value::Null);
+    assert_eq!(choose("late", true)["selection"], "late");
+    assert_eq!(choose("gone", true)["deny"], "invalid");
+    assert_eq!(choose("gone", false)["model"], "gone");
+    assert_eq!(
+        core("chatChoice", json!({"ids":[],"model":""}))["model"],
+        ""
+    );
+    let req = json!({"role":"role","engine":"cloud","requested":"cloud","signedIn":true,"ids":ids,"model":""});
+    assert_eq!(core("modelAccess", req.clone())["model"], "first");
+    let mut changed = req;
+    changed["ids"] = json!(["new"]);
+    assert_eq!(core("modelAccess", changed)["model"], "new");
+}
+
+#[test]
+fn credentials_have_one_base_and_no_key_in_the_response() {
+    for (base, valid) in [
+        ("https://example.org/api", true),
+        ("https://example.org/api/v1/", true),
+        ("https://user@example.org/", false),
+        ("http://example.org", false),
+        ("https://example.org/?key=q", false),
+        ("https://example.org/#part", false),
+        ("https://example.org:0", false),
+    ] {
+        let result = core(
+            "cloudCredentials",
+            json!({"baseUrl":base,"apiKey":"example-secret"}),
+        );
+        assert_eq!(result["ok"], valid);
+        if valid {
+            assert_eq!(result["base"], "https://example.org/api/v1");
+        }
+        assert!(!result.to_string().contains("example-secret"));
+    }
+    for key in ["", "a b", "\r\nsecret"] {
+        assert_eq!(
+            core(
+                "cloudCredentials",
+                json!({"baseUrl":"https://example.org","apiKey":key})
+            )["ok"],
+            false
+        );
+    }
+}

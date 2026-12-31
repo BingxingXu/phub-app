@@ -389,3 +389,30 @@ fn host_move_requires_consent_fresh_pause_and_timely_callback() {
     page.step(json!({"action":"resume"}), "accepted");
     page.step(commit(8, 34003), "invalid");
 }
+
+#[test]
+fn host_timer_only_wakes_the_rust_move_deadline() {
+    let mut p = Page::default();
+    let publish = |seq, paused, time| {
+        json!({"action":"publish","nowMs":time,"strict":true,
+        "snapshot":{"seq":seq,"paused":paused,"observation":"direction","actions":[{"id":"west","label":"Left"}]}})
+    };
+    let poll = |now, active| json!({"action":"pilotPoll","nowMs":now,"active":active});
+    p.step(publish(1, false, 0), "accepted");
+    p.step(json!({"action":"arm","nowMs":1,"active":true}), "accepted");
+    assert_eq!(p.step(poll(3000, true), "waiting")["remainingMs"], 1);
+    p.step(publish(2, true, 3000), "accepted");
+    assert_eq!(p.step(poll(3001, true), "choosing")["remainingMs"], 29999);
+    p.step(poll(33000, true), "expired");
+    p.step(poll(33001, true), "inactive");
+    p.step(publish(3, false, 33002), "accepted");
+    p.step(
+        json!({"action":"arm","nowMs":33003,"active":true}),
+        "accepted",
+    );
+    p.step(poll(33004, false), "inactive");
+    assert_eq!(
+        p.step(publish(4, true, 33005), "accepted")["decision"],
+        false
+    );
+}

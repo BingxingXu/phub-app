@@ -3,41 +3,9 @@ import UIKit
 #else
 import Cocoa
 #endif
-import CoreBluetooth
-
-/// Only a live, explicit user action can start a BLE operation. An incoming
-/// callback may finish that action, but cannot start a scan or reconnect.
-struct MacDeviceAccess {
-  static let scanSeconds = 10
-  static let connectSeconds = 15
-  static let maxDevices = 40
-  static let maxConnections = 4
-
-  static func permitted(foreground: Bool, current: Bool, authorization: CBManagerAuthorization,
-                        state: CBManagerState) -> Bool {
-    foreground && current && authorization == .allowedAlways && state == .poweredOn
-  }
-
-  static func status(_ state: CBManagerState) -> String {
-    switch state {
-    case .poweredOn: return "蓝牙已开启"
-    case .unauthorized: return "未获得蓝牙权限，请在系统设置的隐私与安全性中允许 PHub。"
-    case .unsupported: return "这台设备 不支持低功耗蓝牙。"
-    case .poweredOff: return "蓝牙已关闭。请先打开蓝牙，再点击扫描。"
-    case .resetting: return "蓝牙正在重置，请稍后重新扫描。"
-    default: return "正在检查蓝牙状态…"
-    }
-  }
-
-  static func displayName(_ raw: String?, index: Int) -> String {
-    let safe = (raw ?? "").unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
-    let plain = String(String.UnicodeScalarView(safe)).trimmingCharacters(in: .whitespacesAndNewlines)
-    return plain.isEmpty ? "未命名设备 \(index)" : String(plain.prefix(36))
-  }
-}
-
 /// Bookmarks are local to this owner. Reading them never instantiates CoreBluetooth.
 struct SavedDevices {
+  private static let maxDevices = 40
   private let file: URL
   private let owner: String
   private static func digest(_ value: String) -> String {
@@ -56,8 +24,8 @@ struct SavedDevices {
     let data = try Data(contentsOf: file)
     guard data.count <= 65536 else { throw CocoaError(.fileReadCorruptFile) }
     let rows = try JSONDecoder().decode([String: String].self, from: data)
-    guard rows.count <= 2 * MacDeviceAccess.maxDevices,
-          rows.keys.filter({ !$0.hasPrefix("service:") }).count <= MacDeviceAccess.maxDevices
+    guard rows.count <= 2 * Self.maxDevices,
+          rows.keys.filter({ !$0.hasPrefix("service:") }).count <= Self.maxDevices
       else { throw CocoaError(.fileReadCorruptFile) }
     return rows
   }
@@ -87,376 +55,28 @@ struct SavedDevices {
     }
     if name == nil { rows["service:" + key] = nil }
     rows[key] = name
-    guard rows.keys.filter({ !$0.hasPrefix("service:") }).count <= MacDeviceAccess.maxDevices
+    guard rows.keys.filter({ !$0.hasPrefix("service:") }).count <= Self.maxDevices
       else { throw CocoaError(.fileWriteOutOfSpace) }
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try JSONEncoder().encode(rows).write(to: file, options: .atomic)
   }
 
-  func snapshot() throws -> [[String: Any]] {
+  func radioRecords() throws -> [[String: Any]] {
     let links = try bindings()
     return try read().sorted { $0.key < $1.key }.map { key, title in
-      ["title": title, "description": "未连接", "connected": false, "installation":links[key] ?? ""]
+      ["id":key, "title":title, "installation":links[key] ?? ""]
     }
   }
 }
 
-// One explicit inspection may read only the standard Device Information
-// Model Number. Never read serial numbers, subscribe or write here.
-private final class DeviceInspection: NSObject, CBPeripheralDelegate {
-  let id = UUID().uuidString
-  let peripheral: CBPeripheral
-  let handle: String
-  private var waiting: [CBService] = []
-  private var rows: [[String:Any]] = []
-  private var count = 0
-  private var modelField: CBCharacteristic?
-  private(set) var modelBytes: [Int] = []
-  var finish: (([[String:Any]]?) -> Void)?
-  var result: [String:Any]?
-  var expiry: TimeInterval = 0
-  var timer: DispatchWorkItem?
-
-  init(_ peripheral: CBPeripheral, handle: String) {
-    self.peripheral = peripheral
-    self.handle = handle
-    super.init()
-  }
-  func invalidate() {
-    timer?.cancel()
-    timer = nil
-    finish = nil
-    if peripheral.delegate === self { peripheral.delegate = nil }
-    waiting.removeAll()
-    modelField = nil
-  }
-  func start() {
-    peripheral.delegate = self
-    peripheral.discoverServices(nil)
-  }
-  private func next() {
-    if let service = waiting.last { peripheral.discoverCharacteristics(nil, for: service) }
-    else { finish?(rows) }
-  }
-  func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-    guard self.peripheral === peripheral, finish != nil else { return }
-    guard error == nil, let services = peripheral.services, services.count <= 64 else { finish?(nil); return }
-    waiting = Array(services.reversed())
-    next()
-  }
-  private func canonical(_ uuid: CBUUID) -> String {
-    let text = uuid.uuidString.lowercased()
-    if text.count == 4 || text.count == 8 {
-      return (text.count == 4 ? "0000" : "") + text + "-0000-1000-8000-00805f9b34fb"
-    }
-    return text
-  }
-  func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-    guard self.peripheral === peripheral, finish != nil, waiting.last === service else { return }
-    guard error == nil, let list = service.characteristics, list.count <= 512 - count else { finish?(nil); return }
-    count += list.count
-    let values: [[String:Any]] = list.map {
-      ["uuid": canonical($0.uuid), "properties": Int($0.properties.rawValue & 255)]
-    }
-    rows.append(["uuid": canonical(service.uuid), "characteristics": values])
-    waiting.removeLast()
-    if canonical(service.uuid) == "0000180a-0000-1000-8000-00805f9b34fb",
-       modelBytes.isEmpty,
-       let field = list.first(where: {
-         canonical($0.uuid) == "00002a24-0000-1000-8000-00805f9b34fb" && $0.properties.contains(.read)
-       }) {
-      modelField = field
-      peripheral.readValue(for: field)
-    } else {
-      next()
-    }
-  }
-  func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic,
-                  error: Error?) {
-    guard self.peripheral === peripheral, finish != nil, modelField === characteristic else { return }
-    modelField = nil
-    if error == nil, let bytes = characteristic.value, (1...128).contains(bytes.count) {
-      modelBytes = bytes.map { Int($0) }
-    }
-    next()
-  }
-}
-
-/// The Flutter page receives only transient handles, never peripheral UUIDs.
-final class MacDevices: NSObject, CBCentralManagerDelegate {
-  private struct Item {
-    let handle: String
-    let peripheral: CBPeripheral
-    let title: String
-    let connectable: Bool
-    let signal: Int
-  }
-  private var info = "只连接你信任的低功耗蓝牙设备。离开本页或切到后台将断开连接。"
-  private var manager: CBCentralManager?
-  private var known: [UUID: Item] = [:]
-  private var order: [UUID] = []
-  private var pending: [UUID: DispatchWorkItem] = [:]
-  private var connected = Set<UUID>()
-  private var disconnecting = Set<UUID>()
-  private var scanTimer: DispatchWorkItem?
-  private var requestedKey: String?
-  private var asking = false
+/// Flutter owns the radio session. Only opaque owner-scoped bookmarks cross this adapter.
+final class MacDevices {
+  private let saved: SavedDevices
   private let current: () -> Bool
 
-  private let saved: SavedDevices
-  private var offline = [String: String]()
-
   init(owner: String, current: @escaping () -> Bool) {
-    saved = SavedDevices(owner: owner)
+    saved = SavedDevices(owner:owner)
     self.current = current
-    super.init()
-    let events = NotificationCenter.default
-    #if os(iOS)
-    events.addObserver(self, selector: #selector(pause), name: UIApplication.willResignActiveNotification, object: nil)
-    events.addObserver(self, selector: #selector(pause), name: UIScene.willDeactivateNotification, object: nil)
-    #else
-    events.addObserver(self, selector: #selector(pause), name: NSApplication.didResignActiveNotification, object: nil)
-    events.addObserver(self, selector: #selector(pause), name: NSApplication.willTerminateNotification, object: nil)
-    events.addObserver(self, selector: #selector(pause), name: NSWindow.didMiniaturizeNotification, object: nil)
-    #endif
-  }
-
-  private var inspection: DeviceInspection?
-
-  private func cancelInspection() {
-    guard let job = inspection else { return }
-    inspection = nil
-    job.invalidate()
-    let id = job.peripheral.identifier
-    if job.result == nil, let item = known[id], let central = manager,
-       connected.contains(id) || pending[id] != nil {
-      disconnect(id, item:item, central:central)
-    }
-  }
-
-  private func inspect(_ args: [String:Any], action: String) throws -> [String:Any] {
-    guard let handle = args["id"] as? String else { return ["failure":"invalid"] }
-    if action == "cancelProbe" {
-      if let job = inspection, job.handle == handle, job.id == args["probe"] as? String {
-        cancelInspection()
-      }
-      return [:]
-    }
-    guard let central = manager, authorized(central),
-          let id = order.first(where: { known[$0]?.handle == handle }),
-          let item = known[id], item.connectable else { return ["failure":"probe_expired"] }
-    if action == "probe" {
-      guard !connected.contains(id), pending[id] == nil, !disconnecting.contains(id),
-            connected.count + pending.count < MacDeviceAccess.maxConnections,
-            inspection?.finish == nil else { return ["failure":"busy"] }
-      cancelInspection()
-      let job = DeviceInspection(item.peripheral, handle:handle)
-      inspection = job
-      let name = try saved.read()[saved.key(id)] ?? item.title
-      job.finish = { [weak self, weak job, weak central] services in
-        guard let self, let job, self.inspection === job, let central else { return }
-        job.invalidate()
-        job.result = ["failure":"probe_failed"]
-        if let services, self.authorized(central) {
-          job.expiry = ProcessInfo.processInfo.systemUptime + 120
-          job.result = ["ticket":UUID().uuidString, "services":services, "verified":false,
-                        "name":name, "modelBytes":job.modelBytes, "recognition":"已完成只读检测"]
-        }
-        if self.pending[id] != nil || self.connected.contains(id) {
-          self.disconnect(id, item:item, central:central)
-        }
-      }
-      let deadline = DispatchWorkItem { [weak job] in job?.finish?(nil) }
-      job.timer = deadline
-      DispatchQueue.main.asyncAfter(deadline: .now() + 35, execute: deadline)
-      control(id, connect:true)
-      return ["probe":job.id, "probing":true]
-    }
-    guard let job = inspection, job.handle == handle else { return ["failure":"probe_expired"] }
-    if action == "probeStatus", args["probe"] as? String == job.id {
-      return job.result ?? ["probing":true]
-    }
-    guard action == "bind", let ticket = job.result?["ticket"] as? String,
-          args["ticket"] as? String == ticket, ProcessInfo.processInfo.systemUptime < job.expiry,
-          args["binding"] == nil || args["binding"] is String else { return ["failure":"probe_expired"] }
-    guard let name = (args["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),
-          (1...80).contains(name.utf16.count), name.rangeOfCharacter(from:.controlCharacters) == nil
-      else { return ["failure":"invalid"] }
-    cancelInspection()
-    try saved.update(saved.key(id), name:name, binding:args["binding"] as? String)
-    return [:]
-  }
-
-  private var foreground: Bool { current() }
-  private func authorized(_ central: CBCentralManager) -> Bool {
-    central === manager && MacDeviceAccess.permitted(foreground: foreground, current: current(),
-      authorization: CBManager.authorization, state: central.state)
-  }
-
-  func close() {
-    NotificationCenter.default.removeObserver(self)
-    releaseDevices()
-  }
-
-  @objc private func pause() {
-    releaseDevices()
-    info = "已停止扫描并断开连接。回到 PHub 后可重新扫描。"
-  }
-
-  private func releaseDevices() {
-    inspection?.invalidate()
-    inspection = nil
-    stopScan()
-    pending.values.forEach { $0.cancel() }
-    pending.removeAll()
-    manager?.delegate = nil
-    if let central = manager, central.state == .poweredOn {
-      for item in known.values where item.peripheral.state != .disconnected {
-        central.cancelPeripheralConnection(item.peripheral)
-      }
-    }
-    manager = nil
-    connected.removeAll()
-    disconnecting.removeAll()
-    known.removeAll()
-    order.removeAll()
-  }
-
-  private func stopScan() {
-    requestedKey = nil
-    asking = false
-    scanTimer?.cancel()
-    scanTimer = nil
-    if let central = manager, central.isScanning { central.stopScan() }
-  }
-
-  private func scan(target: String? = nil) {
-    guard foreground, !asking, scanTimer == nil else { return }
-    if CBManager.authorization == .denied || CBManager.authorization == .restricted {
-      info = MacDeviceAccess.status(.unauthorized)
-      return
-    }
-    requestedKey = target
-    asking = true
-    info = "正在检查蓝牙权限和状态…"
-    if let central = manager {
-      centralManagerDidUpdateState(central)
-    } else {
-      // Constructing CBCentralManager can prompt for access. Do it only after
-      // the user pressed Scan or Connect, never during startup or while opening the page.
-      manager = CBCentralManager(delegate: self, queue: .main,
-        options: [CBCentralManagerOptionShowPowerAlertKey: false])
-    }
-  }
-
-  func centralManagerDidUpdateState(_ central: CBCentralManager) {
-    guard manager === central else { return }
-    if central.state == .unknown && asking { return }
-    guard authorized(central) else {
-      let status = MacDeviceAccess.status(central.state)
-      releaseDevices()
-      info = status
-      return
-    }
-    guard asking else { return }
-    asking = false
-    order = order.filter { pending[$0] != nil || connected.contains($0) || disconnecting.contains($0) }
-    known = known.filter { order.contains($0.key) }
-    central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
-    let stop = DispatchWorkItem { [weak self, weak central] in
-      guard let self = self, let central = central, self.manager === central else { return }
-      let targeted = self.requestedKey != nil
-      self.stopScan()
-      if targeted { self.info = "未找到已保存的设备。"; return }
-      self.info = self.order.isEmpty ? "未发现附近设备，请确认设备已开启并处于广播状态。" : "扫描结束。"
-    }
-    scanTimer = stop
-    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(MacDeviceAccess.scanSeconds), execute: stop)
-    info = requestedKey == nil ? "正在查找附近设备…" : "正在查找已保存的设备…"
-  }
-
-  func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
-                      advertisementData: [String: Any], rssi RSSI: NSNumber) {
-    guard authorized(central), scanTimer != nil, known[peripheral.identifier] == nil,
-          order.count < MacDeviceAccess.maxDevices else { return }
-    let id = peripheral.identifier
-    let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue == true
-    let key = saved.key(id)
-    if let requestedKey {
-      guard requestedKey == key, connectable, (try? saved.read()[key]) != nil else { return }
-    }
-    order.append(id)
-    let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name
-    known[id] = Item(handle: offline[key] ?? UUID().uuidString, peripheral: peripheral, title: MacDeviceAccess.displayName(name, index: order.count),
-      connectable: connectable, signal: RSSI.intValue)
-    if requestedKey != nil {
-      stopScan()
-      control(id, connect: true)
-    }
-  }
-
-  private func control(_ id: UUID, connect: Bool) {
-    guard let central = manager, authorized(central), let item = known[id], item.connectable,
-          !disconnecting.contains(id) else { return }
-    let active = connected.contains(id) || pending[id] != nil
-    guard active != connect else { return }
-    if !connect {
-      disconnect(id, item: item, central: central)
-      return
-    }
-    guard connected.count + pending.count < MacDeviceAccess.maxConnections else {
-      info = "最多同时连接四台设备，请先断开一台。"
-      return
-    }
-    stopScan()
-    info = "正在连接设备…"
-    let timeout = DispatchWorkItem { [weak self, weak central] in
-      guard let self = self, let central = central, central === self.manager, self.pending[id] != nil else { return }
-      if let job = self.inspection, job.peripheral === item.peripheral, job.finish != nil { job.finish?(nil) }
-      else { self.disconnect(id, item: item, central: central) }
-      self.info = "连接超时，已取消。"
-    }
-    pending[id] = timeout
-    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(MacDeviceAccess.connectSeconds), execute: timeout)
-    central.connect(item.peripheral, options: nil)
-  }
-
-  private func disconnect(_ id: UUID, item: Item, central: CBCentralManager) {
-    pending.removeValue(forKey: id)?.cancel()
-    connected.remove(id)
-    disconnecting.insert(id)
-    central.cancelPeripheralConnection(item.peripheral)
-  }
-
-  func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-    let id = peripheral.identifier
-    guard manager === central else { return }
-    guard authorized(central), let timer = pending.removeValue(forKey: id), !disconnecting.contains(id) else {
-      central.cancelPeripheralConnection(peripheral)
-      return
-    }
-    timer.cancel()
-    connected.insert(id)
-    if let job = inspection, job.peripheral === peripheral, job.finish != nil { job.start() }
-    info = "已建立蓝牙连接。"
-  }
-
-  func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-    disconnected(central, peripheral: peripheral, status: "无法连接设备，请检查设备状态。")
-  }
-
-  func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-    disconnected(central, peripheral: peripheral, status: "已断开连接。")
-  }
-
-  private func disconnected(_ central: CBCentralManager, peripheral: CBPeripheral, status: String) {
-    guard central === manager else { return }
-    let id = peripheral.identifier
-    pending.removeValue(forKey: id)?.cancel()
-    connected.remove(id)
-    disconnecting.remove(id)
-    if let job = inspection, job.peripheral === peripheral { job.finish?(nil) }
-    info = status
   }
 
   func handle(_ args: [String: Any]) throws -> [String: Any]? {
@@ -471,7 +91,7 @@ final class MacDevices: NSObject, CBCentralManagerDelegate {
         keys[raw] = saved.key(uuid)
       }
       if op != "radioRecords" {
-        guard foreground, current(), let key = args["key"] as? String else { return nil }
+        guard current(), let key = args["key"] as? String else { return nil }
         if op == "radioForget" {
           guard try saved.read()[key] != nil else { return nil }
           try saved.update(key, name: nil)
@@ -481,10 +101,7 @@ final class MacDevices: NSObject, CBCentralManagerDelegate {
           try saved.update(key, name: name, binding: args["binding"] as? String)
         }
       }
-      let links = try saved.bindings()
-      let items: [[String: Any]] = try saved.read().map { key, name in
-        ["id": key, "title": name, "installation": links[key] ?? ""]
-      }
+      let items = try saved.radioRecords()
       #if os(macOS)
       // A second instance with the same bundle ID can receive no advertisements
       // even when its window is active and CBCentralManager is powered on.
@@ -497,66 +114,7 @@ final class MacDevices: NSObject, CBCentralManagerDelegate {
       #endif
       return ["keys":keys, "items":items]
     }
-    if let action = args["action"] as? String, ["probe","probeStatus","cancelProbe","bind"].contains(action) {
-      return try inspect(args, action:action)
-    }
-    if args["action"] as? String != "list" { cancelInspection() }
-    switch args["action"] as? String {
-    case "list": break
-    case "scan" where foreground: scan()
-    case "stop":
-      stopScan()
-      info = "扫描已停止。"
-    case "remember", "forget":
-      guard foreground, let handle = args["id"] as? String else { return nil }
-      let remember = args["action"] as? String == "remember"
-      if let id = order.first(where: { known[$0]?.handle == handle }), let item = known[id] {
-        guard !remember || item.connectable else { return nil }
-        try saved.update(saved.key(id), name: remember ? item.title : nil)
-        if !remember { control(id, connect: false) }
-      } else if !remember, let key = offline.first(where: { $0.value == handle })?.key {
-        if requestedKey == key { stopScan(); info = "已取消连接。" }
-        try saved.update(key, name: nil)
-      } else { return nil }
-    case "connect", "disconnect":
-      guard foreground, current(), let handle = args["id"] as? String else { return nil }
-      let connect = args["action"] as? String == "connect"
-      if let id = order.first(where: { known[$0]?.handle == handle }) {
-        control(id, connect: connect)
-      } else if let key = offline.first(where: { $0.value == handle })?.key, try saved.read()[key] != nil {
-        if connect {
-          stopScan()
-          scan(target: key)
-        } else if requestedKey == key {
-          stopScan()
-          info = "已取消连接。"
-        }
-      } else { return nil }
-    default: return nil
-    }
-    let links = try saved.bindings()
-    var remaining = try saved.read()
-    var items = order.compactMap { id -> [String: Any]? in
-      guard let item = known[id] else { return nil }
-      let state = connected.contains(id) ? "已连接" : pending[id] != nil ? "正在连接" :
-        disconnecting.contains(id) ? "正在断开" : item.connectable ? "可以连接" : "仅广播"
-      let name = remaining.removeValue(forKey: saved.key(id))
-      return ["id": item.handle, "title": name ?? item.title, "remembered": name != nil,
-              "installation": links[saved.key(id)] ?? "",
-              "description": state + (item.signal == 127 ? "" : " · \(item.signal) dBm"),
-              "available": item.connectable && !disconnecting.contains(id),
-              "connected": connected.contains(id), "pending": pending[id] != nil]
-    }
-    offline = offline.filter { remaining[$0.key] != nil }
-    for (key, name) in remaining.sorted(by: { $0.key < $1.key }) {
-      let handle = offline[key] ?? UUID().uuidString
-      offline[key] = handle
-      items.append(["id": handle, "title": name, "remembered": true, "available": false,
-                    "installation": links[key] ?? "",
-                    "reconnectable": true, "pending": requestedKey == key, "connected": false,
-                    "description": requestedKey == key ? "正在查找设备…" : "未连接"])
-    }
-    return ["items": items, "scanning": asking || scanTimer != nil, "status": info]
+    return nil
   }
 }
 
@@ -634,7 +192,7 @@ struct MacServiceInstallation {
   func list(running: Bool) -> [[String: Any]] {
     guard let pkg = installed else { return [] }
     return [["id": counter.id,
-      "title": counter.title, "description": "v\(counter.version) · API \(counter.apiVersion) · " + (running ? "运行中" : "已停止"),
+      "title": counter.title,
       "connected": pkg.enabled, "version": counter.version, "apiVersion": counter.apiVersion, "running": running]]
   }
 }

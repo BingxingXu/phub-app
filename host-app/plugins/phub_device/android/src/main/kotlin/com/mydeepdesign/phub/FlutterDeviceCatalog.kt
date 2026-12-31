@@ -1,14 +1,13 @@
 package com.mydeepdesign.phub
 
 import android.os.Build
-import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** Resolve and verify in Android. The confirmation sheet can only commit the release it displayed. */
+/** Use the shared release decision before presenting an Android install handle. The confirmation sheet can only commit the release it displayed. */
 internal class FlutterDeviceCatalog(
     private val activity: HostFlutterActivity,
     private val owner: HostOwner,
@@ -18,11 +17,10 @@ internal class FlutterDeviceCatalog(
 ) {
     private val defaultRange = "^1.0.0"
     private val catalog = linkedMapOf<String,HostServiceCatalogEntry>()
-    private var next: String? = null
     private val client by lazy { hostClientConfig.releaseOrigin?.let(::HostApiClient) }
     private val installer get() = HostServiceBroker.get(activity).installer
     private data class Prepared(
-        val ticket: String, val expires: Long, val item: HostServiceCatalogEntry,
+        val ticket: String, val item: HostServiceCatalogEntry,
         val resolve: HostServiceResolve, val manifest: ServiceManifest, val session: HostSession, val range: String,
     )
     private var offer: Prepared? = null
@@ -32,19 +30,14 @@ internal class FlutterDeviceCatalog(
         job?.cancel()
         offer = null
         catalog.clear()
-        next = null
     }
 
     private fun <T> authorized(block: (HostApiClient, HostSession) -> T): T {
         val api = client ?: throw BusinessFailure("unavailable")
         val login = auth ?: throw BusinessFailure("unauthorized")
-        val session = login.requireSession()
-        if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
-        return try { block(api, session) } catch (failure: HostApiException) {
-            if (failure.status != 401) throw failure
-            val updated = login.refreshAfterUnauthorized(session.accessToken)
-            if (updated.userId != owner.signedIn) throw BusinessFailure("account_changed")
-            block(api, updated)
+        return login.authorized(checkOwner) { session ->
+            if (session.userId != owner.signedIn) throw BusinessFailure("account_changed")
+            block(api, session)
         }
     }
 
@@ -67,13 +60,11 @@ internal class FlutterDeviceCatalog(
         } else initial
         val origin = url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().removeSuffix("/")
         val manifest = HostServiceManifestParser.parse(raw, origin, androidApi = Build.VERSION.SDK_INT)
-        require(manifest.serviceId == item.serviceId && resolved.serviceId == item.serviceId &&
-            manifest.releaseId == resolved.releaseId && manifest.version == resolved.version &&
-            manifest.buildId == resolved.buildId && manifest.apiVersion == 1 && resolved.apiVersion == 1)
-        Prepared(UUID.randomUUID().toString(), SystemClock.elapsedRealtime()+120_000L, item, resolved, manifest, session, range)
+        installer.requireRelease(manifest,resolved.expectation(range),item.serviceId,session.accessToken.isNotEmpty())
+        Prepared(UUID.randomUUID().toString(), item, resolved, manifest, session, range)
     }
 
-    suspend fun call(action: String, id: String?, version: String?): Map<String,Any?> {
+    suspend fun call(action: String, id: String?, version: String?, cursor: String?): Map<String,Any?> {
         if (action == "cancel") { close(); return emptyMap() }
         if (job != null) throw BusinessFailure("busy")
         if (activity.lifecycle.currentState != Lifecycle.State.RESUMED) throw BusinessFailure("foreground_required")
@@ -81,23 +72,21 @@ internal class FlutterDeviceCatalog(
         job = cancellation
         try {
             when (action) {
-                "catalog", "more" -> {
+                "catalog" -> {
                     offer = null
-                    val cursor = if (action == "more") requireNotNull(next) else null
                     val result = withContext(Dispatchers.IO) {
                         authorized { api, session -> api.serviceCatalog(session.accessToken, cursor = cursor) }
                     }
                     cancellation.check()
                     checkOwner()
                     if (cursor == null) catalog.clear()
-                    for (entry in result.services) {
-                        if (entry.serviceId in setOf(HostAvatarService.ID, VideoService.ID)) continue
-                        catalog[inventory.handle("catalog", entry.serviceId)] = entry
-                    }
-                    next = result.nextCursor?.takeUnless { it == cursor }
-                    return mapOf("items" to catalog.map { (key, item) ->
-                        mapOf("id" to key, "title" to item.name, "description" to item.description, "publisher" to item.publisher)
-                    }, "more" to (next != null))
+                    return mapOf("services" to result.services.mapNotNull { entry ->
+                        if (entry.serviceId in setOf(HostAvatarService.ID, VideoService.ID)) return@mapNotNull null
+                        val handle = inventory.handle("catalog", entry.serviceId)
+                        catalog[handle] = entry
+                        mapOf("handle" to handle, "serviceId" to entry.serviceId, "name" to entry.name,
+                            "visibility" to entry.visibility, "description" to entry.description, "publisher" to entry.publisher)
+                    }, "nextCursor" to result.nextCursor)
                 }
                 "resolve", "resolveMarket" -> {
                     offer = null
@@ -123,7 +112,7 @@ internal class FlutterDeviceCatalog(
                         "notify" to caps.notifyUuids, "device" to ready.manifest.deviceProfileFile.isNotEmpty())
                 }
                 "install" -> {
-                    val ready = offer?.takeIf { it.ticket == id && it.expires > SystemClock.elapsedRealtime() }
+                    val ready = offer?.takeIf { it.ticket == id }
                         ?: throw BusinessFailure("unavailable")
                     offer = null
                     return withContext(Dispatchers.IO) {

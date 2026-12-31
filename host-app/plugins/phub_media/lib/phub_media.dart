@@ -158,7 +158,7 @@ class PhubMediaController {
         final old = previous.remove(video);
         final started = id == video ? submitted : null;
         if (v2 && !running && result['analysisBusy'] != true) {
-          final checkpoint = _registry._checkpoint(row);
+          final checkpoint = _registry.checkpoint(row);
           if (checkpoint != null &&
               (!checkpoint.contains(audioId) ||
                   result['pageDownloads'] != true ||

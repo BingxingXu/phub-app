@@ -814,18 +814,23 @@ enum GuestInputError: String, Error { case invalid, unavailable, seatTaken = "se
 extension MacConversations {
   static let guestRoleLimit = 32
 
-  static func validGuestRole(_ name: String, persona: String) -> Bool {
-    (1...64).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count)
-      && persona.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count <= 2000
+  private static func roleFields(_ name: String, _ prompt: String, _ greeting: String,
+                                 _ scene: String?, original: String = "", originalScene: String = "") throws -> [String:String] {
+    let request = ["name":name,"prompt":prompt,"greeting":greeting,"scenario":scene ?? "",
+                   "original":original,"originalScenario":originalScene]
+    guard let value = try? BundledRig.host("roleSave",request),
+          let fields = value.filter({ $0.key != "ok" }) as? [String:String]
+    else { throw GuestInputError.invalid }
+    return fields
   }
 
   @discardableResult
   func saveGuestRole(_ id: String?, name: String, persona: String, greeting: String = "", scenario: String? = nil, photo: Data? = nil, narration: String? = nil, model: RoleModel? = nil, bindings: [String:MacRole.Binding]? = nil) throws -> MacRole {
-    guard Self.validGuestRole(name, persona: persona), greeting.unicodeScalars.count <= 8000 else { throw GuestInputError.invalid }
-    let details = persona.trimmingCharacters(in: .whitespacesAndNewlines)
-    var role = MacRole(id: id ?? "local:" + UUID().uuidString,
-                       name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                       description: String(details.prefix(60)), persona: details, greeting: greeting, scenarioEdit: scenario, photo: photo, narration: narration, model: model)
+    let fields = try Self.roleFields(name, persona, greeting, scenario)
+    guard let label = fields["name"], let details = fields["prompt"] else { throw GuestInputError.invalid }
+    var role = MacRole(id: id ?? "local:" + UUID().uuidString, name: label,
+                       description: String(details.prefix(60)), persona: details, greeting: fields["greeting"],
+                       scenarioEdit: fields["scenarioEdit"], photo: photo, narration: narration, model: model)
     role.seatBindings = bindings
     if let id {
       guard id.hasPrefix("local:"), let index = preferences.roles.firstIndex(where: { $0.id == id })
@@ -882,7 +887,17 @@ extension MacConversations {
     let description = card["description"] as? String ?? ""
     let prompt = card["prompt"] as? String ?? ""
     let retained = preferences.retained?[id]
-    let original = prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? description : prompt
+    var request: [String:Any] = ["card":["name":name,"greeting":card["greeting"] as? String ?? "",
+      "persona":prompt,"description":description]]
+    if let retained {
+      var previous = ["name":retained.name, "promptEdit":retained.promptEdit]
+      previous["greeting"] = retained.greeting
+      previous["scenarioEdit"] = retained.scenarioEdit
+      request["previous"] = previous
+    }
+    guard let fields = try? BundledRig.host("roleInstall", request),
+          let label = fields["name"] as? String, let original = fields["original"] as? String,
+          let persona = fields["persona"] as? String else { throw GuestInputError.invalid }
     var model = retained?.model
     var position: [Double]?
     if retained == nil, let token = card["modelToken"] as? String {
@@ -896,10 +911,10 @@ extension MacConversations {
     }
     var committed = false
     defer { if !committed, retained == nil { removeModel(model) } }
-    let role = MacRole(id: id, name: retained?.name ?? name, description: description,
-      persona: retained.flatMap { $0.promptEdit.isEmpty ? nil : $0.promptEdit } ?? original, greeting: retained?.greeting ?? card["greeting"] as? String,
+    let role = MacRole(id: id, name: label, description: description,
+      persona: persona, greeting: fields["greeting"] as? String,
       tags: card["tags"] as? [String], portraitHash: card["portraitHash"] as? String, original: original,
-      scenario: card["scenario"] as? String, scenarioEdit: retained?.scenarioEdit, photo: retained?.photo,
+      scenario: card["scenario"] as? String, scenarioEdit: fields["scenarioEdit"] as? String, photo: retained?.photo,
       voiceHash: card["voiceHash"] as? String, narration: retained?.narration, model: model)
     try update {
       $0.retained?[id] = nil
@@ -966,13 +981,15 @@ extension MacConversations {
               let index = list.firstIndex(where: { $0.id == id && $0.role == role.id })
         else { throw GuestInputError.invalid }
         var item = list.remove(at:index)
-        guard let previous = args["expectedText"] as? String, item.text == previous,
-              let approved = args["expectedApproval"] as? Bool, item.approved == approved
-        else { throw GuestInputError.invalid }
-        if args["delete"] as? Bool != true {
-          guard let value = args["approved"] as? Bool else { throw GuestInputError.invalid }
-          item.approved = value
-          item.text = try memoryText(args)
+        var request = args.filter { ["memory","expectedText","expectedApproval","delete","approved","text"].contains($0.key) }
+        request["current"] = ["id":item.id, "text":item.text, "approved":item.approved] as [String:Any]
+        let change = try BundledRig.host("memoryCommit", request)
+        if change["conflict"] as? Bool == true { throw GuestInputError.invalid }
+        if change["delete"] as? Bool != true {
+          guard let value = change["value"] as? [String:Any], let approved = value["approved"] as? Bool,
+                let text = value["text"] as? String else { throw GuestInputError.invalid }
+          item.approved = approved
+          item.text = text
           list.insert(item,at:0)
         }
         try update { $0.experiences = list }
@@ -994,8 +1011,9 @@ extension MacConversations {
     case ("roles", "remove"):
       let role = try existing()
       guard args["revision"] as? String == revision(role) else { throw GuestInputError.invalid }
+      let plan = try BundledRig.host("roleRemove", ["id":role.id,"reset":args["reset"] as? Bool ?? true])
       try update {
-        if !role.id.hasPrefix("local:"), args["reset"] as? Bool == false {
+        if plan["retain"] as? Bool == true {
           if $0.retained == nil { $0.retained = [:] }
           $0.retained?[role.id] = role
         }
@@ -1006,7 +1024,7 @@ extension MacConversations {
       }
       if preferences.retained?[role.id] == nil { removeModel(role.model) }
     case ("role.create", "save"), ("role.edit", "save"):
-      guard let name = args["name"] as? String, let prompt = (args["prompt"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines) else { throw GuestInputError.invalid }
+      guard let name = args["name"] as? String, let prompt = args["prompt"] as? String else { throw GuestInputError.invalid }
       var id: String?
       if args["page"] as? String == "role.edit" {
         let role = try existing()
@@ -1015,12 +1033,8 @@ extension MacConversations {
       } else if args["id"] != nil { throw GuestInputError.invalid }
       let greeting = args["greeting"] as? String ?? ""
       let existingRole = roles.first(where: { $0.id == id })
-      var scenarioEdit = existingRole?.scenarioEdit
-      if let raw = args["scenario"] {
-        guard let scene = (raw as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),
-              scene.unicodeScalars.count <= 2000, !scene.contains("\0") else { throw GuestInputError.invalid }
-        scenarioEdit = scene == existingRole?.scenario ? "" : scene
-      }
+      if let scene = args["scenario"], !(scene is String) { throw GuestInputError.invalid }
+      let scenarioEdit = args["scenario"] as? String ?? existingRole?.scenarioEdit
       var voice = existingRole?.narration
       if let raw = args["voice"] {
         guard let key = raw as? String else { throw ChatVoiceError.invalid }
@@ -1066,14 +1080,14 @@ extension MacConversations {
         if !committed, model?.key != existingRole?.model?.key { removeModel(model) }
       }
       if let id, !id.hasPrefix("local:") {
-        guard let index = preferences.roles.firstIndex(where: { $0.id == id }),
-              Self.validGuestRole(name, persona: prompt), greeting.unicodeScalars.count <= 8000
-          else { throw GuestInputError.invalid }
+        guard let index = preferences.roles.firstIndex(where: { $0.id == id }) else { throw GuestInputError.invalid }
         let old = preferences.roles[index]
         let original = old.original ?? old.persona
-        let edited = MacRole(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-          description: old.description, persona: prompt.isEmpty ? original : prompt, greeting: greeting,
-          tags: old.tags, portraitHash: old.portraitHash, original: original, scenario: old.scenario, scenarioEdit: scenarioEdit, photo: image, voiceHash: old.voiceHash, narration: voice, model: model, seatBindings: bindings)
+        let fields = try Self.roleFields(name, prompt, greeting, scenarioEdit, original:original, originalScene:old.scenario ?? "")
+        guard let label = fields["name"], let persona = fields["prompt"] else { throw GuestInputError.invalid }
+        let edited = MacRole(id: id, name: label, description: old.description, persona: persona, greeting: fields["greeting"],
+          tags: old.tags, portraitHash: old.portraitHash, original: original, scenario: old.scenario,
+          scenarioEdit: fields["scenarioEdit"], photo: image, voiceHash: old.voiceHash, narration: voice, model: model, seatBindings: bindings)
         try update { $0.roles[index] = edited }
       } else {
         try saveGuestRole(id, name: name, persona: prompt, greeting: greeting, scenario: scenarioEdit, photo: image, narration: voice, model: model, bindings: bindings)
@@ -1294,12 +1308,16 @@ extension MacConversations {
                           current: @escaping () -> Bool, reply: @escaping FlutterResult) throws {
     guard owns(owner) else { throw BusinessError("account_changed") }
     let engine = preferences.engine ?? "local"
-    guard args["engine"] as? String == engine, let id = args["requestId"] as? String,
+    guard let id = args["requestId"] as? String,
           (1...128).contains(id.utf8.count) else { throw GuestInputError.invalid }
     guard let expected = args["revision"] as? String,
           roles.contains(where: { $0.id == role && revision($0) == expected })
     else { throw BusinessError("cancelled") }
     let cloud = preferences.cloudModel, local = preferences.localModel
+    let plan = try BundledRig.host("modelAccess", ["engine":engine,"requested":args["engine"] as? String ?? "",
+      "role":role, "signedIn":auth?.configured == true && auth?.session != nil,
+      "model":cloud ?? "", "refresh":args["refresh"] as? Bool == true])
+    if let code = plan["deny"] as? String { throw BusinessError(code) }
     let finish: (Result<[String:String],BusinessError>) -> Void = { [weak self] result in
       guard let self, current(), (self.preferences.engine ?? "local") == engine,
             self.preferences.cloudModel == cloud, self.preferences.localModel == local,
@@ -1310,14 +1328,13 @@ extension MacConversations {
       case .failure(let error): reply(FlutterError(code: error.code, message: nil, details: nil))
       }
     }
-    if engine == "local" {
+    if plan["source"] as? String == "local" {
       guard let weight else { throw BusinessError("model_missing") }
       let image = args["hasImage"] as? Bool == true
       guard !image || vision else { throw BusinessError("vision_missing") }
       return weight.modelAccess(image: image, done: finish)
     }
-    try HostCustomModel.modelAccess(args, owner: owner, engine: engine, auth: auth,
-        selected: cloud, available: available, role: role, done: finish)
+    try HostCustomModel.modelAccess(plan, owner: owner, auth: auth, available: available, done: finish)
   }
 }
 #endif

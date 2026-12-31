@@ -152,6 +152,7 @@ class GodotStatus {
     if (timeout) armed_=revision_;
     return timeout;
   }
+  uint64_t Remaining(bool active) { return publication_.Remaining(active); }
   bool Armed() const { return armed_!=0; }
   void Disarm() {
     armed_=0;

@@ -39,6 +39,15 @@ void main() {
     capabilities = [];
     calls = [];
     Future<dynamic> handle(MethodCall call) async {
+      if (call.method == 'hostManagement' &&
+          call.arguments['action'] == 'radioRecords') {
+        expect(call.arguments['scope'], scope);
+        expect(call.arguments['page'], 'devices');
+        expect(call.arguments['peers'], isEmpty);
+        calls.add(MethodCall('radioRecords', call.arguments));
+        if (listError != null) throw PlatformException(code: listError!);
+        return {'items': await (pending?.future ?? Future.value(devices))};
+      }
       calls.add(call);
       if (call.method == 'state') {
         return {
@@ -51,11 +60,7 @@ void main() {
         };
       }
       expect(call.arguments['scope'], scope);
-      if (call.method == 'devices' && listError != null) {
-        throw PlatformException(code: listError!);
-      }
       return switch (call.method) {
-        'devices' => pending?.future ?? devices,
         'services' => services,
         'nativePage' => true,
         'hostManagement' => () {
@@ -179,7 +184,7 @@ void main() {
       expect(find.text('耳机'), findsOneWidget);
       expect(calls.where((c) => c.method == 'services'), hasLength(1));
       pending!.complete([
-        {'title': '更新后的耳机'},
+        {'id': 'one', 'title': '更新后的耳机'},
       ]);
       await tester.pumpAndSettle();
       expect(find.text('更新后的耳机'), findsOneWidget);
@@ -255,16 +260,16 @@ void main() {
     expect(find.text('耳机'), findsOneWidget);
     expect(find.text('计分板'), findsOneWidget);
     expect(tester.getSize(find.byTooltip('添加服务')), const Size.square(48));
-    expect(calls.map((c) => c.method), ['state', 'services', 'devices']);
+    expect(calls.map((c) => c.method), ['state', 'services', 'radioRecords']);
     await tester.drag(find.byType(ListView).first, const Offset(0, 350));
     await tester.pumpAndSettle();
-    expect(calls.where((c) => c.method == 'devices'), hasLength(2));
+    expect(calls.where((c) => c.method == 'radioRecords'), hasLength(2));
     expect(calls.where((c) => c.method == 'services'), hasLength(2));
     expect(find.text('管理服务'), findsNothing);
     await tester.tap(find.text('管理设备'));
     await tester.pumpAndSettle();
     final recent = calls.sublist(calls.length - 2);
-    expect(recent.map((c) => c.method), ['nativePage', 'devices']);
+    expect(recent.map((c) => c.method), ['nativePage', 'radioRecords']);
     expect(recent.first.arguments['page'], 'devices');
     expect(recent.last.arguments['scope'], scope);
   });
@@ -532,7 +537,7 @@ void main() {
       expect(find.textContaining('API 1'), findsWidgets);
       expect(find.text('已停止'), findsOneWidget);
       expect(find.text('未授权'), findsOneWidget);
-      expect(calls.map((c) => c.method), ['state', 'services', 'devices']);
+      expect(calls.map((c) => c.method), ['state', 'services', 'radioRecords']);
       await tester.pageBack();
       await tester.pumpAndSettle();
       await tester.tap(find.text('前往设备管理'));
@@ -566,8 +571,8 @@ void main() {
     expect(calls.map((c) => c.method), [
       'state',
       'services',
-      'devices',
-      'devices',
+      'radioRecords',
+      'radioRecords',
     ]);
   });
 

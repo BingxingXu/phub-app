@@ -1444,58 +1444,8 @@ internal data class ServiceInstallExpectation(
      * account may see the service's `owner-only`/`allowlist` admission.
      */
     val admissionVerified: Boolean = false,
+    val resolvedVersion: String? = null,
 )
-
-internal object HostServiceInstallAdmission {
-    fun requireCompatible(
-        expectation: ServiceInstallExpectation,
-        serviceId: String,
-        releaseId: String,
-        buildId: String,
-        version: String,
-        apiVersion: Int,
-    ) {
-        HostServiceVersions.parseRange(expectation.versionRange)
-        if (expectation.apiVersion < 1) {
-            throw HostServiceException("invalid_params", "dependency apiVersion must be >= 1")
-        }
-        if (expectation.serviceId != serviceId) {
-            throw HostServiceException("version_mismatch", "service changed while resolving")
-        }
-        if (expectation.releaseId != null && expectation.releaseId != releaseId) {
-            throw HostServiceException("version_mismatch", "resolved release changed")
-        }
-        if (expectation.buildId != buildId) {
-            throw HostServiceException("version_mismatch", "resolved build changed")
-        }
-        if (expectation.apiVersion != apiVersion) {
-            throw HostServiceException("version_mismatch", "service API version does not match the dependency")
-        }
-        if (!HostServiceVersions.satisfies(version, expectation.versionRange)) {
-            throw HostServiceException("version_mismatch", "resolved version is outside the declared range")
-        }
-    }
-
-    fun requireInstallable(policy: HostServicePolicySnapshot, expectation: ServiceInstallExpectation) {
-        if (expectation.admission != null && expectation.admission != policy.admission) {
-            throw HostServiceException(
-                "permission_denied",
-                "resolved admission does not match the service manifest",
-            )
-        }
-        when (policy.admission) {
-            HostPolicyAdmission.PUBLIC -> Unit
-            HostPolicyAdmission.ALLOWLIST, HostPolicyAdmission.OWNER_ONLY -> {
-                if (!expectation.admissionVerified || expectation.admission != policy.admission) {
-                    throw HostServiceException(
-                        "permission_denied",
-                        "service admission was not verified for this account",
-                    )
-                }
-            }
-        }
-    }
-}
 
 internal enum class WorkerKind { DEVICE, SESSION }
 

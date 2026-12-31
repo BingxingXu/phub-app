@@ -81,23 +81,18 @@ internal class HostWebMarket(
         try {
             var tab = args["tab"] as? String ?: throw BusinessFailure("invalid")
             if (tab == "resume") tab = login.take(activity.taskId, loginId) ?: return emptyMap()
-            while (true) {
-                val url = market.page(tab)
-                val signedIn = loginId != null && marketLoginEnabled(activity, owner)
-                val result = show(market, tab, url, signedIn)
-                checkAccount()
-                if (result.isEmpty()) return result
-                tab = result.getValue("tab")
-                if (loginId == null) {
-                    login.waitFor(activity, tab)
-                    return mapOf("action" to "login", "tab" to tab)
-                }
-                if (!signedIn && result["action"] != "install") {
-                    return mapOf("action" to "loginDisabled")
-                }
-                // A login prompt with an active host session also means the cookie expired.
-                if (result["action"] == "install") return result
+            val signedIn = loginId != null && marketLoginEnabled(activity, owner)
+            val result = show(market, tab, market.page(tab), signedIn)
+            checkAccount()
+            if (result.isEmpty()) return result
+            // Only the originating Android task can resume across engine replacement.
+            if (loginId == null) {
+                val selected = result.getValue("tab")
+                login.waitFor(activity, selected)
+                return mapOf("action" to "login", "tab" to selected)
             }
+            return if (!signedIn && result["action"] != "install")
+                mapOf("action" to "loginDisabled") else result
         } finally {
             window.unlock()
         }

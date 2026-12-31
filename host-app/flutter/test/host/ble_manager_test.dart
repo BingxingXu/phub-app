@@ -127,6 +127,31 @@ void main() {
     await radio.events.close();
   });
   test(
+    'bookmarks use the shared name policy and hide radio addresses',
+    () async {
+      record = {
+        'id': 'bookmark',
+        'title': 'A\n\u202eB',
+        'radio': 'AA:BB:CC:DD:EE:FF',
+      };
+      final item = ((await manager.snapshot())['items'] as List).single;
+      expect(item['title'], 'AB');
+      expect(item.containsKey('radio'), false);
+      expect(item['remembered'], true);
+    },
+  );
+
+  test('late radio records cannot repopulate a closed owner', () async {
+    manager.dispose();
+    final pending = Completer<Map>();
+    manager = BleManager((_) => pending.future, android: false, central: radio);
+    final read = manager.snapshot();
+    manager.dispose();
+    pending.complete({'items': []});
+    await expectLater(read, throwsA(isA<PlatformException>()));
+  });
+
+  test(
     'Android binding uses the latest probe and one matched service only',
     () async {
       final snapshot = await manager.call({'action': 'probe', 'id': 'a'});

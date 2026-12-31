@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,37 @@ import 'package:phub_desktop/host/services/service_catalog.dart';
 import 'package:phub_desktop/host/services/service_worker.dart';
 
 void main() {
+  test('service pages reject duplicates and cycles without discarding the last good page', () {
+    final pages = ServicePages('', scoped: true);
+    Map row(int index) => {
+      'serviceId': '12345678-abcd-4321-b123-12345678900$index',
+      'name': ' Item $index ',
+      'visibility': 'public',
+      'handle': 'scoped-$index',
+    };
+    Map data(int n, String next) => {
+      'services': [row(n)],
+      'nextCursor': next,
+    };
+    expect(pages.accept('', data(1, 'a'))['items'].single['title'], 'Item 1');
+    expect(pages.cursor('more'), 'a');
+    expect(
+      () => pages.accept('a', {
+        'services': [row(2), row(2)],
+      }),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(pages.cursor('more'), 'a');
+    expect(pages.accept('a', data(2, 'b'))['items'].last['id'], 'scoped-2');
+    expect(pages.accept('b', data(3, 'a'))['more'], false);
+    expect(() => pages.cursor('more'), throwsA(isA<PlatformException>()));
+    pages.clear();
+    expect(
+      () => pages.accept('b', data(4, 'c')),
+      throwsA(isA<PlatformException>()),
+    );
+  });
+
   test('Service messages enforce required, bounded and nested fields', () {
     const schema = {
       'type': 'object',
@@ -220,8 +252,7 @@ void main() {
             'serviceId': id,
             'apiVersion': 1,
             'versionRange': '^1.0.0',
-            'digest':
-                '3a97f3e3dec339e2530662f04009e204c796605221c737dd55671f416083be08',
+            'digest': '3a97f3e3dec339e2530662f04009e204c796605221c737dd55671f416083be08',
             'methods': ['getState', 'stop'],
             'events': ['stateChanged'],
           },

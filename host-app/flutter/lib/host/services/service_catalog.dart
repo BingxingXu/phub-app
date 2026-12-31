@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:math';
 
+import 'chat_ffi.dart' show serviceReleaseAllowed;
 import 'device_profile.dart';
 import 'service_worker.dart';
 import 'distribution.dart';
@@ -198,35 +199,58 @@ void _policy(_Json policy) {
 }
 
 // Revalidate against the distribution service at installation and on each open.
-void _validate(_Json m, _Json resolved, String root) {
+void _validate(
+  _Json m,
+  _Json resolved,
+  String root,
+  String id,
+  bool authenticated, {
+  bool installed = false,
+}) {
   _keys(
     m,
     'schemaVersion artifactType serviceId releaseId buildId version apiVersion runtime entrypoint apiFile files policy deviceProfileFile capabilities',
   );
-  for (final field in [
-    'serviceId',
-    'releaseId',
-    'buildId',
-    'version',
-    'apiVersion',
-  ]) {
-    _check(m[field] == resolved[field]);
-  }
+  final policy = m['policy'] as _Json;
+  _policy(policy);
+  _Json identity(_Json row) => {
+    for (final key in [
+      'serviceId',
+      'releaseId',
+      'buildId',
+      'version',
+      'apiVersion',
+    ])
+      key: row[key],
+  };
+  _check(
+    resolved['version'] is String &&
+        serviceReleaseAllowed({
+          'expected': {
+            ...identity(resolved),
+            'admission': resolved['admission'] ?? 'public',
+          },
+          'actual': {...identity(m), 'admission': policy['admission']},
+          'requested': id,
+          'range': '^1.0.0',
+          'verified': !installed && resolved['admission'] != null,
+          'authenticated': authenticated,
+          'state': policy['state'],
+          'until': policy['validUntil'] == null
+              ? null
+              : DateTime.parse(policy['validUntil']).millisecondsSinceEpoch,
+          'now': DateTime.now().millisecondsSinceEpoch,
+        }, installed: installed),
+  );
   final runtime = m['runtime'] as _Json;
   _keys(runtime, 'abi minHostServiceProtocol minAndroidApi');
   _check(
     m['schemaVersion'] == 1 &&
         m['artifactType'] == 'miniservice' &&
-        m['apiVersion'] == 1 &&
         runtime['abi'] == 'phub-service-js-v1' &&
         runtime['minHostServiceProtocol'] == 1 &&
-        (runtime['minAndroidApi'] as int) > 0 &&
-        RegExp(r'^1\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$')
-            .hasMatch(m['version']),
+        (runtime['minAndroidApi'] as int) > 0,
   );
-  final policy = m['policy'] as _Json;
-  _policy(policy);
-  _check((resolved['admission'] ?? 'public') == policy['admission']);
   final profile = m['deviceProfileFile'] as String?;
   if (profile == null) {
     _check(
@@ -281,6 +305,93 @@ void _validate(_Json m, _Json resolved, String root) {
   );
 }
 
+/// A confirmation applies once, even if the transport fails after committing.
+class ServiceApproval {
+  String? _ticket;
+  Stopwatch? _age;
+  int generation = 0;
+
+  void revoke() {
+    generation++;
+    _ticket = null;
+    _age = null;
+  }
+
+  void offer(String ticket) {
+    revoke();
+    if (ticket.isEmpty) throw PlatformException(code: 'service_invalid');
+    _ticket = ticket;
+    _age = Stopwatch()..start();
+  }
+
+  bool consume(Object? ticket) {
+    final valid =
+        ticket is String && ticket == _ticket && _age!.elapsed.inSeconds < 120;
+    revoke();
+    return valid;
+  }
+}
+
+/// A page is committed only after every row and the continuation are valid.
+/// Android retains its opaque, account-bound install handles in the broker.
+class ServicePages {
+  ServicePages(this.retiredId, {this.scoped = false});
+  final String retiredId;
+  final bool scoped;
+  final _items = <String, _Json>{};
+  final _visited = <String>{};
+  String? _next;
+
+  void clear() {
+    _items.clear();
+    _visited.clear();
+    _next = null;
+  }
+
+  String cursor(String action) {
+    if (action == 'catalog') return '';
+    _check(action == 'more' && _next != null);
+    return _next!;
+  }
+
+  Map<String, dynamic> accept(String cursor, Map data) {
+    _check(cursor.isEmpty || cursor == _next);
+    _check(data['services'] is List);
+    final rows = <String, _Json>{};
+    for (final row in data['services'] as List) {
+      if (row is! Map) throw PlatformException(code: 'service_invalid');
+      final key = row['serviceId'];
+      if (key == retiredId || _reserved.contains(key)) continue;
+      final handle = scoped ? row['handle'] : key;
+      final name = row['name'];
+      if (key is! String ||
+          !_uuid.hasMatch(key) ||
+          handle is! String ||
+          handle.isEmpty ||
+          rows.containsKey(handle) ||
+          name is! String ||
+          name.trim().isEmpty ||
+          name.trim().length > 120 ||
+          !_admission.contains(row['visibility'])) {
+        throw PlatformException(code: 'service_invalid');
+      }
+      rows[handle] = {
+        'id': handle,
+        'title': name.trim(),
+        'publisher': row['publisher'] as String?,
+        'description': row['description'] as String?,
+      };
+    }
+    final next = data['nextCursor'] as String?;
+    _check(next == null || (next.trim().isNotEmpty && next.length <= 512));
+    if (cursor.isEmpty) clear();
+    _visited.add(cursor);
+    _items.addAll(rows);
+    _next = _visited.contains(next) ? null : next;
+    return {'items': _items.values.toList(), 'more': _next != null};
+  }
+}
+
 class ServiceCatalog {
   ServiceCatalog(
     this.transport, {
@@ -307,8 +418,7 @@ class ServiceCatalog {
   final _DeviceProfiles _profiles;
   late final devices = DeviceBindings._(this);
   final ServiceTransport transport;
-  final _items = <String, _Json>{};
-  String? _next;
+  late final _pages = ServicePages(_profiles.retiredId);
   int _epoch = 0;
   bool _busy = false;
   ({
@@ -316,22 +426,22 @@ class ServiceCatalog {
     String grant,
     String key,
     _Json manifest,
-    Stopwatch age,
     String title,
     String? description,
     String? publisher,
   })?
   _offer;
 
+  final _approval = ServiceApproval();
   LocalServiceSession? _active;
   void cancel() {
+    _approval.revoke();
     devices.clear();
     _active?.close();
     _active = null;
     _epoch++;
     _offer = null;
-    _items.clear();
-    _next = null;
+    _pages.clear();
   }
 
   Future<Map<String, dynamic>> call(String action, String? id) async {
@@ -374,33 +484,9 @@ class ServiceCatalog {
     final offer = _offer;
     if (action != 'list') _offer = null;
     if (action == 'catalog' || action == 'more') {
-      final cursor = action == 'catalog' ? '' : _next!;
+      final cursor = _pages.cursor(action);
       final data = _json(_bytes(await send('catalog', cursor)));
-      final rows = <String, _Json>{};
-      for (final row in (data['services'] as List).cast<_Json>()) {
-        final key = row['serviceId'] as String,
-            name = (row['name'] as String).trim();
-        if (key == _profiles.retiredId || _reserved.contains(key)) continue;
-        _check(
-          _uuid.hasMatch(key) &&
-              !rows.containsKey(key) &&
-              name.isNotEmpty &&
-              name.length <= 120 &&
-              _admission.contains(row['visibility']),
-        );
-        rows[key] = {
-          'id': key,
-          'title': name,
-          'publisher': row['publisher'] as String?,
-          'description': row['description'] as String?,
-        };
-      }
-      final next = data['nextCursor'] as String?;
-      _check(next == null || (next.trim().isNotEmpty && next.length <= 512));
-      if (cursor.isEmpty) _items.clear();
-      _items.addAll(rows);
-      _next = next == cursor ? null : next;
-      return {'items': _items.values.toList(), 'more': _next != null};
+      return _pages.accept(cursor, data);
     }
     final example = action == 'example';
     final opening = action == 'open' || example;
@@ -410,7 +496,7 @@ class ServiceCatalog {
       id = dependency?.id;
     }
     if (action == 'resolve' || opening) {
-      if (action == 'resolve') _check(_items.containsKey(id));
+      if (action == 'resolve') _check(_pages._items.containsKey(id));
       _check(
         id != null &&
             _uuid.hasMatch(id) &&
@@ -443,7 +529,7 @@ class ServiceCatalog {
       }
       final m = device ? first : await manifest('session');
       _check(device || !m.containsKey('deviceProfileFile'));
-      _validate(m, resolved, root);
+      _validate(m, resolved, root, id, grant.isNotEmpty);
       if (opening) {
         final raw = (await send('read', ''))['content'] as String;
         final row = (jsonDecode(raw) as List).cast<_Json>().lastWhere(
@@ -451,7 +537,7 @@ class ServiceCatalog {
         );
         final installed = row['manifest'] as _Json;
         _check(!installed.containsKey('deviceProfileFile'));
-        _validate(installed, resolved, root);
+        _validate(installed, resolved, root, id, grant.isNotEmpty);
         _check(
           row['version'] == m['version'] &&
               installed['policy']['revision'] <= m['policy']['revision'] &&
@@ -520,18 +606,18 @@ class ServiceCatalog {
         _check(epoch == _epoch && !session.closed);
         return {'session': session};
       }
-      final row = _items[id]!;
+      final row = _pages._items[id]!;
       final caps = device ? _capabilities(m) : null;
       final random = Random.secure();
       final ticket = base64UrlEncode(
         List.generate(24, (_) => random.nextInt(256)),
       );
+      _approval.offer(ticket);
       _offer = (
         ticket: ticket,
         grant: grant,
         key: key,
         manifest: m,
-        age: Stopwatch()..start(),
         title: row['title'] as String,
         description: row['description'] as String?,
         publisher: row['publisher'] as String?,
@@ -575,11 +661,7 @@ class ServiceCatalog {
     }
 
     if (action == 'install') {
-      _check(
-        offer != null &&
-            offer.ticket == id &&
-            offer.age.elapsed.inSeconds < 120,
-      );
+      _check(_approval.consume(id) && offer != null && offer.ticket == id);
       final m = offer!.manifest;
       _policy(m['policy']);
       final payload = <String, String>{};

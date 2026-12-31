@@ -367,12 +367,14 @@ void main() {
         }
         expect(loads, 1);
         expect(find.text('缓存模型'), findsOneWidget);
+        if (!voice) expect(find.text('跟随推荐（缓存模型）'), findsOneWidget);
         pending.complete({
           'cloudModels': [
             {'id': 'model', 'label': '最新模型'},
           ],
         });
         await t.pumpAndSettle();
+        if (!voice) expect(find.text('跟随推荐（最新模型）'), findsOneWidget);
         await select(t, '最新模型');
         expect(selected, 'model');
         await select(t, '刷新云端模型列表');

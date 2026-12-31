@@ -61,21 +61,26 @@ struct GameControls : std::enable_shared_from_this<GameControls> {
             owner->legacyEvent();
         }];
     }
+    void wake(uint64_t current, bool choice, int64_t ms) {
+        auto weak = weak_from_this();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            auto owner = weak.lock();
+            if (!owner || owner->ticket != current || !owner->expected || owner->deciding != choice) return;
+            const auto left = owner->state.remaining(owner->agent.companionAllowed && owner->foreground());
+            if (left > 0) return owner->wake(current, choice, left);
+            owner->stop();
+            owner->change(choice ? @"操作超时" : @"暂停超时");
+        });
+    }
     void playOnce() {
         if (!agent.companionAllowed || expected || !foreground() || !page.visible || state.paused || !state.actions.count) return;
         [agent invoke:@"agentCompanion" arguments:@[@"invalidate",@""] reply:^(NSDictionary *){}];
         expected = state.arm();
         if (!expected) return;
-        auto weak = weak_from_this();
         uint64_t current = ++ticket;
         send(@"pause");
         change();
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, state.timeoutMs*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            auto owner = weak.lock();
-            if (!owner || owner->ticket != current || !owner->expected || owner->deciding) return;
-            owner->stop();
-            owner->change(@"暂停超时");
-        });
+        wake(current, false, state.timeoutMs);
     }
     void legacyEvent() {
         // V2 never implies an event. Stop deriving legacy feedback as soon
@@ -102,12 +107,7 @@ struct GameControls : std::enable_shared_from_this<GameControls> {
         deciding = true;
         auto weak = weak_from_this();
         uint64_t current = ticket;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, state.timeoutMs*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            auto owner = weak.lock();
-            if (!owner || owner->ticket != current || !owner->deciding) return;
-            owner->stop();
-            owner->change(@"操作超时");
-        });
+        wake(current, true, state.timeoutMs);
         NSDictionary *input = @{@"observation":state.fields[@"observation"], @"actions":state.actions};
         NSData *bytes = [NSJSONSerialization dataWithJSONObject:input options:0 error:nil];
         NSString *packet = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];

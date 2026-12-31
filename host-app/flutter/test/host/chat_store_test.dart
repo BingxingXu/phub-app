@@ -169,6 +169,83 @@ void main() {
   );
 
   test(
+    'stream accepts public text parts and never displays hidden reasoning',
+    () async {
+      final chunks = <String>[];
+      final bytes = utf8.encode(
+        'data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\n'
+        'data: {"choices":[{"delta":{"content":[{"type":"text","text":"你好"}]},"finish_reason":"stop"}]}\n'
+        'data: [DONE]\n',
+      );
+      expect(
+        await RoleTransport.decodeReply(Stream.value(bytes), chunks.add),
+        '你好',
+      );
+      expect(chunks, ['你好']);
+    },
+  );
+
+  test(
+    'cloud key refresh cannot change the selected endpoint or model',
+    () async {
+      for (final change in ['model', 'url']) {
+        var calls = 0;
+        final transport = RoleTransport(
+          client: MockClient((req) async {
+            calls++;
+            return http.Response('', 401);
+          }),
+        );
+        addTearDown(transport.close);
+        await expectLater(
+          transport.generate(
+            engine: 'cloud',
+            input: {'system': 's', 'modelText': 'm', 'history': []},
+            access: (retry) async => {
+              'url': 'https://example.org/v1/chat/completions',
+              'key': 'token',
+              'model': 'saved',
+              if (retry)
+                change: change == 'url'
+                    ? 'https://other.example.org/v1/chat/completions'
+                    : 'changed',
+            },
+            delta: (_) => fail('unexpected content'),
+          ),
+          throwsA(
+            isA<PlatformException>().having((e) => e.code, 'code', 'cancelled'),
+          ),
+        );
+        expect(calls, 1);
+      }
+    },
+  );
+
+  test('late credentials cannot send a request after cancellation', () async {
+    final transport = RoleTransport(
+      client: MockClient((req) async => fail('unexpected HTTP request')),
+    );
+    await expectLater(
+      transport.generate(
+        engine: 'cloud',
+        input: {'system': 's', 'modelText': 'm', 'history': []},
+        access: (refresh) async {
+          transport.close();
+          return {
+            'url': 'https://example.org/v1/chat/completions',
+            'key': 'token',
+            'model': 'm',
+          };
+        },
+        delta: (_) => fail('unexpected delta'),
+      ),
+      throwsA(
+        isA<PlatformException>().having((e) => e.code, 'code', 'cancelled'),
+      ),
+    );
+  });
+
+  test(
     'Only cloud credentials can refresh, with no provider fallback',
     () async {
       for (final row in [

@@ -163,7 +163,6 @@ final class DeviceBusiness {
       self.replays = nil
       self.services?.close()
       self.services = nil
-      self.devices?.close()
       self.devices = nil
       self.installingRelease = nil
       self.catalogVersion = UUID()
@@ -731,8 +730,6 @@ final class DeviceBusiness {
         }
         if !store.preferences.voice { speaker.stop() }
         reply(true)
-      case "devices":
-        reply(try SavedDevices(owner: Self.account(auth)).snapshot())
       case "serviceTransfer":
         guard let auth else { return fail("unavailable") }
         let identity = scope
@@ -789,7 +786,6 @@ final class DeviceBusiness {
         }
         guard args["page"] as? String == "devices" else { return fail("invalid") }
         if args["action"] as? String == "close" {
-          devices?.close()
           devices = nil
           return reply([String: Any]())
         }

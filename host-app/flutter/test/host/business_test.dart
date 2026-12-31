@@ -92,6 +92,92 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test(
+    'service install consumes one owner-bound approval even on failure',
+    () async {
+      state['capabilities'] = ['androidPlugins', 'flutterPages'];
+      state['signedIn'] = true;
+      await business.refresh();
+      var installed = 0;
+      const device = MethodChannel('phub/device/v1');
+      addTearDown(() => messenger.setMockMethodCallHandler(device, null));
+      messenger.setMockMethodCallHandler(device, (call) async {
+        final args = call.arguments as Map;
+        if (args['action'] == 'resolve') return {'ticket': 'grant-1'};
+        if (args['action'] == 'install') {
+          installed++;
+          throw PlatformException(code: 'failed');
+        }
+        return {};
+      });
+      Future<Map> invoke(String action, String id) => business.androidCall(
+        'hostManagement',
+        {'page': 'serviceCatalog', 'action': action, 'id': id},
+      );
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      await invoke('resolve', 'service');
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      await invoke('resolve', 'service');
+      await invoke('cancel', 'service');
+      await expectLater(
+        invoke('install', 'grant-1'),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(installed, 1);
+    },
+  );
+
+  test('device catalog can only advance with the server cursor and drops it on cancel', () async {
+    state['capabilities'] = ['androidPlugins', 'flutterPages'];
+    await business.refresh();
+    const port = MethodChannel('phub/device/v1');
+    addTearDown(() => messenger.setMockMethodCallHandler(port, null));
+    final sent = <Object?>[];
+    messenger.setMockMethodCallHandler(port, (call) async {
+      final args = call.arguments as Map;
+      if (args['action'] == 'cancel') return {};
+      expect(args['action'], 'catalog');
+      sent.add(args['cursor']);
+      return {'services': [], 'nextCursor': 'page-${sent.length}'};
+    });
+    Future<Map> invoke(String action, {String? cursor}) => business.androidCall(
+      'hostManagement',
+      {'page': 'serviceCatalog', 'action': action, 'cursor': ?cursor},
+    );
+    await invoke('catalog');
+    await expectLater(
+      invoke('more', cursor: 'forged'),
+      throwsA(isA<PlatformException>()),
+    );
+    await invoke('more');
+    await invoke('cancel');
+    await expectLater(invoke('more'), throwsA(isA<PlatformException>()));
+    expect(sent, [null, 'page-1']);
+  });
+
+  test('cloud errors distinguish rate limits, credit and availability', () {
+    final messages = {
+      for (final code in [
+        'payment_required',
+        'rate_limited',
+        'provider_unavailable',
+        'unknown',
+      ])
+        businessError(PlatformException(code: code)),
+    };
+    expect(messages, hasLength(4));
+  });
+
   test('market filters the verified catalog and never trusts a private installation', () async {
     native['market'] = (_) => [
       for (final build in ['A', 'B'])
@@ -186,6 +272,69 @@ void main() {
     }
     expect(requests('hostManagement'), hasLength(1));
   });
+
+  test('grant changes are sent once and reload the current account', () async {
+    state['capabilities'] = ['accountPages', 'profile.auth'];
+    await business.refresh();
+    var calls = 0;
+    native['hostAccount'] = (_) {
+      calls++;
+      if (calls == 2) return {'ok': true};
+      return {
+        'grants': [
+          if (calls == 1)
+            {
+              'appId': 'one',
+              'name': 'App',
+              'granted': ['auth_base'],
+            },
+        ],
+      };
+    };
+    await business.androidCall('hostAccount', {
+      'page': 'profile.auth',
+      'action': 'read',
+    });
+    final value = await business.androidCall('hostAccount', {
+      'page': 'profile.auth',
+      'action': 'revoke',
+      'appId': 'one',
+      'permission': 'auth_base',
+    });
+    expect(value['grants'], isEmpty);
+    expect(calls, 3);
+    await expectLater(
+      business.androidCall('hostAccount', {
+        'page': 'profile.auth',
+        'action': 'marketLogin',
+        'enabled': true,
+      }),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(calls, 3);
+  });
+
+  test(
+    'Google login cannot be requested when the login page did not offer it',
+    () async {
+      state['capabilities'] = ['accountPages', 'login'];
+      state['signedIn'] = false;
+      await business.refresh();
+      native['hostAccount'] = (_) => {'google': false};
+      await business.androidCall('hostAccount', {
+        'page': 'login',
+        'action': 'read',
+      });
+      await expectLater(
+        business.androidCall('hostAccount', {
+          'page': 'login',
+          'action': 'google',
+        }),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(requests('hostAccount'), hasLength(1));
+    },
+  );
 
   test('only the current grant list authorizes revocation', () async {
     state['capabilities'] = ['flutterPages'];
@@ -302,6 +451,49 @@ void main() {
     await business.refresh();
     expect(business.messages.single.text, 'retried');
     expect(business.error, isNull);
+  });
+
+  test('a committed install retires both inventories and blocks conflicting removals', () async {
+    native['market'] = (_) => [
+      {'id': 'offer', 'target': 'app', 'title': 'update', 'available': true},
+    ];
+    native['downloads'] = (_) => [
+      {'id': 'old', 'target': 'app', 'title': 'old'},
+    ];
+    final done = Completer<bool>();
+    native['download'] = (_) => done.future;
+    native['remove'] = (_) => true;
+    await business.items(true, '');
+    await business.items(false, '');
+    final install = business.changeItem(false, 'offer');
+    await expectLater(
+      business.changeItem(true, 'old'),
+      throwsA(isA<PlatformException>()),
+    );
+    done.complete(true);
+    expect(await install, isTrue);
+    await expectLater(
+      business.changeItem(true, 'old'),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(requests('remove'), isEmpty);
+  });
+
+  test('an old install cannot invalidate another owner’s inventory', () async {
+    native['market'] = (_) => [
+      {'id': 'offer', 'target': 'app', 'title': 'update', 'available': true},
+    ];
+    final done = Completer<bool>();
+    native['download'] = (_) => done.future;
+    await business.items(false, '');
+    final install = business.changeItem(false, 'offer');
+    state['scope'] = 'owner:next';
+    await business.refresh();
+    await business.items(false, '');
+    done.complete(true);
+    await expectLater(install, throwsA(isA<PlatformException>()));
+    native['download'] = (_) => true;
+    expect(await business.changeItem(false, 'offer'), isTrue);
   });
 
   test(
@@ -591,6 +783,82 @@ void main() {
     expect(requests('settings'), hasLength(3));
   });
 
+  test(
+    'guest inventory can edit local roles and protects the built-in role',
+    () async {
+      state['capabilities'] = ['flutterPages', 'roles'];
+      await business.refresh();
+      native['hostRoles'] = (_) => {
+        'rows': [
+          {'id': 'builtin', 'builtin': true},
+          {'id': 'local:guest', 'name': 'Guest'},
+        ],
+      };
+      final page = await business.androidCall('hostRoles', {
+        'page': 'roles',
+        'action': 'list',
+      });
+      final rows = page['rows'] as List;
+      expect(rows.first['builtin'], isTrue);
+      expect(rows.first['local'], isTrue);
+      expect(rows.last['local'], isTrue);
+      expect(rows.last['editable'], isTrue);
+    },
+  );
+
+  test(
+    'role pages retain first cards, merge tags and reject stale cursors',
+    () async {
+      state['capabilities'] = ['localRoles'];
+      await business.refresh();
+      final cursors = <Object?>[];
+      native['hostRoles'] = (args) {
+        cursors.add(args['cursor']);
+        return {
+          'rows': [
+            if (cursors.length == 1)
+              {
+                'id': 'one',
+                'tags': ['#Music', '已下载'],
+              },
+            {'id': 'two', 'name': cursors.length == 1 ? 'old' : 'new'},
+          ],
+          if (cursors.length == 1) ...{
+            'nextCursor': 'page2',
+            'labels': [
+              {
+                'target_id': 'one',
+                'tags': ['music', 'Hi'],
+              },
+            ],
+            'reactions': [
+              {'id': 'one', 'liked': true, 'likes': 2},
+            ],
+          },
+        };
+      };
+      Future<Map> list(bool more) => business.androidCall('hostRoles', {
+        'page': 'role.directory',
+        'action': 'list',
+        'more': more,
+      });
+      expect((await list(false))['more'], true);
+      final page = await list(true);
+      final rows = page['rows'] as List;
+      expect(rows.map((r) => r['id']), ['one', 'two']);
+      expect(rows.first['tags'], ['Music', 'Hi']);
+      expect(rows.first['likes'], 2);
+      expect(rows.last['name'], 'new');
+      expect(page['more'], false);
+      await expectLater(list(true), throwsA(isA<PlatformException>()));
+      await list(false);
+      state['scope'] = 'owner:2';
+      await business.refresh();
+      await expectLater(list(true), throwsA(isA<PlatformException>()));
+      expect(cursors, [null, 'page2', null]);
+    },
+  );
+
   test('directory presentation joins installed fields only by role id and rejects remote authority', () async {
     state['capabilities'] = ['localRoles'];
     await business.refresh();
@@ -617,7 +885,7 @@ void main() {
         },
         {'id': 'local:hidden', 'name': 'private'},
       ],
-      'more': true,
+      'nextCursor': 'continuation',
     };
     final page = await business.androidCall('hostRoles', {
       'page': 'role.directory',

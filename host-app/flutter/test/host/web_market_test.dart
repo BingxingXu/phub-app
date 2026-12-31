@@ -284,6 +284,27 @@ void main() {
     expect(arguments('webMarket').single['tab'], 'apps');
   });
 
+  testWidgets('market rejects extra launch parameters before lookup', (
+    t,
+  ) async {
+    result = {
+      'action': 'install',
+      'kind': 'role',
+      'id': 'author-only',
+      'url': 'https://example.org',
+    };
+    await mount(t);
+    await tap(t, find.byTooltip('角色市场'));
+    expect(arguments('hostRoles'), isEmpty);
+  });
+  testWidgets('expired cookie only renews once on the selected tab', (t) async {
+    result = {'action': 'renew', 'tab': 'devices'};
+    await mount(t);
+    await tap(t, find.byTooltip('角色市场'));
+    expect(arguments('webMarket').map((r) => r['tab']), ['roles', 'devices']);
+    expect(arguments('hostRoles'), isEmpty);
+  });
+
   testWidgets('role updates are explicit and keep the existing conversation', (
     t,
   ) async {

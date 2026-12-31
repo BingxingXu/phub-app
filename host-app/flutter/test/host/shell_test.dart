@@ -55,6 +55,12 @@ void main() {
     turns = [];
     serviceOpened = false;
     handle = (call) async {
+      if (call.method == 'hostManagement' &&
+          call.arguments['action'] == 'radioRecords') {
+        expect(call.arguments['page'], 'devices');
+        reads.add('radioRecords');
+        return {'items': []};
+      }
       reads.add(call.method);
       return switch (call.method) {
         'state' => {
@@ -108,7 +114,6 @@ void main() {
           stops++;
           return true;
         }(),
-        'devices' => [],
         'pickChatImage' => {
           'token': 'photo',
           'bytes': File('test/fixtures/icon.png').readAsBytesSync(),
@@ -215,7 +220,7 @@ void main() {
     await t.pumpAndSettle();
     expect(
       reads.where(
-        ['history', 'catalog', 'snapshot', 'grants', 'devices'].contains,
+        ['history', 'catalog', 'snapshot', 'grants', 'radioRecords'].contains,
       ),
       isEmpty,
     );
@@ -224,7 +229,7 @@ void main() {
     await tab('应用');
     expect(reads.where((m) => m == 'catalog'), hasLength(1));
     await tab('设备');
-    expect(reads.where((m) => m == 'devices'), hasLength(1));
+    expect(reads.where((m) => m == 'radioRecords'), hasLength(1));
     await tab('应用');
     expect(reads.where((m) => m == 'catalog'), hasLength(1));
     await tab('聊天');

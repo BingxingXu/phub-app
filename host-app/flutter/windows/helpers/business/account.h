@@ -101,6 +101,9 @@ struct ServiceTransfer {
 void ServiceArchive(const std::string& owner, const std::function<bool(std::string&)>& update);
 
 struct AccountPage {
+  struct AppGrant { std::string id, name; std::vector<std::string> scopes; };
+  std::vector<AppGrant> grants;
+  std::string app_id, permission;
   std::vector<std::pair<std::string, std::string>> models;
   std::string page, action, name, bio, version, code, balance, avatar;
   bool tested = false;

@@ -129,57 +129,12 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
             entrypoint = entrypoint,
             nativeCanvas = release.miniGame?.spec?.isNativePhaser == true,
         )
-        write(accountId, records.filterNot { it.appId == release.appId } + record)
+        commit(accountId, previous, record)
         Log.i(
             TAG,
             "download recorded app=${release.appId} build=${release.buildId} bytes=${record.sizeBytes} files=${record.files.size}",
         )
         return HostRecordOutcome(record, previous)
-    }
-
-    /**
-     * Adopts a legacy global cache build only when the current account can see that exact
-     * app/release/build in its live catalog. A private build cached by another account is
-     * never claimed because it does not appear in this account's catalog.
-     */
-    @Synchronized
-    fun adoptLegacy(accountId: String, catalog: List<HostMarketApp>): Int {
-        if (catalog.isEmpty()) return 0
-        val records = read(accountId).toMutableList()
-        val known = records.mapTo(HashSet()) { it.appId }
-        var adopted = 0
-        for (app in catalog) {
-            if (app.id in known) continue
-            val appId = app.id.takeIf(::safeSegment) ?: continue
-            val releaseId = app.releaseId.takeIf(::safeSegment) ?: continue
-            val buildId = app.buildId.takeIf(::safeSegment) ?: continue
-            val directory = File(cacheRoot, "$appId/$releaseId/$buildId")
-            if (!directory.isDirectory) continue
-            val relative = relativeToCacheRoot(directory) ?: continue
-            // Indexed bytes aren't legacy. A different account may own the last reference
-            // after this user removed the download; browsing must not reinstall it.
-            if (referenced(relative, excludeAccount = accountId, excludeApp = appId)) continue
-            val snapshot = snapshot(directory) ?: continue
-            records += HostDownloadRecord(
-                appId = appId,
-                name = app.name.take(MAX_NAME),
-                kind = app.kind,
-                artwork = validArtwork(app.artwork),
-                description = app.description.trim().take(1024),
-                releaseId = app.releaseId,
-                buildId = app.buildId,
-                manifestSha256 = snapshot.stamp,
-                sizeBytes = snapshot.bytes,
-                verifiedAt = directory.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(),
-                directory = relative,
-                files = snapshot.files,
-            )
-            known += app.id
-            adopted++
-            Log.i(TAG, "legacy verified cache adopted app=${app.id} build=${app.buildId} bytes=${snapshot.bytes}")
-        }
-        if (adopted > 0) write(accountId, records)
-        return adopted
     }
 
     /**
@@ -192,7 +147,7 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
         val records = read(accountId)
         val target = records.firstOrNull { it.appId == appId }
             ?: return HostDeleteOutcome(null, false, false)
-        write(accountId, records.filterNot { it.appId == appId })
+        commit(accountId, target, null)
         val shared = referenced(target.directory, excludeAccount = accountId, excludeApp = appId)
         val payloadDeleted = if (shared) false else deleteDirectory(target.directory)
         Log.i(
@@ -289,41 +244,42 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
         }
     }
 
-    private fun write(accountId: String, records: List<HostDownloadRecord>) {
+    private fun receipt(record: HostDownloadRecord) = JSONObject().apply {
+        put("appId", record.appId)
+        put("name", record.name)
+        put("kind", record.kind.wire)
+        put("description", record.description)
+        put("artwork", record.artwork ?: JSONObject.NULL)
+        put("releaseId", record.releaseId)
+        put("buildId", record.buildId)
+        put("entrypoint", record.entrypoint)
+        if (record.nativeCanvas) put("nativeCanvas", true)
+        put("manifestSha256", record.manifestSha256)
+        put("sizeBytes", record.sizeBytes)
+        put("verifiedAt", record.verifiedAt)
+        put("directory", record.directory)
+        put("files", JSONArray().apply {
+            record.files.forEach { cached ->
+                put(JSONObject().put("path", cached.path).put("bytes", cached.bytes))
+            }
+        })
+    }
+
+    private fun commit(accountId: String, expected: HostDownloadRecord?, record: HostDownloadRecord?) = synchronized(indexLock) {
         val file = accountFile(accountId)
         val parent = file.parentFile ?: throw IOException("no download index directory")
         if (!parent.isDirectory && !parent.mkdirs()) throw IOException("cannot create download index")
-        val array = JSONArray()
-        for (record in records) {
-            array.put(JSONObject().apply {
-                put("appId", record.appId)
-                put("name", record.name)
-                put("kind", record.kind.wire)
-                put("description", record.description)
-                put("artwork", record.artwork ?: JSONObject.NULL)
-                put("releaseId", record.releaseId)
-                put("buildId", record.buildId)
-                put("entrypoint", record.entrypoint)
-                if (record.nativeCanvas) put("nativeCanvas", true)
-                put("manifestSha256", record.manifestSha256)
-                put("sizeBytes", record.sizeBytes)
-                put("verifiedAt", record.verifiedAt)
-                put("directory", record.directory)
-                put("files", JSONArray().apply {
-                    record.files.forEach { cached ->
-                        put(JSONObject().put("path", cached.path).put("bytes", cached.bytes))
-                    }
-                })
-            })
-        }
-        val text = JSONObject().put("version", 1).put("downloads", array).toString()
+        val index = if (file.exists()) JSONObject(file.readText(Charsets.UTF_8))
+            else JSONObject().put("downloads", JSONArray())
+        val text = HostCore.call("downloadCommit", JSONObject().put("index", index)
+            .put("expected", expected?.let(::receipt)).put("record", record?.let(::receipt)))
+            .getJSONObject("index").toString()
         val tmp = File(parent, "downloads.json.tmp")
         FileOutputStream(tmp).use { output ->
             output.write(text.toByteArray(Charsets.UTF_8))
             output.fd.sync()
         }
-        if (tmp.renameTo(file)) return
-        if (file.exists() && !file.delete()) throw IOException("cannot replace download index")
+        // Keep the previous index intact if the atomic rename fails.
         if (!tmp.renameTo(file)) {
             tmp.delete()
             throw IOException("cannot write download index")
@@ -381,7 +337,7 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
     private fun referenced(directory: String, excludeAccount: String, excludeApp: String): Boolean {
         val accounts = File(indexRoot, "accounts")
         val own = sha256(excludeAccount).take(32)
-        val children = accounts.listFiles() ?: return false
+        val children = accounts.listFiles() ?: return true
         for (child in children) {
             if (!child.isDirectory) continue
             val accountKey = child.name
@@ -391,7 +347,7 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
                 JSONObject(file.readText(Charsets.UTF_8)).optJSONArray("downloads")
             } catch (_: Exception) {
                 null
-            } ?: continue
+            } ?: return true
             for (index in 0 until records.length()) {
                 val item = records.optJSONObject(index) ?: continue
                 if (item.optString("directory") != directory) continue
@@ -492,6 +448,7 @@ internal class HostDownloadStore(private val indexRoot: File, private val cacheR
     }
 
     private companion object {
+        val indexLock = Any()
         const val TAG = "WorkBenchDownloads"
         const val INDEX_DIR = "host-downloads"
         const val CACHE_DIR = "workbench-verifier"

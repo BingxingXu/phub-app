@@ -62,6 +62,10 @@ public:
     int64_t revision = 0;
     bool paused = false, versioned = false, decision = false;
     int64_t timeoutMs = 0;
+    int64_t remaining(bool active) {
+        NSDictionary *reply = step(@"pilotPoll", @{@"active":@(active)});
+        return [reply[@"remainingMs"] longLongValue];
+    }
     int64_t arm() {
         NSDictionary *r = step(@"arm",@{@"active":@YES});
         if (![r[@"status"] isEqual:@"accepted"]) return 0;

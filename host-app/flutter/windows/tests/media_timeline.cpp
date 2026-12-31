@@ -7,6 +7,7 @@
 #include "video_hooks.h"
 #endif
 #include <cassert>
+#include "media_publish.h"
 #include <iostream>
 
 using namespace phub::video;

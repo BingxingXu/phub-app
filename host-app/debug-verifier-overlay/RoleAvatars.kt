@@ -120,12 +120,13 @@ internal class RoleLibrary(private val context: Context, private val owner: Stri
     fun saveMarket(edit: SharedPreferences.Editor, role: HostCharacter, model: RoleAvatar) {
         val old = row(role.id)
         val baseline = source(role.id)
-        fun merge(field: String, incoming: String): String {
-            val value = old?.optString(field) ?: return incoming
-            return if (value != baseline?.optString(field)) value else incoming
-        }
-        val updated = role.copy(name = merge("name", role.name), greeting = merge("greeting", role.greeting),
-            scenarioEdit = old?.optString("scenarioEdit").orEmpty())
+        val card = JSONObject().put("name", role.name).put("greeting", role.greeting)
+            .put("persona", role.persona).put("description", role.description)
+        val fields = HostCore.call("roleInstall", JSONObject().put("card", card)
+            .put("previous", old?.let { JSONObject(it, arrayOf("name", "greeting", "scenarioEdit")) })
+            .put("baseline", baseline?.let { JSONObject(it, arrayOf("name", "greeting")) }))
+        val updated = role.copy(name = fields.getString("name"), greeting = fields.getString("greeting"),
+            scenarioEdit = fields.getString("scenarioEdit"))
         val meta = JSONObject().put("version", role.marketVersion).put("name", role.name)
             .put("greeting", role.greeting).put("custom", customModel(role.id))
             .put("model", model.manifest?.takeIf { it.startsWith(root) }?.relativeTo(root)?.path.orEmpty())

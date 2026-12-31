@@ -220,13 +220,25 @@ class BleManager with WidgetsBindingObserver {
       if (uuid != null) devices[id] = uuid;
       final connected = _connected.contains(uuid) || row?['connected'] == true;
       final pending = _pending.contains(uuid);
+      // A saved Android device can be busy in the broker before this Flutter
+      // session has discovered it. Live radio observations take precedence.
+      final state = connected
+          ? 'connected'
+          : pending
+          ? 'connecting'
+          : switch (row?['connectionState']) {
+              'connecting' => 'connecting',
+              'disconnecting' => 'disconnecting',
+              'failed' => 'failed',
+              _ => 'disconnected',
+            };
       final suffix = uuid?.split('-').last.substring(6).toUpperCase();
       final cached = android && uuid != null
           ? _cleanName(records['names']?[_address(uuid)] as String?)
           : '';
       final broadcast = peer?.name ?? '';
       final label = broadcast.isNotEmpty ? broadcast : cached;
-      final title = (row?['title'] as String?)?.trim() ?? '';
+      final title = _cleanName(row?['title'] as String?);
       final name = title.isNotEmpty && title != '蓝牙设备'
           ? title
           : label.isNotEmpty
@@ -241,21 +253,20 @@ class BleManager with WidgetsBindingObserver {
         'available': peer != null,
         'reconnectable': row != null,
         'connected': connected,
-        'pending': pending,
-        'connectionState': connected
-            ? 'connected'
-            : pending
-            ? 'connecting'
-            : 'disconnected',
-        'description': connected
-            ? '已连接'
-            : pending
-            ? '正在连接'
-            : peer == null
-            ? '未连接'
-            : label.isNotEmpty
-            ? '#$suffix · ${peer.rssi} dBm'
-            : '${peer.rssi} dBm',
+        'pending': state == 'connecting' || state == 'disconnecting',
+        'connectionState': state,
+        'description': switch (state) {
+          'connected' => '已连接',
+          'connecting' => '正在连接',
+          'disconnecting' => '正在断开',
+          'failed' => '连接失败',
+          _ =>
+            peer == null
+                ? '未连接'
+                : label.isNotEmpty
+                ? '#$suffix · ${peer.rssi} dBm'
+                : '${peer.rssi} dBm',
+        },
       };
       (android && row == null ? nearby : list).add(item);
     }
@@ -408,6 +419,12 @@ class BleManager with WidgetsBindingObserver {
     }
   }
 
+  Future<Map> _mutate(Map<String, Object?> args) async {
+    final result = await native(args);
+    if (_closed) throw PlatformException(code: 'account_changed');
+    return {...result, ...await snapshot()};
+  }
+
   Future<Map> call(Map<String, Object?> args) async {
     if (_closed) throw PlatformException(code: 'account_changed');
     final action = args['action'];
@@ -432,12 +449,12 @@ class BleManager with WidgetsBindingObserver {
             (_connected.contains(uuid) || _pending.contains(uuid))) {
           await _disconnect(uuid);
         } else if (android) {
-          return native(args);
+          return _mutate(args);
         }
       case 'unbind':
       case 'forget':
         if (uuid != null && _connected.contains(uuid)) await _disconnect(uuid);
-        if (android) return native(args);
+        if (android) return _mutate(args);
         await _send('radioForget', {'key': id});
       case 'probe':
         await _stop();
@@ -510,7 +527,7 @@ class BleManager with WidgetsBindingObserver {
           throw PlatformException(code: 'probe_expired');
         }
         _probeId = _ticket = null;
-        if (android) return native(args);
+        if (android) return _mutate(args);
         await _send('radioSave', {
           'key': _keys[uuid],
           'peers': [uuid],

@@ -126,7 +126,7 @@ struct Connection {
 Json Request(const wchar_t* path, const Json& fields, const std::string& bearer = std::string(),
              const wchar_t* verb = L"POST", bool api = false, bool discard = false, std::vector<uint8_t>* media = nullptr, size_t media_limit = 262144,
              GameProvider* chat = nullptr, const CustomModel* custom = nullptr, const std::string* probe = nullptr,
-             const std::atomic<bool>* prep = nullptr) {
+             const std::atomic<bool>* prep = nullptr, const std::string& grant = {}) {
   if (custom && (!api || (!chat && !prep) || !bearer.empty())) throw Failure{"invalid"};
   const bool manifest = api && (std::wstring_view(path).find(L"/distribution/") == 0 ||
                                 std::wstring_view(path).find(L"/development/") == 0);
@@ -157,6 +157,13 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
   DWORD status = 0, length = sizeof(status);
   Network(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                               nullptr, &status, &length, nullptr) != FALSE);
+  if (!grant.empty()) {
+    const auto step = HostCore("sessionStep",{{"phase","exchange"},{"grant",grant},{"status",status}});
+    if (step.at("next") == "discard") return {};
+    if (step.at("next") == "clear" || step.at("code") == "unauthorized") throw Failure{"auth_rejected"};
+    if (step.at("code") == "rate_limited") throw Failure{"rate_limited"};
+    if (step.at("next") != "persist") throw Failure{"failed"};
+  }
   if (custom && status == 401 && custom->revision.empty()) throw Failure{"model_auth"};
   if (chat && status != 200) return chat->Response(status,{});
   if (!api && !bearer.empty() && status == 401) throw Failure{"unauthorized"};
@@ -212,10 +219,11 @@ bool Token(const std::string& s) {
       s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~+/=") == std::string::npos;
 }
 
-Json Grant(Json fields, bool discard = false) {
+Json Grant(Json fields) {
+  const auto grant = fields.at("action").get<std::string>();
   const auto plan = HostCore("grant", std::move(fields));
   const auto path = Wide("/" + plan.at("path").get<std::string>());
-  return Request(path.c_str(), plan.at("body"), "", L"POST", false, discard);
+  return Request(path.c_str(), plan.at("body"), "", L"POST", false, false, nullptr, 262144, nullptr, nullptr, nullptr, nullptr, grant);
 }
 }  // namespace
 
@@ -420,7 +428,7 @@ void LiveWire::Run(const std::string& owner, const std::string& title) {
 #endif
 
 bool Account::Expired() const {
-  return SignedIn() && HostCore("refresh", {{"expiry", expires}, {"now", Now()}}).at("refresh").get<bool>();
+  return SignedIn() && HostCore("sessionStep", {{"phase","read"},{"expiry", expires}, {"now", Now()}}).at("next") == "refresh";
 }
 
 Account Authenticate(const std::string& email, const std::string& password, const Account* previous) {
@@ -444,7 +452,7 @@ Account Authenticate(const std::string& email, const std::string& password, cons
 
 void RequestMail(const std::string& action, const std::string& email, const std::string& password) {
   if (!LoginConfigured() || (action != "signup" && action != "recover")) throw Failure{"invalid"};
-  Grant({{"action",action},{"email",email},{"password",password}}, true);
+  Grant({{"action",action},{"email",email},{"password",password}});
 }
 
 namespace {
@@ -458,13 +466,16 @@ Json Authorized(Account& account, const wchar_t* path, const wchar_t* verb, cons
     account = std::move(next);
   };
   if (account.Expired()) refresh();
-  try {
-    return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
-  } catch (Failure error) {
-    if (std::string(error.code) != "unauthorized") throw;
-    if (chat) chat->Check();
-    refresh();
-    return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
+  for (int attempt = 0; ; ++attempt) {
+    try {
+      return Request(path, body, account.access, verb, !supabase, false, media, media_limit, chat);
+    } catch (Failure error) {
+      if (std::string(error.code) != "unauthorized") throw;
+      const auto step = HostCore("sessionStep",{{"phase","authorized"},{"attempt",attempt},{"status",401}});
+      if (step.at("next") != "refresh") throw;
+      if (chat) chat->Check();
+      refresh();
+    }
   }
 }
 
@@ -681,30 +692,22 @@ std::vector<MarketOffer> BrowseMarket(const std::string& owner,
   std::set<std::string> cursors, apps;
   std::string cursor;
   int checks = 0;
-  static const std::regex uuid("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
   do {
     if (cancelled) throw Failure{"cancelled"};
-    auto path = Wide("/api/host/market?limit=50" + (cursor.empty() ? std::string() : "&cursor=" + EscapeCursor(cursor)));
+    auto path = Wide(MarketPath(false, cursor));
     Json page;
     try { page = Request(path.c_str(), nullptr, "", L"GET", true); }
     catch (Failure) { return {}; } // Keep the local catalog usable offline.
-    const auto& items = page.at("apps");
-    if (!items.is_array() || items.size() > 50) throw Failure{"invalid"};
+    const auto items = HostCore("marketItems",page).at("apps");
     for (const auto& item : items) {
       if (cancelled) throw Failure{"cancelled"};
-      if (!item.is_object() || !item.contains("id") || !item.at("id").is_string() ||
-          !item.contains("name") || !item.at("name").is_string() ||
-          !item.contains("releaseId") || !item.at("releaseId").is_string() ||
-          !item.contains("buildId") || !item.at("buildId").is_string()) continue;
       MarketOffer row;
       const auto app = item.value("id", "");
+      if (!apps.insert(Lower(app)).second) continue;
       row.release = item.value("releaseId", "");
       row.build = item.value("buildId", "");
-      row.title = Bounded(item, "name", 128);
-      if (item.contains("description") && item.at("description").is_string()) row.description = Bounded(item, "description", 1024);
-      if (!std::regex_match(app, uuid) || !std::regex_match(row.release, uuid) ||
-          !std::regex_match(row.build, uuid) || row.title.empty() ||
-          !apps.insert(Lower(app)).second) continue;
+      row.title = item.value("name", "");
+      row.description = item.value("description", "");
       row.key = Digest("market-v1|" + owner + "|" + root + "|" + app + "|" + row.release + "|" + row.build);
       const auto target = packages::MarketTarget(app,row.title);
       const bool bound = packages::MarketProject(target) != "";
@@ -895,16 +898,10 @@ std::string CustomModel::Send(const std::string& system,const std::string& input
 }
 
 static Json ModelCatalog(Account& account) {
-  auto rows = Authorized(account, L"/rest/v1/ai_models?select=model_id,display_name,type,tags,enabled"
-      L"&type=in.(chat,vision)&enabled=eq.true&order=sort_order.asc,display_name.asc",
+  auto query=HostCore("chatCatalog",Json::object()).at("query").get<std::string>();
+  auto rows = Authorized(account, Wide("/rest/v1/ai_models?"+query).c_str(),
       L"GET", nullptr, nullptr, nullptr, 0, true);
-  if (!rows.is_array()) throw Failure{"failed"};
-  auto& models = rows.get_ref<Json::array_t&>();
-  std::stable_partition(models.begin(), models.end(), [](const Json& row) {
-    return row.contains("tags") && row["tags"].is_array() &&
-        std::find(row["tags"].begin(), row["tags"].end(), "recommended") != row["tags"].end();
-  });
-  return rows;
+  return HostCore("chatModels", {{"rows",std::move(rows)}});
 }
 
 CustomModel CloudAccess(Account& account, const std::string& model, const std::string& role,
@@ -913,7 +910,7 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
     throw Failure{"unauthorized"};
   if (role != kBuiltin && !CardId(role)) throw Failure{"unauthorized"};
   struct Cached {
-    std::string session, address, key, fallback;
+    std::string session, address, key;
     ULONGLONG expires = 0;
   };
   static std::mutex lock;
@@ -924,17 +921,17 @@ CustomModel CloudAccess(Account& account, const std::string& model, const std::s
     cached = {};
     const auto data = Authorized(account, L"/functions/v1/newapi-credentials", L"POST",
                                  Json::object(), nullptr, nullptr, 0, true);
-    auto base = data.at("baseUrl").get<std::string>();
-    while (!base.empty() && base.back() == '/') base.pop_back();
-    if (base.size() < 3 || base.compare(base.size() - 3, 3, "/v1")) base += "/v1";
-    cached = {account.access, base + "/chat/completions", data.at("apiKey").get<std::string>(), "", GetTickCount64() + 300000};
+    const auto plan=HostCore("cloudCredentials",data);
+    cached = {account.access, plan.at("base").get<std::string>()+"/chat/completions",
+              data.at("apiKey").get<std::string>(), GetTickCount64()+plan.at("ttlSeconds").get<ULONGLONG>()*1000};
   }
-  if (model.empty() && cached.fallback.empty()) {
-    auto rows = ModelCatalog(account);
-    if (rows.empty()) throw Failure{"unavailable"};
-    cached.fallback = rows.front().at("model_id").get<std::string>();
+  auto selected=model;
+  if (selected.empty()) {
+    auto catalog=ModelCatalog(account);
+    if (!catalog.at("default").is_string()) throw Failure{"unavailable"};
+    selected=catalog.at("default").get<std::string>();
   }
-  CustomModel endpoint{cached.address, model.empty() ? cached.fallback : model, cached.key, ""};
+  CustomModel endpoint{cached.address, selected, cached.key, ""};
   CustomPath(endpoint);
   if (cancelled || RestoreAccount().owner != account.owner) throw Failure{"cancelled"};
   return endpoint;
@@ -1038,7 +1035,6 @@ void Directory::Fetch(Account& account, const std::string& action, const std::st
       if (row.contains("scenario") && row.at("scenario").is_string()) card.scenario = Bounded(row,"scenario",8000);
       Tags(card, row);
       ids.push_back(card.id);
-      cards.erase(std::remove_if(cards.begin(), cards.end(), [&](const Card& c) { return c.id == card.id; }), cards.end());
       cards.push_back(std::move(card));
     }
     cursor = data.contains("nextCursor") && data.at("nextCursor").is_string() ? data.at("nextCursor").get<std::string>() : "";
@@ -1093,15 +1089,24 @@ void AccountPage::Run(Account& account) {
   }
   if (!account.SignedIn()) throw Failure{"unauthorized"};
   if (page == "profile.model") {
-    const auto rows = ModelCatalog(account);
-    if (!rows.is_array()) throw Failure{"failed"};
-    std::set<std::string> seen;
-    for (const auto& row : rows) {
-      if (!row.is_object() || (row.value("type", "") != "chat" && row.value("type", "") != "vision") || !row.value("enabled", true)) continue;
-      auto id = row.value("model_id", "");
-      if (id.size() > 512 || id.find_first_not_of(" \t\r\n") == std::string::npos || !seen.insert(id).second) continue;
-      auto label = row.value("display_name", "");
-      models.emplace_back(id, label.empty() || label.size() > 800 ? id : label);
+    const auto rows = ModelCatalog(account).at("models");
+    for (const auto& row : rows)
+      models.emplace_back(row.at("id").get<std::string>(), row.at("label").get<std::string>());
+    return;
+  }
+  if (page == "profile.auth") {
+    const auto plan = HostCore("grantRequest", {{"action",action},{"appId",app_id},{"permission",permission}});
+    auto path = "/api/host/" + plan.at("path").get<std::string>();
+    const auto query = plan.at("query").get<std::string>();
+    if (!query.empty()) path += "?" + query;
+    const auto rows = Authorized(account,Wide(path).c_str(),Wide(plan.at("method").get<std::string>()).c_str(),nullptr);
+    if (action == "revoke") {
+      if (!rows.value("ok",false)) throw Failure{"failed"};
+    } else {
+      if (!rows.at("grants").is_array()) throw Failure{"failed"};
+      for (const auto& row : rows.at("grants"))
+        grants.push_back({row.at("appId").get<std::string>(),row.at("name").get<std::string>(),
+                          row.at("granted").get<std::vector<std::string>>()});
     }
     return;
   }

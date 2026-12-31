@@ -81,14 +81,14 @@ internal suspend fun videoSettings(
                 check(!task.optBoolean("active"))
                 val (ai, plan, restart) = if (action == "prepare") VideoTimeline.Request(true,selection(),true)
                     else VideoTimeline.request(args,catalog())
+                require("jobId" !in args && (ai || ("destination" !in args && "asrDir" !in args)))
                 if (ai) check(destination != null && destination == args["destination"])
                 val info = task.optJSONObject("prepMeta") ?: JSONObject()
                     .put("video", JSONObject().put("title", task.optString("title").take(120)))
                 job = prep.start(id, if (ai) requireNotNull(endpoint) else null, info, owner,
                     if (ai) java.io.File(args["asrDir"] as String) else null, plan, restart, legacy = action == "prepare")
             } else if (action == "cancelPrep" || action == "cancel") {
-                if (action == "cancel") prep.cancelJob(id,requireNotNull(args["jobId"] as? String))
-                else prep.cancelLegacy(id)
+                prep.cancelJob(id, action, args["jobId"])
             } else if (action == "deletePrep" || (action == "removeTrack" && args["producer"] == VideoTimeline.AI)) {
                 prep.forget(id)
             } else if (action == "play" || action == "playPrepared" || action == "open") {

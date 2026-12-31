@@ -57,27 +57,6 @@ inline bool RemoveOutput(Json& trace,const std::string& id) {
   return false;
 }
 
-// Preserve unselected producers and the last complete output of failed plugins.
-inline void MergeOutputs(Json& trace,const Json& existing,bool frames,bool sound) {
-  if (existing.is_object() && existing.at("duration")==trace.at("duration")) {
-    if (!frames) trace["values"]=existing.at("values");
-    if (!sound && existing.contains("audioCurves")) {
-      trace["audioCurves"]=existing.at("audioCurves");
-      if (existing.contains("eventSlot")) trace["eventSlot"]=existing.at("eventSlot");
-      // Updating another producer must not attribute a legacy recording to
-      // the newly fingerprinted media. It remains available for preview.
-      if (!existing.contains("fingerprint") || existing.contains("audioUnverified"))
-        trace["audioUnverified"]=true;
-    }
-    if (existing.contains("extensions")) for (const auto& row:existing.at("extensions")) {
-      bool replaced=false;
-      if (trace.contains("extensions")) for (const auto& item:trace.at("extensions"))
-        if (item.at("id")==row.at("id") || Producer(item)==Producer(row)) replaced=true;
-      if (!replaced) trace["extensions"].push_back(row);
-    }
-  }
-}
-
 inline bool Identifier(const Json& field) {
   if (!field.is_string()) return false;
   const auto& id=field.get_ref<const std::string&>();

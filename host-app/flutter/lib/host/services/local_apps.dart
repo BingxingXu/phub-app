@@ -87,7 +87,7 @@ class LocalApps {
         ),
       ],
     );
-    return file?.path ?? '';
+    return validatePick(file?.path ?? '', audioExtensions, 25 << 20);
   }
 
   static Future<String> select({bool json = false}) async {
@@ -108,16 +108,51 @@ class LocalApps {
               ),
             ],
     );
-    return file?.path ?? '';
+    return validatePick(
+      file?.path ?? '',
+      json ? const ['json'] : const ['zip', 'bundle'],
+      json ? 262144 : _maxBytes,
+    );
   }
 
-  static Future<void> discardPickerCopy(String path) async {
+  static Future<String> validatePick(
+    String path,
+    List<String> extensions,
+    int limit,
+  ) async {
+    if (path.isEmpty) return '';
+    try {
+      final file = File(path);
+      final name = file.uri.pathSegments.last;
+      _check(
+        name.contains('.') &&
+            extensions.contains(name.split('.').last.toLowerCase()),
+      );
+      final bytes = await file.length();
+      _check(bytes > 0 && bytes <= limit);
+      return path;
+    } catch (_) {
+      await discardPickerCopy(path);
+      rethrow;
+    }
+  }
+
+  // Android file_selector copies content URIs under cache/<name-based UUID>.
+  // On desktop the path is the user's original. Never delete it.
+  static Future<void> discardPickerCopy(
+    String path, {
+    Directory? cacheDirectory,
+  }) async {
+    if (!Platform.isAndroid && cacheDirectory == null) return;
     final file = File(path);
-    final cache = await getTemporaryDirectory();
+    final cache = cacheDirectory ?? await getTemporaryDirectory();
     final dir = file.parent;
     if (dir.parent.path != cache.path ||
-        !RegExp(r'^phub-import-[0-9a-f-]{36}$')
-            .hasMatch(dir.uri.pathSegments.where((s) => s.isNotEmpty).last)) {
+        await FileSystemEntity.type(dir.path, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        !RegExp(
+          r'^[a-f0-9]{8}-[a-f0-9]{4}-3[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$',
+        ).hasMatch(dir.uri.pathSegments.where((s) => s.isNotEmpty).last)) {
       return;
     }
     if (await file.exists()) await file.delete();

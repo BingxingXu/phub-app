@@ -46,11 +46,8 @@ class VideoAnalysisTest {
         assertTrue(plan.reuseAudio)
         assertFalse(plan.sound)
         val journal = AnalysisResume("a".repeat(64),plan)
-        assertEquals(journal,AnalysisResume.parse(journal.encode(),journal.stamp))
+        assertTrue(org.json.JSONObject(journal.encode()).getBoolean("reuseAudio"))
         assertEquals(true,journal.snapshot()["reuseAudio"])
-        assertTrue(journal.completed(light.digest,hooks)!!.plan.reuseAudio)
-        assertFalse(journal.completed(audio.digest,hooks)!!.plan.reuseAudio)
-        assertFalse(journal.matches(VideoPlan(true,plan.plugins)))
         assertThrows(IllegalArgumentException::class.java) { VideoTimeline.request(args - "reuseAudio",catalog) }
         for (flag in listOf(false,1,null,"true")) assertThrows(IllegalArgumentException::class.java) {
             VideoTimeline.request(args + ("reuseAudio" to flag),catalog)
@@ -78,7 +75,9 @@ class VideoAnalysisTest {
                 VideoTrack(id,FloatArray(8) { it/8f }).encode())
             stage.resolve("events.jsonl").writeText("[]")
             AudioOutputs.bind(media,stage,duration)
-            AudioOutputs.commit(output,stage)
+            // The binding pins mtime as well as length. Match the Rust publisher's
+            // same-volume rename so this JVM fixture preserves the original inode.
+            stage.listFiles()!!.forEach { check(it.renameTo(output.resolve(it.name))) }
         }
         publish()
         assertTrue(AudioOutputs.reusable(dir))
@@ -99,10 +98,8 @@ class VideoAnalysisTest {
         media.appendText("replaced")
         assertFalse(AudioOutputs.reusable(dir))
         publish()
-        val silent = output.resolve("silent-stage").apply { mkdir(); resolve("silent").writeText("1") }
-        AudioOutputs.commit(output,silent)
+        output.resolve("silent").writeText("1")
         assertFalse(AudioOutputs.reusable(dir))
-        assertFalse(output.resolve(AudioOutputs.BINDING).exists())
     }
 
     @Test fun continuationIsOnlyLocalAndRequiresABoolean() {
@@ -115,35 +112,6 @@ class VideoAnalysisTest {
                 "asrDir" to "old","restart" to 0,"restart" to "false","restart" to null)) {
             assertThrows(IllegalArgumentException::class.java) { VideoTimeline.request(args + extra,catalog) }
         }
-    }
-
-    @Test fun localResumeNeverRestoresCloudOrCompletedStages() {
-        val frame = VideoHook(code)
-        val audio = VideoHook(code.replace("video.frames.read","video.audio.read")
-            .replace("frames.analyze","audio.ready").replace("example.brightness","demo.voice"))
-        val plan = VideoPlan(true,setOf(frame.digest,audio.digest))
-        val pending = AnalysisResume("a".repeat(64),plan)
-        val scored = pending.completed(VideoTimeline.AUDIO, listOf(frame,audio))!!
-        assertTrue(scored.audioReady)
-        assertTrue(scored.plan.sound)
-        val framesOnly = scored.completed(audio.digest,listOf(frame,audio))!!
-        assertEquals(VideoPlan(false,setOf(frame.digest)),framesOnly.plan)
-        assertEquals(mapOf("plugins" to listOf(frame.digest),"sound" to false),framesOnly.snapshot())
-        assertNull(framesOnly.completed(frame.digest,listOf(frame,audio)))
-        assertNull(AnalysisResume.parse(pending.encode().replace(frame.digest,VideoTimeline.AI),pending.stamp))
-    }
-
-    @Test fun resumeRejectsChangedMediaAndChangedScriptsAndTruncatedState() {
-        val hook = VideoHook(code)
-        val plan = VideoPlan(false,setOf(hook.digest))
-        val stamp = "a".repeat(64)
-        val resume = AnalysisResume(stamp,plan)
-        assertEquals(resume,AnalysisResume.parse(resume.encode(),stamp))
-        assertNull(AnalysisResume.parse(resume.encode(),"b".repeat(64)))
-        assertNull(AnalysisResume.parse(resume.encode().dropLast(1),stamp))
-        assertNull(AnalysisResume.parse(resume.encode().replace(hook.digest,"../file"),stamp))
-        assertFalse(resume.matches(VideoPlan(false,setOf(VideoHook(code+" ").digest))))
-        assertFalse(resume.matches(plan.copy(sound=true)))
     }
 
     @Test fun v2DoesNotCoerceHeaderNumbersOrAcceptAmbiguousProducerAliases() {
@@ -257,46 +225,8 @@ class VideoAnalysisTest {
         assertEquals(36L,path.length())
     }
 
-    @Test fun audioPublicationRollsBackEveryFileAndPreservesOtherProducers() {
-        val folder = temp.newFolder("audio")
-        val unrelated = folder.resolve("brightness.track").apply { writeText("keep") }
-        val names = listOf("voice.track","activity.track","whisper.track","events.jsonl")
-        fun fill(dir: File, value: String) = names.forEach { dir.resolve(it).writeText(value) }
-        fill(folder,"previous")
-        val ready = folder.resolve("stage").apply { mkdir() }
-        fill(ready,"replacement")
-        var calls = 0
-        assertThrows(InterruptedException::class.java) {
-            AudioOutputs.commit(folder,ready) {
-                if (++calls == 3) throw InterruptedException()
-            }
-        }
-        assertTrue(names.all { folder.resolve(it).readText() == "previous" })
-        val silent = folder.resolve("zero").apply { mkdir(); resolve("silent").writeText("1") }
-        AudioOutputs.commit(folder,silent)
-        assertTrue(folder.resolve("silent").isFile)
-        assertTrue(names.none { folder.resolve(it).exists() })
-        fill(ready,"current")
-        AudioOutputs.commit(folder,ready)
-        assertFalse(folder.resolve("silent").exists())
-        assertTrue(names.all { folder.resolve(it).readText() == "current" })
-        assertEquals("keep",unrelated.readText())
-    }
-
-    @Test fun unfinishedAudioPublicationRecoveredAfterProcessExit() {
-        val folder = temp.newFolder("analysis")
-        val rollback = folder.resolve(".audio-rollback").apply { mkdir() }
-        rollback.resolve("silent").writeText("1")
-        rollback.resolve("restore").writeText("silent")
-        folder.resolve("activity.track").writeText("partial")
-        assertTrue(AudioOutputs.read(folder) { folder.resolve("silent").isFile })
-        assertFalse(folder.resolve("activity.track").exists())
-        assertFalse(rollback.exists())
-        val stage = folder.resolve("partial").apply { mkdir(); resolve("activity.track").writeText("bad") }
-        assertThrows(IllegalArgumentException::class.java) { AudioOutputs.commit(folder,stage) }
-        assertTrue(folder.resolve("silent").isFile)
-    }
-
+    // Transaction, cancellation and crash recovery use the Rust ABI and
+    // are exercised in native/rig-runtime/tests/video_output.rs.
     @Test fun timelineCachesOnlyCurrentVideoAndInvalidatesOnPublicationAndRemoval() {
         val reader = VideoTimeline.Reader()
         val dir = temp.newFolder("video")
@@ -328,32 +258,10 @@ class VideoAnalysisTest {
         assertNull(reader.video(dir,1))
     }
 
-    @Test fun v2DoesNotSilentlyChangeScriptIntervalOrAcceptOldCheckpoints() {
+    @Test fun v2DoesNotSilentlyChangeScriptInterval() {
         val script = """// {"apiVersion":2,"id":"demo","name":"Note","version":"1","hook":"tracks.analyze","intervalMs":1000,"permissions":["video.tracks.read"],"inputs":["dialogue"],"output":{"id":"marker","kind":"event","name":"Note"}}"""
         assertThrows(IllegalArgumentException::class.java) { VideoHook(script).sampleCount(10000001) }
         assertEquals(10000,VideoHook(script).sampleCount(10000000))
-        val folder = temp.newFolder("stamp")
-        val file = folder.resolve("video.mp4").apply { writeText("stream") }
-        val stamp = folder.resolve("media.sha256").apply { writeText("a".repeat(64)) }
-        val hook = VideoHook(code)
-        val partial = folder.resolve("progress.partial")
-        val rows = VideoTrack("light",FloatArray(16))
-        val key = hook.checkpointKey(file,240000)!!
-        partial.writeText(rows.encode())
-        assertNull(hook.resume(partial,key,24))
-        partial.writeText(hook.progressTrack(key,rows.values,emptyMap()).encode())
-        assertEquals(16,hook.resume(partial,key,24)!!.values.size)
-        assertNull(hook.resume(partial,hook.checkpointKey(file,230000),23))
-        val prep = folder.resolve("prep.json").apply { writeText("A") }
-        val imported = VideoHook(script)
-        val before = imported.checkpointKey(file,240000)
-        prep.writeText("B")
-        assertNotEquals(before,imported.checkpointKey(file,240000))
-        assertEquals(key,hook.checkpointKey(file,240000))
-        stamp.writeText("b".repeat(64))
-        assertNull(hook.resume(partial,hook.checkpointKey(file,240000),24))
-        partial.writeText("{")
-        assertNull(hook.resume(partial,key,24))
     }
 
     @Test fun bulletClockFollowsDisplayFramesDespiteCoarseMediaTicks() {

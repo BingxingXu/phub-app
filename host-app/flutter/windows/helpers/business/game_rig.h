@@ -153,6 +153,11 @@ class GamePolicy {
   void Cancel() noexcept {
     try { Step({{"action","cancel"}}); } catch (...) {}
   }
+  uint64_t Remaining(bool active) noexcept {
+    try {
+      return Step({{"action","pilotPoll"},{"active",active}}).value("remainingMs",uint64_t{0});
+    } catch (...) { return 0; }
+  }
   uint64_t Arm() noexcept {
     try {
       auto reply=Step({{"action","arm"},{"active",true}});

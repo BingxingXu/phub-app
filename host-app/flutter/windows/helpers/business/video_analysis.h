@@ -50,24 +50,25 @@ inline Json Trace(const std::wstring& file,const std::string& fingerprint) {
   return ParseTrace(bytes,fingerprint);
 }
 
-inline void SaveTrace(const std::wstring& path,const Json& trace,const std::atomic<bool>* cancelled=nullptr,
-                      const std::string& audioRevision={}) {
-  using media::Require;
-  const auto bytes=trace.dump();
-  Require(bytes.size()<16*1024*1024);
-  auto track=path+L".brightness";
-  auto temporary=track+L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
-  web::Handle out(CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
-                              FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-  Require(out.Get()!=INVALID_HANDLE_VALUE);
-  DWORD n=0;
-  bool saved=WriteFile(out.Get(),bytes.data(),static_cast<DWORD>(bytes.size()),&n,nullptr) && n==bytes.size();
-  if (!out.Close() || !saved || (cancelled && *cancelled) ||
-      (!audioRevision.empty() && FileVersion(track)!=audioRevision) ||
-      !MoveFileExW(temporary.c_str(),track.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
-    DeleteFileW(temporary.c_str());
-    throw media::Denied{"storage_error"};
-  }
+inline int SaveTrace(const std::wstring& path,const Json& request,const std::atomic<bool>& cancelled,
+                     const std::string& audioRevision,const std::string& fingerprint) {
+  struct Guard {
+    const std::wstring& path;
+    const std::atomic<bool>& cancelled;
+    const std::string& audioRevision;
+    const std::string& fingerprint;
+  } guard{path,cancelled,audioRevision,fingerprint};
+  const auto bytes=request.dump();
+  auto flags=phub_video_output(reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size(),&guard,
+    [](void* context) noexcept -> int {
+      const auto& state=*static_cast<Guard*>(context);
+      try {
+        return !state.cancelled && Fingerprint(state.path)==state.fingerprint &&
+               (state.audioRevision.empty() || FileVersion(state.path+L".brightness")==state.audioRevision);
+      } catch (...) { return 0; }
+    });
+  media::Require(flags!=0,"storage_error");
+  return flags;
 }
 
 class Analysis {
@@ -337,15 +338,13 @@ class Analysis {
       ++index;
     }
 #endif
-    Require(!values.empty() || trace.contains("audioCurves") || trace.contains("extensions"));
-    const bool publishAudio=sound && trace.contains("eventSlot");
-    Require(!cancelled_ && Fingerprint(path)==fingerprint);
-    MergeOutputs(trace,existing,frames,sound);
-    Require(!trace.contains("extensions") || trace.at("extensions").size()<=32);
-    SaveTrace(path,trace,&cancelled_,audioRevision_);
-    if (publishAudio) phub_events_commit(journal.get(),true);
+    Require(!cancelled_);
+    Json request={{"path",std::filesystem::path(path+L".brightness").u8string()},{"action","trace"},
+                  {"frames",frames},{"sound",sound},{"new",std::move(trace)},{"old",existing}};
+    const int flags=SaveTrace(path,request,cancelled_,audioRevision_,fingerprint);
+    if (flags&2) phub_events_commit(journal.get(),true);
     journal.reset();
-    if (!trace.contains("failedHooks")) DeleteFileW((path+L".analysis-partial").c_str());
+    if (flags&4) DeleteFileW((path+L".analysis-partial").c_str());
   }
  public:
   std::string key;
