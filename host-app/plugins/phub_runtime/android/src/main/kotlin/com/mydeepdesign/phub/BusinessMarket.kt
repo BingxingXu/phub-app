@@ -51,8 +51,7 @@ internal class BusinessMarket(
                     edit.putString(app.id, app.iconUrl).putLong("updated-${app.id}", now)
                 }
                 edit.apply()
-                cursor = page.nextCursor ?: break
-                if (!cursors.add(cursor) || cursors.size >= 100) break
+                cursor = HostCore.next(page, cursors) ?: break
             }
         }
         buildMap<String, String?> {
@@ -142,10 +141,7 @@ internal class BusinessMarket(
             }
             ensureOwner()
             result.addAll(page.apps)
-            after = page.nextCursor
-            if (after != null && (!seen.add(after) || seen.size >= 100)) {
-                throw HostApiProtocolException("invalid owner page sequence")
-            }
+            after = HostCore.next(page, seen, privatePage = true)
         } while (after != null)
         return result
     }
@@ -180,10 +176,7 @@ internal class BusinessMarket(
                     ensureOwner()
                     val page = client.market(50, cursor)
                     page.apps.forEach(::include)
-                    cursor = page.nextCursor
-                    if (cursor != null && (!cursors.add(cursor) || cursors.size >= 100)) {
-                        throw BusinessFailure("failed")
-                    }
+                    cursor = HostCore.next(page, cursors)
                 } while (cursor != null)
             }
             ensureOwner()
@@ -191,14 +184,17 @@ internal class BusinessMarket(
             val byHandle = entries.values.associateBy { handle(it.id, it.releaseId, it.buildId) }
             val rows = byHandle.map { (key, app) ->
                 val record = installed[app.id]
+                val present = record != null && store.isPresent(record)
+                val matchesRelease = present && HostCore.call("copy", org.json.JSONObject()
+                    .put("valid", true).put("private", app.ownerOnly)
+                    .put("key", record?.releaseId).put("wantedKey", app.releaseId)
+                    .put("digest", record?.buildId).put("wantedDigest", app.buildId)).getBoolean("installed")
                 val valid = app.manifestUrl != null && app.releaseId.isNotBlank() && app.buildId.isNotBlank()
                 mapOf(
                     "id" to key, "title" to app.name.take(128), "iconUrl" to app.iconUrl,
                     "kind" to app.kind.wire, "description" to app.description.take(1024),
                     "private" to app.ownerOnly,
-                    "release" to app.releaseId, "build" to app.buildId,
-                    "localRelease" to record?.releaseId, "localBuild" to record?.buildId,
-                    "present" to (record != null && store.isPresent(record)),
+                    "installed" to matchesRelease,
                     "available" to valid, "reason" to if (valid) null else "发布信息不可用",
                 )
             }
@@ -214,10 +210,10 @@ internal class BusinessMarket(
         val revision = ++libraryRevision
         val (entries, rows) = withContext(Dispatchers.IO) {
             ensureOwner()
-            val byHandle = store.load(owner.local).sortedByDescending { it.verifiedAt }
+            val byHandle = store.load(owner.local)
                 .associateBy { handle(it.appId, it.releaseId, it.buildId) }
             byHandle to byHandle.map { (key, record) ->
-                mapOf("id" to key, "title" to record.name, "iconUrl" to icons.getString(record.appId, "").orEmpty(), "bytes" to record.sizeBytes,
+                mapOf("id" to key, "title" to record.name, "iconUrl" to icons.getString(record.appId, "").orEmpty(), "bytes" to record.sizeBytes, "verifiedAt" to record.verifiedAt,
                     "available" to (api != null && store.isPresent(record)))
             }
         }

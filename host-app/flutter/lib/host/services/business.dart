@@ -109,15 +109,8 @@ class StoreItem {
       description = row['description'] as String? ?? '',
       available = row['available'] == true || row['packageUrl'] is String,
       installed =
-          copy != null ||
-          (row.containsKey('present')
-              ? row['private'] != true &&
-                    row['present'] == true &&
-                    row['release'] is String &&
-                    row['build'] is String &&
-                    row['release'] == row['localRelease'] &&
-                    row['build'] == row['localBuild']
-              : row['installed'] == true),
+          row['private'] != true && (copy != null || row['installed'] == true),
+      verifiedAt = row['verifiedAt'] as int? ?? 0,
       bytes = row['bytes'] as int? ?? 0,
       reason = row['packageUrl'] is String ? null : row['reason'] as String?;
   final LocalEntry? copy;
@@ -125,7 +118,7 @@ class StoreItem {
   final String? iconUrl, kind;
   final String id, target, title, description;
   final bool available, installed, remote, ownerOnly;
-  final int bytes;
+  final int bytes, verifiedAt;
   final String? reason;
 }
 
@@ -716,6 +709,7 @@ class Business extends ChangeNotifier {
 
   final _accountPolicy = AccountPolicy();
   int _replayRevision = 0;
+  final _listedReplays = <String>{};
   final _memoryOffers = <(String, String, int, String)>{};
 
   Future<Map<String, dynamic>> _replay(Map<String, Object?> args) async {
@@ -737,6 +731,10 @@ class Business extends ChangeNotifier {
                 !_memoryOffers.contains((owner, id, step, seat))))) {
       throw PlatformException(code: 'invalid');
     }
+    if (action == 'delete' && !_listedReplays.contains(id)) {
+      throw PlatformException(code: 'stale_entry');
+    }
+    if (action == 'list' || action == 'delete') _listedReplays.clear();
     final revision = ++_replayRevision;
     _memoryOffers.clear();
     final result = Map<String, dynamic>.from(
@@ -746,6 +744,35 @@ class Business extends ChangeNotifier {
       throw PlatformException(code: 'account_changed');
     }
     if (revision != _replayRevision) throw PlatformException(code: 'cancelled');
+    if (action == 'list' || action == 'delete') {
+      final ids = <String>{};
+      final items = <Map>[];
+      for (final raw in (result['items'] as List? ?? const [])) {
+        if (raw is! Map ||
+            raw['id'] is! String ||
+            (raw['id'] as String).isEmpty ||
+            !ids.add(raw['id']) ||
+            (raw['created'] != null && raw['created'] is! int)) {
+          throw PlatformException(code: 'invalid');
+        }
+        final item = Map<String, dynamic>.from(raw);
+        if (item.containsKey('label')) {
+          final mode = switch (item['watch']) {
+            true => '旁观',
+            false => '参与',
+            _ => '已结束',
+          };
+          item['description'] = "$mode · ${item['label']}";
+        }
+        items.add(item);
+      }
+      items.sort(
+        (a, b) =>
+            (b['created'] as int? ?? 0).compareTo(a['created'] as int? ?? 0),
+      );
+      _listedReplays.addAll(ids);
+      result['items'] = items;
+    }
     if (action == 'read' || action == 'saveMemory') {
       final actual = result['step'], count = result['count'];
       if (actual is! int || count is! int || actual < 0 || actual > count) {
@@ -1358,6 +1385,7 @@ class Business extends ChangeNotifier {
     streaming.clear();
     _marketReads.clear();
     _marketRows.clear();
+    _listedReplays.clear();
     _accountPolicy.reset();
     _memoryOffers.clear();
     _replayRevision++;
@@ -2210,9 +2238,17 @@ class Business extends ChangeNotifier {
   }) async {
     final ticket = ++_marketSequence;
     _marketReads[downloaded] = ticket;
+    _marketRows.remove(downloaded);
     final rows = await _listMarket(downloaded, query, selection: selection);
     if (_marketReads[downloaded] != ticket) {
       throw PlatformException(code: 'cancelled');
+    }
+    final handles = <String>{};
+    if (rows.any((r) => r.id.isEmpty || !handles.add(r.id))) {
+      throw PlatformException(code: 'invalid');
+    }
+    if (downloaded && rows.any((r) => r.verifiedAt != 0)) {
+      rows.sort((a, b) => b.verifiedAt.compareTo(a.verifiedAt));
     }
     _marketRows[downloaded] = List.unmodifiable(rows);
     return rows;
@@ -2264,27 +2300,20 @@ class Business extends ChangeNotifier {
       }
       final copies = {
         for (final e in await localEntries())
-          if (e.release != null) (e.project, e.release): e,
+          if (e.project != null) e.project: e,
       };
       if (_closed || scope != identity) {
         throw PlatformException(code: 'account_changed');
       }
-      return [
-        for (final row in rows.whereType<Map>())
-          StoreItem(
-            row,
-            copy: row['packageUrl'] is String
-                ? copies[(
-                    PublicPackage(
-                      row['packageUrl'],
-                      row['packageRelease'],
-                      row['packageBuild'],
-                    ).project,
-                    row['packageRelease'] as String?,
-                  )]
-                : null,
-          ),
-      ];
+      return rows.map((row) {
+        final item = StoreItem(row);
+        final offer = item.package;
+        if (offer == null || item.ownerOnly) return item;
+        final copy = copies[offer.project];
+        return copy != null && copy.matches(offer)
+            ? StoreItem(row, copy: copy)
+            : item;
+      }).toList();
     }
 
     final data = _call<List>(downloaded ? 'downloads' : 'market', {

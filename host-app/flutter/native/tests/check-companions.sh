@@ -25,18 +25,19 @@ for target, data in review['generated'](review['load'](path),out):
     if target.name == 'profiles.inc':
         (out/target.name).write_text(data)
 PY
-xcrun --sdk macosx swiftc -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
-  native/distribution/ReviewedApp.swift "$out/Catalog.swift" macos/Runner/{MacConversations,MacReplays}.swift \
-  ios/Runner/DeviceBusiness.swift native/tests/CompanionTests.swift -o "$out/check"
-"$out/check"
-
-# Test the actual game agent with an offline provider callback, no GGUF.
 rig=${PHUB_RIG_LIB:-../native/rig-runtime/target/debug/libphub_rig_runtime.a}
 if [[ -z ${PHUB_RIG_LIB:-} ]]; then
   cargo build --locked --manifest-path ../native/rig-runtime/Cargo.toml --target-dir ../native/rig-runtime/target
 fi
 mkdir -p "$out/Frameworks"
 bash ../native/rig-runtime/agent-dylib.sh "$rig" "$out/Frameworks/libPHubRig.dylib"
+ln -s Frameworks/libPHubRig.dylib "$out/libPHubRig.dylib"
+xcrun --sdk macosx swiftc -D PHUB_TASK_TEST -parse-as-library -warnings-as-errors -module-cache-path ios/.generated/roles/cache \
+  native/distribution/ReviewedApp.swift "$out/Catalog.swift" macos/Runner/{MacAccount,MacConversations,MacReplays}.swift \
+  ios/Runner/DeviceBusiness.swift native/tests/CompanionTests.swift -o "$out/check"
+"$out/check"
+
+# Test the actual game agent with an offline provider callback, no GGUF.
 # Use the fixture review without replacing the developer's distribution.
 mkdir -p "$out"/native/{lynx,apple,distribution/generated}
 cp native/lynx/PHGameAgent.{mm,h} "$out/native/lynx/"

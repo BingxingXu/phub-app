@@ -1,5 +1,6 @@
 #pragma once
 #include "account.h"
+#include "host_core.h"
 #include "scan_locator.h"
 
 namespace phub::local {
@@ -35,10 +36,8 @@ std::vector<MarketOffer> OwnerListings(const std::string& site, Fetch fetch, Res
       if (!targets.insert(item.target).second) throw Failure{"invalid"};
       rows.push_back(std::move(item));
     }
-    if (!page.contains("nextCursor") || page.at("nextCursor").is_null()) break;
-    const auto next = page.at("nextCursor").template get<std::string>();
-    if (!std::regex_match(next,uuid) || cursors.size() >= 99 || !cursors.insert(next).second)
-      throw Failure{"invalid"};
+    const auto next = CatalogCursor(page, cursors, true);
+    if (next.empty()) break;
     after = "&after=" + next;
   } while (true);
   return rows;

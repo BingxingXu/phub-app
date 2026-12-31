@@ -205,7 +205,11 @@ final class PublicMarket {
           verified.removeValue(forKey: "packageUrl")
           verified["iconUrl"] = offer.icon
           if let grant = offer.approval {
-            verified["installed"] = item["_installedDigest"] as? String == grant.digest
+            let state = try? BundledRig.host("copy", [
+              "valid":true, "key":offer.target, "wantedKey":item["target"] ?? "",
+              "digest":item["_installedDigest"] ?? "", "wantedDigest":grant.digest
+            ])
+            verified["installed"] = state?["installed"] as? Bool ?? false
             verified["bytes"] = grant.bytes
             verified["description"] = "线上市场 · 已审核更新"
           }
@@ -258,12 +262,13 @@ final class PublicMarket {
           let items = page["apps"] as? [Row], items.count <= 50
         else { return done(.failure(BusinessError("invalid"))) }
         let result = rows + items
-        guard let next = page["nextCursor"], !(next is NSNull) else {
-          return done(.success(result))
-        }
-        guard let value = next as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-          value.utf8.count <= 512, !visited.contains(value), visited.count < 99
-        else { return done(.failure(BusinessError("invalid"))) }
+        let value: String
+        do {
+          guard let next = try BundledRig.cursor(page["nextCursor"], visited, items.count) else {
+            return done(.success(result))
+          }
+          value = next
+        } catch { return done(.failure(BusinessError("invalid"))) }
         self.fetchCatalog(origin, revision: revision, cursor: value, visited: visited.union([value]),
                           rows: result, current: current, done: done)
       }

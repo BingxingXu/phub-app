@@ -19,6 +19,7 @@ mod role_context;
 mod search;
 mod skill;
 mod skill_session;
+mod host;
 mod tasks;
 pub use skill_session::{phub_skill_free, phub_skill_start, phub_skill_step};
 pub use tasks::{phub_task_call, phub_task_free};

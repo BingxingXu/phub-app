@@ -92,32 +92,74 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test('market filters the verified catalog and never trusts a private installation', () async {
+    native['market'] = (_) => [
+      for (final build in ['A', 'B'])
+        {
+          'id': build,
+          'title': 'Demo',
+          'kind': 'Godot',
+          'installed': true,
+          'private': build == 'A',
+        },
+      {'id': 'c', 'title': 'nothing'},
+    ];
+    final rows = await business.items(false, ' goDOT ');
+    expect(rows.map((r) => r.id), ['A', 'B']);
+    expect(rows.map((r) => r.installed), [false, true]);
+    await expectLater(
+      business.items(false, 'a' * 257),
+      throwsA(isA<PlatformException>()),
+    );
+  });
   test(
-    'market compares both version fields and filters a common catalog',
+    'download inventory rejects ambiguous handles and sorts latest first',
     () async {
-      native['market'] = (_) => [
-        for (final build in ['A', 'B'])
-          {
-            'id': build,
-            'title': 'Demo',
-            'kind': 'Godot',
-            'present': true,
-            'release': 'v1',
-            'build': build,
-            'localRelease': 'v1',
-            'localBuild': 'B',
-          },
-        {'id': 'c', 'title': 'nothing'},
+      native['downloads'] = (_) => [
+        {'id': 'a', 'title': 'older', 'verifiedAt': 10},
+        {'id': 'b', 'title': 'newer', 'verifiedAt': 20},
       ];
-      final rows = await business.items(false, ' goDOT ');
-      expect(rows.map((r) => r.id), ['A', 'B']);
-      expect(rows.map((r) => r.installed), [false, true]);
+      expect((await business.items(true, '')).map((r) => r.id), ['b', 'a']);
+      native['downloads'] = (_) => [
+        {'id': 'a', 'title': 'one'},
+        {'id': 'a', 'title': 'two'},
+      ];
       await expectLater(
-        business.items(false, 'a' * 257),
+        business.items(true, ''),
         throwsA(isA<PlatformException>()),
       );
     },
   );
+
+  test(
+    'replays list sorts all platform snapshots and rejects stale deletion',
+    () async {
+      state['capabilities'] = ['flutterPages'];
+      await business.refresh();
+      native['hostManagement'] = (_) => {
+        'items': [
+          {'id': 'old', 'created': 2},
+          {'id': 'new', 'created': 3},
+        ],
+      };
+      const page = {'page': 'apps.replays'};
+      final list = await business.androidCall('hostManagement', {
+        ...page,
+        'action': 'list',
+      });
+      expect(list['items'].first['id'], 'new');
+      await expectLater(
+        business.androidCall('hostManagement', {
+          ...page,
+          'action': 'delete',
+          'id': 'other',
+        }),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(requests('hostManagement'), hasLength(1));
+    },
+  );
+
   test('replay cannot save an unoffered seat or step', () async {
     state['capabilities'] = ['flutterPages'];
     await business.refresh();

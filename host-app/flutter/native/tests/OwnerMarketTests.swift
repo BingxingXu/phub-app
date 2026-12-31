@@ -2,6 +2,20 @@ import Foundation
 @main
 struct OwnerMarketTests {
   static func main() throws {
+    let ownerID = UUID().uuidString
+    var login: [String:Any] = ["access_token":"first", "refresh_token":"rotate", "expires_in":3600,
+        "user":["id":ownerID, "email":"test@example.invalid", "user_metadata":["name":" Name "]]]
+    let credentials = try JSONSerialization.data(withJSONObject: login)
+    guard let session = MacAccount.parse(credentials, previous:nil) else { fatalError("login") }
+    precondition(session.name == "Name" && session.id == ownerID)
+    login.removeValue(forKey:"user")
+    login["refresh_token"] = "rotated"
+    let rotation = try JSONSerialization.data(withJSONObject: login)
+    let next = MacAccount.parse(rotation, previous:session)
+    precondition(next?.refresh == "rotated" && next?.id == ownerID && next?.email == session.email)
+    login["user"] = ["id":UUID().uuidString]
+    let changed = try JSONSerialization.data(withJSONObject: login)
+    precondition(MacAccount.parse(changed, previous:session) == nil)
     let app = ReviewedApp.templates[0]
     let root = URL(string:"https://example.invalid")!
     let release = UUID().uuidString, build = UUID().uuidString

@@ -150,7 +150,7 @@ internal class BusinessChannel(
         val options = chat.state()
         val capabilities = buildSet {
             addAll(listOf("flutterPages", "nativeChatAvatar", "profileCache", "androidPlugins", "hostRoles", "roles", "role.create", "role.edit",
-                "devices", "services", "apps.home"))
+                "devices", "services", "apps.home", "apps.replays", "publicReplays"))
             if (hostClientConfig.releaseOrigin != null) add("role.directory")
             if (hostClientConfig.configured) add("apps.scan")
             add("permissions")
@@ -199,6 +199,31 @@ internal class BusinessChannel(
         }
     }
 
+    private fun replayPage(args: Map<*, *>): Map<String, Any?> {
+        if (!sameOwner()) throw BusinessFailure("account_changed")
+        val archive = HostAgentStore(activity, owner.local, "", "")
+        val action = args["action"]
+        if (action != "list") {
+            val row = archive.replays().singleOrNull { it.game == args["id"] } ?: throw BusinessFailure("stale_entry")
+            if (!sameOwner()) throw BusinessFailure("account_changed")
+            when (action) {
+                "delete" -> archive.deleteReplay(row.game, args["also"] == true)
+                "read" -> {
+                    val page = HostCore.call("replay", org.json.JSONObject().put("events", row.steps)
+                        .put("outcome", row.result).put("step", args["step"]))
+                    val evidence = page.getJSONArray("evidence")
+                    return mapOf("text" to page.getString("text"), "step" to page.getInt("step"),
+                        "count" to page.getInt("count"), "evidence" to List(evidence.length()) { evidence.getInt(it) })
+                }
+                else -> throw BusinessFailure("invalid")
+            }
+        }
+        return mapOf("items" to archive.replays().map {
+            mapOf("id" to it.game, "title" to it.title, "created" to it.created, "watch" to it.watch,
+                "label" to it.result.optString("label", "已完成"), "hasMemories" to it.hasMemories)
+        })
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
         val session = store.load()
@@ -218,7 +243,9 @@ internal class BusinessChannel(
                     "hostAccount" -> accounts.call(args)
                     "hostRoles" -> roleEditor.call(args)
                     "hostSettings" -> settings.call(args)
-                    "hostManagement" -> manager.call(args)
+                    "hostManagement" -> if (args["page"] == "apps.replays") {
+                        withContext(Dispatchers.IO) { replayPage(args) }
+                    } else manager.call(args)
                     "devices", "services" -> withContext(Dispatchers.IO) {
                         if (!sameOwner()) throw BusinessFailure("account_changed")
                         if (call.method == "devices") inventory.devices() else inventory.services()

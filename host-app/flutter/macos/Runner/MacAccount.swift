@@ -11,6 +11,30 @@ import PHubSpeech
 // Load only the signed runtime at the fixed path in the app bundle. The
 // library stays open as long as any session can hold a function pointer.
 enum BundledRig {
+  typealias TaskCall = @convention(c) (UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?
+  typealias TaskFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
+  static let taskCall = library.flatMap { dlsym($0,"phub_task_call") }.map { unsafeBitCast($0,to:TaskCall.self) }
+  static let taskFree = library.flatMap { dlsym($0,"phub_task_free") }.map { unsafeBitCast($0,to:TaskFree.self) }
+
+  static func host(_ op: String, _ args: [String: Any]) throws -> [String: Any] {
+    var request = args
+    request["cmd"] = "hostCore"
+    request["op"] = op
+    let bytes = try JSONSerialization.data(withJSONObject: request)
+    guard let taskCall, let taskFree,
+          let raw = bytes.withUnsafeBytes({ taskCall($0.bindMemory(to: UInt8.self).baseAddress, $0.count) })
+    else { throw BusinessError("unavailable") }
+    defer { taskFree(raw) }
+    guard let result = try JSONSerialization.jsonObject(with: Data(bytes: raw, count: strlen(raw))) as? [String: Any],
+          result["ok"] as? Bool == true else { throw BusinessError("invalid") }
+    return result
+  }
+
+  static func cursor(_ next: Any?, _ visited: Set<String>, _ count: Int, owner: Bool = false) throws -> String? {
+    try host("catalog", ["next": next ?? NSNull(), "visited": Array(visited), "count": count,
+                         "private": owner])["cursor"] as? String
+  }
+
   typealias Step = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int) -> Int
   static let library: UnsafeMutableRawPointer? = {
     #if PHUB_COACH_TEST || PHUB_PROVIDER_TEST || PHUB_TASK_TEST
@@ -398,22 +422,15 @@ final class MacAccount {
   }
 
   private func loginPage(_ args: [String: Any], action: String, completion: @escaping PageReply) {
-    guard let auth, session == nil, ["password", "signup", "recover"].contains(action),
-          let email = args["email"] as? String, email.contains("@"), email.count <= 320 else {
+    guard session == nil, let email = args["email"] as? String,
+          ["signup", "recover", "password"].contains(action) else {
       return completion(.failure(BusinessError("invalid")))
     }
     let password = args["password"] as? String ?? ""
-    guard action == "recover" || (1...4096).contains(password.utf16.count) else {
-      return completion(.failure(BusinessError("invalid")))
-    }
     if action != "password" {
-      var req = URLRequest(url: auth.appendingPathComponent("auth/v1/" + action))
-      req.httpMethod = "POST"
-      req.setValue(key, forHTTPHeaderField: "apikey")
-      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      var body = ["email": email]
-      if action == "signup" { body["password"] = password }
-      req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+      guard let req = tokenRequest(action, ["email":email, "password":password]) else {
+        return completion(.failure(BusinessError("invalid")))
+      }
       let generation = revision
       http.dataTask(with: req) { _, response, error in
         guard self.revision == generation else { return completion(.failure(BusinessError("account_changed"))) }
@@ -449,9 +466,13 @@ final class MacAccount {
     }
   }
 
-  func token(force: Bool = false, _ completion: @escaping TokenReply) {
+  func token(rejected: String? = nil, _ completion: @escaping TokenReply) {
     guard let current = session else { return completion(.failure(BusinessError("unauthorized"))) }
-    if !force && current.expiry > Date().timeIntervalSince1970 + 60 {
+    guard let refresh = try? BundledRig.host("refresh", ["expiry":Int64(current.expiry),
+        "now":Int64(Date().timeIntervalSince1970), "force":rejected != nil, "rotated":rejected != current.access])["refresh"] as? Bool else {
+      return completion(.failure(BusinessError("unavailable")))
+    }
+    if !refresh {
       return completion(.success(current.access))
     }
     refreshing.append(completion)
@@ -468,44 +489,43 @@ final class MacAccount {
 
   static func parse(_ data: Data, previous: MacAccountSession?) -> MacAccountSession? {
     guard data.count <= 128 * 1024,
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let access = json["access_token"] as? String, !access.isEmpty,
-          let refresh = json["refresh_token"] as? String, !refresh.isEmpty else { return nil }
-    let user = json["user"] as? [String: Any]
-    guard let id = user?["id"] as? String ?? previous?.id, UUID(uuidString: id) != nil,
-          previous == nil || previous?.id == id else { return nil }
-    let metadata = user?["user_metadata"] as? [String: Any]
-    let aliases = ["full_name", "name", "display_name", "preferred_username"].compactMap {
-      (metadata?[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    var input: [String: Any] = ["response":json, "now":Int64(Date().timeIntervalSince1970)]
+    if let previous {
+      input["previous"] = ["id":previous.id, "name":previous.name, "email":previous.email ?? ""]
     }
-    let name = aliases.first { !$0.isEmpty } ?? previous?.name ?? (user?["email"] as? String) ?? "PHub"
-    let expiry = (json["expires_at"] as? NSNumber)?.doubleValue
-      ?? Date().timeIntervalSince1970 + ((json["expires_in"] as? NSNumber)?.doubleValue ?? 3600)
-    return MacAccountSession(id: id, name: String(name.prefix(128)), access: access, refresh: refresh, expiry: expiry,
-                             email: user?["email"] as? String ?? previous?.email)
+    guard let result = try? BundledRig.host("session", input),
+          let raw = try? JSONSerialization.data(withJSONObject: result) else { return nil }
+    return try? JSONDecoder().decode(MacAccountSession.self, from: raw)
   }
 
-  private func request(grant: String, body: [String: String], completion: @escaping TokenReply) {
-    guard configured, let auth = auth else { return completion(.failure(BusinessError("unavailable"))) }
-    var components = URLComponents(url: auth.appendingPathComponent("auth/v1/token"), resolvingAgainstBaseURL: false)
-    components?.queryItems = [URLQueryItem(name: "grant_type", value: grant)]
-    guard let url = components?.url else { return completion(.failure(BusinessError("invalid"))) }
-    var req = URLRequest(url: url)
+  private func tokenRequest(_ action: String, _ fields: [String:String]) -> URLRequest? {
+    var input = fields
+    input["action"] = action
+    guard let auth, let plan = try? BundledRig.host("grant", input),
+          let path = plan["path"] as? String, let body = plan["body"] as? [String:String],
+          let url = URL(string: path, relativeTo: auth.appendingPathComponent("", isDirectory: true))?.absoluteURL,
+          let bytes = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+    var req = URLRequest(url:url)
     req.httpMethod = "POST"
     req.setValue(key, forHTTPHeaderField: "apikey")
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    req.httpBody = bytes
+    return req
+  }
+
+  private func request(grant: String, body: [String: String], completion: @escaping TokenReply) {
+    guard configured else { return completion(.failure(BusinessError("unavailable"))) }
+    guard let req = tokenRequest(grant, body) else { return completion(.failure(BusinessError("invalid"))) }
     let initiated = revision
     http.dataTask(with: req) { data, response, error in
       guard self.revision == initiated else { return completion(.failure(BusinessError("account_changed"))) }
       guard error == nil, let response = response as? HTTPURLResponse, let data = data else {
         return completion(.failure(BusinessError("offline")))
       }
-      if response.statusCode == 429 { return completion(.failure(BusinessError("rate_limited"))) }
-      if [400, 401, 403, 422].contains(response.statusCode) {
-        return completion(.failure(BusinessError("unauthorized")))
-      }
-      guard (200..<300).contains(response.statusCode), let next = Self.parse(data, previous: self.session),
+      let status = try? BundledRig.host("authStatus", ["status":response.statusCode])["code"] as? String
+      guard status == "ok" else { return completion(.failure(BusinessError(status ?? "failed"))) }
+      guard let next = Self.parse(data, previous: self.session),
             self.save(next) else { return completion(.failure(BusinessError("failed"))) }
       completion(.success(next.access))
     }.resume()
@@ -592,8 +612,8 @@ extension MacAccount {
   }
 
   private func perform(_ original: URLRequest, page: String, action: String, user: String,
-                       revision expected: UUID, retry: Bool, completion: @escaping PageReply) {
-    token(force: !retry) { token in
+                       revision expected: UUID, retry: Bool, rejected: String? = nil, completion: @escaping PageReply) {
+    token(rejected: rejected) { token in
       guard self.revision == expected, self.session?.id == user else {
         return completion(.failure(BusinessError("account_changed")))
       }
@@ -612,7 +632,7 @@ extension MacAccount {
         }
         if status == 401 && retry {
           return self.perform(original, page: page, action: action, user: user,
-                              revision: expected, retry: false, completion: completion)
+                              revision: expected, retry: false, rejected: access, completion: completion)
         }
         guard (200..<300).contains(status) else {
           let reason: String
@@ -869,7 +889,7 @@ extension MacAccount {
   }
 
   private func catalogRequest(_ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
-                              signed: Bool, retry: Bool = true, mediaLimit: Int? = nil, completion: @escaping PageReply) {
+                              signed: Bool, retry: Bool = true, rejected: String? = nil, mediaLimit: Int? = nil, completion: @escaping PageReply) {
     let modelAPI = path == "models" || path == "newapi-credentials"
     let route = path == "models" ? "rest/v1/ai_models" :
       (path == "newapi-credentials" ? "functions/v1/newapi-credentials" : "api/host/" + path)
@@ -902,7 +922,7 @@ extension MacAccount {
         RolePackageTransfer { status,bytes in
           guard expected == self.revision else { return completion(.failure(BusinessError("account_changed"))) }
           if status == 401, retry {
-            return self.catalogRequest(path,query:query,signed:true,retry:false,mediaLimit:mediaLimit,completion:completion)
+            return self.catalogRequest(path,query:query,signed:true,retry:false,rejected:access,mediaLimit:mediaLimit,completion:completion)
           }
           guard let bytes else { return completion(.failure(BusinessError("failed"))) }
           completion(.success(["media":bytes]))
@@ -915,7 +935,7 @@ extension MacAccount {
           return completion(.failure(BusinessError("offline")))
         }
         if signed && status == 401 && retry {
-          return self.catalogRequest(path, query: query, body: body, signed: true, retry: false, mediaLimit: mediaLimit, completion: completion)
+          return self.catalogRequest(path, query: query, body: body, signed: true, retry: false, rejected: access, mediaLimit: mediaLimit, completion: completion)
         }
         if path == "models", status == 200, let data, data.count <= 2 * 1024 * 1024,
            let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
@@ -933,7 +953,7 @@ extension MacAccount {
         completion(.success(value))
       }.resume()
     }
-    if signed { token(force: !retry, send) } else { send(.success("")) }
+    if signed { token(rejected: rejected, send) } else { send(.success("")) }
   }
 
   private func mergeCatalog(_ result: Result<[String: Any], BusinessError>, ids: [String], labels: Bool) -> Bool {
@@ -1204,8 +1224,8 @@ extension MacAccount {
     }
     let origin = release.absoluteString.trimmingCharacters(in:CharacterSet(charactersIn:"/"))
     guard let url = URL(string:origin + path) else { return completion(.failure(BusinessError("invalid"))) }
-    func fetch(_ retry: Bool) {
-      token(force: !retry) { result in
+    func fetch(_ retry: Bool, rejected: String? = nil) {
+      token(rejected: rejected) { result in
         guard case .success(let access) = result, expected == self.revision else {
           return completion(.failure(BusinessError("unauthorized")))
         }
@@ -1225,7 +1245,7 @@ extension MacAccount {
           guard expected == self.revision, self.session?.access == access else {
             return completion(.failure(BusinessError("account_changed")))
           }
-          if status == 401 && retry { return fetch(false) }
+          if status == 401 && retry { return fetch(false, rejected: access) }
           guard let bytes else { return completion(.failure(BusinessError("failed"))) }
           completion(.success(["origin":origin,"grant":grant,"content":bytes.base64EncodedString()]))
         }.start(request)

@@ -721,10 +721,6 @@ final class CompanionIndex: RigJob, @unchecked Sendable {
 // v3 uses one serial Rust mailbox across all pages. Only request.raw is
 // supplied by a page. Scope, commands, pump results and keys stay in the host.
 private extension BundledRig {
-  typealias TaskCall = @convention(c) (UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?
-  typealias TaskFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
-  static let taskCall = library.flatMap { dlsym($0,"phub_task_call") }.map { unsafeBitCast($0,to:TaskCall.self) }
-  static let taskFree = library.flatMap { dlsym($0,"phub_task_free") }.map { unsafeBitCast($0,to:TaskFree.self) }
   static func task(_ args: RigJob.Row) -> String? {
     guard let taskCall, let taskFree, let bytes = try? JSONSerialization.data(withJSONObject:args),
       let output = bytes.withUnsafeBytes({ taskCall($0.bindMemory(to:UInt8.self).baseAddress,$0.count) })

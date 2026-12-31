@@ -185,18 +185,14 @@ internal class HostAuthClient(
     @Synchronized
     fun requireSession(): HostSession {
         val current = session ?: throw HostAuthMissingException()
-        if (current.expiresAtEpochSeconds > nowSeconds() + EXPIRY_SKEW_SECONDS) return current
+        if (!needsRefresh(current)) return current
         return refreshLocked(current)
     }
 
     @Synchronized
     fun refreshAfterUnauthorized(usedAccessToken: String): HostSession {
         val current = session ?: throw HostAuthMissingException()
-        if (current.accessToken != usedAccessToken &&
-            current.expiresAtEpochSeconds > nowSeconds() + EXPIRY_SKEW_SECONDS
-        ) {
-            return current
-        }
+        if (!needsRefresh(current, usedAccessToken)) return current
         return refreshLocked(current)
     }
 
@@ -225,20 +221,13 @@ internal class HostAuthClient(
         val json = try {
             execute(getUserRequest(candidate.accessToken))
         } catch (error: HostAuthHttpException) {
-            if (error.status in 400..499) clearLocked()
+            if (HostCore.rejected(error.status)) clearLocked()
             throw error
         } catch (error: HostNetworkException) {
             throw error
         }
-        val returnedId = json.optString("id")
-        if (returnedId.isNotBlank() && returnedId != candidate.userId) {
-            clearLocked()
-            throw HostAuthHttpException(0)
-        }
-        val updated = candidate.copy(
-            email = json.optString("email").ifBlank { candidate.email },
-            displayName = displayName(json) ?: candidate.displayName,
-        )
+        val profile = HostCore.call("profile", JSONObject().put("user", json).put("previous", candidate.identity()))
+        val updated = candidate.copy(email = profile.getString("email"), displayName = profile.getString("name"))
         persistLocked(updated)
         return updated
     }
@@ -270,7 +259,7 @@ internal class HostAuthClient(
                 putString("used", fallback.accessToken)
             })
             when (val status = result.getInt("status", -1)) {
-                200 -> return store.load()?.takeIf { it.userId == fallback.userId }
+                200 -> return store.load()?.takeIf { it.userId == fallback.userId && it.loginId == fallback.loginId }
                     ?.also { session = it } ?: throw HostAuthMissingException()
                 -1 -> throw HostAuthMissingException()
                 -2 -> throw HostNetworkException(IOException("Session refresh unavailable"))
@@ -278,15 +267,13 @@ internal class HostAuthClient(
             }
         }
         return synchronized(refreshLock) {
-            val current = store.load()?.takeIf { it.userId == fallback.userId }
+            val current = store.load()?.takeIf { it.userId == fallback.userId && it.loginId == fallback.loginId }
                 ?: throw HostAuthMissingException()
-            if (current.accessToken != fallback.accessToken &&
-                current.expiresAtEpochSeconds > nowSeconds() + EXPIRY_SKEW_SECONDS
-            ) return@synchronized current.also { session = it }
+            if (!needsRefresh(current, fallback.accessToken)) return@synchronized current.also { session = it }
             val json = try {
                 tokenRequest("refresh_token", JSONObject().put("refresh_token", current.refreshToken))
             } catch (error: HostAuthHttpException) {
-                if (error.status in 400..499 && store.load() == current) clearLocked()
+                if (HostCore.rejected(error.status) && store.load() == current) clearLocked()
                 throw error
             }
             if (store.load() != current) throw HostAuthMissingException()
@@ -311,15 +298,13 @@ internal class HostAuthClient(
     }
 
     private fun tokenRequest(grant: String, body: JSONObject): JSONObject {
-        val url = origin.newBuilder()
-            .addPathSegments("auth/v1/token")
-            .addQueryParameter("grant_type", grant)
-            .build()
+        val plan = HostCore.grant(grant, body)
         val request = Request.Builder()
-            .url(url)
+            .url(origin.newBuilder().addPathSegments(plan.getString("path").substringBefore('?'))
+                .encodedQuery(plan.getString("path").substringAfter('?', "")).build())
             .header("apikey", apiKey)
             .header("Accept", "application/json")
-            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .post(plan.getJSONObject("body").toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
         return execute(request)
     }
@@ -373,37 +358,26 @@ internal class HostAuthClient(
         }
     }
 
+    private fun HostSession.identity() = JSONObject().put("id", userId).put("email", email).put("name", displayName)
+
+    private fun needsRefresh(current: HostSession, used: String? = null) =
+        HostCore.call("refresh", JSONObject().put("now", nowSeconds()).put("expiry", current.expiresAtEpochSeconds)
+            .put("force", used != null).put("rotated", current.accessToken != used)).getBoolean("refresh")
+
     private fun sessionFrom(json: JSONObject, fallback: HostSession?): HostSession? {
-        val access = json.optString("access_token")
-        val refresh = json.optString("refresh_token")
-        if (access.isBlank() || refresh.isBlank()) return null
-        val user = json.optJSONObject("user")
-        val userId = user?.optString("id")?.takeIf { it.isNotBlank() }
-            ?: fallback?.userId
-            ?: return null
-        val email = user?.optString("email")?.takeIf { it.isNotBlank() }
-            ?: fallback?.email
-            ?: ""
-        val expiresAt = json.optLong("expires_at", 0L).takeIf { it > 0L }
-            ?: (nowSeconds() + json.optLong("expires_in", 3600L))
+        val parsed = try {
+            HostCore.call("session", JSONObject().put("response", json).put("previous", fallback?.identity())
+                .put("now", nowSeconds()))
+        } catch (_: IllegalArgumentException) { return null }
         return HostSession(
-            accessToken = access,
-            refreshToken = refresh,
-            expiresAtEpochSeconds = expiresAt,
-            userId = userId,
-            email = email,
-            displayName = user?.let(::displayName) ?: fallback?.displayName,
+            accessToken = parsed.getString("access"),
+            refreshToken = parsed.getString("refresh"),
+            expiresAtEpochSeconds = parsed.getLong("expiry"),
+            userId = parsed.getString("id"),
+            email = parsed.getString("email"),
+            displayName = parsed.getString("name"),
             loginId = fallback?.loginId ?: java.util.UUID.randomUUID().toString(),
         )
-    }
-
-    private fun displayName(user: JSONObject): String? {
-        val metadata = user.optJSONObject("user_metadata") ?: return null
-        for (key in DISPLAY_NAME_KEYS) {
-            val value = metadata.optString(key).trim()
-            if (value.isNotEmpty()) return value
-        }
-        return null
     }
 
     private companion object {
@@ -415,9 +389,7 @@ internal class HostAuthClient(
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)
             .build()
-        val DISPLAY_NAME_KEYS = listOf("full_name", "name", "display_name", "preferred_username")
         const val MAX_BODY_BYTES = 512 * 1024
-        const val EXPIRY_SKEW_SECONDS = 60L
         fun nowSeconds(): Long = System.currentTimeMillis() / 1000L
     }
 }

@@ -8,6 +8,16 @@ int main() {
   const std::string app = "aaaaaaaa-1111-2222-3333-444444444444";
   const std::string release = "bbbbbbbb-1111-2222-3333-444444444444";
   const std::string build = "cccccccc-1111-2222-3333-444444444444";
+  const auto login = HostCore("grant", {{"action","password"},{"email","test@example.invalid"},{"password"," p "}});
+  assert(login.at("path") == "auth/v1/token?grant_type=password" && login.at("body").at("password") == " p ");
+  Json identity{{"user",{{"id",app}}},{"access_token","a"},{"refresh_token","r"},{"expires_in",3600}};
+  const auto session = HostCore("session", {{"response",identity},{"now",1}});
+  assert(session.at("expiry") == 3601 && session.at("id") == app);
+  identity["user"]["id"] = release;
+  try {
+    HostCore("session", {{"response",identity},{"previous",session},{"now",2}});
+    assert(false);
+  } catch (const Failure& error) { assert(std::string(error.code) == "invalid"); }
   const auto path = "/distribution/v1/apps/"+app;
   const auto asset = site+path+"/assets/"+release+"/main.lynx.bundle";
   Json row{{"id",app},{"name","Renamed"},{"manifestUrl",site+path+"/manifest"},

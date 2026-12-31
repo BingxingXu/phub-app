@@ -341,6 +341,9 @@ impl Scope {
 type Sessions = HashMap<String, Arc<Mutex<Scope>>>;
 static LAUNCHES: LazyLock<Mutex<Sessions>> = LazyLock::new(Default::default);
 fn dispatch(v: &Value) -> Result<Value> {
+    if v["cmd"] == "hostCore" {
+        return crate::host::run(v);
+    }
     let instance = text(&v["instance"], 512)?;
     let owner = text(&v["owner"], 512)?;
     let app = text(&v["app"], 512)?;

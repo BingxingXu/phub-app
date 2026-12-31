@@ -288,7 +288,11 @@ def rig_contract():
         "../native/rig-runtime/src/tasks/mod.rs": ("fn phub_task_call(", "fn phub_task_free("),
         android + "RigAgentBridge.kt": ("RigTaskClient(",),
         "windows/helpers/business/task_host.h": ("phub_task_call", "phub_task_free"),
-        "macos/Runner/VideoPreparation.swift": ("phub_task_call", "phub_task_free"),
+        "macos/Runner/MacAccount.swift": ("phub_task_call", "phub_task_free", "taskCall(", "taskFree(", 'host("session"'),
+        "macos/Runner/VideoPreparation.swift": ("taskCall(", "taskFree("),
+        "windows/helpers/business/host_core.h": ("phub_task_call", "phub_task_free", '"hostCore"'),
+        "windows/helpers/business/account.cpp": ('HostCore("session"', 'HostCore("refresh"'),
+        android + "HostAuthClient.kt": ('HostCore.call("session"', 'HostCore.call("refresh"'),
         "../../sdk/godot/phub.gd": ("PHUB_RIG ", "rig_v3"),
     }.items():
         edges[path] = (*edges.get(path, ()), *names)

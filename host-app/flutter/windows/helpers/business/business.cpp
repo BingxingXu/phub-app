@@ -2453,12 +2453,7 @@ struct WindowsBusiness::Impl {
         if (account.SignedIn() || (action != "password" && action != "signup" && action != "recover"))
           throw Failure{"invalid"};
         next->email = Text(args, "email");
-        if (next->email.find('@') == std::string::npos || local::Wide(next->email).size() > 320)
-          throw Failure{"invalid"};
-        if (action != "recover") {
-          next->password = Text(args, "password");
-          if (next->password.empty() || local::Wide(next->password).size() > 4096) throw Failure{"invalid"};
-        }
+        if (action != "recover") next->password = Text(args, "password");
         next->auth = action == "password" ? AuthOp::login : AuthOp::mail;
 #ifdef PHUB_SCAN
         next->resumeScan = action == "password" && args.count(Value("resumeScan")) &&

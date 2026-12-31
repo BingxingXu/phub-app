@@ -87,9 +87,9 @@ internal class FlutterAccount(
                 else -> "failed"
             })
         } catch (e: HostAuthHttpException) {
-            throw BusinessFailure(when (e.status) {
-                429 -> "rate_limited"
-                400, 401, 403, 422 -> if (args["page"] == "login") "auth_rejected" else "unauthorized"
+            throw BusinessFailure(when (HostCore.authStatus(e.status)) {
+                "rate_limited" -> "rate_limited"
+                "unauthorized" -> if (args["page"] == "login") "auth_rejected" else "unauthorized"
                 else -> "offline"
             })
         } catch (e: HostApiException) {
@@ -151,11 +151,8 @@ internal class FlutterAccount(
             }
             withContext(Dispatchers.IO) { requireOwner(); resumeLogin(exchange(client)) }
         } else {
-            val email = (args["email"] as? String)?.trim()
-                ?.takeIf { it.length <= 320 && android.util.Patterns.EMAIL_ADDRESS.matcher(it).matches() }
-                ?: invalid()
-            val password = if (action == "recover") null else
-                (args["password"] as? String)?.takeIf { it.length in 1..4096 } ?: invalid()
+            val email = args["email"] as? String ?: invalid()
+            val password = args["password"] as? String
             withContext(Dispatchers.IO) {
                 requireOwner()
                 when (action) {
@@ -172,10 +169,10 @@ internal class FlutterAccount(
     // normal login flow establish the scoped session after email confirmation.
     private fun requestMail(action: String, email: String, password: String?) {
         val origin = hostClientConfig.authOrigin ?: unavailable()
-        val payload = JSONObject().put("email", email)
-        if (action == "signup") payload.put("password", requireNotNull(password))
+        val plan = HostCore.grant(action, JSONObject().put("email", email).put("password", password))
+        val payload = plan.getJSONObject("body")
         val request = Request.Builder()
-            .url(origin.newBuilder().addPathSegments("auth/v1").addPathSegment(action).build())
+            .url(origin.newBuilder().addPathSegments(plan.getString("path")).build())
             .header("apikey", hostClientConfig.authKey)
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()

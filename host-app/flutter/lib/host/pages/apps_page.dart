@@ -471,6 +471,9 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
         context.tr('应用'),
         context.tr('应用市场'),
         _openMarket,
+        replays: _supports('apps.replays') && _supports('publicReplays')
+            ? () => _native('apps.replays')
+            : null,
         downloads: widget.onDownloads == null
             ? null
             : () => _visit(widget.onDownloads!),
@@ -511,6 +514,12 @@ class _AppsPageState extends State<AppsPage> with WidgetsBindingObserver {
           context.tr('下载管理'),
           CupertinoIcons.tray_arrow_down,
           () => _visit(downloads),
+        ),
+      if (_supports('apps.replays') && _supports('publicReplays'))
+        action(
+          context.tr('对局回放'),
+          CupertinoIcons.play_circle,
+          () => _native('apps.replays'),
         ),
       if (!_feed && _supports('apps.home'))
         action(
@@ -1047,9 +1056,8 @@ class _GlassAction extends StatelessWidget {
       shape: const LiquidOval(),
       useOwnLayer: true,
       settings: LiquidGlassSettings(
-        glassColor: Theme.of(
-          context,
-        ).colorScheme.surface.withValues(alpha: .64),
+        glassColor: Theme.of(context).colorScheme.surface
+            .withValues(alpha: .64),
         thickness: 15,
       ),
       padding: EdgeInsets.zero,

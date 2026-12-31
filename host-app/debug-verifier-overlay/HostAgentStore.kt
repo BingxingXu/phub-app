@@ -234,12 +234,12 @@ internal class HostAgentStore(context: Context, private val account: String, pri
     }
 
     fun replays() = transaction { db ->
-        db.rawQuery("SELECT game,created,body FROM replay WHERE owner=? ORDER BY created DESC,rowid DESC LIMIT 20",arrayOf(account)).use { rows ->
+        db.rawQuery("SELECT game,created,body,EXISTS(SELECT 1 FROM experience e WHERE e.owner=replay.owner AND e.game=replay.game) FROM replay WHERE owner=? ORDER BY created DESC,rowid DESC LIMIT 20",arrayOf(account)).use { rows ->
             buildList {
                 while (rows.moveToNext()) {
                     val data = JSONObject(rows.getString(2))
                     add(PublicReplay(rows.getString(0),data.getString("title"),rows.getLong(1),data.getJSONArray("steps"),
-                        data.optJSONObject("result") ?: JSONObject().put("result",data.get("result")),data.optBoolean("watch")))
+                        data.optJSONObject("result") ?: JSONObject().put("result",data.get("result")),data.optBoolean("watch"),rows.getInt(3) != 0))
                 }
             }
         }
