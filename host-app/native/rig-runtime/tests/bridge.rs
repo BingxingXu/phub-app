@@ -208,6 +208,10 @@ fn video_timeline_is_local_and_only_requested_after_inspection() {
     let (r, events) = video_turn(true);
     assert_eq!(events.len(), 8);
     assert_eq!(events[7], json!({"op":"videoTimeline"}));
+    assert_eq!(events[4]["body"]["tool_choice"], "required");
+    assert_eq!(events[4]["round"], 1);
+    assert_eq!(events[6]["body"]["tool_choice"], "none");
+    assert_eq!(events[6]["round"], 2);
     assert!(!events[6].to_string().contains("anchors"));
     assert_eq!(
         r,
@@ -683,4 +687,56 @@ fn skill_history_has_fixed_roles_and_is_bounded_before_file_io() {
     assert_eq!(msgs[1]["content"], "answer");
     req["history"] = json!([["x", "a".repeat(49152)]]);
     assert!(turn(req, vec![]).1.is_empty());
+}
+
+#[test]
+fn watch_tools_require_a_declared_chat_action_and_stop_after_one_receipt() {
+    let mut input = json!({"mode":"watch","kind":"chat","persona":"小皮","input":"找镜头",
+        "state":{},"tools":[{"name":"page.seek","inputSchema":{"type":"object"}}]});
+    let proposal = json!({"local":r#"{"name":"page.seek","arguments":{"position":20}}"#});
+    let (first, events) = turn(input.clone(), vec![proposal.clone()]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(first["tool"]["name"], "page.seek");
+    assert_eq!(first["text"], "");
+    let unknown = json!({"local":r#"{"name":"page.close","arguments":{}}"#});
+    assert!(turn(input.clone(), vec![unknown]).0.get("error").is_some());
+    input["kind"] = json!("auto");
+    assert!(
+        turn(input.clone(), vec![proposal.clone()])
+            .0
+            .get("error")
+            .is_some()
+    );
+    input["kind"] = json!("chat");
+    input["toolResult"] = json!({"value":"secret-data"});
+    assert!(turn(input.clone(), vec![proposal]).0.get("error").is_some());
+    let (last, events) = turn(input, vec![json!({"local":"定位好了"})]);
+    assert_eq!(last["text"], "定位好了");
+    let messages = &events[0]["body"]["messages"];
+    assert!(!messages[0].to_string().contains("secret-data"));
+    assert!(messages[1].to_string().contains("secret-data"));
+    assert!(messages[1].to_string().contains("找镜头"));
+    assert!(!messages[1].to_string().contains("page.seek"));
+}
+
+#[test]
+fn video_plan_is_contiguous_balanced_and_bounded_without_io() {
+    let plan = |duration| turn(json!({"mode":"videoPlan","durationMs":duration}), vec![]);
+    for duration in [1_i64, 10000, 90000, 90001, 180001] {
+        let (reply, events) = plan(duration);
+        assert!(events.is_empty());
+        let spans = reply["spans"].as_array().unwrap();
+        assert_eq!(spans.len() as i64, (duration + 89999) / 90000);
+        let mut cursor = 0;
+        for span in spans {
+            assert_eq!(span[0], cursor);
+            let end = span[1].as_i64().unwrap();
+            assert!((1..=90000).contains(&(end - cursor)));
+            cursor = end;
+        }
+        assert_eq!(duration, cursor);
+    }
+    for value in [-1, 0, 86400001] {
+        assert_eq!(plan(value).0["error"], "duration");
+    }
 }

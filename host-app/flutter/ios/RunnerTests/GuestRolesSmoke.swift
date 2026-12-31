@@ -125,6 +125,15 @@ struct GuestRolesSmoke {
     let b = try guest.saveGuestRole(nil, name: "本地", persona: "在山上")
     precondition(a.id != b.id && a.id.hasPrefix("local:"))
     precondition(a.name == "本地" && a.persona == "说话简洁")
+    try guest.update { $0.experiences = [.init(id:"test",game:"game",role:a.id,text:"before",approved:true)] }
+    let revoke: [String:Any] = ["page":"role.edit","action":"writeMemory","id":a.id,
+                               "memory":"test","expectedApproval":true,"expectedText":"before",
+                               "text":"before","approved":false]
+    _ = try guest.localRoles(revoke)
+    try rejects(.invalid) { _ = try guest.localRoles(revoke) }
+    try rejects(.invalid) { _ = try guest.localRoles(revoke.merging(["id":b.id, "expectedApproval":false]) { _, v in v }) }
+    let after = guest.roleData(role:a, engine:"local", includeMemories:true)
+    precondition((after["memories"] as? [String]) == [])
     let edited = try guest.saveGuestRole(a.id, name: "改名", persona: String(repeating: "甲", count: 512))
     precondition(edited.id == a.id && edited.description.count == 60)
     try guest.applyGuestSettings(["engine": "local", "voice": true])

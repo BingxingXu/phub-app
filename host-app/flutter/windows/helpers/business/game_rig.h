@@ -153,9 +153,25 @@ class GamePolicy {
   void Cancel() noexcept {
     try { Step({{"action","cancel"}}); } catch (...) {}
   }
-  Json Publish(const Json& snapshot) {
+  uint64_t Arm() noexcept {
+    try {
+      auto reply=Step({{"action","arm"},{"active",true}});
+      if (reply.at("status")=="accepted") return reply.at("timeoutMs").get<uint64_t>();
+    } catch (...) {}
+    return 0;
+  }
+  std::string Commit(int64_t seq,const std::string& id,bool active) noexcept {
+    try {
+      auto reply=Step({{"action","commit"},{"seq",seq},{"id",id},{"active",active}});
+      if (reply.at("status")=="accepted") return reply.at("command").dump()+"\n";
+    } catch (...) {}
+    return {};
+  }
+  Json Publish(const Json& snapshot,bool* decision=nullptr) {
+    if (decision) *decision=false;
     auto reply=Step({{"action","publish"},{"snapshot",snapshot},{"strict",true}});
     if (reply.at("status")!="accepted") return nullptr;
+    if (decision) *decision=reply.at("decision").get<bool>();
     return std::move(reply.at("fields"));
   }
   bool Consume(int64_t seq,const std::string& id,bool active) noexcept {

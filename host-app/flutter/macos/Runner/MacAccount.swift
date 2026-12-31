@@ -1024,18 +1024,9 @@ extension MacAccount {
         let rows = self.directoryRows.map { card -> [String: Any] in
           var row = card
           row["avatarSpec"] = nil
-          let local = installed.first { $0["id"] as? String == card["id"] as? String }
-          row["local"] = local != nil
-          row["editable"] = local?["editable"] as? Bool == true
-          if let local {
-            row["name"] = local["name"]
-            row["greeting"] = local["greeting"]
-          }
-          row["builtin"] = local?["builtin"] as? Bool == true
-          row["revision"] = local?["revision"]
           return row
         }
-        done(.success(["rows": rows, "more": self.cursor != nil, "partial": partial]))
+        done(.success(["rows": rows, "installedRows":installed, "more": self.cursor != nil, "partial": partial]))
       }
       if ids.isEmpty { return finish(false) }
       let labels = [URLQueryItem(name: "kind", value: "role")] + ids.map { URLQueryItem(name: "id", value: $0) }

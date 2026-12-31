@@ -154,7 +154,6 @@ internal class BusinessMarket(
         val client = api ?: throw BusinessFailure("unavailable")
         if (query.length > 256) throw BusinessFailure("invalid")
         val revision = ++listingRevision
-        val filter = query.trim()
         val (entries, rows) = withContext(Dispatchers.IO) {
             val entries = linkedMapOf<String, HostMarketApp>()
             if (selection != null) {
@@ -166,9 +165,7 @@ internal class BusinessMarket(
                 entries[selected.id] = selected
             } else {
                 fun include(app: HostMarketApp) {
-                    if (app.name.contains(filter, true) || app.description.contains(filter, true)) {
-                        entries.putIfAbsent(app.id, app)
-                    }
+                    entries.putIfAbsent(app.id, app)
                 }
                 try {
                     privateEntries(client).forEach(::include)
@@ -199,8 +196,9 @@ internal class BusinessMarket(
                     "id" to key, "title" to app.name.take(128), "iconUrl" to app.iconUrl,
                     "kind" to app.kind.wire, "description" to app.description.take(1024),
                     "private" to app.ownerOnly,
-                    "installed" to (!app.ownerOnly && record != null && record.releaseId == app.releaseId &&
-                        record.buildId == app.buildId && store.isPresent(record)),
+                    "release" to app.releaseId, "build" to app.buildId,
+                    "localRelease" to record?.releaseId, "localBuild" to record?.buildId,
+                    "present" to (record != null && store.isPresent(record)),
                     "available" to valid, "reason" to if (valid) null else "发布信息不可用",
                 )
             }

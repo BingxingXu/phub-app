@@ -2,7 +2,7 @@
 
 Windows 通过 `hostSettings` 的 `profile.lexicon` 页面读写账号级 `companionAllowed`。默认允许普通 Lynx 和 Godot 游戏请求陪玩或帮玩，游戏内仍须单独确认。关闭会撤销已授权的普通会话和在途操作，再打开也不能恢复旧授权。独立多席对局和 v3 工具沿用各自的授权流程。
 
-普通角色聊天由 Flutter 通过 FFI 调用 Rust Rig。Dart 负责上下文、搜索、远程模型请求、工具事件和朗读时机。Rust 通过 `phub_llama_v2` 函数表调用 llama.cpp。Windows Runner 在 `phub/business/v1` 上提供账号、角色、图片、模型文件校验、模型凭据和语音能力。PHub 云端需登录，仅支持小皮和目录角色。自定义服务按账号用 DPAPI 保存密钥。计分板命令通过 `privateCommand` 使用原生单次授权，只允许本地执行。
+普通角色聊天由 Flutter 通过 FFI 调用 Rust Rig。Dart 负责上下文、搜索、远程模型请求、工具事件和朗读时机。Rust 通过 `phub_llama_v2` 函数表调用 llama.cpp。Windows Runner 在 `phub/business/v1` 上提供账号、角色、图片、模型文件校验、模型凭据和语音能力。PHub 云端需登录，仅支持小皮和目录角色。自定义服务按账号用 DPAPI 保存密钥。Dart 在拼装聊天上下文前把计分板命令交给 Rust 匹配。匹配成功后仅向 `readCounter` 传递本地服务标识、会话与请求标识。宿主复核单次授权，Rust 核验回执并生成临时回复。
 
 对话模型页支持访客下载、导入和测速。模型目录与 [Android 清单](../../../native/voice/weight_manifest.py)同步，Qwen 和 Huihui 各自配套视觉投影。选择按账号保存，可手动检查 PHub 陪玩模型更新。下载与导入都校验文件大小和 SHA-256。测速只向 Flutter 返回首 token 延迟、生成数量和速率，点击停止或切换账号会取消任务。
 

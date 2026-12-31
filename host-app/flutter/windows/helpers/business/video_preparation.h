@@ -177,7 +177,14 @@ class Preparation {
     const auto dir=Mailbox(root);
     const auto background=Background(path);
     local::RigSearch search;
-    int count=(picture.duration+89999)/90000;
+    const auto plan=Json{{"mode","videoPlan"},{"durationMs",picture.duration}}.dump();
+    std::vector<uint8_t> buffer(32768);
+    const auto length=phub_video_chunk(reinterpret_cast<const uint8_t*>(plan.data()),plan.size(),
+        this,Invoke,buffer.data(),buffer.size());
+    Require(length>0 && static_cast<size_t>(length)<=buffer.size() && !cancelled_);
+    const auto spans=Json::parse(buffer.begin(),buffer.begin()+length).at("spans");
+    Require(spans.is_array() && !spans.empty());
+    const auto count=static_cast<int>(spans.size());
     Json notes{{"narration",Json::array()},{"dialogue",Json::array()},{"duration",picture.duration},
                {"fingerprint",Fingerprint(path)}};
     std::string previous;
@@ -185,8 +192,8 @@ class Preparation {
     bool metered=true;
     auto began=GetTickCount64();
     for (int i=0;i<count;++i) {
-      start_=static_cast<int>(int64_t(picture.duration)*i/count);
-      end_=static_cast<int>(int64_t(picture.duration)*(i+1)/count);
+      start_=spans.at(i).at(0).get<int>();
+      end_=spans.at(i).at(1).get<int>();
       auto part=std::to_string(i+1)+"/"+std::to_string(count);
       Stage("识别对白 "+part);
       auto pcm=audio.Pcm(start_,end_,cancelled_);

@@ -11,6 +11,10 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:phub_desktop/host/bootstrap.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:phub_desktop/host/services/host_state.dart'
+    show businessProvider;
+
 import 'model_fixture.dart';
 
 class _ThemeDirectory extends PathProviderPlatform {
@@ -76,7 +80,16 @@ void main() {
             'settings',
           ],
           'roles': [
-            {'id': '1', 'name': '小皮'},
+            {'id': 'phub.builtin.xiaopi', 'name': '小皮'},
+          ],
+          'privateServices': [
+            {
+              'id': 'score',
+              'command': '/score',
+              'reply': '当前分数是 {0} 分。',
+              'minimum': 0,
+              'maximum': 99,
+            },
           ],
         },
         'hostSettings' => () {
@@ -116,6 +129,10 @@ void main() {
             throw PlatformException(code: serviceError!);
           }
           return serviceWindow.future;
+        }(),
+        'readCounter' => () {
+          turns.add(call);
+          return {'value': 7, 'answer': '7'};
         }(),
         'fixtureGenerate' => () {
           turns.add(call);
@@ -260,7 +277,7 @@ void main() {
     expect(find.textContaining('将 PHub 切回前台'), findsOneWidget);
     await binding.handlePopRoute();
     await t.pumpAndSettle();
-    serviceError = 'score_grant_required';
+    serviceError = null;
     await t.enterText(find.byKey(const ValueKey('chat-input')), '/score');
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('发送'));
@@ -282,15 +299,27 @@ void main() {
     await t.pumpAndSettle();
     expect(serviceOpened, isTrue);
     expect(serviceWindow.isCompleted, isFalse);
+    ProviderScope.containerOf(
+      t.element(find.byType(HostApp)),
+      listen: false,
+    ).read(businessProvider).score = {
+      'serviceId': 'score',
+      'session': 'window1',
+      'actions': <String>[],
+      'sequence': 1,
+      'reading': true,
+    };
     await binding.handlePopRoute();
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const ValueKey('chat-input')), '/score');
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('发送'));
     await t.pumpAndSettle();
-    expect(turns.single.arguments, isNot(contains('scope')));
-    expect(turns.single.arguments, containsPair('role', '1'));
-    expect(turns.single.arguments, containsPair('text', '/score'));
+    expect(turns.single.method, 'readCounter');
+    expect(turns.single.arguments, containsPair('scope', 'a'));
+    expect(turns.single.arguments, containsPair('role', 'phub.builtin.xiaopi'));
+    expect(turns.single.arguments, containsPair('session', 'window1'));
+    expect(turns.single.arguments, isNot(contains('text')));
     expect(find.text('当前分数是 7 分。'), findsOneWidget);
     serviceWindow.complete(true);
     await t.pumpAndSettle();

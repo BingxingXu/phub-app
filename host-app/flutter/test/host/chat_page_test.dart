@@ -75,6 +75,7 @@ void main() {
           'scope': scope,
           'name': '访客',
           'engine': engine,
+          'signedIn': engine == 'cloud',
           'cloudReady': true,
           'customReady': true,
           'model': 'Qwen',
@@ -516,13 +517,31 @@ void main() {
     expect(t.getTopLeft(message).dy, closeTo(top, 1));
   });
 
+  testWidgets('reserved score never reaches a remote model without a service', (
+    tester,
+  ) async {
+    engine = 'cloud';
+    await business.refresh();
+    await mount(tester, const Size(390, 800));
+    await business.send('/score');
+    await tester.pumpAndSettle();
+    expect(business.error, isNotNull);
+    expect(
+      requests.where(
+        (c) => ['remote', 'fixtureGenerate', 'readCounter'].contains(c.method),
+      ),
+      isEmpty,
+    );
+    expect(business.messages, isEmpty);
+  });
+
   testWidgets('streaming and temporary replies have no replay action', (
     tester,
   ) async {
     replaySupported = true;
     await business.refresh();
     await mount(tester, const Size(320, 570), scale: 2);
-    final score = business.send('/score');
+    final score = business.send('显示临时分数');
     await tester.pumpAndSettle();
     expect(find.byTooltip('朗读这条回复'), findsNothing);
     reply.complete({'text': '临时分数', 'temporary': true});
@@ -716,7 +735,7 @@ void main() {
   ) async {
     var returns = 0;
     await mount(tester, const Size(390, 800), onBack: () => returns++);
-    await tester.enterText(find.byKey(input), '/score');
+    await tester.enterText(find.byKey(input), '显示临时分数');
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
     final controller = tester.widget<Chat>(find.byType(Chat)).chatController;

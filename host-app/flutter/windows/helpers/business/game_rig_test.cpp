@@ -59,11 +59,14 @@ int main() {
   J state{{"seq",1},{"paused",false},{"observation","go"},
           {"actions",J::array({{{"id","east"},{"label","向东"}}})}};
   assert(publication.Publish(state).at("observation")=="go");
+  assert(publication.Arm()==3000);
   state["seq"]=2;
   state["paused"]=true;
   assert(publication.Publish(state).is_object());
   assert(!publication.Consume(1,"east",true));
-  assert(publication.Consume(2,"east",true) && !publication.Consume(2,"east",true));
+  const auto command=J::parse(publication.Commit(2,"east",true));
+  assert(command.at("type")=="act" && command.at("seq")==2 && command.at("id")=="east");
+  assert(publication.Commit(2,"east",true).empty());
   state["seq"]=3;
   state["paused"]=false;
   assert(publication.Publish(state).is_object());

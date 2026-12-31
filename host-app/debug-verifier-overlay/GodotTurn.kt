@@ -2,47 +2,37 @@ package __PACKAGE__
 
 import org.json.JSONObject
 
-/** One foreground opt-in. A fresh pause is required for every action. */
-internal class CompanionMoves {
-    private enum class Phase { IDLE, PAUSING, DECIDING }
-    private var phase = Phase.IDLE
-    private var revision = 0L
-    val busy get() = phase != Phase.IDLE
-    var enabled = false
-        private set
-
-    fun interrupt(keepEnabled: Boolean = enabled): Boolean {
-        val cancel = phase == Phase.DECIDING
-        enabled = keepEnabled
-        revision++
-        phase = Phase.IDLE
-        return cancel
-    }
-
-    fun requestPause(): Boolean {
-        if (!enabled || busy) return false
-        phase = Phase.PAUSING
-        return true
-    }
-
-    fun paused(state: JSONObject): Long? {
-        if (phase != Phase.PAUSING || state.opt("paused") != true) return null
-        phase = Phase.DECIDING
-        return ++revision
-    }
-
-    fun complete(ticket: Long): Boolean {
-        if (phase != Phase.DECIDING || revision != ticket) return false
-        phase = Phase.IDLE
-        return true
-    }
-}
-
 /** One decision per acknowledged pause. Both peers check the revision before applying it. */
 internal class GodotTurn(exchange: (JSONObject) -> JSONObject = RigGame.Companion::session) {
     private val session = RigGameSession(exchange)
 
-    fun accept(state: JSONObject): Boolean = session.publish(state)
+    var decision = false
+        private set
+    var delayMs = 0L
+        private set
+    var timeoutMs = 0L
+        private set
+
+    fun accept(state: JSONObject): Boolean {
+        val result = session.step("publish", JSONObject().put("snapshot", state))
+        decision = result?.optBoolean("decision") == true
+        if (result == null || result.optString("status") != "accepted") return false
+        delayMs = result.optLong("delayMs")
+        timeoutMs = result.optLong("timeoutMs")
+        return true
+    }
+
+    fun arm(active: Boolean): Long? {
+        val result = session.step("arm", JSONObject().put("active", active)) ?: return null
+        if (result.optString("status") != "accepted") return null
+        timeoutMs = result.getLong("timeoutMs")
+        return result.getLong("expected")
+    }
+
+    fun commit(seq: Long, id: String, active: Boolean): JSONObject? =
+        session.step("commit", JSONObject().put("seq", seq).put("id", id).put("active", active))
+            ?.takeIf { it.optString("status") == "accepted" && it.has("command") }
+
     fun resume() = session.resume()
     fun consume(version: Long, id: String, active: Boolean): Boolean = session.consume(version, id, active)
 }

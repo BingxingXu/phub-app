@@ -71,11 +71,6 @@ class RoleChatTurn {
     required Future<Map> Function() readContext,
   }) async {
     final source = await _stop.wait(readContext());
-    // The native score service owns its private, single-use grant. It must
-    // never receive ordinary conversation history, persona or attachments.
-    if (source['private'] == true) {
-      return _stop.wait(model(args));
-    }
     final context = await _stop.wait(RoleChatContext.load(source, args));
     final prompt = args['text'] as String;
     final time =

@@ -427,7 +427,7 @@ std::vector<std::string> Guest::ApprovedMemories(const std::string& id) const {
   std::vector<std::string> lines;
   for (const auto& item : experiences) {
     if (item.role == id && item.approved) lines.push_back(item.text);
-    if (lines.size() == 3) break;
+    if (lines.size() == 32) break;  // Rig applies the final prompt budget.
   }
   return lines;
 }

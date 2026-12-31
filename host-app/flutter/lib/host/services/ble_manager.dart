@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'device_profile.dart';
 import 'host_permissions.dart';
+
 import 'dart:math';
+
 import 'package:bluetooth_low_energy/bluetooth_low_energy.dart' as ble;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -63,6 +67,7 @@ class BleManager with WidgetsBindingObserver {
   bool _closed = false, _scanning = false;
   int _epoch = 0;
   String? _ticket, _candidate;
+  Set<String> _bindings = {};
   DateTime? _expires;
   Map? _probe;
   String? _probeId;
@@ -184,9 +189,11 @@ class BleManager with WidgetsBindingObserver {
   String _address(String uuid) {
     final node = uuid.split('-').last;
     if (android) {
-      return RegExp(
-        '..',
-      ).allMatches(node).map((m) => m[0]!).join(':').toUpperCase();
+      return RegExp('..')
+          .allMatches(node)
+          .map((m) => m[0]!)
+          .join(':')
+          .toUpperCase();
     }
     return int.parse(node, radix: 16).toString();
   }
@@ -434,20 +441,29 @@ class BleManager with WidgetsBindingObserver {
         await _send('radioForget', {'key': id});
       case 'probe':
         await _stop();
+        _probe = null;
+        _failure = null;
+        _ticket = null;
+        _bindings = {};
+        _candidate = id;
+        final token = _probeId = _token();
         if (android) {
-          return native({
+          final result = await native({
             ...args,
             if (uuid != null && args['nearby'] == true) ...{
               'radio': _address(uuid),
               'label': _names[id],
             },
           });
+          if (token != _probeId || _closed) {
+            throw PlatformException(code: 'probe_expired');
+          }
+          _ticket = result['ticket'] as String?;
+          _expires = DateTime.now().add(const Duration(minutes: 2));
+          final options = matchingDevices(result);
+          _bindings = options.map((m) => m['id'] as String).toSet();
+          return {...result, 'matches': options}..remove('profiles');
         }
-        _probe = null;
-        _failure = null;
-        _ticket = null;
-        _candidate = id;
-        final token = _probeId = _token();
         unawaited(
           _inspect(id).then<void>(
             (value) {
@@ -469,7 +485,10 @@ class BleManager with WidgetsBindingObserver {
         return _probe ??
             (_failure == null ? {'probing': true} : {'failure': _failure});
       case 'cancelProbe':
-        if (android) return native(args);
+        if (android) {
+          _probeId = _ticket = null;
+          return native(args);
+        }
         if (args['probe'] == _probeId && id == _candidate) {
           _probeId = _ticket = null;
           if (uuid != null && _connected.contains(uuid) && _probe == null) {
@@ -479,16 +498,19 @@ class BleManager with WidgetsBindingObserver {
         return {};
       case 'remember':
       case 'bind':
-        if (android) return native(args);
-        if (uuid == null ||
+        if ((!android && uuid == null) ||
             action == 'bind' &&
                 (_ticket == null ||
                     args['ticket'] != _ticket ||
                     id != _candidate ||
-                    DateTime.now().isAfter(_expires!))) {
+                    (android &&
+                        args['binding'] != null &&
+                        !_bindings.contains(args['binding'])) ||
+                    !DateTime.now().isBefore(_expires!))) {
           throw PlatformException(code: 'probe_expired');
         }
         _probeId = _ticket = null;
+        if (android) return native(args);
         await _send('radioSave', {
           'key': _keys[uuid],
           'peers': [uuid],

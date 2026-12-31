@@ -109,7 +109,52 @@ class VideoQueue {
     if (_closed) throw PlatformException(code: 'account_changed');
     final reply = await _invoke({...args, 'page': 'profile.videos'});
     if (_closed) throw PlatformException(code: 'account_changed');
-    return MediaMap.from(reply);
+    final snapshot = MediaMap.from(reply);
+    if (snapshot['mediaVersion'] != 2 || snapshot['videos'] is! List) {
+      return snapshot;
+    }
+    final entries = (snapshot['analysisExtensions'] as List? ?? const [])
+        .whereType<Map>();
+    final catalog = {for (final row in entries) row['id']: row};
+    final digests = {
+      for (final row in entries)
+        if (row['digest'] is String) row['digest']: row,
+    };
+    MediaMap project(Map source) {
+      final row = MediaMap.from(source);
+      if (row['local'] != true ||
+          row['downloading'] == true ||
+          row['active'] == true ||
+          row['analyzing'] == true ||
+          row['prep']?['stage'] != null ||
+          row['prep']?['occupied'] == true) {
+        row.remove('pendingAnalysis');
+      }
+      final sources = row.remove('resultSources');
+      if (sources is! List) return row;
+      final results = <String, Map<String, String>>{};
+      for (final item in sources) {
+        final raw = item is Map ? item['id'] : item;
+        if (raw is! String || raw.isEmpty) continue;
+        final entry = catalog[raw] ?? digests[raw];
+        final id = entry?['id'] as String? ?? raw;
+        final name =
+            entry?['name'] as String? ??
+            (item is Map ? item['name'] as String? : null);
+        results[id] = {
+          'id': id,
+          'name': name ?? '已移除的扩展 · ${String.fromCharCodes(id.runes.take(8))}',
+        };
+      }
+      row['producers'] = results.values.toList();
+      return row;
+    }
+
+    snapshot['videos'] = (snapshot['videos'] as List)
+        .cast<Map>()
+        .map(project)
+        .toList();
+    return snapshot;
   }
 
   void _schedule() {

@@ -311,11 +311,47 @@ class FlutterRuntimeTest {
         }
     }
 
+    /** Read-only flows from the normal isolated guest shell. No BLE scan or device grants. */
+    @Test fun sharedHostPages() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
+        check(documents().isEmpty() && engines() == 0)
+        inst.uiAutomation.serviceInfo
+        val home = launch()
+        fun shown(label: String) = visibleNodes(home).any { it.hasLabel(label, false) }
+        fun back(label: String) {
+            main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+            await("back to $label") { shown(label) }
+        }
+        try {
+            await("guest inbox") { shown("我的角色") }
+            click(home, "设备", exact = true)
+            await("service inventory") { shown("已安装的服务") && shown("视频服务") }
+            trace("SHARED services and device inventory")
+            click(home, "我的", exact = true)
+            click(home, "外观")
+            await("appearance options") { shown("跟随系统") && shown("深色") && shown("浅色") }
+            back("账号管理")
+            click(home, "语言")
+            await("language options") { shown("English") && shown("简体中文") }
+            back("账号管理")
+            trace("SHARED appearance and language")
+            openApps(home)
+            click(home, "下载管理")
+            await("download list") { shown("还没有下载的应用") || shown("左滑应用可移除下载") }
+            check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
+            trace("SHARED scoped download list")
+        } finally {
+            main { if (!home.isDestroyed && !home.isFinishing) home.finish() }
+            await("host pages closed") { main { home.isDestroyed } && engines() == 0 }
+        }
+    }
+
     @Test fun directRigChat() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
         check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
-        val auth = HostSessionStore(app)
-        check(auth.load() == null && auth.lastLocalAccountId() == null)
+        check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
         check(documents().isEmpty() && engines() == 0)
         check(app.getSharedPreferences("chat-settings", 0).getString("rig-engine-$HOST_GUEST", "local") == "local")
         val role = BuiltinRole.card(app).id
@@ -372,8 +408,8 @@ class FlutterRuntimeTest {
         check(BuildConfig.DEBUG && BuildConfig.PHUB_FLUTTER_HOST &&
             app.packageName in setOf("com.mydeepdesign.phub.community.parity.minigametest",
                 "com.mydeepdesign.phub.community.rigchat.minigametest"))
-        val auth = HostSessionStore(app)
-        fun guest() = check(auth.load() == null && auth.lastLocalAccountId() == null)
+        // Sign-out retains the last ID. Only the active owner may scope a draft.
+        fun guest() = check(HostOwner.read(app) == HostOwner(HOST_GUEST, null))
         guest()
         check(engines() == 0 && documents().isEmpty())
         inst.uiAutomation.serviceInfo
@@ -450,8 +486,8 @@ class FlutterRuntimeTest {
             main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
             await("back from library") { visibleNodes(home).any { it.hasLabel("我的角色", true) } }
             for ((tab, marker, file) in listOf(
-                Triple("应用", "应用市场", "apps"),
-                Triple("设备", "服务市场", "devices"),
+                Triple("应用", "最近使用", "apps"),
+                Triple("设备", "管理设备", "devices"),
                 Triple("我的", "账号管理", "profile"),
             )) {
                 guest()

@@ -15,6 +15,6 @@ class AgentExperienceTest {
         assertFalse(validExperience("🔑".repeat(121)))
         assertFalse(validExperience("   "))
         assertEquals(emptyList<String>(),experiencePayload("miniapp",listOf("private")))
-        assertEquals(listOf("3","2","1"),experiencePayload("home",listOf("3","2","1","0")))
+        assertEquals(listOf("3","2","1","0"),experiencePayload("home",listOf("3","2","1","0")))
     }
 }

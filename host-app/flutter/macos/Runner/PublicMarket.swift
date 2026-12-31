@@ -109,7 +109,7 @@ final class PublicMarket {
     let revision = UUID()
     iconRevision = revision
     let directory = PublicMarket(io: io, allowUpdates: allowUpdates, fetch: fetch)
-    directory.browse(local: local, query: "", origin: origin, scope: scope, source: source, current: current) { result in
+    directory.browse(local: local, origin: origin, scope: scope, source: source, current: current) { result in
       guard current(), revision == self.iconRevision else { return finish(.failure(BusinessError("cancelled"))) }
       if case .failure(let error) = result { return finish(.failure(error)) }
       let matches = Dictionary(grouping: directory.offers.values, by: \.target)
@@ -317,7 +317,8 @@ final class PublicMarket {
     return checked
   }
 
-  func browse(local: [Row], query: String, origin: URL?, scope: String,
+  // Catalog filtering is shared in Dart. Keep the external label for signed package preflight.
+  func browse(local: [Row], query _: String = "", origin: URL?, scope: String,
               source: @escaping (String) throws -> Data, current: @escaping () -> Bool,
               finish: @escaping (Result<[Row], BusinessError>) -> Void) {
     let revision = UUID()
@@ -329,11 +330,7 @@ final class PublicMarket {
         row.removeValue(forKey: "_installedDigest")
         return row
       }
-      finish(.success(visible.filter { row in
-        query.isEmpty || ["title", "description", "id"].contains {
-          (row[$0] as? String ?? "").localizedCaseInsensitiveContains(query)
-        }
-      }))
+      finish(.success(visible))
     }
     guard let site = origin, site.scheme == "https", site.host != nil, site.user == nil,
       site.password == nil, site.query == nil, site.fragment == nil

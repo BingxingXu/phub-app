@@ -60,21 +60,18 @@ class Library {
     result={};
     auto trace=Trace(path+L".brightness",fingerprint);
     result.analyzed=trace.is_object();
-    auto add=[&](const std::string& producer,const std::string& name) {
-      result.producers.emplace_back(Map{{V("id"),V(producer)},{V("name"),V(name)}});
-    };
     if (result.analyzed) {
       if (!trace.at("values").empty()) {
-        add(lightId,"画面亮度");
+        result.producers.emplace_back(lightId);
         result.plugins.emplace_back(brightnessId);
       }
       if (trace.contains("audioCurves")) {
-        add(audioId,"声音分析");
+        result.producers.emplace_back(audioId);
         result.audio=true;
         result.audioReusable=ReusableAudio(trace,fingerprint);
       }
       if (trace.contains("extensions")) for (const auto& row:trace.at("extensions")) {
-        add(Producer(row),row.at("name").get<std::string>());
+        result.producers.emplace_back(Map{{V("id"),V(Producer(row))},{V("name"),V(row.at("name").get<std::string>())}});
         result.plugins.emplace_back(row.at("id").get<std::string>());
       }
       if (trace.contains("failedHooks")) {
@@ -90,7 +87,7 @@ class Library {
                      {V("dialogue"),V(static_cast<int>(notes.at("dialogue").size()))}};
         for (auto field:{"seconds","tokens"})
           if (notes.contains(field)) result.prep[V(field)]=V(notes.at(field).get<int64_t>());
-        add(prepId,"AI 备课");
+        result.producers.emplace_back(prepId);
       }
     } catch (...) { result.prep={{V("error"),V("无法读取解说")}}; }
     auto tracks=Tracks(notes,trace);
@@ -509,7 +506,7 @@ class Library {
           {V("bytes"),V(static_cast<int64_t>(bytes))},{V("percent"),V(active ? progress : 100)},
           {V("analysis"),V(summary.analyzed)},{V("tracks"),V(summary.tracks)},
           {V("watchReady"),V(supported && summary.watchReady)},
-          {V("sound"),V(active ? analysis_->sound : summary.audio)},{V("producers"),V(summary.producers)},
+          {V("sound"),V(active ? analysis_->sound : summary.audio)},{V("resultSources"),V(summary.producers)},
           {V("plugins"),V(plugins)},{V("state"),V(active ? "分析中" : progress<0 ? "视频分析失败" :
             summary.failed ? "部分扩展分析失败" : split ? "已下载 · 音视频分轨" : "已下载")}};
         if (summary.audioReusable) row[V("audioReusable")]=V(true);

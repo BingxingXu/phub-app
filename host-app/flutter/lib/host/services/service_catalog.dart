@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:math';
+
+import 'device_profile.dart';
 import 'service_worker.dart';
 import 'distribution.dart';
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
@@ -187,9 +190,8 @@ void _policy(_Json policy) {
   if (policy['validUntil'] != null) {
     final expiry = policy['validUntil'] as String;
     _check(
-      RegExp(
-            r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$',
-          ).hasMatch(expiry) &&
+      RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$')
+              .hasMatch(expiry) &&
           DateTime.parse(expiry).isAfter(DateTime.now()),
     );
   }
@@ -219,9 +221,8 @@ void _validate(_Json m, _Json resolved, String root) {
         runtime['abi'] == 'phub-service-js-v1' &&
         runtime['minHostServiceProtocol'] == 1 &&
         (runtime['minAndroidApi'] as int) > 0 &&
-        RegExp(
-          r'^1\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$',
-        ).hasMatch(m['version']),
+        RegExp(r'^1\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$')
+            .hasMatch(m['version']),
   );
   final policy = m['policy'] as _Json;
   _policy(policy);

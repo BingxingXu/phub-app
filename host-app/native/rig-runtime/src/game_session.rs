@@ -15,6 +15,15 @@ struct GameSession {
     serial: u64,
     deadline: u64,
     publication: Option<Publication>,
+    #[serde(default)]
+    pilot: Option<Move>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Move {
+    expected: u64,
+    deadline: u64,
+    deciding: bool,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +134,7 @@ impl Publication {
 
 impl GameSession {
     fn disarm(&mut self) {
+        self.pilot = None;
         if let Some(p) = self.publication.as_mut() {
             p.armed = false
         }
@@ -137,7 +147,74 @@ impl GameSession {
                 .filter(|t| *t <= MAX_SEQ)
                 .ok_or("invalid_argument")
         };
+        // This clock belongs to the host, never the public game snapshot.
+        let clock = || {
+            static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            v["nowMs"].as_u64().unwrap_or_else(|| {
+                EPOCH
+                    .get_or_init(std::time::Instant::now)
+                    .elapsed()
+                    .as_millis() as u64
+            })
+        };
         let status = match v["action"].as_str() {
+            Some("arm") => {
+                let time = clock();
+                if !active {
+                    self.disarm();
+                    "inactive"
+                } else if self.pilot.as_ref().is_some_and(|m| m.deadline > time) {
+                    "busy"
+                } else if let Some(p) = &self.publication
+                    && !p.paused
+                    && p.seq < MAX_SEQ
+                    && p.actions.as_array().is_some_and(|a| !a.is_empty())
+                {
+                    let expected = p.seq + 1;
+                    self.pilot = Some(Move {
+                        expected,
+                        deadline: time.saturating_add(3000),
+                        deciding: false,
+                    });
+                    return Ok(json!({"status":"accepted","expected":expected,"timeoutMs":3000}));
+                } else {
+                    "invalid"
+                }
+            }
+            Some("commit") => {
+                let seq = v["seq"].as_u64();
+                let id = v["id"].as_str();
+                let granted = self
+                    .pilot
+                    .as_ref()
+                    .is_some_and(|m| m.deciding && seq == Some(m.expected) && clock() < m.deadline);
+                if !active {
+                    self.disarm();
+                    "inactive"
+                } else if granted
+                    && let Some(p) = self.publication.as_mut()
+                    && p.armed
+                    && p.paused
+                    && Some(p.seq) == seq
+                    && let Some(choice) = p
+                        .actions
+                        .as_array()
+                        .and_then(|a| a.iter().find(|opt| opt["id"].as_str() == id))
+                {
+                    p.committed = true;
+                    p.armed = false;
+                    self.pilot = None;
+                    return Ok(
+                        json!({"status":"accepted","command":{"type":"act","seq":p.seq,"id":id},
+                        "label":choice["label"].as_str().or(id)}),
+                    );
+                } else {
+                    if self.pilot.as_ref().is_some_and(|m| seq == Some(m.expected)) {
+                        self.disarm();
+                    }
+                    "invalid"
+                }
+            }
             Some("begin") => {
                 let time = now()?;
                 let decision = task(v)?;
@@ -191,13 +268,32 @@ impl GameSession {
                 "accepted"
             }
             Some("publish") => {
+                let pending = self.pilot.take();
                 self.disarm();
                 if let Some(p) = Publication::parse(
                     &v["snapshot"],
                     v["strict"] == true,
                     self.publication.as_ref(),
                 ) {
-                    let result = json!({"status":"accepted","fields":p.fields});
+                    let time = clock();
+                    self.pilot = pending
+                        .filter(|m| {
+                            !m.deciding
+                                && p.armed
+                                && p.seq == m.expected
+                                && time < m.deadline
+                                && self
+                                    .publication
+                                    .as_ref()
+                                    .is_some_and(|prev| prev.actions == p.actions)
+                        })
+                        .map(|m| Move {
+                            deciding: true,
+                            deadline: time.saturating_add(30000),
+                            ..m
+                        });
+                    let result = json!({"status":"accepted","fields":p.fields,
+                        "decision":self.pilot.is_some(),"timeoutMs":30000, "delayMs":1200});
                     self.publication = Some(p);
                     return Ok(result);
                 }

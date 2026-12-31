@@ -689,10 +689,9 @@ bool PrepareMarketLaunch(const std::string& owner,const std::string& target,std:
   } catch (...) { return false; }
 }
 
-std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::string& query,
+std::vector<MarketOffer> BrowseMarket(const std::string& owner,
                                      const std::set<std::string>& supported, const std::atomic<bool>& cancelled) {
   const auto copies = MarketCopies(owner);
-  const auto filter = Lower(query);
   const auto root = ReleaseSite();
   std::vector<MarketOffer> results;
   std::set<std::string> cursors, apps;
@@ -721,7 +720,6 @@ std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::strin
       if (item.contains("description") && item.at("description").is_string()) row.description = Bounded(item, "description", 1024);
       if (!std::regex_match(app, uuid) || !std::regex_match(row.release, uuid) ||
           !std::regex_match(row.build, uuid) || row.title.empty() ||
-          Lower(row.title + " " + row.description).find(filter) == std::string::npos ||
           !apps.insert(Lower(app)).second) continue;
       row.key = Digest("market-v1|" + owner + "|" + root + "|" + app + "|" + row.release + "|" + row.build);
       const auto target = packages::MarketTarget(app,row.title);

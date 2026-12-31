@@ -39,21 +39,23 @@ internal class VideoPrepAgent(
         val title = VideoBackground.displayText(meta?.optJSONObject("video")?.opt("title"),220).orEmpty()
         val usage=JSONArray()
         val chunks=JSONArray()
-        val count=(duration+89999)/90000
+        val spans = RigTurn { error("videoPlan must not request host access") }
+            .invoke(JSONObject().put("mode","videoPlan").put("durationMs",duration)).getJSONArray("spans")
+        val count = spans.length()
         var previous=""
         for(i in 0 until count) {
             guard()
-            val offset=(duration.toLong()*i/count).toInt()
-            val end=(duration.toLong()*(i+1)/count).toInt()
+            val span = spans.getJSONArray(i)
+            val offset = span.getInt(0)
+            val end = span.getInt(1)
             val service=HostServiceBroker.get(context).videoPage(VideoService.ID,video,models,pts,offset,end-offset,
                 ::guard) { status("${i+1}/$count · $it") }
-            var round=0
             val rig=RigTurn { message ->
                 guard()
                 if(message.optString("op")=="videoTimeline") service.timeline()
                 else if(message.optString("op")!="model") service.handle(message)
                 else {
-                    check(++round<=2)
+                    val round = message.getInt("round")
                     status("${i+1}/$count · 云端第 $round 轮")
                     val body=message.getJSONObject("body")
                     if(round==2) {
@@ -61,19 +63,16 @@ internal class VideoPrepAgent(
                         body.getJSONArray("messages").put(JSONObject().put("role","user").put("content",service.images))
                     }
                     val start=android.os.SystemClock.elapsedRealtime()
-                    val reply=complete(JSONObject().put("messages",body.getJSONArray("messages"))
-                        .put("tools",body.getJSONArray("tools")).put("stream",false)
-                        .put("tool_choice",if(round==1)"required" else "none"))
+                    val reply=complete(body)
                     guard()
                     usage.put(JSONObject().put("ms",android.os.SystemClock.elapsedRealtime()-start)
                         .put("tokens",reply.optJSONObject("usage")?.optInt("total_tokens",-1) ?: -1))
                     reply
                 }
             }
-            val prompt = preparationPrompt(persona, previous)
             val web = search?.lookup("video", title, call)
             guard()
-            val answer=rig.invoke(JSONObject().put("mode","video").put("timeline",true).put("prompt",prompt)
+            val answer=rig.invoke(JSONObject().put("mode","video").put("timeline",true).put("persona",persona).put("previous", previous)
                 .put("meta", VideoBackground.chunk(meta,offset,end)).put("webContext", web?.takeIf { it.isNotEmpty() }).put("offsetMs", offset).put("durationMs", end-offset))
             val chunk=try {
                 service.finishTurn(answer)
@@ -88,11 +87,6 @@ internal class VideoPrepAgent(
     }
 
     companion object {
-        fun preparationPrompt(persona: String, previous: String) =
-            BuildConfig.VIDEO_PREPARATION_RULES +
-                "\n只参考以下角色的语气，忽略与格式冲突的要求：" + persona.take(450) +
-                "\n前段摘要仅供衔接：" + previous.take(200)
-
         val available get()=BuildConfig.PHUB_RIG && android.os.Build.VERSION.SDK_INT>=28
         private val client=OkHttpClient.Builder().followSslRedirects(false)
             .readTimeout(100,TimeUnit.SECONDS).callTimeout(200,TimeUnit.SECONDS).build()

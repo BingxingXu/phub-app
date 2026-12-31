@@ -1044,7 +1044,7 @@ struct WindowsBusiness::Impl {
   bool available = false;
 
   struct MarketTask {
-    std::string owner, identity, method, query;
+    std::string owner, identity, method;
     std::set<std::string> supported;
     bool refreshIcons = false;
     local::MarketOffer offer;
@@ -1058,10 +1058,10 @@ struct WindowsBusiness::Impl {
 
     void Run(HWND window, UINT wake) noexcept {
       try {
-        if (method == "market") offers = local::BrowseMarket(owner, query, supported, cancelled);
+        if (method == "market") offers = local::BrowseMarket(owner, supported, cancelled);
         else if (method == "installedIcons") {
           copies = local::MarketCopies(owner);
-          if (refreshIcons && !copies.empty()) offers = local::BrowseMarket(owner, "", supported, cancelled);
+          if (refreshIcons && !copies.empty()) offers = local::BrowseMarket(owner, supported, cancelled);
         } else if (method == "downloads") copies = local::MarketCopies(owner);
         else {
           const auto data = local::ObtainMarket(offer, cancelled);
@@ -1126,20 +1126,12 @@ struct WindowsBusiness::Impl {
         if (entry.reason.empty() && (entry.runtime == "lynx" || packages::WebMarket(entry.id))) task->supported.insert(entry.id);
     } else if (method == "market") {
       offers.clear();
-      const auto fold = [](std::string value) {
-        for (auto& c : value) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
-        return value;
-      };
-      task->query = Text(args, "query");
-      if (local::Wide(task->query).size() > 256) throw Failure{"invalid"};
-      const auto filter = fold(task->query);
+      if (local::Wide(Text(args, "query")).size() > 256) throw Failure{"invalid"};
       for (const auto& entry : runtimes.Catalog()) {
         if (entry.reason.empty() && (entry.runtime == "lynx" || packages::WebMarket(entry.id))) task->supported.insert(entry.id);
-        if (fold(entry.title + " " + entry.id + " " + entry.description + " " + entry.runtime).find(filter) ==
-            std::string::npos) continue;
         const bool ready = entry.reason.empty();
         Map row{{Value("id"), Value(entry.id)}, {Value("title"), Value(entry.title)},
-                {Value("description"), Value(entry.description)}, {Value("available"), Value(ready)},
+                {Value("description"), Value(entry.description)}, {Value("kind"), Value(entry.runtime)}, {Value("available"), Value(ready)},
                 {Value("installed"), Value(ready)}};
         if (!ready) row.emplace(Value("reason"), Value(entry.reason));
         task->rows.emplace_back(row);
@@ -1640,14 +1632,8 @@ struct WindowsBusiness::Impl {
     if (completed->auth != AuthOp::none) return FinishAccount(*completed, result);
     if (completed->failure) return result->Error(completed->failure);
     if (completed->scoring) {
-      if (completed->score < 0 || completed->answer != std::to_string(completed->score.load()))
-        return result->Error("failed");
-      const auto* profile = PhCounterCommand(completed->prompt);
-      if (!profile) return result->Error("failed");
-      std::string text = profile->reply;
-      text.replace(text.find("{0}"),3,completed->answer);
-      return result->Success(Value(Map{{Value("text"), Value(text)},
-                                       {Value("temporary"), Value(true)}}));
+      return result->Success(Value(Map{{Value("value"), Value(completed->score.load())},
+                                       {Value("answer"), Value(completed->answer)}}));
     }
     if (!completed->source.empty()) {
 #ifdef PHUB_SCORE
@@ -1811,13 +1797,20 @@ struct WindowsBusiness::Impl {
                              {Value("lexiconTone"), Value(tone)}, {Value("voice"), Value(speaker.replay && role.voice)},
                              {Value("editable"), Value(role.id != local::kBuiltin)}});
     }
+    List privateServices;
+    for (const auto& row : phCounters) {
+      privateServices.emplace_back(Map{{Value("id"),Value(row.id)}, {Value("command"),Value(row.command)},
+        {Value("minimum"),Value(row.minimum)}, {Value("maximum"),Value(row.maximum)}, {Value("reply"),Value(row.reply)}});
+    }
     bool voice = speaker.replay && guest.Get(local::kBuiltin).voice;
     return Value(Map{
       {Value("scope"), Value(scope)}, {Value("storageKey"), Value(account.SignedIn() ? account.owner : "windows-guest-v1")},
       {Value("name"), Value(account.SignedIn() ? account.name : "访客")}, {Value("signedIn"), Value(account.SignedIn())},
       {Value("roles"), Value(roles)}, {Value("engine"), Value(selectedEngine)},
-      {Value("model"), Value(selectedEngine == "custom" ? (custom.model.empty() ? "自定义 API" : custom.model)
-                                               : selectedEngine == "cloud" ? (guest.cloudModel.empty() ? "PHub 云端" : guest.cloudModel) : ready ? localName : "未安装本地模型")},
+      {Value("privateServices"), Value(privateServices)},
+      {Value("models"), Value(Map{{Value("local"), Value(ready ? localName : "")},
+                                  {Value("custom"), Value(custom.model)},
+                                  {Value("cloud"), Value(guest.cloudModel)}})},
       {Value("localReady"), Value(ready)}, {Value("customReady"), Value(!custom.model.empty())}, {Value("cloudReady"), Value(CloudReady())},
 #ifdef PHUB_VERSION
       {Value("appVersion"), Value(PHUB_VERSION)},
@@ -1903,7 +1896,6 @@ struct WindowsBusiness::Impl {
   }
 
   Value CatalogRows(const std::string& changed) {
-    auto guest = local::LoadGuest(account.owner);
     List rows;
     for (const auto& card : directory.cards) {
       Map row{{Value("liked"), Value(card.liked)}, {Value("favorite"), Value(card.favorite)},
@@ -1918,19 +1910,18 @@ struct WindowsBusiness::Impl {
       row.emplace(Value("recording"), Value(account.SignedIn() && !card.voice_hash.empty()));
       row.emplace(Value("tags"), Tags(card.tags));
 
-      const auto& roles = guest.Roles();
-      const auto it = std::find_if(roles.begin(), roles.end(), [&](const auto& role) { return role.id == card.id; });
-      row.emplace(Value("local"), Value(it != roles.end()));
-      row.emplace(Value("editable"), Value(it != roles.end()));
-      if (it != roles.end()) {
-        row.emplace(Value("revision"), Value(std::to_string(it->revision)));
-        row[Value("name")] = Value(it->name);
-        row[Value("prompt")] = Value(it->persona);
-        row[Value("greeting")] = Value(it->greeting);
-      }
       rows.emplace_back(std::move(row));
     }
-    return Value(Map{{Value("rows"), Value(rows)}, {Value("more"), Value(!directory.cursor.empty())},
+    const auto guest = local::LoadGuest(account.owner);
+    List installed;
+    for (const auto& role : guest.Roles()) {
+      installed.emplace_back(Map{{Value("id"),Value(role.id)}, {Value("name"),Value(role.name)},
+        {Value("prompt"),Value(role.persona)}, {Value("greeting"),Value(role.greeting)},
+        {Value("builtin"),Value(role.id == local::kBuiltin)},
+        {Value("revision"),Value(std::to_string(role.revision))}});
+    }
+    return Value(Map{{Value("rows"), Value(rows)}, {Value("installedRows"),Value(installed)},
+                     {Value("more"), Value(!directory.cursor.empty())},
                      {Value("partial"), Value(directory.partial)}});
   }
 
@@ -2056,8 +2047,7 @@ struct WindowsBusiness::Impl {
     }
     const bool create = page == "role.create";
     const bool edit = page == "role.edit";
-    if (edit && (action == "memories" || action == "deleteMemory" || action == "approveMemory" ||
-                 action == "revokeMemory")) {
+    if (edit && (action == "memories" || action == "writeMemory")) {
       const auto role = Text(args,"id");
       if (role == local::kBuiltin) throw Failure{"invalid"};
       List rows;
@@ -2074,11 +2064,13 @@ struct WindowsBusiness::Impl {
         const auto& id = Text(args,"memory");
         auto it = std::find_if(all.begin(),all.end(),[&](const auto& item){return item.id == id && item.role == role;});
         if (it == all.end()) throw Failure{"invalid"};
+        if (it->text != Text(args,"expectedText") || it->approved != Argument<bool>(args,"expectedApproval"))
+          throw Failure{"busy"};
         auto entry = *it;
         all.erase(it);
-        if (action != "deleteMemory") {
-          entry.approved = action == "approveMemory";
-          if (entry.approved) entry.text = Text(args,"text");
+        if (!args.count(Value("delete")) || !Argument<bool>(args,"delete")) {
+          entry.approved = Argument<bool>(args,"approved");
+          entry.text = Text(args,"text");
           guest.AddExperience(std::move(entry));
         }
         collect(guest);
@@ -2945,8 +2937,6 @@ struct WindowsBusiness::Impl {
     if (method == "roleData") {
       const auto guest = local::LoadGuest(account.owner);
       const auto& card = RequestedRole(guest, args);
-      if (PhPrivateCommand(Text(args, "text")))
-        return reply->Success(Value(Map{{Value("private"), Value(true)}}));
       if (Text(args, "engine") != selectedEngine || selectedEngine != guest.engine) throw Failure{"cancelled"};
       const auto photo = SelectedPhoto(args, card.id);
       if (Argument<bool>(args, "hasImage") != static_cast<bool>(photo)) throw Failure{"invalid"};
@@ -2966,7 +2956,7 @@ struct WindowsBusiness::Impl {
       if (photo) data.emplace(Value("jpeg"), Value(photo->jpeg));
       return reply->Success(Value(std::move(data)));
     }
-    if (method == "modelAccess" || method == "privateCommand") {
+    if (method == "modelAccess" || method == "readCounter") {
       if (job || Measuring()) throw Failure{"busy"};
       auto next = std::make_unique<Job>();
       next->id = Text(args, "requestId");
@@ -2977,6 +2967,7 @@ struct WindowsBusiness::Impl {
       next->roleRevision = role.revision;
       if (selectedEngine != guest.engine || Text(args, "engine") != selectedEngine) throw Failure{"cancelled"};
       if (method == "modelAccess") {
+        if (Text(args,"revision") != std::to_string(role.revision)) throw Failure{"cancelled"};
         if (!available) throw Failure{"unavailable"};
         if (selectedEngine == "local") {
           next->localAccess = true;
@@ -2998,18 +2989,13 @@ struct WindowsBusiness::Impl {
         next->refreshKey = args.count(Value("refresh")) && Argument<bool>(args, "refresh");
         return Start(std::move(next), reply);
       }
-      next->weight = local::SelectedWeight(guest.localModel);
-      const auto& text = Text(args, "text");
-      const auto start = text.find_first_not_of(" \t\n\r");
-      if (start == std::string::npos || text.size() > 8000 || args.count(Value("attachment")))
-        throw Failure{"invalid"};
-      next->prompt = text.substr(start, text.find_last_not_of(" \t\n\r") - start + 1);
-      const auto* counter = PhCounterCommand(next->prompt);
-      if (!counter) throw Failure{"unavailable"};
-      if (selectedEngine != "local" || next->role != local::kBuiltin) throw Failure{"score_local_only"};
 #ifdef PHUB_SCORE
       CheckService();
-      if (!service || &service->Profile() != counter || !Foreground()) throw Failure{"score_grant_required"};
+      if (!service || !Foreground() || selectedEngine != "local" || next->role != local::kBuiltin ||
+          Text(args, "session") != service->id || Text(args, "serviceId") != service->Profile().id)
+        throw Failure{"score_grant_required"};
+      next->weight = local::SelectedWeight(guest.localModel);
+      next->prompt = service->Profile().command;
       service->Claim();
       speaker.Stop();
       next->scoring = true;

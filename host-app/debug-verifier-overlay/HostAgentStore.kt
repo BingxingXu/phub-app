@@ -263,9 +263,24 @@ internal class HostAgentStore(context: Context, private val account: String, pri
         db.delete("experience","owner=? AND id=?",arrayOf(account,id))
     }
 
+    fun writeMemory(role: String, id: String, previous: String, wasApproved: Boolean,
+                    text: String?, approved: Boolean): Boolean = transaction { db ->
+        val where = "owner=? AND role=? AND id=? AND content=? AND approved=?"
+        val args = arrayOf(account, role, id, previous, if (wasApproved) "1" else "0")
+        if (text == null) return@transaction db.delete("experience", where, args) == 1
+        require(validExperience(text))
+        val values = android.content.ContentValues().apply {
+            put("content", text)
+            put("approved", if (approved) 1 else 0)
+            put("updated", System.currentTimeMillis())
+        }
+        db.update("experience", values, where, args) == 1
+    }
+
     fun experiences(role: String, approvedOnly: Boolean = false) = transaction { db ->
         val filter = if (approvedOnly) " AND approved=1" else ""
-        val limit = if (approvedOnly) " LIMIT 3" else ""
+        // The common Rust projector filters duplicates before applying the prompt budget.
+        val limit = if (approvedOnly) " LIMIT 32" else ""
         db.rawQuery("SELECT id,content,approved FROM experience WHERE owner=? AND role=?"+filter+
             " ORDER BY updated DESC,rowid DESC"+limit,arrayOf(account,role)).use { rows ->
             buildList { while (rows.moveToNext()) add(Experience(rows.getString(0),rows.getString(1),rows.getInt(2)==1)) }

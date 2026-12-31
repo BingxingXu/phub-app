@@ -35,35 +35,30 @@ class GodotTurnTest {
         .put("seq",seq).put("score",1).put("paused",true)
         .put("actions",JSONArray().apply { ids.forEach { put(JSONObject().put("id",it)) } })
 
-    @Test fun helpingRequiresFreshPauseAndOnlyOneChoicePerTurn() {
-        val moves = CompanionMoves()
-        assertFalse(moves.requestPause())
-        moves.interrupt(true)
-        for (seq in 1L..3L) {
-            assertTrue(moves.requestPause())
-            assertFalse(moves.requestPause())
-            assertNull(moves.paused(state(seq).put("paused", false)))
-            val paused = state(seq, "guide")
-            val ticket = requireNotNull(moves.paused(paused))
-            assertNull(moves.paused(paused))
-            assertTrue(moves.complete(ticket))
-            assertFalse(moves.complete(ticket))
+    @Test fun moveTimersAndFramesComeOnlyFromTheRigSession() {
+        val turn = GodotTurn { request ->
+            val result = JSONObject().put("state", JSONObject()).put("status", "accepted")
+            when (request.getString("action")) {
+                "arm" -> result.put("expected", 9).put("timeoutMs", 76)
+                "publish" -> result.put("decision", true).put("timeoutMs", 90).put("delayMs", 67)
+                "commit" -> result.put("command", JSONObject().put("id", "guide")).put("label", "向左")
+                else -> error("unexpected")
+            }
         }
+        assertEquals(9L, turn.arm(true))
+        assertEquals(76L, turn.timeoutMs)
+        assertTrue(turn.accept(state(9, "guide")))
+        assertTrue(turn.decision)
+        assertEquals(90L, turn.timeoutMs)
+        assertEquals(67L, turn.delayMs)
+        assertEquals("向左", turn.commit(9, "guide", true)?.getString("label"))
     }
 
-    @Test fun openingSettingsInvalidatesPendingMoveAndBackgroundRevokesHelping() {
-        val moves = CompanionMoves()
-        moves.interrupt(true)
-        assertTrue(moves.requestPause())
-        val old = requireNotNull(moves.paused(state(1, "guide")))
-        assertTrue(moves.interrupt())
-        assertTrue(moves.requestPause())
-        val current = requireNotNull(moves.paused(state(2, "guide")))
-        assertFalse(moves.complete(old))
-        assertTrue(moves.interrupt(false))
-        assertFalse(moves.complete(current))
-        assertFalse(moves.requestPause())
-        assertFalse(moves.busy)
+    @Test fun brokenSessionCannotDispatchOrRearm() {
+        val turn = GodotTurn { JSONObject().put("status","accepted") }
+        assertNull(turn.arm(true))
+        assertNull(turn.commit(1,"guide",true))
+        assertFalse(turn.accept(state(2,"guide")))
     }
 
     @Test fun snapshotCannotForgeStateOrAuthorityAndDenialUpdatesPrivateState() {

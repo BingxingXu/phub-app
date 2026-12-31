@@ -12,7 +12,7 @@ internal fun checkExperienceOwner(expected: String, current: String?) {
 
 internal fun validExperience(value: String) = value.isNotBlank() && HostChatLimits.characterCount(value)<=120
 internal fun experiencePayload(scope: String, values: List<String>) =
-    if (scope == HostChatLimits.SCOPE_HOME) values.filter(::validExperience).take(3) else emptyList()
+    if (scope == HostChatLimits.SCOPE_HOME) values else emptyList()
 
 internal class ExperienceEditor(private val activity: ComponentActivity, private val owner: String,
     private val current: () -> String? = { HostSessionStore(activity).load()?.userId }) {

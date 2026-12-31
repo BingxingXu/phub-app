@@ -446,29 +446,39 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
-  testWidgets(
-    'desktop uses available settings, voice, stores and Rig engines',
-    (t) async {
-      state['cloudReady'] = true;
-      await show(t, ['market', 'downloads', 'roles', 'voice', 'login']);
-      expect(find.text('账号管理'), findsNothing);
-      expect(find.text('语言'), findsNothing);
-      expect(find.text('语音模型'), findsNothing);
-      await select(t, '对话模型');
-      await t.tap(find.text('PHub 云端'));
-      await t.pumpAndSettle();
-      expect(business.engine, 'cloud');
-      expect(find.text('朗读回复'), findsNothing);
-      expect(find.text('退出'), findsNothing);
-      expect(find.text('管理角色'), findsNothing);
-      expect(find.text('编辑资料'), findsNothing);
-      expect(find.text('兑换码充值'), findsNothing);
-      expect(find.text('账号管理'), findsNothing);
-      expect(find.text('应用市场'), findsNothing);
-      expect(find.text('下载管理'), findsNothing);
-      expect(stores, isEmpty);
-    },
-  );
+  testWidgets('signed in desktop can select an available cloud model', (
+    t,
+  ) async {
+    state.addAll({'signedIn': true, 'cloudReady': true});
+    await show(t, ['login']);
+    await select(t, '对话模型');
+    await t.tap(find.text('PHub 云端'));
+    await t.pumpAndSettle();
+    expect(business.engine, 'cloud');
+  });
+
+  testWidgets('desktop guest cannot use a stale cloud flag', (t) async {
+    state['cloudReady'] = true;
+    await show(t, ['market', 'downloads', 'roles', 'voice', 'login']);
+    expect(find.text('账号管理'), findsNothing);
+    expect(find.text('语言'), findsNothing);
+    expect(find.text('语音模型'), findsNothing);
+    await select(t, '对话模型');
+    await t.tap(find.text('PHub 云端'));
+    await t.pumpAndSettle();
+    expect(business.engine, 'local');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('朗读回复'), findsNothing);
+    expect(find.text('退出'), findsNothing);
+    expect(find.text('管理角色'), findsNothing);
+    expect(find.text('编辑资料'), findsNothing);
+    expect(find.text('兑换码充值'), findsNothing);
+    expect(find.text('账号管理'), findsNothing);
+    expect(find.text('应用市场'), findsNothing);
+    expect(find.text('下载管理'), findsNothing);
+    expect(stores, isEmpty);
+  });
 
   testWidgets(
     'My settings never shows domain grants and supports legacy model installation',

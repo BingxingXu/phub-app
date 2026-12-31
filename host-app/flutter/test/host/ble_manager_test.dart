@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:permission_handler/permission_handler.dart';
 import 'package:phub_desktop/host/services/host_permissions.dart';
 import 'package:bluetooth_low_energy/bluetooth_low_energy.dart';
@@ -66,6 +67,39 @@ void main() {
   bool multipleInstances = false;
   Future<Map> store(Map<String, Object?> args) async {
     actions.add(args['action'] as String);
+    if (args['action'] == 'probe') {
+      return {
+        'ticket': 'native-ticket',
+        'verified': true,
+        'model': 'V1',
+        'services': [
+          {
+            'uuid': 'FF01',
+            'characteristics': [
+              {'uuid': 'aa', 'properties': 4},
+              {'uuid': 'bb', 'properties': 32},
+            ],
+          },
+        ],
+        'profiles': [
+          for (final (id, model, write, notify) in [
+            ('matched', 'V1', 'AA', 'bb'),
+            ('wrong-model', 'V2', 'AA', 'bb'),
+            ('missing-write', 'V1', 'cc', 'bb'),
+            ('wrong-mask', 'V1', 'bb', 'aa'),
+          ])
+            {
+              'id': id,
+              'model': model,
+              'serviceUuid': 'ff01',
+              'writeUuid': write,
+              'notifyUuid': notify,
+              'title': 'Device',
+              'version': '1.0.0',
+            },
+        ],
+      };
+    }
     return {
       if (cached != null) 'names': {'AA:BB:CC:DD:EE:FF': cached},
       if (args['checkInstances'] == true)
@@ -92,6 +126,34 @@ void main() {
     manager.dispose();
     await radio.events.close();
   });
+  test(
+    'Android binding uses the latest probe and one matched service only',
+    () async {
+      final snapshot = await manager.call({'action': 'probe', 'id': 'a'});
+      expect((snapshot['matches'] as List).map((row) => row['id']), [
+        'matched',
+      ]);
+      expect(snapshot.containsKey('profiles'), isFalse);
+      const bind = {
+        'action': 'bind',
+        'id': 'a',
+        'ticket': 'native-ticket',
+        'binding': 'matched',
+      };
+      for (final extra in [
+        {'binding': 'foreign'},
+        {'id': 'b'},
+      ]) {
+        await expectLater(
+          manager.call({...bind, ...extra}),
+          throwsA(isA<PlatformException>()),
+        );
+      }
+      await manager.call(bind);
+      await expectLater(manager.call(bind), throwsA(isA<PlatformException>()));
+      expect(actions.where((a) => a == 'bind'), hasLength(1));
+    },
+  );
   test('Android permission groups change with API 31', () {
     expect(HostPermissions.androidBluetooth(30), [
       Permission.locationWhenInUse,
@@ -182,20 +244,17 @@ void main() {
       expect(radio.calls, isEmpty);
     },
   );
-  test(
-    'duplicate advertisements update signal, keep the longer name and hide addresses',
-    () async {
-      await manager.call({'action': 'scan'});
-      radio.emit('Test sensor', -60);
-      radio.emit('Test', -46);
-      final list = await manager.call({'action': 'stop'});
-      radio.emit('Out of session', -36);
-      expect(list['nearby'].single['title'], 'Test sensor');
-      expect(list['nearby'].single['description'], '#DDEEFF · -46 dBm');
-      expect(list.toString(), isNot(contains('AA:BB')));
-      expect(radio.calls, ['scan', 'stop']);
-    },
-  );
+  test('duplicate advertisements update signal, keep the longer name and hide addresses', () async {
+    await manager.call({'action': 'scan'});
+    radio.emit('Test sensor', -60);
+    radio.emit('Test', -46);
+    final list = await manager.call({'action': 'stop'});
+    radio.emit('Out of session', -36);
+    expect(list['nearby'].single['title'], 'Test sensor');
+    expect(list['nearby'].single['description'], '#DDEEFF · -46 dBm');
+    expect(list.toString(), isNot(contains('AA:BB')));
+    expect(radio.calls, ['scan', 'stop']);
+  });
   test('manual Android links hold an exclusive native reservation', () async {
     record = {'radio': 'AA:BB:CC:DD:EE:FF', 'id': 'device', 'title': 'Saved'};
     await manager.call({'action': 'scan'});

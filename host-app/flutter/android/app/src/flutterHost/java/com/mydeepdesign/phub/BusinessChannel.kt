@@ -120,12 +120,6 @@ internal class BusinessChannel(
         // Localized presentation only. The proxy address and voice sample names stay native.
         val voice = chatVoice(activity, owner, auth)
         return mapOf(
-            "profile.language" to languageLabel(activity),
-            "profile.appearance" to tr(when (HostEnvironment.appearance(activity)) {
-                "light" -> R.string.host_light
-                "dark" -> R.string.host_dark
-                else -> R.string.host_system_default
-            }),
             "profile.voice" to (voice.phub?.model ?: voice.mode.modelName),
             "profile.network" to tr(when {
                 !proxy.enabled -> R.string.host_off

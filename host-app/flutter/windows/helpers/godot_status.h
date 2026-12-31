@@ -48,13 +48,14 @@ class GodotStatus {
   void Publish(const Json& state) {
     // A publication never confers consent. Only an uninterrupted pause
     // handshake following the host click can use Rust's validated options.
-    auto expected=std::exchange(armed_,0);
-    auto fields=publication_.Publish(state);
+    armed_=0;
+    bool decision=false;
+    auto fields=publication_.Publish(state,&decision);
     if (!fields.is_object()) return;
     const auto revision=state.at("seq").get<int64_t>();
     const bool paused=state.at("paused").get<bool>();
     if (paused!=paused_) {
-      if (paused && expected==revision_ && revision==revision_+1) armed_=revision;
+      if (decision) armed_=revision;
       pending_.clear();
     }
     legacy_=!paused && !paused_ && !state.contains("publicStateVersion") &&
@@ -145,10 +146,11 @@ class GodotStatus {
   }
   bool Paused() const { return paused_; }
   bool CanChoose() const { return Ready() && !paused_ && !actions_.empty() && !armed_; }
-  bool Arm() {
-    if (!CanChoose()) return false;
-    armed_=revision_;
-    return true;
+  uint64_t Arm() {
+    if (!CanChoose()) return 0;
+    const auto timeout=publication_.Arm();
+    if (timeout) armed_=revision_;
+    return timeout;
   }
   bool Armed() const { return armed_!=0; }
   void Disarm() {
@@ -162,10 +164,9 @@ class GodotStatus {
   }
   std::string Commit(const std::string& id,bool active) {
     if (!AwaitingChoice()) return {};
-    const bool accepted=publication_.Consume(revision_,id,active);
+    auto command=publication_.Commit(revision_,id,active);
     Disarm();
-    if (!accepted) return {};
-    return Json{{"type","act"},{"seq",revision_},{"id",id}}.dump()+"\n";
+    return command;
   }
   std::string Line(const std::string& line,const Emit& emit={}) noexcept {
     try {

@@ -225,9 +225,6 @@ android {
             buildConfigField("String", key, "\"$value\"")
         }
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
-        // Keep the video prompt compatible with prebuilt Rig libraries accepting mode=video.
-        val rules = file("../../../native/rig-runtime/src/video_preparation.txt").readText().trim()
-        buildConfigField("String", "VIDEO_PREPARATION_RULES", groovy.json.JsonOutput.toJson(rules))
         externalNativeBuild.cmake.arguments += "-DPHUB_BUILD_RIG_JNI=${if (rigRoot == null) "ON" else "OFF"}"
         buildConfigField("boolean", "PHUB_RIG", "true")
         buildConfigField("boolean", "PHUB_FLUTTER_HOST", "true")

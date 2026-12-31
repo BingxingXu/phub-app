@@ -50,7 +50,8 @@ impl Drop for Scope {
         HOST.set(None)
     }
 }
-fn exchange(req: Value) -> io::Result<Value> {
+fn exchange(mut req: Value) -> io::Result<Value> {
+    video::prepare_model(&mut req)?;
     if let Some(result) = game::intercept(&req) {
         return result;
     }
@@ -277,6 +278,9 @@ pub unsafe extern "C" fn phub_rig_run(
         let result = serde_json::from_slice::<Value>(request)
             .map_err(|_| "invalid")
             .and_then(|req| {
+                if req["mode"] == "videoPlan" {
+                    return video::plan(&req);
+                }
                 if req["mode"] == "coach" {
                     return coach::step(req);
                 }

@@ -4,5 +4,4 @@ Lcom/mydeepdesign/phub/SplashActivity;
 HSPLcom/mydeepdesign/phub/SplashActivity;->onCreate(Landroid/os/Bundle;)V
 Lcom/mydeepdesign/phub/HostFlutterActivity;
 Lcom/mydeepdesign/phub/BusinessChannel;
-Lcom/mydeepdesign/phub/HostHomeViewModel;
 Lcom/mydeepdesign/phub/HostComposeThemeKt;

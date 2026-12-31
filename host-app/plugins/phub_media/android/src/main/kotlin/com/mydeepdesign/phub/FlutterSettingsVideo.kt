@@ -148,11 +148,8 @@ internal suspend fun videoSettings(
             val ready = state["ready"] == true
             val producers = files.filter { file -> file.extension == "track" || file.name == "silent" }.map { file ->
                 if (file.nameWithoutExtension in VideoTimeline.audio || file.name == "silent") VideoTimeline.AUDIO
-                else catalog.firstOrNull { ext -> ext["digest"] == file.nameWithoutExtension }?.get("id") as? String ?: file.nameWithoutExtension
-            }.plus(if (ready) listOf(VideoTimeline.AI) else emptyList()).distinct().map { producer ->
-                mapOf("id" to producer, "name" to (catalog.firstOrNull { ext -> ext["id"] == producer }?.get("name")
-                    ?: "已移除的扩展 · "+producer.take(8)))
-            }
+                else file.nameWithoutExtension
+            }.plus(if (ready) listOf(VideoTimeline.AI) else emptyList())
             mapOf("jobId" to prep.job(id),"id" to id, "title" to it.getString("title"), "state" to it.getString("state"),
                 "active" to (it.optBoolean("active") || state["stage"] != null), "downloading" to it.optBoolean("active"), "percent" to it.optInt("percent", -1),
                 "local" to dir.resolve("video.mp4").isFile, "bytes" to it.optLong("bytes"),
@@ -161,7 +158,7 @@ internal suspend fun videoSettings(
                 "analysis" to files.any { file -> file.extension == "track" || file.name == "silent" },
                 "pendingAnalysis" to if (state["stage"] == null && !it.optBoolean("active"))
                     AnalysisResume.read(dir)?.snapshot() else null,
-                "prep" to state, "producers" to producers,
+                "prep" to state, "resultSources" to producers,
                 "watchReady" to (ready || files.any { file -> file.extension == "track" }),
                 "sound" to plan.sound, "plugins" to plan.plugins.toList())
         })

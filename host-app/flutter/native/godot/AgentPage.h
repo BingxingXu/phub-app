@@ -60,7 +60,20 @@ private:
     }
 public:
     int64_t revision = 0;
-    bool paused = false, versioned = false;
+    bool paused = false, versioned = false, decision = false;
+    int64_t timeoutMs = 0;
+    int64_t arm() {
+        NSDictionary *r = step(@"arm",@{@"active":@YES});
+        if (![r[@"status"] isEqual:@"accepted"]) return 0;
+        timeoutMs = [r[@"timeoutMs"] longLongValue];
+        return [r[@"expected"] longLongValue];
+    }
+    NSString *commit(int64_t seq, NSString *key, bool active) {
+        NSDictionary *r = step(@"commit",@{@"seq":@(seq),@"id":key,@"active":@(active)});
+        if (![r[@"status"] isEqual:@"accepted"] || ![r[@"command"] isKindOfClass:NSDictionary.class]) return nil;
+        NSData *bytes = [NSJSONSerialization dataWithJSONObject:r[@"command"] options:0 error:nil];
+        return bytes ? [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] : nil;
+    }
     NSArray *actions = nil;
     NSDictionary *fields = nil;
 
@@ -72,6 +85,8 @@ public:
         NSDictionary *reply = step(@"publish",@{@"snapshot":snapshot,@"strict":@YES});
         if (![reply[@"status"] isEqual:@"accepted"] || ![reply[@"fields"] isKindOfClass:NSDictionary.class])
             return false;
+        decision = [reply[@"decision"] boolValue];
+        timeoutMs = [reply[@"timeoutMs"] longLongValue];
         versioned = snapshot[@"publicStateVersion"] != nil;
         actions = [[NSArray alloc] initWithArray:snapshot[@"actions"] copyItems:YES];
         fields = reply[@"fields"];

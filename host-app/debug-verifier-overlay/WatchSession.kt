@@ -440,7 +440,7 @@ ${profile.effective}
             }
         }
 
-    private fun ask(input:String,auto:Boolean,round:Int=0,contextRequest:AgentContextTurn?=null,typed:Boolean=false) {
+    private fun ask(input:String,auto:Boolean,toolResult:JSONObject?=null,contextRequest:AgentContextTurn?=null,typed:Boolean=false) {
         if(!enabled || !foreground() || !permitted()) return
         invalidate()
         next=SystemClock.elapsedRealtime() + if (prepared != null) 30000L else 60000L
@@ -449,14 +449,14 @@ ${profile.effective}
         current=call
         val view=player
         val context=view?.watchContext()?.put("title",title) ?: JSONObject().put("title",title)
-        val turn=if(!auto && round==0) pageTurn(watchRole.name) { enabled } else null
+        val turn=if(!auto && toolResult == null) pageTurn(watchRole.name) { enabled } else null
         val evidence = view?.let { preparation.evidence(it.getCurrentPosition()) }
         evidence?.optJSONArray("analysis")?.let { context.put("analysis",it) }
         val request = JSONObject()
             .put("kind", if (contextRequest != null) "event" else if (auto) "auto" else "chat")
             .put("persona", persona()).put("input", input).put("state", context)
             .put("history", history.joinToString("\n").takeLast(900))
-            .put("tools", turn?.definitions).put("toolInstruction", turn?.instruction)
+            .put("tools", turn?.let { JSONArray(it.definitions) }).put("toolResult", toolResult)
             .put("evidence", evidence)
         if (auto && contextRequest == null && view != null) automaticAt = context.getLong("positionMs")
         val scope = mediaScope()
@@ -464,7 +464,7 @@ ${profile.effective}
         val frame = if (grant == null) view?.watchFrame() else null
         worker.execute {
             val answer=runCatching {
-                val delta: ((String) -> Unit)? = if(auto) null else { chunk ->
+                val delta: ((String) -> Unit)? = if(auto || turn != null) null else { chunk ->
                     main.post {
                         if(current===call && enabled && foreground()) chat.appendPartial(chunk)
                     }
@@ -507,23 +507,30 @@ ${profile.effective}
                 }
                 if (auto && contextRequest == null && view != null &&
                     (!view.isPlaying() || call.expireVideoTurn(context.getLong("positionMs"),view.getCurrentPosition()))) return@post
-                val text = reply.text
-                if (text.isBlank() || !permitted()) return@post
-                val handled=turn?.consume(text) { data ->
-                    ask("工具结果：${data.toString().take(900)}。请回复用户。",false,1)
-                } ?: false
-                if(!handled) {
-                    if (contextRequest != null) {
-                        val line = text.take(100)
-                        if (line.isNotBlank()) {
-                            presentReply(line, false)
-                            owner.showCompanionReply(line)
-                            main.postDelayed(hideNotice, 8000)
+                if (!permitted()) return@post
+                val tool = reply.tool
+                if (tool != null) {
+                    // The page snapshot owns the approval and cancels on navigation.
+                    turn?.invoke(tool) { data ->
+                        if (!closed && enabled && foreground() && player === view &&
+                            current == null && cloud === grant && permitted()) {
+                            ask(input, false, toolResult = data)
                         }
-                        return@post
                     }
-                    presentReply(text, view != null && reply.bullet)
+                    return@post
                 }
+                val text = reply.text
+                if (text.isBlank()) return@post
+                if (contextRequest != null) {
+                    val line = text.take(100)
+                    if (line.isNotBlank()) {
+                        presentReply(line, false)
+                        owner.showCompanionReply(line)
+                        main.postDelayed(hideNotice, 8000)
+                    }
+                    return@post
+                }
+                presentReply(text, view != null && reply.bullet)
             }
         }
     }

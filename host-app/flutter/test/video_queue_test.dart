@@ -43,6 +43,45 @@ void main() {
     return queue;
   }
 
+  test('shared track presentation resolves digests and hides stale recovery during preparation', () async {
+    state.addAll({
+      'mediaVersion': 2,
+      'analysisExtensions': [
+        {'id': 'sound', 'name': '声音分析', 'digest': 'audio'},
+        {'id': 'analysis', 'name': '镜头', 'digest': 'abc'},
+      ],
+    });
+    clip.addAll({
+      'local': true,
+      'active': false,
+      'prep': {'stage': 'prepare'},
+      'pendingAnalysis': {
+        'plugins': ['abc'],
+      },
+      'resultSources': [
+        'audio',
+        'abc',
+        'abc',
+        {'id': 'deleted', 'name': '旧分析'},
+        'unknown12',
+      ],
+    });
+    final queue = start();
+    Future<Map> read() async =>
+        ((await queue.call({'action': 'read'}))['videos'] as List).single;
+    final row = await read();
+    expect(row['pendingAnalysis'], isNull);
+    expect(row['producers'], [
+      {'id': 'sound', 'name': '声音分析'},
+      {'id': 'analysis', 'name': '镜头'},
+      {'id': 'deleted', 'name': '旧分析'},
+      {'id': 'unknown12', 'name': '已移除的扩展 · unknown1'},
+    ]);
+    clip.remove('prep');
+    expect((await read())['pendingAnalysis'], clip['pendingAnalysis']);
+    expect(clip.containsKey('producers'), false);
+  });
+
   testWidgets(
     'cancelling during a legacy progress read prevents the second stage',
     (t) async {

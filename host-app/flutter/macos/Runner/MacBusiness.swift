@@ -234,8 +234,9 @@ final class MacBusiness {
       "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
       "scope": scope, "storageKey": MacConversations.hash(account), "name": auth.session?.name ?? "访客",
       "signedIn": auth.session != nil, "roles": store.roleSummaries,
-      "customReady": custom != nil,
-      "model": engine == "custom" ? (custom?.model ?? "自定义 API") : engine == "cloud" ? (store.preferences.cloudModel ?? "PHub 云端") : (rig.selectedWeight()?.displayName ?? "未安装本地模型"),
+      "privateServices": ReviewedCounter.chatServices, "customReady": custom != nil,
+      "models": ["local": rig.selectedWeight()?.displayName ?? "", "custom": custom?.model ?? "",
+                 "cloud": store.preferences.cloudModel ?? ""],
       "localReady": rig.chatAvailable && rig.selectedWeight()?.file != nil, "cloudReady": cloud, "engine": engine,
       "voice": store.preferences.voice, "appearance": HostPreferences.value("profile.appearance"),
       "language": HostPreferences.value("profile.language"),
@@ -817,7 +818,7 @@ final class MacBusiness {
       guard let token = args["token"] as? String else { throw GuestInputError.invalid }
       store.discardChatImage(token)
       return reply(true)
-    case "roleData", "modelAccess", "privateCommand", "pickChatImage":
+    case "roleData", "modelAccess", "readCounter", "pickChatImage":
       guard let role = store.roles.first(where: { $0.id == args["role"] as? String }) else {
         throw BusinessError("invalid")
       }
@@ -846,23 +847,23 @@ final class MacBusiness {
           }
         }
       }
-      try privateCommand(args, role: role, reply: reply)
+      try readCounter(args, role: role, reply: reply)
     default:
       reply(FlutterMethodNotImplemented)
     }
   }
 
-  private func privateCommand(_ args: [String:Any], role: MacRole, reply: @escaping FlutterResult) throws {
+  private func readCounter(_ args: [String:Any], role: MacRole, reply: @escaping FlutterResult) throws {
     guard active == nil, !benchmark.busy else { throw BusinessError("busy") }
     guard let request = args["requestId"] as? String, (1...128).contains(request.utf8.count),
-          !recent.contains(request), args["attachment"] == nil, args["hasImage"] as? Bool != true,
-          let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-      else { throw BusinessError("invalid") }
-    guard let counter = ReviewedCounter.all.first(where: { $0.command == text }) else { throw BusinessError("unavailable") }
-    guard engine == "local", role.id == MacRole.xiaopi.id else { throw BusinessError("score_local_only") }
+          !recent.contains(request) else { throw BusinessError("invalid") }
+    guard let service = services, service.matches(args, engine: engine, role: role.id) else {
+      throw BusinessError("score_grant_required")
+    }
+    let text = service.counter.command
     guard rig.localReady else { throw BusinessError("model_missing") }
     let turn = ScoreTurn(request, scope: scope, reply: reply)
-    guard services?.counter.command == text, let grant = services?.claim(role: role.id, local: true, onRevoke: { [weak self, weak turn] in
+    guard let grant = service.claim(role: role.id, local: true, onRevoke: { [weak self, weak turn] in
       guard let self, let turn, self.active === turn else { return }
       self.cancel(reason: self.scope == turn.scope ? "cancelled" : "account_changed")
     }) else { throw BusinessError("score_grant_required") }
@@ -879,8 +880,7 @@ final class MacBusiness {
       case let .failure(failure): reply(self.error(failure.code))
       case let .success(answer):
         guard grant.valid, let value = grant.value else { return reply(self.error("cancelled")) }
-        guard answer == String(value) else { return reply(self.error("failed")) }
-        reply(["text": counter.reply.replacingOccurrences(of: "{0}", with: String(value)), "temporary": true])
+        reply(["answer":answer, "value":value])
       }
     }
   }

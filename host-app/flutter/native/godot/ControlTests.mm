@@ -54,10 +54,10 @@ int main() {
         NSDictionary *packet = @{@"id":@1,@"v":@1,@"op":@"emit",@"data":@{@"event":@"完成"}};
         assert([page.receive(packet)[@"status"] isEqual:@"accepted"] && game.emissions == 1);
         assert([page.receive(packet)[@"status"] isEqual:@"invalid_argument"]);
+        assert(!publish(2,YES,@[])); // A rejected publication revokes a pending move.
         control->playOnce();
         control->playOnce();
         assert(writes.count == 1 && [writes.firstObject isEqual:@"pause"]);
-        assert(!publish(2,YES,@[]));
         assert(!game.decision && publish(2,YES,actions) && game.decision);
         NSDictionary *ok = @{@"ok":@YES,@"actionId":@"move"};
         game.decision(ok);

@@ -68,6 +68,8 @@ internal fun TypingDots() {
     }
 }
 
+internal data class ThreadKey(val account: String, val scope: String, val character: String)
+
 internal data class TranscriptState(
     val owner: ThreadKey,
     val name: String,

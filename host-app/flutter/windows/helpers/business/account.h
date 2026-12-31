@@ -35,7 +35,7 @@ struct MarketCopy {
   bool valid = false;
   std::string digest{};
 };
-std::vector<MarketOffer> BrowseMarket(const std::string& owner, const std::string& query,
+std::vector<MarketOffer> BrowseMarket(const std::string& owner,
                                      const std::set<std::string>& supported, const std::atomic<bool>& cancelled);
 std::string ObtainMarket(const MarketOffer& offer, const std::atomic<bool>& cancelled);
 std::vector<MarketCopy> MarketCopies(const std::string& owner);
