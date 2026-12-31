@@ -1,4 +1,5 @@
 #pragma once
+#include "host_core.h"
 #include "../../../../plugins/phub_media/windows/codec.h"
 #include "../../../../plugins/phub_media/windows/timeline.h"
 #include "../../../native/voice/speech.h"
@@ -142,10 +143,17 @@ struct Selection {
   }
 };
 inline void CheckJob(const Map& args,const std::string& key,const std::string& jobKey,
-                     const std::string& job,bool active) {
+                     const std::string& job,bool active,const std::string& action="cancel",
+                     bool unified=true,bool preparing=false) {
   auto it=args.find(V("jobId"));
-  const auto* id=it==args.end() ? nullptr : std::get_if<std::string>(&it->second);
-  media::Require(active && id && !job.empty() && key==jobKey && *id==job,"stale_job");
+  Json input{{"id",key},{"current",jobKey},{"job",job},{"active",active},{"action",action},
+             {"unified",unified},{"stage",preparing ? "prepare" : "analysis"}};
+  if (it!=args.end()) {
+    auto id=std::get_if<std::string>(&it->second);
+    media::Require(id!=nullptr,"stale_job");
+    input["jobId"]=*id;
+  }
+  media::Require(local::HostCore("videoJob",input).at("allow").get<bool>(),"stale_job");
 }
 }  // namespace wire
 }  // namespace phub::video

@@ -400,3 +400,27 @@ fn replay_actions_distinguish_hidden_visits_from_saved_archives() {
     );
     assert_eq!(del["dropMemory"], true);
 }
+
+#[test]
+fn video_job_cannot_cancel_newer_or_unrelated_work() {
+    let mut req = json!({"active":true,"id":"media","current":"media","action":"cancel",
+        "job":"current","jobId":"current","unified":true,"stage":"prepare"});
+    assert_eq!(core("videoJob", req.clone())["allow"], true);
+    for (key, value) in [
+        ("jobId", json!("old")),
+        ("id", json!("other")),
+        ("active", json!(false)),
+        ("jobId", Value::Null),
+        ("action", json!("cancelPrep")),
+    ] {
+        let mut invalid = req.clone();
+        invalid[key] = value;
+        assert_eq!(core("videoJob", invalid)["allow"], false);
+    }
+    req["action"] = json!("cancelPrep");
+    req["unified"] = json!(false);
+    req["jobId"] = Value::Null;
+    assert_eq!(core("videoJob", req.clone())["allow"], true);
+    req["stage"] = json!("analysis");
+    assert_eq!(core("videoJob", req)["allow"], false);
+}

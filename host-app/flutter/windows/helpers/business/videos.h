@@ -287,12 +287,8 @@ class Library {
         return wire::Inspect(action,args,ReadNotes(owner,key,fingerprint),Trace(path+L".brightness",fingerprint));
       }
       if (action=="cancel" || action=="cancelPrep" || action=="cancelAnalysis") {
-        const bool active=(action!="cancelAnalysis" && selected && preparing) ||
-                          (action!="cancelPrep" && same && busy);
-        // A delayed legacy control must not cancel a newer v2 task.
-        if (keyedJob_ || action=="cancel" || args.count(V("jobId")))
-          wire::CheckJob(args,key,job_.id,job_.token,active);
-        else Require(active);
+        wire::CheckJob(args,key,job_.id,job_.token,(selected && preparing) || (same && busy),
+                       action,keyedJob_,selected && preparing);
         if (selected) CancelPreparation();
         if (same) analysis_.reset();
         job_={};

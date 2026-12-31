@@ -45,13 +45,13 @@ internal class DownloadPrep(private val activity: HostFlutterActivity, private v
     }
     fun job(id: String) = task?.takeIf { it.id == id }?.job
     @Synchronized fun cancel() { task?.call?.cancel() }
-    @Synchronized fun cancelJob(id: String, job: String) {
-        val work = task
-        check(work != null && work.id == id && work.job == job)
+    @Synchronized fun cancelJob(id: String, action: String, job: Any?) {
+        val work = task ?: throw BusinessFailure("stale_job")
+        val decision = HostCore.call("videoJob", JSONObject().put("action", action)
+            .put("active", !work.call.isCancelled).put("stage", "prepare").put("unified", !work.legacy)
+            .put("id", id).put("current", work.id).put("job", work.job).put("jobId", job))
+        if (!decision.getBoolean("allow")) throw BusinessFailure("stale_job")
         work.call.cancel()
-    }
-    @Synchronized fun cancelLegacy(id: String) {
-        task?.takeIf { it.legacy && it.id == id }?.call?.cancel()
     }
     fun forget(id: String) {
         check(!running(id))

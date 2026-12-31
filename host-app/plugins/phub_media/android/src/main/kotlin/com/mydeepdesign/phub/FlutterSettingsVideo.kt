@@ -87,8 +87,7 @@ internal suspend fun videoSettings(
                 job = prep.start(id, if (ai) requireNotNull(endpoint) else null, info, owner,
                     if (ai) java.io.File(args["asrDir"] as String) else null, plan, restart, legacy = action == "prepare")
             } else if (action == "cancelPrep" || action == "cancel") {
-                if (action == "cancel") prep.cancelJob(id,requireNotNull(args["jobId"] as? String))
-                else prep.cancelLegacy(id)
+                prep.cancelJob(id, action, args["jobId"])
             } else if (action == "deletePrep" || (action == "removeTrack" && args["producer"] == VideoTimeline.AI)) {
                 prep.forget(id)
             } else if (action == "play" || action == "playPrepared" || action == "open") {

@@ -282,6 +282,23 @@ fn public_archive(v: &Value) -> Result<Value> {
         "result":caption(&v["outcome"]).unwrap_or("已完成")}),
     )
 }
+fn video_job(v: &Value) -> Result<Value> {
+    let key = string(&v["id"])?;
+    let job = string(&v["job"])?;
+    let exact = !job.is_empty() && v["jobId"] == job;
+    let legacy = v["unified"] == false && (v["jobId"].is_null() || exact);
+    let allow = v["active"] == true
+        && !key.is_empty()
+        && v["current"] == key
+        && match string(&v["action"])? {
+            "cancel" | "progress" => exact,
+            "cancelPrep" => legacy && v["stage"] == "prepare",
+            "cancelAnalysis" => legacy && v["stage"] == "analysis",
+            _ => false,
+        };
+    Ok(json!({"allow":allow}))
+}
+
 fn replay_action(v: &Value) -> Result<Value> {
     let action = string(&v["action"])?;
     let finished = v["finished"].as_bool().ok_or("invalid")?;
@@ -412,6 +429,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "marketRequest" => market_request(v),
         "marketItems" => market_items(v),
         "catalog" => catalog(v),
+        "videoJob" => video_job(v),
         "replayAction" => replay_action(v),
         "replay" => replay(v),
         _ => Err("invalid"),

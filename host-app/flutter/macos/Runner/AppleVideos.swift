@@ -1063,8 +1063,10 @@ final class AppleVideos {
   private func cancel(_ action: String, key: String, owner: String, token: String?) -> Bool {
     func permits(_ ticket: AnalysisTicket, legacy: String) -> Bool {
       guard ticket.owner == owner else { return false }
-      if action == "cancel" { return ticket.id == token }
-      return !ticket.unified && action == legacy && (token == nil || token == ticket.id)
+      var input: Row = ["action":action, "job":ticket.id, "active":true, "id":key, "current":key,
+                        "stage":legacy == "cancelPrep" ? "prepare" : "analysis", "unified":ticket.unified]
+      input["jobId"] = token
+      return (try? BundledRig.host("videoJob",input))?["allow"] as? Bool == true
     }
     var matched = false
     if let prep = preparation, prep.key == key, prep.active, let ticket = prep.ticket,
