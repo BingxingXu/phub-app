@@ -24,7 +24,7 @@ void Profile() {
   guest.ArchiveRole(card.id,guest.Get(card.id).revision);
   card.persona="second-persona";
   guest.InstallCard(card);
-  assert(guest.Get(card.id).profile_revision==grant.revision);
+  assert(guest.Get(card.id).revision==grant.revision);
   assert(!grant.Matches(guest.Get(card.id)));
   WatchProfile installed(guest.Get(card.id));
   guest.Edit(card.id,guest.Get(card.id).revision,card.name,card.persona,"new greeting");
