@@ -16,12 +16,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @Keep
+internal fun interface OutputProbe { fun active(): Boolean }
+
+@Keep
 internal class RigTaskNative {
     init {
         check(BuildConfig.PHUB_RIG)
         System.loadLibrary("phub_rig")
     }
 
+    external fun videoOutput(input: ByteArray, probe: OutputProbe?): Int
     private external fun call(input: ByteArray): ByteArray?
 
     fun execute(command: JSONObject): JSONObject {
@@ -38,6 +42,11 @@ internal object HostCore {
         val reply = bridge.execute(input.put("cmd", "hostCore").put("op", operation))
         require(reply.optBoolean("ok")) { "Invalid host request" }
         return reply
+    }
+
+    fun output(file: java.io.File, action: String, text: String? = null, probe: OutputProbe? = null) {
+        val input = JSONObject().put("path",file.absolutePath).put("action",action).put("text",text)
+        check(bridge.videoOutput(input.toString().toByteArray(),probe) != 0) { "Video output failed" }
     }
 
     fun grant(action: String, body: JSONObject) = call("grant", body.put("action", action))

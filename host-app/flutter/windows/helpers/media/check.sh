@@ -30,7 +30,7 @@ timeline=(tests/media_timeline.cpp)
 if [[ -n "${PHUB_TEST_VIDEO_HOOKS_LIB:-}" ]]; then
   timeline+=(-DPHUB_VIDEO_HOOKS=1 -I../../native/service-runtime/video "$PHUB_TEST_VIDEO_HOOKS_LIB")
 fi
-"${CXX:-c++}" "${flags[@]}" "${timeline[@]}" -o "$out/media_timeline"
+"${CXX:-c++}" "${flags[@]}" "${timeline[@]}" "${role_libs[@]}" -o "$out/media_timeline"
 "$out/media_timeline"
 wrapper="${FLUTTER_ROOT:-}/engine/src/flutter/shell/platform/common/client_wrapper"
 codec=("${flags[@]}")

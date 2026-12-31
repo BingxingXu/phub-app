@@ -468,6 +468,8 @@ pub fn run(v: &Value) -> Result<Value> {
         "marketRequest" => market_request(v),
         "marketItems" => market_items(v),
         "catalog" => catalog(v),
+        "videoRestore" => Ok(json!({"plan":crate::video_resume::restore(v)})),
+        "videoAdvance" => crate::video_resume::advance(v),
         "videoBegin" => video_begin(v),
         "videoJob" => video_job(v),
         "replayAction" => replay_action(v),

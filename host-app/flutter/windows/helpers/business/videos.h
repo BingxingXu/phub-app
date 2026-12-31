@@ -302,10 +302,13 @@ class Library {
           local::VideoNotes(owner,key,&empty);
           if (selected) prep_.reset();
         } else {
-          auto trace=Trace(path+L".brightness",Fingerprint(path));
+          const auto version=Fingerprint(path);
+          auto trace=Trace(path+L".brightness",version);
           Require(RemoveOutput(trace,producer),"track_not_found");
           if (Tracks(Json{},trace).empty()) Require(DeleteFileW((path+L".brightness").c_str()));
-          else SaveTrace(path,trace);
+          else SaveTrace(path,{{"action","trace"},{"new",trace},{"frames",true},{"sound",true},
+                               {"path",std::filesystem::path(path+L".brightness").u8string()}},
+                         std::atomic<bool>{false},{},version);
           if (producer==audioId) for (auto suffix:{L".events-0.jsonl",L".events-1.jsonl"})
             Require(DeleteFileW((path+suffix).c_str()) || GetLastError()==ERROR_FILE_NOT_FOUND);
         }

@@ -14,6 +14,38 @@ import org.json.JSONArray
 class VideoLibraryTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    @Test fun rustPublicationRestoresCancelledAndInterruptedAudio() {
+        val root = File(context.cacheDir,"publish-"+java.util.UUID.randomUUID()).apply { check(mkdirs()) }
+        val output = root.resolve("analysis").apply { check(mkdirs()) }
+        try {
+            val marker = output.resolve(".audio-rollback").apply { check(mkdirs()) }
+            marker.resolve("restore").writeText("silent")
+            marker.resolve("silent").writeText("1")
+            output.resolve("voice.track").writeText("bad")
+            val other = output.resolve("unrelated.track").apply { writeText("keep") }
+            assertTrue(AudioOutputs.read(output) { output.resolve("silent").isFile })
+            assertFalse(output.resolve("voice.track").exists())
+            val files = listOf("voice.track","whisper.track","activity.track","events.jsonl",AudioOutputs.BINDING)
+            fun fill(dir: File) = files.forEach { dir.resolve(it).writeText("new") }
+            val stage = output.resolve(".audio-staging").apply { check(mkdirs()) }
+            fill(stage)
+            var calls = 0
+            assertThrows(InterruptedException::class.java) {
+                HostCore.output(output,"audio") {
+                    if (++calls == 3) throw InterruptedException()
+                    true
+                }
+            }
+            assertTrue(output.resolve("silent").isFile)
+            assertTrue(files.none { output.resolve(it).exists() })
+            AudioOutputs.publish(output, HostChatCall(), {}, ::fill)
+            assertTrue(files.all { output.resolve(it).readText() == "new" })
+            AudioOutputs.publish(output, HostChatCall(), {}) { it.resolve("silent").writeText("1") }
+            assertTrue(files.none { output.resolve(it).exists() })
+            assertEquals("keep",other.readText())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun pollLiveAnalysisWithoutRebuildingTheLibrary() {
         org.junit.Assume.assumeTrue(BuildConfig.DEBUG && context.packageName.endsWith(".quality.minigametest"))
         check(HostSessionStore(context).load() == null)

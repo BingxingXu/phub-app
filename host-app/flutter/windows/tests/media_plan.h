@@ -2,6 +2,7 @@
 #include "../helpers/business/video_plan.h"
 #include <array>
 #include <cassert>
+#include "media_publish.h"
 #include <filesystem>
 #include <fstream>
 #include <random>

@@ -293,20 +293,15 @@ final class AppleVideos {
         phub_analysis_close(handle)
       #endif
     }
-    static func pending(_ clip: Clip) -> Row? {
+    static func pending(_ clip: Clip, requested: Row? = nil) -> Row? {
       #if canImport(PHubSpeech)
         var bytes = [CChar](repeating: 0, count: 2114)
         guard
           phub_analysis_plan(clip.video.path, (clip.audio ?? clip.video).path, &bytes, 2114) == 1
         else { return nil }
-        let plan = String(cString: bytes)
-        var ids = [String]()
-        var remaining = plan.dropFirst()
-        while remaining.count >= 64 {
-          ids.append(String(remaining.prefix(64)))
-          remaining = remaining.dropFirst(64)
-        }
-        return ["sound": plan.first == "1", "plugins": ids]
+        var input: Row = ["saved": String(cString: bytes)]
+        input["requested"] = requested
+        return (try? BundledRig.host("videoRestore", input))?["plan"] as? Row
       #else
         return nil
       #endif
@@ -656,8 +651,8 @@ final class AppleVideos {
       let ids = digests(hooks)
       // A read-only lookup first avoids creating a journal for a missing
       // checkpoint. Native open also checks exact duration and file identity.
-      guard let plan = Journal.pending(clip), plan["sound"] as? Bool == sound,
-            plan["plugins"] as? [String] == ids.sorted() else { throw BusinessError("invalid") }
+      guard Journal.pending(clip, requested: ["sound": sound, "plugins": ids]) != nil
+      else { throw BusinessError("invalid") }
       _ = try begin(clip, duration: clip.analysisSource().1, ids: ids)
     }
     func run(_ clip: Clip, hooks: [Hook], reuseStamp: String?) {
@@ -736,48 +731,28 @@ final class AppleVideos {
           if !tracks.isEmpty { result["extensions"] = tracks }
           if !failed.isEmpty { result["failedHooks"] = failed }
         #endif
-        guard !values.isEmpty || result["audioCurves"] != nil || result["extensions"] != nil
-        else { throw BusinessError("failed") }
-        let publishingAudio = result["eventSlot"] != nil
-        if let old, old["duration"] as? Int == Int(duration) {
-          if !frames { result["values"] = old["values"]; result["labels"] = old["labels"] }
-          if !sound {
-            result["audioCurves"] = old["audioCurves"]
-            result["audioRevision"] = old["audioRevision"]
-            result["eventSlot"] = old["eventSlot"]
-          }
-          var merged = result["extensions"] as? [Row] ?? []
-          let replaced = Set(merged.flatMap { [$0["id"] as? String, $0["producer"] as? String].compactMap { $0 } })
-          for item in old["extensions"] as? [Row] ?? [] where !replaced.contains(item["id"] as? String ?? "") && !replaced.contains(item["producer"] as? String ?? "") {
-            merged.append(item)
-          }
-          guard merged.count <= 32 else { throw BusinessError("invalid") }
-          if !merged.isEmpty { result["extensions"] = merged }
-        }
-        let bytes = try JSONSerialization.data(withJSONObject: result)
-        guard bytes.count < 16 * 1024 * 1024 else { throw BusinessError("invalid") }
-        guard revision == (try clip.revision()), reuseStamp == nil || MediaRevision.file(clip.track) == reuseStamp
-        else { throw BusinessError("invalid") }
-        try publish(
-          bytes, to: clip.track, journal: journal, audio: publishingAudio,
-          clear: result["failedHooks"] == nil ? clip.partial : nil)
+        var request: Row = ["action": "trace", "new": result, "frames": frames, "sound": sound]
+        request["old"] = old
+        try publish(request, clip: clip, journal: journal, revision: revision, reuseStamp: reuseStamp)
       } catch {
         lock.lock()
         failure = true
         lock.unlock()
       }
     }
-    private func publish(_ data: Data, to url: URL, journal: Journal, audio: Bool, clear: URL?)
+    private func publish(_ request: Row, clip: Clip, journal: Journal, revision: String, reuseStamp: String?)
       throws
     {
       lock.lock()
       defer { lock.unlock() }
       guard !stopped else { return }
-      try data.write(to: url, options: .atomic)
+      guard revision == (try clip.revision()), reuseStamp == nil || MediaRevision.file(clip.track) == reuseStamp
+      else { throw BusinessError("invalid") }
+      let flags = try BundledRig.publishVideo(clip.track, request)
       #if canImport(PHubSpeech)
-        if audio { phub_events_commit(journal.handle, 1) }
+        if flags & 2 != 0 { phub_events_commit(journal.handle, 1) }
       #endif
-      if let clear { try? FileManager.default.removeItem(at: clear) }
+      if flags & 4 != 0 { try? FileManager.default.removeItem(at: clip.partial) }
       progress = 100
     }
   }

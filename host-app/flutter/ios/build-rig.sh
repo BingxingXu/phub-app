@@ -23,7 +23,7 @@ xcrun --sdk iphoneos clang++ -std=c++17 -target arm64-apple-ios15.0 \
   -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -Wall -Wextra -Werror -O2 \
   -fobjc-arc -fblocks -DPHUB_RIG_IOS=1 -dynamiclib -framework Foundation -framework Security \
   -Wl,-dead_strip,-exported_symbol,_PHHasRig,-u,_phub_rig_coach,-exported_symbol,_phub_rig_coach,-u,_phub_rig_run,-exported_symbol,_phub_rig_run,-exported_symbol,_PHRunLocal,-exported_symbol,_PHRunHosted,-exported_symbol,_PHRunScore,-u,_phub_game_run,-exported_symbol,_phub_game_run,-exported_symbol,_PHBenchmark,-exported_symbol,_PHHasVision \
-  -Wl,-u,_phub_task_call,-exported_symbol,_phub_task_call,-u,_phub_task_free,-exported_symbol,_phub_task_free \
+  -Wl,-u,_phub_video_output,-exported_symbol,_phub_video_output,-u,_phub_task_call,-exported_symbol,_phub_task_call,-u,_phub_task_free,-exported_symbol,_phub_task_free \
   -Wl,-u,_phub_provider,-exported_symbol,_phub_provider \
   -Wl,-u,_phub_godot_init,-exported_symbol,_phub_godot_init,-u,_phub_godot_poll,-exported_symbol,_phub_godot_poll,-u,_phub_godot_command,-exported_symbol,_phub_godot_command,-u,_phub_godot_reset,-exported_symbol,_phub_godot_reset \
   -install_name @rpath/PHubRig.framework/PHubRig Runner/PHRig.mm -Xlinker -force_load -Xlinker "$rig" ${vision[@]+"${vision[@]}"} -o "$framework/PHubRig"

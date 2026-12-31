@@ -58,7 +58,8 @@ internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val a
         require(plan.plugins.size <= 33 && plan.plugins.all { it.matches(hex) })
         require(!audioReady || plan.sound && plan.plugins.isNotEmpty())
     }
-    fun matches(selected: VideoPlan) = selected == plan
+    fun matches(selected: VideoPlan) = !HostCore.call("videoRestore",JSONObject()
+        .put("saved",JSONObject(snapshot())).put("requested",JSONObject().also(selected::write))).isNull("plan")
     fun snapshot() = buildMap<String,Any> {
         put("sound",plan.sound)
         put("plugins",plan.plugins.sorted())
@@ -67,12 +68,11 @@ internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val a
     fun encode() = JSONObject().put("stamp",stamp).put("audioReady",audioReady).also(plan::write).toString()
 
     fun completed(id: String, hooks: List<VideoHook>): AnalysisResume? {
-        val remaining = plan.plugins - id
-        val scored = audioReady || id == VideoTimeline.AUDIO
-        val depends = hooks.any { it.audio && it.digest in remaining }
-        val sound = if (scored) depends else plan.sound
-        if (remaining.isEmpty() && !sound) return null
-        return AnalysisResume(stamp,VideoPlan(sound,remaining,plan.reuseAudio && depends),sound && scored)
+        val next = HostCore.call("videoAdvance",JSONObject().put("saved",JSONObject(snapshot()))
+            .put("ready",audioReady).put("id",id)
+            .put("audio",JSONArray(hooks.filter { it.audio }.map { it.digest })))
+        val remaining = next.optJSONObject("plan") ?: return null
+        return AnalysisResume(stamp,VideoPlan.read(remaining),next.getBoolean("ready"))
     }
 
     companion object {
@@ -94,8 +94,7 @@ internal data class AnalysisResume(val stamp: String, val plan: VideoPlan, val a
         }.getOrNull()
         fun store(dir: File, pending: AnalysisResume?) {
             val file = journal(dir)
-            if (pending == null) check(!file.exists() || file.delete())
-            else file.publish(pending.encode())
+            HostCore.output(file,if (pending == null) "clear" else "write",pending?.encode())
         }
     }
 }

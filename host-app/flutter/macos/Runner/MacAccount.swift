@@ -16,6 +16,21 @@ enum BundledRig {
   static let taskCall = library.flatMap { dlsym($0,"phub_task_call") }.map { unsafeBitCast($0,to:TaskCall.self) }
   static let taskFree = library.flatMap { dlsym($0,"phub_task_free") }.map { unsafeBitCast($0,to:TaskFree.self) }
 
+  typealias VideoOutput = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?,
+      (@convention(c) (UnsafeMutableRawPointer?) -> Int32)?) -> Int32
+  static let videoOutput = library.flatMap { dlsym($0,"phub_video_output") }
+      .map { unsafeBitCast($0,to:VideoOutput.self) }
+
+  static func publishVideo(_ url: URL, _ input: [String:Any]) throws -> Int32 {
+    guard let videoOutput else { throw BusinessError("unavailable") }
+    var request = input
+    request["path"] = url.path
+    let data = try JSONSerialization.data(withJSONObject: request)
+    let flags = data.withUnsafeBytes { videoOutput($0.bindMemory(to: UInt8.self).baseAddress, $0.count, nil, nil) }
+    guard flags != 0 else { throw BusinessError("failed") }
+    return flags
+  }
+
   static func host(_ op: String, _ args: [String: Any]) throws -> [String: Any] {
     var request = args
     request["cmd"] = "hostCore"

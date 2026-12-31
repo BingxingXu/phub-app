@@ -112,7 +112,7 @@ class ExtensionRegistry {
 
   // Journal entries use installed digests. Never reinterpret a missing digest
   // as a stable ID, or replace a removed dependency with a new selection.
-  Set<String>? _checkpoint(Map row) {
+  Set<String>? checkpoint(Map row) {
     final pending = row['pendingAnalysis'];
     if (pending is! Map ||
         row['local'] != true ||

@@ -670,7 +670,7 @@ final class VideoPreparation: RigJob, @unchecked Sendable {
         defer { lock.unlock() }
         guard !stopped, FileManager.default.fileExists(atPath: video.path) else { return }
         guard revision == (try MediaRevision.key(video, audio)) else { return }
-        try data.write(to: output, options: .atomic)
+        _ = try BundledRig.publishVideo(output, ["action":"write", "text":String(decoding:data,as:UTF8.self)])
         stage = nil
         error = ""
       } catch { return }

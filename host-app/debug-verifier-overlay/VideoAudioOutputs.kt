@@ -8,9 +8,7 @@ import org.json.JSONObject
  * switches the files together under the reader lock. Removing the restore marker
  * commits the switch. If the process dies earlier the next reader rolls it back. */
 internal object AudioOutputs {
-    private val tracks = setOf("voice.track","activity.track","whisper.track","events.jsonl")
     const val BINDING = "audio-input-v1.json"
-    private val files = tracks + "silent" + BINDING
     private val writers = mutableSetOf<File>()
 
     private fun File.stat() = "${length()}:${lastModified()}"
@@ -67,30 +65,8 @@ internal object AudioOutputs {
         }
     }
 
-    private fun restore(output: File) {
-        val backup = output.resolve(".audio-rollback")
-        if (!backup.exists()) return
-        val marker = backup.resolve("restore")
-        if (marker.isFile) {
-            check(marker.length() <= 128)
-            val original = marker.readLines().toSet()
-            check(files.containsAll(original))
-            for (name in files) {
-                val target = output.resolve(name)
-                val saved = backup.resolve(name)
-                if (name !in original) {
-                    check(!target.exists() || target.delete())
-                } else if (saved.isFile) {
-                    check(saved.renameTo(target))
-                } else check(target.isFile)
-            }
-            check(marker.delete())
-        }
-        backup.deleteRecursively()
-    }
-
     @Synchronized fun <T> read(output: File, block: () -> T): T {
-        restore(output)
+        if (output.resolve(".audio-rollback").exists()) HostCore.output(output,"recover")
         return block()
     }
 
@@ -101,38 +77,14 @@ internal object AudioOutputs {
             check(stage.deleteRecursively() && stage.mkdirs())
             write(stage)
             progress(100)
-            commit(output,stage) {
-                if (call.isCancelled || Thread.currentThread().isInterrupted) throw InterruptedException()
+            synchronized(this) {
+                HostCore.output(output,"audio") {
+                    if (call.isCancelled || Thread.currentThread().isInterrupted) throw InterruptedException()
+                    true
+                }
             }
         } finally {
             try { stage.deleteRecursively() } finally { synchronized(writers) { writers.remove(output) } }
-        }
-    }
-
-    @Synchronized fun commit(output: File, stage: File, checkActive: () -> Unit = {}) {
-        restore(output)
-        val next = files.filter { stage.resolve(it).isFile }.toSet()
-        require(next == tracks || next == tracks + BINDING || next == setOf("silent"))
-        val backup = output.resolve(".audio-rollback")
-        check(backup.mkdir())
-        try {
-            val original = files.filter { output.resolve(it).isFile }
-            val marker = backup.resolve("restore")
-            val temp = backup.resolve("pending")
-            FileOutputStream(temp).use {
-                it.write(original.joinToString("\n").toByteArray())
-                it.fd.sync()
-            }
-            check(temp.renameTo(marker))
-            for (name in original) check(output.resolve(name).renameTo(backup.resolve(name)))
-            for (name in next) {
-                checkActive()
-                check(stage.resolve(name).renameTo(output.resolve(name)))
-            }
-            checkActive()
-            check(marker.delete())
-        } finally {
-            restore(output)
         }
     }
 }

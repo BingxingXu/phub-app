@@ -468,3 +468,46 @@ fn video_begin_never_reuses_ai_consent_or_job_ids() {
     empty["analyze"] = json!(false);
     assert_eq!(core("videoBegin", empty)["ok"], false);
 }
+
+#[test]
+fn video_resume_binds_exact_local_plan_and_advances_only_published_tracks() {
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let raw = format!("1{a}{b}");
+    let plan = json!({"sound":true,"plugins":[a,b]});
+    let restore = |saved: Value, requested: Value| {
+        core("videoRestore", json!({"saved":saved,"requested":requested}))
+    };
+    assert_eq!(restore(json!(raw), plan.clone())["plan"], plan);
+    for saved in [
+        json!(format!("1{b}{a}")),
+        json!(format!("1{a}{a}")),
+        json!(format!("0{a}{b}")),
+        json!("1junk"),
+        json!({"sound":true,"plugins":[a,b],"cloud":true}),
+    ] {
+        assert!(restore(saved, plan.clone())["plan"].is_null());
+    }
+    let advance = |saved: Value, ready: bool, id: &str| {
+        core(
+            "videoAdvance",
+            json!({"saved":saved,"ready":ready,"id":id,"audio":[b]}),
+        )
+    };
+    let scored = advance(plan.clone(), false, "builtin.audio");
+    assert_eq!(scored["ready"], true);
+    let frames = advance(scored["plan"].clone(), true, &b);
+    assert_eq!(frames["plan"], json!({"sound":false,"plugins":[a]}));
+    assert!(advance(frames["plan"].clone(), false, &a)["plan"].is_null());
+    let reused = json!({"sound":false,"plugins":[a,b],"reuseAudio":true});
+    assert_eq!(
+        advance(reused.clone(), false, &a)["plan"]["reuseAudio"],
+        true
+    );
+    assert!(
+        advance(reused, false, &b)["plan"]
+            .get("reuseAudio")
+            .is_none()
+    );
+    assert_eq!(advance(plan, false, "unknown")["ok"], false);
+}

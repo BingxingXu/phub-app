@@ -149,7 +149,7 @@ internal class DownloadPrep(private val activity: HostFlutterActivity, private v
                     synchronized(this@DownloadPrep) {
                         checkOwner()
                         check(!call.isCancelled && video.isFile && stamp.readText() == fingerprint)
-                        output(id).publish(raw)
+                        HostCore.output(output(id),"write",raw) { !call.isCancelled && video.isFile && stamp.readText() == fingerprint }
                         summaries.remove(id)
                         VideoLibrary.revision.incrementAndGet()
                     }

@@ -53,43 +53,42 @@ inline void VerifyAudio(const Json& trace,const std::string& fingerprint,const s
                  (!duration || trace.at("duration")==duration),"missing_audio");
 }
 
-// SavedPlan already checked the file identities, header and ordered digests.
-// A missing or replaced extension cannot inherit a different script's work.
+// The codec verifies file identities and duration. Recheck mutable device
+// facts against the same Rust dependency policy used by the Dart queue.
 enum class Restore { invalid,local,reuseAudio };
-inline Restore RestoreMode(const std::string& plan,const std::vector<Hook>& hooks,bool prepared,bool available) {
-  if (plan.empty() || plan=="0" || (plan.size()-1)%64 ||
-      (plan[0]!='0' && plan[0]!='1')) return Restore::invalid;
-  auto mode=Restore::local;
-  for (size_t i=1;i<plan.size();i+=64) {
-    const auto digest=plan.substr(i,64);
-    if (digest==brightnessId) continue;
-    auto it=std::find_if(hooks.begin(),hooks.end(),[&](const Hook& hook){return hook.id==digest;});
-    if (it==hooks.end() || it->code.empty() || (!prepared && !it->InputsList().empty()))
-      return Restore::invalid;
-    if (it->meta.at("audio")==true && plan[0]!='1') {
-      if (!available) return Restore::invalid;
-      mode=Restore::reuseAudio;
-    }
+inline Restore RestoreMode(const std::string& plan,const std::vector<Hook>& hooks,bool prepared,
+                           bool available,const std::string* requested=nullptr) {
+  Json catalog=Json::array({{{"id",lightId},{"digest",brightnessId},{"enabled",true},{"requires",Json::array()}}});
+  for (const auto& hook:hooks) {
+    Json dependencies=Json::array();
+    if (!hook.InputsList().empty()) dependencies.push_back(prepId);
+    if (hook.meta.value("audio",false)) dependencies.push_back(audioId);
+    catalog.push_back({{"id",hook.ProducerId()},{"digest",hook.id},{"enabled",!hook.code.empty()},
+                       {"requires",dependencies}});
   }
-  return mode;
+  Json args={{"saved",plan},{"catalog",catalog},{"prepared",prepared},{"reusable",available}};
+  if (requested) args["requested"]=*requested;
+  const auto saved=local::HostCore("videoRestore",std::move(args)).at("plan");
+  if (saved.is_null()) return Restore::invalid;
+  return saved.value("reuseAudio",false) ? Restore::reuseAudio : Restore::local;
 }
 inline bool CanRestore(const std::string& plan,const std::vector<Hook>& hooks,bool prepared,bool available=false) {
   return RestoreMode(plan,hooks,prepared,available)!=Restore::invalid;
 }
 inline void CheckResume(const std::string& saved,const std::string& requested,
                         const std::vector<Hook>& hooks,bool prepared,bool reuse=false) {
-  media::Require(saved==requested && RestoreMode(saved,hooks,prepared,reuse)==
+  media::Require(RestoreMode(saved,hooks,prepared,reuse,&requested)==
                  (reuse ? Restore::reuseAudio : Restore::local),"stale_plan");
 }
 
 namespace wire {
 inline Map AnalysisJournal(const std::string& plan) {
-  if (plan.empty() || plan=="0" || (plan.size()-1)%64 ||
-      (plan[0]!='0' && plan[0]!='1')) return {};
+  if (plan.empty()) return {};
+  const auto saved=local::HostCore("videoRestore",{{"saved",plan}}).at("plan");
+  if (saved.is_null()) return {};
   List selected;
-  for (size_t i=1;i<plan.size();i+=64) selected.emplace_back(plan.substr(i,64));
-  Map row{{V("sound"),V(plan[0]=='1')},{V("plugins"),V(std::move(selected))}};
-  return row;
+  for (const auto& id:saved.at("plugins")) selected.emplace_back(id.get<std::string>());
+  return {{V("sound"),V(saved.at("sound").get<bool>())},{V("plugins"),V(std::move(selected))}};
 }
 template<class T> const T& PlanField(const Map& fields,const std::string& key) {
   const auto it=fields.find(V(key));

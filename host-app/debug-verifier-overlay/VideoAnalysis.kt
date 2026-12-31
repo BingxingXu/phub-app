@@ -27,7 +27,7 @@ internal data class VideoTrack(
     val id: String = name, val kind: String = "curve",
     val source: JSONObject = VideoTimeline.source(VideoTimeline.AUDIO),
 ) {
-    fun save(file: File) = file.publish(encode())
+    fun save(file: File) = HostCore.output(file,"write",encode()) { !Thread.currentThread().isInterrupted }
     fun encode(): String {
         val data = JSONArray()
         values.forEach { data.put(it.toDouble()) }
