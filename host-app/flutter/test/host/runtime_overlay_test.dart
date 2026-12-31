@@ -151,6 +151,60 @@ void main() {
     expect(fill.b, greaterThan(fill.r));
   });
 
+  testWidgets(
+    'companion reply scrolls only on overflow and resets on replacement',
+    (t) async {
+      await boot(t);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.resetDevicePixelRatio);
+      Future<void> reply(String? text, {int width = 280}) async {
+        await t.binding.defaultBinaryMessenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('state', {
+              'buttons': [494, 20, 290, 96],
+              'buddy': true,
+              'active': true,
+              if (text != null)
+                'reply': {
+                  'text': text,
+                  'bounds': [24, 20, width, 96],
+                },
+            }),
+          ),
+          (_) {},
+        );
+        await t.pump();
+      }
+
+      await reply('加油');
+      final short = find.text('加油');
+      expect(short, findsOneWidget);
+      expect(t.getTopLeft(short).dx, 20);
+      expect(t.getCenter(short).dy, closeTo(34, 1));
+      expect(t.widget<Text>(short).maxLines, 1);
+      await t.pump(const Duration(seconds: 2));
+      expect(t.getTopLeft(short).dx, 20);
+      final long = '这是一条很长的陪玩回复' * 4;
+      await reply(long);
+      await t.pump(const Duration(seconds: 1));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      expect(t.getTopLeft(find.text(long)).dx, lessThan(20));
+      await t.tap(find.byTooltip('更多'));
+      expect(sent.last.method, 'more');
+      await reply('新的消息');
+      expect(t.getTopLeft(find.text('新的消息')).dx, 20);
+      await reply(long);
+      await reply(long, width: 1100);
+      await t.pump(const Duration(seconds: 2));
+      expect(t.getTopLeft(find.text(long)).dx, 20);
+      await reply(null);
+      expect(find.text(long), findsNothing);
+      expect(find.byTooltip('关闭应用'), findsOneWidget);
+    },
+  );
+
   testWidgets('mobile runtime routes tasks and dismisses its modal', (
     tester,
   ) async {

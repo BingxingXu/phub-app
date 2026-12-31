@@ -65,6 +65,8 @@ internal class RuntimeOverlay private constructor(private val host: ComponentAct
     private var player: AvatarTexture? = null
     private var texture: Long? = null
     private val capsuleBounds = Rect()
+    private val replyBounds = Rect()
+    private var reply: CompanionReplySlot? = null
 
 
     private fun start() {
@@ -100,6 +102,18 @@ internal class RuntimeOverlay private constructor(private val host: ComponentAct
         close = exit
     }
     fun companion(view: TextView) { buddy = view }
+
+    fun bindReply(slot: CompanionReplySlot) {
+        reply = slot
+        invalidate()
+    }
+
+    fun unbindReply(slot: CompanionReplySlot) {
+        if (reply === slot) {
+            reply = null
+            invalidate()
+        }
+    }
 
     fun present(next: HostSheet): Boolean {
         if (!ready) return false
@@ -153,6 +167,11 @@ internal class RuntimeOverlay private constructor(private val host: ComponentAct
         }
         val state = mapOf(
             "buttons" to anchorBox?.let { listOf(capsuleBounds.left, capsuleBounds.top, capsuleBounds.width(), capsuleBounds.height()) },
+            "reply" to reply?.takeIf { it.message.isNotEmpty() }?.let { slot ->
+                box(slot, replyBounds)?.let { bounds ->
+                    mapOf("text" to slot.message, "bounds" to bounds)
+                }
+            },
             "buddy" to companion?.let { true },
             "enabled" to buddy?.isEnabled,
             "active" to buddy?.isActivated,

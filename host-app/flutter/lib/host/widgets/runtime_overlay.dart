@@ -470,6 +470,8 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
         ? box(state['buttons'])
         : Rect.fromLTWH(size.width - padding.right - 8 - width, top, width, 48);
     final active = android ? state['active'] == true : shown;
+    final reply = state['reply'] as Map?;
+    final replyBounds = box(reply?['bounds']);
     final w = size.shortestSide * .34 * zoom;
     final span = Offset(size.width - w, size.height - w * 1.5);
     final body = Rect.fromLTWH(
@@ -564,6 +566,12 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
                 ),
               ),
             ),
+          if (replyBounds != null && replyBounds.width > 16)
+            Positioned.fromRect(
+              rect: const EdgeInsets.symmetric(vertical: 8)
+                  .deflateRect(replyBounds),
+              child: _CompanionReply(reply!['text'] as String),
+            ),
           if (buttons != null)
             capsule(buttons, hasBuddy: hasBuddy, active: active),
           if (sheet != null) panel(sheet),
@@ -571,6 +579,90 @@ class _RuntimeOverlayState extends State<RuntimeOverlay> {
       ),
     );
   }
+}
+
+// Native owns the message lifetime and safe bounds. Only overflowing text moves.
+class _CompanionReply extends StatefulWidget {
+  const _CompanionReply(this.text);
+  final String text;
+
+  @override
+  State<_CompanionReply> createState() => _CompanionReplyState();
+}
+
+class _CompanionReplyState extends State<_CompanionReply> {
+  final scroll = ScrollController(keepScrollOffset: false);
+  Timer? pause;
+
+  void restart() {
+    pause?.cancel();
+    if (!scroll.hasClients) return;
+    scroll.jumpTo(0);
+    if (scroll.position.maxScrollExtent <= 0) return;
+    pause = Timer(const Duration(milliseconds: 800), () async {
+      if (!scroll.hasClients) return;
+      final distance = scroll.position.maxScrollExtent;
+      if (distance <= 0) return;
+      final current = pause;
+      await scroll.animateTo(
+        distance,
+        duration: Duration(milliseconds: (distance * 1000 / 30).ceil()),
+        curve: Curves.linear,
+      );
+      if (mounted && current == pause) {
+        pause = Timer(const Duration(seconds: 1), restart);
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(_CompanionReply oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) restart();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    pause?.cancel();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: Semantics(
+      liveRegion: true,
+      child: Container(
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: const ShapeDecoration(
+          shape: StadiumBorder(),
+          color: Color(0xee242335),
+        ),
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) {
+            restart();
+            return true;
+          },
+          child: SingleChildScrollView(
+            controller: scroll,
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            child: Text(
+              widget.text,
+              maxLines: 1,
+              softWrap: false,
+              style: const TextStyle(fontSize: 14, color: Colors.white),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _CatIcon extends CustomPainter {

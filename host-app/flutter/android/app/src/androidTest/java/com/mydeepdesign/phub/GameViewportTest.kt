@@ -2,6 +2,7 @@ package com.mydeepdesign.phub
 
 import android.graphics.Bitmap
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.View.MeasureSpec
 import android.widget.Button
 import android.widget.FrameLayout
@@ -121,6 +122,67 @@ class GameViewportTest {
         }
     }
 
+    @Test fun flutterReplyReplacesAndClearsWithoutCoveringGameInput() {
+        org.junit.Assume.assumeTrue(BuildConfig.RUNTIME_OVERLAY)
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val automation = instrument.uiAutomation
+        fun AccessibilityNodeInfo.shows(label: String): Boolean {
+            if (isVisibleToUser && (text?.contains(label) == true || contentDescription?.contains(label) == true)) return true
+            return (0 until childCount).any { getChild(it)?.shows(label) == true }
+        }
+        fun awaitText(text: String, present: Boolean) {
+            repeat(100) {
+                val root = automation.rootInActiveWindow
+                if (root != null && root.packageName == instrument.targetContext.packageName &&
+                    root.shows(text) == present) return
+                android.os.SystemClock.sleep(100)
+            }
+            fail("Flutter reply visibility did not become $present")
+        }
+        launchRuntimeFixture().use { scenario ->
+            lateinit var slot: CompanionReplySlot
+            var taps = 0
+            scenario.onActivity { host ->
+                val theme = HostTheme(host)
+                val page = FrameLayout(host).apply {
+                    setBackgroundColor(0xfff2f2f7.toInt())
+                    setOnClickListener { taps++ }
+                }
+                slot = CompanionReplySlot(host)
+                val bar = host.gameBar(theme, {}, {}) {
+                    addView(slot, companionSlot(theme))
+                    addView(host.companionButton {}.apply { isActivated = true },
+                        FrameLayout.LayoutParams(theme.dp(COMPANION_WIDTH_DP), -1))
+                }
+                page.addView(bar, FrameLayout.LayoutParams(-1, theme.dp(GAME_BAR_DP)))
+                host.installGameViewport(page)
+                slot.showReply("前面有宝箱，记得开哦！")
+            }
+            awaitText("前面有宝箱", true)
+            scenario.onActivity { host ->
+                val xy = IntArray(2)
+                slot.getLocationInWindow(xy)
+                val now = android.os.SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val e = MotionEvent.obtain(now, now, action,
+                        xy[0] + slot.width / 2f, xy[1] + slot.height / 2f, 0)
+                    host.dispatchTouchEvent(e)
+                    e.recycle()
+                }
+            }
+            // View posts performClick to the main queue after ACTION_UP.
+            instrument.waitForIdleSync()
+            scenario.onActivity {
+                assertEquals(1, taps)
+                slot.showReply("新的陪玩消息".repeat(24))
+            }
+            awaitText("新的陪玩消息", true)
+            awaitText("前面有宝箱", false)
+            scenario.onActivity { slot.showReply("") }
+            awaitText("新的陪玩消息", false)
+        }
+    }
+
     @Test fun companionStaysInBarWithoutMovingPage() {
         val instrument = InstrumentationRegistry.getInstrumentation()
         var taps = 0
@@ -135,7 +197,7 @@ class GameViewportTest {
                 val button = Button(context).apply { setOnClickListener { taps++ } }
                 page.addView(button, FrameLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(48) })
                 val theme = HostTheme(context)
-                val replyView = CompanionNotice(context)
+                val replyView = CompanionReplySlot(context)
                 val bar = context.gameBar(theme, {}, {}) { addView(replyView, companionSlot(theme)) }
                 page.addView(bar, FrameLayout.LayoutParams(-1, dp(GAME_BAR_DP)))
                 val capsule = bar.getChildAt(1)
@@ -157,8 +219,8 @@ class GameViewportTest {
                         // With the integrated overlay the buddy lives in the end capsule.
                         assertEquals(theme.dp(if (BuildConfig.RUNTIME_OVERLAY) 12 else COMPANION_WIDTH_DP + 12), replyView.left)
                         assertTrue(replyView.right <= capsule.left)
-                        assertEquals(1, replyView.maxLines)
-                        assertEquals(reply.isNotEmpty(), replyView.isShown)
+                        assertFalse(replyView.isShown)
+                        assertEquals(reply, replyView.message)
                         assertEquals(button.top, bar.bottom)
                     }
                     for (event in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {

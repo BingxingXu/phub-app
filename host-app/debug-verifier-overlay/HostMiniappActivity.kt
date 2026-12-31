@@ -1073,7 +1073,7 @@ open class HostMiniappActivity : ComponentActivity() {
                 addView(agentButton("✦", ink).apply { contentDescription = agentLabel },
                     FrameLayout.LayoutParams(dp(GAME_BAR_DP), -1).apply { marginStart = dp(8) })
             }
-            addView(CompanionNotice(this@HostMiniappActivity).apply { showReply(companionReply) },
+            addView(CompanionReplySlot(this@HostMiniappActivity).apply { showReply(companionReply) },
                 companionSlot(theme).apply {
                     if (agentLabel != null) marginStart = dp(GAME_BAR_DP + 12)
                 })

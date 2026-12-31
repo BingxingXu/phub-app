@@ -786,29 +786,27 @@ internal fun companionSlot(theme: HostTheme) = FrameLayout.LayoutParams(-1, -1).
     marginEnd = theme.dp(if (BuildConfig.RUNTIME_OVERLAY) 160 else 112)
 }
 
-internal class CompanionNotice(context: android.content.Context) : TextView(context) {
-    init {
-        setTextColor(android.graphics.Color.WHITE)
-        textSize = 14f
-        gravity = Gravity.CENTER_VERTICAL or Gravity.START
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
-        marqueeRepeatLimit = -1
-        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        val inset = (8 * resources.displayMetrics.density).toInt()
-        setPadding(inset, 0, inset, 0)
-        background = android.graphics.drawable.InsetDrawable(android.graphics.drawable.GradientDrawable().apply {
-            setColor(0xee242335.toInt())
-            cornerRadius = inset * 2f
-        }, 0, inset, 0, inset)
-        visibility = INVISIBLE
+// Layout only. Flutter renders the live region and marquee, never a native label.
+internal class CompanionReplySlot(private val host: ComponentActivity) : View(host) {
+    var message = ""
+        private set
+
+    init { visibility = INVISIBLE }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // The overlay is installed immediately after the activity content.
+        post { if (isAttachedToWindow) RuntimeOverlay.find(host)?.bindReply(this) }
+    }
+
+    override fun onDetachedFromWindow() {
+        RuntimeOverlay.find(host)?.unbindReply(this)
+        super.onDetachedFromWindow()
     }
 
     fun showReply(reply: String) {
-        isSelected = false
-        text = reply
-        visibility = if (reply.isEmpty()) INVISIBLE else VISIBLE
-        isSelected = reply.isNotEmpty()
+        message = reply
+        if (isAttachedToWindow) RuntimeOverlay.find(host)?.invalidate()
     }
 }
 

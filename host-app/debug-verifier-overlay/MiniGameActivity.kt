@@ -111,7 +111,7 @@ open class MiniGameActivity : FragmentActivity() {
     protected lateinit var gameBarView: FrameLayout
         private set
     private lateinit var headline: TextView
-    private lateinit var reply: CompanionNotice
+    private lateinit var reply: CompanionReplySlot
 
     internal fun showCompanionReply(text: String) {
         reply.showReply(text)
@@ -208,7 +208,7 @@ open class MiniGameActivity : FragmentActivity() {
                 marginStart = theme.dp(8)
             })
             addView(headline, companionSlot(theme))
-            reply = CompanionNotice(this@MiniGameActivity)
+            reply = CompanionReplySlot(this@MiniGameActivity)
             addView(reply, companionSlot(theme))
         }
         root.addView(gameBarView, FrameLayout.LayoutParams(-1, theme.dp(GAME_BAR_DP)))
