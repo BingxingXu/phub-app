@@ -261,18 +261,21 @@ final class MacReplays {
       if action == "delete" && flock(fd, LOCK_EX | LOCK_NB) != 0 { throw Failure.busy }
       defer { if action == "delete" { _ = flock(fd, LOCK_UN) } }
       guard let row = load(fd, app:app, name:name), row.handle == id else { throw Failure.unavailable }
-      if ["resume", "hide", "replay"].contains(action),
-         defaults.stringArray(forKey: hiddenKey)?.contains(row.key) == true { throw Failure.unavailable }
-      if action == "resume", row.game == nil {
+      let decision = try BundledRig.host("replayAction", [
+        "action":action, "finished":row.game != nil,
+        "hidden":defaults.stringArray(forKey:hiddenKey)?.contains(row.key) == true
+      ])
+      let next = decision["next"] as? String
+      if next == "resume" {
         return ["entryId":app.rawValue, "selection":row.key + " " + row.version]
       }
-      if ["read", "saveMemory", "replay"].contains(action), let game = row.game {
+      if next == "page" || next == "full", let game = row.game {
         var page = try BundledRig.host("replay", [
           "turns": game.steps.indices.map(game.describe), "result":game.result.text,
-          "evidence":game.evidence, "step":args["step"] as? Int ?? 0, "full":action == "replay"
+          "evidence":game.evidence, "step":args["step"] as? Int ?? 0, "full":next == "full"
         ])
         page.removeValue(forKey:"ok")
-        if action == "replay" { return page }
+        if next == "full" { return page }
         var lines = [String:String]()
         for turn in game.steps {
           for event in turn {
@@ -288,12 +291,12 @@ final class MacReplays {
       defer { lock.unlock() }
       guard !revoked else { throw Failure.unavailable }
       var hidden = Set(defaults.stringArray(forKey: hiddenKey) ?? [])
-      if action == "hide" {
+      if next == "hide" {
         hidden.insert(row.key)
         defaults.set(Array(hidden), forKey: hiddenKey)
         return [:]
       }
-      guard action == "delete", row.game != nil, unlinkat(fd, name, 0) == 0 else { throw Failure.unavailable }
+      guard next == "delete", unlinkat(fd, name, 0) == 0 else { throw Failure.unavailable }
       if hidden.remove(row.key) != nil { defaults.set(Array(hidden), forKey: hiddenKey) }
     }
     var rows = [(Int64,[String:Any])]()

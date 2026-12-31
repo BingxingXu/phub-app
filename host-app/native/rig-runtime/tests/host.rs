@@ -369,3 +369,34 @@ fn download_commit_replaces_only_the_expected_revision() {
     request["index"]["downloads"] = json!([new, new]);
     assert_eq!(core("downloadCommit", request)["ok"], false);
 }
+
+#[test]
+fn replay_actions_distinguish_hidden_visits_from_saved_archives() {
+    for (action, done, hidden, ok) in [
+        ("hide", false, false, true),
+        ("resume", false, false, true),
+        ("resume", true, false, false),
+        ("replay", true, true, false),
+        ("hide", false, true, false),
+        ("read", true, true, true),
+        ("saveMemory", false, false, false),
+        ("delete", false, false, false),
+        ("delete", true, true, true),
+        ("restore", true, true, true),
+        ("restore", false, false, false),
+    ] {
+        let out = core(
+            "replayAction",
+            json!({"action":action,"finished":done,"hidden":hidden}),
+        );
+        assert_eq!(out["ok"], ok, "{action}");
+        if ok {
+            assert_eq!(out["dropMemory"], false);
+        }
+    }
+    let del = core(
+        "replayAction",
+        json!({"action":"delete","finished":true,"also":true}),
+    );
+    assert_eq!(del["dropMemory"], true);
+}

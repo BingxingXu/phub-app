@@ -282,6 +282,22 @@ fn public_archive(v: &Value) -> Result<Value> {
         "result":caption(&v["outcome"]).unwrap_or("已完成")}),
     )
 }
+fn replay_action(v: &Value) -> Result<Value> {
+    let action = string(&v["action"])?;
+    let finished = v["finished"].as_bool().ok_or("invalid")?;
+    let hidden = v["hidden"] == true;
+    let next = match action {
+        "hide" if !hidden => "hide",
+        "restore" if hidden => "restore",
+        "resume" if !hidden && !finished => "resume",
+        "replay" if !hidden && finished => "full",
+        "read" | "saveMemory" if finished => "page",
+        "delete" if finished => "delete",
+        _ => return Err("stale_entry"),
+    };
+    Ok(json!({"next":next,"dropMemory":next=="delete" && v["also"]==true}))
+}
+
 fn replay(v: &Value) -> Result<Value> {
     if v.get("events").is_some() {
         return public_archive(v);
@@ -396,6 +412,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "marketRequest" => market_request(v),
         "marketItems" => market_items(v),
         "catalog" => catalog(v),
+        "replayAction" => replay_action(v),
         "replay" => replay(v),
         _ => Err("invalid"),
     }

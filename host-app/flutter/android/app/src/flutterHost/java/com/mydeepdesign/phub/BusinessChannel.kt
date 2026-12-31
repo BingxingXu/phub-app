@@ -206,9 +206,12 @@ internal class BusinessChannel(
         if (action != "list") {
             val row = archive.replays().singleOrNull { it.game == args["id"] } ?: throw BusinessFailure("stale_entry")
             if (!sameOwner()) throw BusinessFailure("account_changed")
-            when (action) {
-                "delete" -> archive.deleteReplay(row.game, args["also"] == true)
-                "read" -> {
+            val plan = HostCore.call("replayAction", org.json.JSONObject().put("action", action)
+                .put("finished", true).put("also", args["also"] == true))
+            when (plan.getString("next")) {
+                "delete" -> archive.deleteReplay(row.game, plan.getBoolean("dropMemory"))
+                "page" -> {
+                    if (action != "read") throw BusinessFailure("invalid")
                     val page = HostCore.call("replay", org.json.JSONObject().put("events", row.steps)
                         .put("outcome", row.result).put("step", args["step"]))
                     val evidence = page.getJSONArray("evidence")
