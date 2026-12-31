@@ -8,7 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One Rig agent per turn. The native provider keeps the role prompt, approved
+ * Standalone miniapp sheets only. The native provider keeps the role prompt, approved
  * experiences, credentials, model choice and prior messages on the host.
  * Only the current prompt, optional JPEG and generated text cross the Rust ABI.
  */

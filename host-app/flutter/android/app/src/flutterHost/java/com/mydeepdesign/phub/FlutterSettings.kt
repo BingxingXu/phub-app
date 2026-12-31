@@ -168,14 +168,37 @@ internal class FlutterSettings(
                     "profile.lexicon" -> {
                         val store = HostLexiconStore(activity, owner.local)
                         var badRow: Int? = null
+                        val access = CompanionAccess(owner.local)
+                        val choices = activity.getSharedPreferences(COMPANION_PREFS, 0)
+                        val roles = savedRoleCards(activity, owner.local).map { it.id }
+                        val games = HostCatalog(activity, owner).read().filter {
+                            it.kind == HostAppKind.GAME && it.source != HostCatalog.Source.PREVIEW && it.available
+                        }.distinctBy { it.appId }.associateBy { it.handle(owner) }
+                        checkOwner()
                         when (action) {
+                            "setCompanionAllowed" -> access.setAllowed(choices, args.boolean("allowed"))
+                            "selectCompanion" -> {
+                                val id = args.string("id")
+                                val app = if (args.containsKey("entryId")) games[args.string("entryId")]
+                                    ?: throw BusinessFailure("invalid") else null
+                                require(id in roles || (app != null && id.isEmpty()))
+                                val key = if (app == null) access.defaultRole else access.key(app.appId)
+                                check(choices.edit().putString(key, id.ifEmpty { null }).commit())
+                            }
                             "set" -> store.setEnabled(args.boolean("enabled"))
                             "import" -> try { store.install(requireNotNull(uri)) }
                                 catch (e: LexiconCsv.BadRow) { badRow = e.number }
                             "remove" -> store.remove()
                             else -> require(action == "read")
                         }
-                        mapOf("enabled" to store.enabled(), "count" to store.keywordCount(), "badRow" to badRow)
+                        mapOf("enabled" to store.enabled(), "count" to store.keywordCount(), "badRow" to badRow,
+                            "companionAllowed" to access.allowed(access.revision(choices)),
+                            "companionRoleIds" to roles, "companionDefault" to true,
+                            "companionRole" to access.preferred(null, choices.getString(access.defaultRole, null), roles),
+                            "companionApps" to games.map { (entryId, game) ->
+                                val roleId = choices.getString(access.key(game.appId), null)?.takeIf { it in roles }
+                                mapOf("entryId" to entryId, "title" to game.title, "roleId" to roleId.orEmpty())
+                            })
                     }
                     "profile.network" -> networkSettings(activity, action, args)
                     "profile.api" -> api(action, args)

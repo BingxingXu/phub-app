@@ -10,6 +10,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def run(engine, folder):
+    from fixture import stage_editor
+    engine = stage_editor(engine, folder)
     shutil.copyfile(HERE.parents[3] / "sdk/godot/phub.gd", folder / "phub.gd")
     shutil.copyfile(HERE / "PhubGame.gd", folder / "PhubGame.gd")
     (folder / "project.godot").write_text('''config_version=5
@@ -27,6 +29,9 @@ script = ExtResource("1")
     (folder / "test.gd").write_text('''extends Node
 
 func _ready():
+    if Engine.has_singleton("PhubGame") or not ClassDB.class_exists("PhubRig"):
+        get_tree().quit(20)
+        return
     Phub.agent_result.connect(result)
     if not Phub.publish_state({"room":"garden"}):
         get_tree().quit(21)
@@ -44,7 +49,8 @@ func result(id, status):
 ''')
     harness = folder / "TurnTests"
     subprocess.run(["xcrun", "clang++", "-std=c++17", "-fobjc-arc", "-framework",
-                    "Foundation", HERE / "TurnTests.mm", "-o", harness], check=True)
+                    "Foundation", "-L", folder / "Resources", "-lPHubRig",
+                    "-Wl,-rpath,@executable_path/Resources", HERE / "TurnTests.mm", "-o", harness], check=True)
     reader, writer = os.pipe()
     os.set_blocking(reader, False)
     os.set_blocking(writer, False)

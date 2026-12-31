@@ -44,7 +44,6 @@ if [[ ${1:-false} == true ]]; then
   codesign --force --sign - --entitlements native/inherit.plist "$helper"
 fi
 if [[ ${PHUB_WEB:-0} == 1 ]]; then bash native/web/embed.sh "$app"; fi
-if [[ ${PHUB_GODOT:-0} == 1 ]]; then bash native/godot/embed.sh "$app"; fi
 python3 native/distribution/review.py services "$app/Contents/Resources"
 service="$app/Contents/Helpers/PHubService"
 xcrun swiftc -O -module-cache-path build/native/swift-modules -target arm64-apple-macos12.0 -framework JavaScriptCore \
@@ -68,6 +67,7 @@ elif [[ -n ${PHUB_CLIENT_PLIST:-} || ${PHUB_VIDEO_PREP:-} == YES ]]; then
   MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-12.0} PHUB_RIG_CLOUD_ONLY=1 \
     bash ../native/rig-runtime/macos.sh "$app"
 fi
+if [[ ${PHUB_GODOT:-0} == 1 ]]; then bash native/godot/embed.sh "$app"; fi
 codesign --force --sign - --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"
 if [[ -d "build/PHub Desktop.app" ]]; then mv "build/PHub Desktop.app" "$stage/previous.app"; fi

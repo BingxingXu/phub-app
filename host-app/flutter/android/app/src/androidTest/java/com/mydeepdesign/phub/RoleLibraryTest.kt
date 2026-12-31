@@ -43,6 +43,32 @@ class RoleLibraryTest {
         }
     }
 
+    @Test fun editsAndPrivateScenesStayInTheSelectedAccount() {
+        val owner = UUID.randomUUID().toString()
+        val profiles = context.getSharedPreferences("home_role_profiles", 0)
+        val library = RoleLibrary(context, owner)
+        val card = HostCharacter("saved", "本机伙伴", "描述", "原设", "私人开场", "natural", true,
+            scenario = "私人场景", scenarioEdit = "私人修改")
+        val key = "prompt:$owner:saved"
+        try {
+            library.keepIfMissing(card)
+            profiles.edit().putString(key, "我的设定").apply()
+            val saved = library.cards().single()
+            val home = saved.chatRoleData(rolePromptEdit(context, owner, card.id))
+            assertEquals("我的设定", home["prompt"])
+            assertEquals("原设", home["original"])
+            assertEquals("私人修改", home["scenarioEdit"])
+            val game = gameRequest(PromptRole.load(context, owner, saved), "开始")
+            assertEquals("我的设定", game.getString("override"))
+            assertEquals("原设", game.getString("persona"))
+            assertFalse(game.toString().contains("私人"))
+            assertNull(rolePromptEdit(context, "$owner-other", card.id))
+            assertTrue(RoleLibrary(context, "$owner-other").cards().isEmpty())
+        } finally {
+            profiles.edit().remove(key).also { library.remove(it, card.id) }.apply()
+        }
+    }
+
     @Test fun ownedPortraitUsesBearerAndKeepsLocalSettingsOnUpdate() {
         val photo = "private picture".toByteArray()
         val hash = HostServicePolicy.sha256Hex(photo)

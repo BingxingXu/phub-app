@@ -230,15 +230,20 @@ internal class MiniGameEvents(private val engine: String) {
 internal class MiniGameFeedback(private val local: (String) -> Unit, private val cloud: (String) -> Unit) {
     var enabled = false
 
-    fun accept(state: JSONObject) {
-        if (state.has("publicStateVersion")) return
+    fun showProgress(state: JSONObject): String? {
+        if (state.has("publicStateVersion")) return null
         val end = state.opt("phase") == "end"
         val note = when {
-            state.opt("phase") == "menu" -> return local("")
+            state.opt("phase") == "menu" -> { local(""); return null }
             state.has("score") -> (if (end) "本局得分 " else "得分 ") + state.getInt("score")
-            else -> state.getString("summary").takeIf { it.isNotBlank() } ?: return
+            else -> state.getString("summary").takeIf { it.isNotBlank() } ?: return null
         }
         local(note)
+        return note
+    }
+
+    fun accept(state: JSONObject) {
+        val note = showProgress(state) ?: return
         if (!enabled) return
         try {
             val fact = JSONObject().put("公开事件", note)

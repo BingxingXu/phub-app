@@ -22,28 +22,15 @@ if CommandLine.arguments.contains("--cloud-only") {
 try testFrames()
 let rig = MacRig()
 guard rig.available && rig.localReady else { exit(1) }
-var rejectedUpload = false
-rig.send(prompt: "图片", context: [], role: "phub.builtin.xiaopi", persona: "你是小皮。",
-         image: Data([0xff, 0xd8]), token: "invalid", origin: URL(string: "https://example.invalid"),
-         delta: { _ in exit(20) }) { result in
-    guard case .failure(let failure) = result, failure.code == "unavailable" else { exit(21) }
-    rejectedUpload = true
-}
-guard rejectedUpload else { exit(22) }
-
-var cancellations = 0
-rig.send(prompt: "请写一段故事。", context: [], role: "phub.builtin.xiaopi", persona: "你是小皮。",
-         token: nil, origin: nil, delta: { _ in exit(2) }) { result in
-    guard case .failure(let failure) = result, failure.code == "cancelled" else { exit(3) }
-    cancellations += 1
-}
-rig.cancel()
-
-var streamed = ""
-rig.send(prompt: "只用数字回答，七加五等于几？", context: [], role: "phub.builtin.xiaopi", persona: "你是小皮。",
-         token: nil, origin: nil, delta: { streamed += $0 }) { result in
-    guard case .success(let text) = result, text == "12", text == streamed, cancellations == 1 else { exit(4) }
-    print("MacRig local stream and cancellation passed")
+guard rig.chatAvailable,
+      let url = Bundle.main.privateFrameworksURL?.appendingPathComponent("libPHubLlama.dylib"),
+      let library = dlopen(url.path, RTLD_NOW | RTLD_LOCAL),
+      let symbol = dlsym(library, "phub_llama_v2") else { exit(20) }
+let api = unsafeBitCast(symbol, to: (@convention(c) () -> UnsafeRawPointer?).self)
+guard api() != nil, let weight = rig.selectedWeight() else { exit(21) }
+weight.modelAccess(image: false) { result in
+    guard let access = try? result.get(), access == ["path":weight.file!.path, "profile":weight.profile] else { exit(22) }
+    print("PASS bundled llama.cpp ABI and verified GGUF path")
     testScore()
 }
 

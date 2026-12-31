@@ -108,14 +108,9 @@ class _EditorState extends State<_Editor> {
         }
       }
       if (widget.imported case final fields?) {
-        for (final key in fields.keys) {
-          if (key != 'scenario' || initial.containsKey(key)) {
-            initial[key] = fields[key];
-          }
-        }
-        if (!initial.containsKey('scenario') && fields['scenario'] != '') {
-          initial['prompt'] = "${fields['prompt']}\n${fields['scenario']}";
-        }
+        // Imported scenes belong to chat only. Never persist them as part
+        // of the persona shared with games.
+        initial.addAll(fields);
       }
       data = initial;
       name.text = initial['name'];
@@ -186,7 +181,7 @@ class _EditorState extends State<_Editor> {
         if (action == 'save') ...{
           'name': name.text.trim(),
           'prompt': prompt.text.trim(),
-          if (value.containsKey('scenario')) 'scenario': scenario.text.trim(),
+          'scenario': scenario.text.trim(),
           'greeting': greeting.text.trim(),
           if (api.b.supports('seatRoles'))
             if (value['seatApps'] case final List tables)
@@ -478,35 +473,33 @@ class _EditorState extends State<_Editor> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  if (value.containsKey('scenario')) ...[
-                    TextField(
-                      controller: scenario,
-                      key: const ValueKey('role-scenario'),
-                      minLines: 2,
-                      maxLines: 6,
-                      maxLength: 2000,
-                      decoration: InputDecoration(
-                        labelText: context.tr('场景'),
-                        hintText: context.tr('对话发生的地点、时间或既定情境（可选）'),
-                        helperText:
-                            (value['originalScenario'] as String? ?? '').isEmpty
-                            ? null
-                            : context.tr('留空时使用角色原场景'),
-                        suffixIcon:
-                            (value['originalScenario'] as String? ?? '').isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: context.tr('恢复原场景'),
-                                onPressed: () =>
-                                    scenario.text = value['originalScenario'],
-                                icon: const Icon(
-                                  CupertinoIcons.arrow_counterclockwise,
-                                ),
+                  TextField(
+                    controller: scenario,
+                    key: const ValueKey('role-scenario'),
+                    minLines: 2,
+                    maxLines: 6,
+                    maxLength: 2000,
+                    decoration: InputDecoration(
+                      labelText: context.tr('场景'),
+                      hintText: context.tr('对话发生的地点、时间或既定情境（可选）'),
+                      helperText:
+                          (value['originalScenario'] as String? ?? '').isEmpty
+                          ? null
+                          : context.tr('留空时使用角色原场景'),
+                      suffixIcon:
+                          (value['originalScenario'] as String? ?? '').isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: context.tr('恢复原场景'),
+                              onPressed: () =>
+                                  scenario.text = value['originalScenario'],
+                              icon: const Icon(
+                                CupertinoIcons.arrow_counterclockwise,
                               ),
-                      ),
+                            ),
                     ),
-                    const SizedBox(height: 10),
-                  ],
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: greeting,
                     minLines: 1,

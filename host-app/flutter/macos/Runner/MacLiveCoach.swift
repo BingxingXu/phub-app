@@ -2,26 +2,12 @@ import Foundation
 import AVFoundation
 import Darwin
 
-// Load only the signed runtime at the fixed path in the app bundle. The
-// library stays open as long as any session can hold a function pointer.
-enum BundledRig {
-  typealias Step = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int) -> Int
+extension BundledRig {
   typealias Exchange = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int,
                                        UnsafeMutablePointer<UInt8>?, Int) -> Int
   typealias Run = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?, Exchange,
                                   UnsafeMutablePointer<UInt8>?, Int) -> Int
 
-  private static let library: UnsafeMutableRawPointer? = {
-    #if PHUB_COACH_TEST
-      let binary = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("libPHubRig.dylib")
-    #elseif os(iOS)
-      let binary = Bundle.main.privateFrameworksURL?.appendingPathComponent("PHubRig.framework/PHubRig")
-    #else
-      let binary = Bundle.main.privateFrameworksURL?.appendingPathComponent("libPHubRig.dylib")
-    #endif
-    guard let binary else { return nil }
-    return dlopen(binary.path, RTLD_LOCAL | RTLD_NOW | RTLD_FIRST)
-  }()
   static let step: Step? = {
     guard let library, let symbol = dlsym(library, "phub_rig_coach") else { return nil }
     return unsafeBitCast(symbol, to: Step.self)

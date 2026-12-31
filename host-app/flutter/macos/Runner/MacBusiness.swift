@@ -2,20 +2,15 @@ import Cocoa
 import CryptoKit
 import FlutterMacOS
 
-private final class ChatTurn {
+private final class ScoreTurn {
   let request: String
   let scope: String
-  let role: String
-  let thread: String?
   let reply: FlutterResult
-  var search: RigSearch?
   var scoreRead: MacScoreRead?
 
-  init(_ request: String, scope: String, role: String, thread: String?, reply: @escaping FlutterResult) {
+  init(_ request: String, scope: String, reply: @escaping FlutterResult) {
     self.request = request
     self.scope = scope
-    self.role = role
-    self.thread = thread
     self.reply = reply
   }
 }
@@ -66,7 +61,7 @@ final class MacBusiness {
     importedProcesses.removeAll()
   }
   private var scope = UUID().uuidString
-  private var active: ChatTurn?
+  private var active: ScoreTurn?
   private var recent = Set<String>()
   private lazy var store = MacConversations(account: account)
 
@@ -89,7 +84,7 @@ final class MacBusiness {
     channel = FlutterMethodChannel(name: "phub/business/v1", binaryMessenger: messenger)
     tasks = FlutterMethodChannel(name: "phub/macos-runtime/v1", binaryMessenger: messenger)
     let accountClient = auth
-    rigAgent = RigAgentChannel(messenger,auth) { [weak accountClient] in
+    rigAgent = RigAgentChannel(auth) { [weak accountClient] in
       guard let accountClient else { return nil }
       let key = accountClient.session.map { MacConversations.hash((accountClient.release?.absoluteString ?? "") + "|" + $0.id) } ?? "guest"
       return MacConversations.hash(key)
@@ -109,28 +104,14 @@ final class MacBusiness {
     }
     runtime.companionEngine = { [weak self] in self?.engine }
     runtime.startCompanion = { [weak self] request, reply in
-      guard let self, request.engine == self.engine else { return nil }
-      let model = MacRig()
+      guard let self, request.engine == self.engine, self.store.owns(self.account),
+            let permit = self.store.companionPermit, permit == request.permit else { return nil }
       let identity = self.scope
       let selected = self.store.preferences.cloudModel
-      func start(_ model: MacRig, _ access: MacAccount.ChatAccess?, _ custom: HostCustomModel?) {
-        guard self.scope == identity, self.engine == request.engine else { return reply(nil) }
-        model.send(prompt: request.prompt, context: [], role: request.role, persona: request.persona,
-                   token: access?.key, origin: access?.base, cloudModel: access?.model, custom: custom,
-                   delta: { _ in }) { result in
-          reply(self.scope == identity && self.engine == request.engine ? try? result.get() : nil)
-        }
-      }
-      if request.engine == "cloud", self.cloud {
-        self.auth.chatAccess(model: selected) { [weak model] result in
-          guard let model, self.scope == identity, self.store.preferences.cloudModel == selected,
-                let access = try? result.get() else { return reply(nil) }
-          start(model, access, nil)
-        }
-      } else if request.engine == "custom", let endpoint = HostCustomModel.read(self.account) {
-        start(model, nil, endpoint)
-      } else { return nil }
-      return { model.cancel() }
+      return CompanionProvider.start(request,auth:self.auth,owner:self.account,selected:selected,current:{ [weak self] in
+        guard let self else { return false }
+        return self.scope == identity && self.store.owns(self.account) && self.store.companionPermit == permit && self.engine == request.engine && self.store.preferences.cloudModel == selected
+      },reply:reply)
     }
     runtime.gameBackground = RigSearch.game
     runtime.gameWeight = { [weak self] in self?.rig.selectedWeight()?.id }
@@ -158,12 +139,12 @@ final class MacBusiness {
       catch let failure as BusinessError { reply(self.error(failure.code)) }
       catch let failure as GuestInputError { reply(self.error(failure.rawValue)) }
       catch let failure as ChatVoiceError { reply(self.error(failure.rawValue)) }
-      catch is MacConversations.InvalidThread { reply(self.error("invalid")) }
       catch { reply(self.error("failed")) }
     }
   }
 
   deinit {
+    rigAgent.reset()
     stopImports()
     scanner.stop()
     #if DEBUG
@@ -179,7 +160,6 @@ final class MacBusiness {
     devices?.close()
     tasks.setMethodCallHandler(nil)
     channel.setMethodCallHandler(nil)
-    active?.search?.cancel()
     rig.cancel()
     speech.stop()
   }
@@ -220,7 +200,6 @@ final class MacBusiness {
     guard let old = active else { return }
     active = nil
     if let grant = old.scoreRead { services?.release(grant) }
-    old.search?.cancel()
     rig.cancel()
     old.reply(error(reason))
   }
@@ -245,19 +224,19 @@ final class MacBusiness {
       capabilities += ["apps.scan", "scanFrames"]
       if scanner.canResume(auth.session?.id) { capabilities.append("scanResume") }
     }
-    if rig.remoteAvailable { capabilities.append("profile.model") }
+    if rig.chatAvailable || rig.remoteAvailable { capabilities.append("profile.model") }
     let custom = rig.remoteAvailable ? HostCustomModel.read(account) : nil
     if rig.remoteAvailable { capabilities.append("profile.api") }
-    if rig.available { capabilities.append("modelInstall") }
+    if rig.chatAvailable { capabilities.append("modelInstall") }
     if rig.supportsVision && rig.selectedWeight()?.vision != nil && !rig.visionReady { capabilities.append("visionInstall") }
-    if rig.remoteAvailable { capabilities.append("pickChatImage") }
+    if rig.chatAvailable || rig.remoteAvailable { capabilities.append("pickChatImage") }
     return [
       "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
       "scope": scope, "storageKey": MacConversations.hash(account), "name": auth.session?.name ?? "访客",
       "signedIn": auth.session != nil, "roles": store.roleSummaries,
       "customReady": custom != nil,
       "model": engine == "custom" ? (custom?.model ?? "自定义 API") : engine == "cloud" ? (store.preferences.cloudModel ?? "PHub 云端") : (rig.selectedWeight()?.displayName ?? "未安装本地模型"),
-      "localReady": rig.localReady, "cloudReady": cloud, "engine": engine,
+      "localReady": rig.chatAvailable && rig.selectedWeight()?.file != nil, "cloudReady": cloud, "engine": engine,
       "voice": store.preferences.voice, "appearance": HostPreferences.value("profile.appearance"),
       "language": HostPreferences.value("profile.language"),
       "capabilities": capabilities + HostPreferences.capabilities
@@ -491,7 +470,7 @@ final class MacBusiness {
         var modelArgs = args
         var local: [String: Any] = [:]
         #if canImport(PHubSpeech)
-        if rig.available {
+        if rig.chatAvailable {
           local = try ModelDownload.settings(args, vision: rig.supportsVision, canStart: foreground && active == nil && !rig.installing && !benchmark.busy, protected: engine == "local" ? rig.selectedWeight()?.id : nil)
           if let action = args["action"] as? String, ["download", "cancel", "refresh", "delete"].contains(action) {
             modelArgs["action"] = "read"
@@ -505,7 +484,7 @@ final class MacBusiness {
         if args["action"] as? String == "select" {
           guard foreground, active == nil, !rig.installing, local["working"] as? Bool != true
           else { throw BusinessError("busy") }
-          guard rig.available, let item = HostWeight.find(args["id"] as? String), item.file != nil
+          guard rig.chatAvailable, let item = HostWeight.find(args["id"] as? String), item.file != nil
           else { throw BusinessError("invalid") }
           services?.revokeReader()
           try store.update { $0.engine = "local"; $0.localModel = item.id }
@@ -517,7 +496,7 @@ final class MacBusiness {
         if args["action"] as? String == "delete" { runtime.refreshGameWeight() }
         if engine == "local" && args["action"] as? String != "cloud" { local["local"] = rig.selectedWeight()?.id }
         guard cloud else {
-          guard rig.remoteAvailable, modelArgs["action"] as? String == "read" else { throw BusinessError("unauthorized") }
+          guard rig.chatAvailable || rig.remoteAvailable, modelArgs["action"] as? String == "read" else { throw BusinessError("unauthorized") }
           local["engine"] = engine
           local["cloud"] = false
           return reply(local)
@@ -554,6 +533,10 @@ final class MacBusiness {
         })
       }
       if args["page"] as? String == "profile.lexicon" {
+        guard store.owns(account) else { throw BusinessError("account_changed") }
+        if args["action"] as? String == "setCompanionAllowed" {
+          return reply(try store.setCompanionAllowed(args) { runtime.refreshCompanionAccess() })
+        }
         let apps = market.included(.companion)
         if args["action"] as? String == "selectCompanion" { return reply(try store.selectCompanion(args, apps: apps)) }
         guard let action = args["action"] as? String else { throw GuestInputError.invalid }
@@ -566,7 +549,7 @@ final class MacBusiness {
             guard self?.scope == identity else { return reply(FlutterError(code: "account_changed", message: nil, details: nil)) }
             if let error { return reply(FlutterError(code: error, message: nil, details: nil)) }
             let choices = self?.store.companionApps(apps) ?? []
-            var value: [String: Any] = ["enabled": enabled, "companionApps":choices]
+            var value: [String: Any] = ["enabled": enabled, "companionApps":choices, "companionAllowed":self?.store.companionAllowed ?? false]
             if choices.count == 1 { value["companionRole"] = choices[0]["roleId"] }
             if let csv { value["csv"] = FlutterStandardTypedData(bytes: csv) }
             reply(value)
@@ -794,7 +777,7 @@ final class MacBusiness {
       #if canImport(PHubSpeech)
       guard !ModelDownload.busy else { throw BusinessError("busy") }
       #endif
-      guard rig.available else { throw BusinessError("unavailable") }
+      guard rig.chatAvailable else { throw BusinessError("unavailable") }
       guard active == nil else { throw BusinessError("busy") }
       let weight = try HostWeight.importTarget(args["id"], vision: call.method == "installVision", fallback: rig.selectedWeight())
       rig.install(weight) { [weak self] result in
@@ -813,14 +796,14 @@ final class MacBusiness {
     case "shareText":
       guard foreground, let view = window?.contentView else { throw BusinessError("foreground_required") }
       guard active == nil, window?.attachedSheet == nil else { throw BusinessError("busy") }
-      guard let author = args["author"] as? String else { throw BusinessError("invalid") }
-      let message = try store.storedMessage(args, author: author)
+      guard let author = args["author"] as? String, ["user", "assistant"].contains(author) else { throw BusinessError("invalid") }
+      let message = try store.outputText(args)
       let point = view.convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
       let anchor = view.bounds.contains(point) ? point : NSPoint(x: view.bounds.midX, y: view.bounds.midY)
       NSSharingServicePicker(items: [message]).show(relativeTo: NSRect(origin: anchor, size: NSSize(width: 1, height: 1)), of: view, preferredEdge: .minY)
       reply(true)
-    case "replayVoice":
-      try speech.replay(args, store: store, foreground: foreground, busy: active != nil || window?.attachedSheet != nil) {
+    case "speakText":
+      try speech.speakText(args, store: store, foreground: foreground, busy: active != nil || window?.attachedSheet != nil) {
         switch $0 {
         case let .success(finished): reply(finished)
         case let .failure(error): reply(FlutterError(code: error.rawValue, message: nil, details: nil))
@@ -830,161 +813,77 @@ final class MacBusiness {
       guard let request = args["requestId"] as? String else { throw BusinessError("invalid") }
       if request == active?.request { cancel() }
       reply(true)
-    case "allConversations":
-      reply(store.allConversations())
-    case "restoreConversation", "discardConversation":
-      guard active == nil else { throw BusinessError("busy") }
-      speech.stop()
-      reply(try store.changeArchive(args, restore: call.method == "restoreConversation"))
-    case "conversations":
-      let read = store.summaryReader(store.roles)
-      DispatchQueue.global(qos: .userInitiated).async {
-        let rows = read()
-        DispatchQueue.main.async { finish(.success(rows)) }
-      }
     case "discardChatImage":
       guard let token = args["token"] as? String else { throw GuestInputError.invalid }
       store.discardChatImage(token)
       return reply(true)
-    case "newThread", "history", "clear", "send", "pickChatImage", "chatImage":
+    case "roleData", "modelAccess", "privateCommand", "pickChatImage":
       guard let role = store.roles.first(where: { $0.id == args["role"] as? String }) else {
         throw BusinessError("invalid")
       }
-      if call.method == "newThread" {
-        guard args["thread"] == nil else { throw BusinessError("invalid") }
-        speech.stop()
-        return reply(try store.newThread(role.id))
+      guard args["thread"] == nil else { throw GuestInputError.invalid }
+      if call.method == "roleData" {
+        return reply(try store.channelRoleData(args, role: role,
+            owner: account, signedIn: auth.session != nil))
       }
-      let thread = try store.resolveThread(role.id, args["thread"])
-      if call.method == "chatImage" {
-        return reply(FlutterStandardTypedData(bytes: try store.storedChatImage(args, role: role.id, thread: thread)))
+      if call.method == "modelAccess" {
+        if engine == "local", active != nil || rig.installing || benchmark.busy { throw BusinessError("busy") }
+        return try store.channelModelAccess(args, role: role.id, owner: account, auth: auth,
+            available: rig.remoteAvailable, weight: rig.chatAvailable ? rig.selectedWeight() : nil,
+            vision: rig.supportsVision, current: current, reply: reply)
       }
       if call.method == "pickChatImage" {
         let source = engine
-        guard foreground, active == nil, rig.remoteAvailable else { throw GuestInputError.unavailable }
+        guard foreground, active == nil, rig.chatAvailable || rig.remoteAvailable else { throw GuestInputError.unavailable }
         let identity = scope
         return chooseImage { [self] url in
           guard url != nil else { return reply([:]) }
           MacAccount.rolePhoto(url, chat: true) { [self] data in
             guard self.scope == identity, active == nil, engine == source, let data,
-                  let token = try? store.selectChatImage(role.id, thread: thread, jpeg: data)
+                  let token = try? store.selectChatImage(role.id, jpeg: data)
               else { return reply(FlutterError(code: "invalid", message: nil, details: nil)) }
             reply(["token": token, "bytes": FlutterStandardTypedData(bytes: data)])
           }
         }
       }
-      if call.method == "history" {
-        reply(try store.history(role.id, thread: thread, limit: args["limit"] as? Int ?? 200))
-      } else if call.method == "clear" {
-        speech.stop()
-        if active?.role == role.id && active?.thread == thread { cancel() }
-        try store.clear(role.id, thread: thread)
-        reply(true)
-      } else { try send(args, role: role, thread: thread, reply: reply) }
+      try privateCommand(args, role: role, reply: reply)
     default:
       reply(FlutterMethodNotImplemented)
     }
   }
 
-  private func send(_ args: [String: Any], role: MacRole, thread: String?, reply: @escaping FlutterResult) throws {
+  private func privateCommand(_ args: [String:Any], role: MacRole, reply: @escaping FlutterResult) throws {
     guard active == nil, !benchmark.busy else { throw BusinessError("busy") }
-    guard let request = args["requestId"] as? String, !request.isEmpty, request.utf8.count <= 128,
-          let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !text.isEmpty, text.unicodeScalars.count <= 2000, !recent.contains(request) else { throw BusinessError("invalid") }
-    speech.stop()
-    let autoVoice = foreground && store.preferences.voice && args["externalSpeech"] as? Bool != true ? speech.generation : nil
-    let hosted = engine == "cloud"
-    let custom = engine == "custom" ? HostCustomModel.read(account) : nil
-    let remote = engine != "local"
-    let scoreTurn = ReviewedCounter.isPrivate(text)
-    let counter = ReviewedCounter.all.first { $0.command == text }
-    if scoreTurn && counter == nil { throw BusinessError("unavailable") }
-    let image = try store.attachment(args, role: role.id, thread: thread)
-    if image != nil && scoreTurn { throw BusinessError("invalid") }
-    if image != nil && !remote && !rig.visionReady { throw BusinessError("vision_missing") }
-    let scene: String
-    if scoreTurn { scene = "" }
-    else if remote && auth.session == nil { scene = try MacConversations.scene(args) }
-    else { scene = try store.chatScene(args, role:role.id) }
-    if scoreTurn && (remote || role.id != MacRole.xiaopi.id) { throw BusinessError("score_local_only") }
-    if hosted {
-      guard cloud else { throw BusinessError("unauthorized") }
-      guard !role.id.hasPrefix("local:") else { throw BusinessError("unavailable") }
-    } else if remote {
-      guard custom != nil else { throw BusinessError("unavailable") }
-    } else if !rig.localReady { throw BusinessError("model_missing") }
-    // Score queries never receive conversational history and never enter
-    // future local or hosted prompts, even when the model changes later.
-    let context = scoreTurn ? [] : try store.history(role.id, thread: thread, limit: 12)
-    let turn = ChatTurn(request, scope: scope, role: role.id, thread: thread, reply: reply)
-    if scoreTurn {
-      guard services?.counter.command == text, let grant = services?.claim(role: role.id, local: !remote, onRevoke: { [weak self, weak turn] in
-        guard let self = self, let turn = turn, self.active === turn else { return }
-        self.cancel(reason: self.scope == turn.scope ? "cancelled" : "account_changed")
-      }) else { throw BusinessError("score_grant_required") }
-      turn.scoreRead = grant
-    }
+    guard let request = args["requestId"] as? String, (1...128).contains(request.utf8.count),
+          !recent.contains(request), args["attachment"] == nil, args["hasImage"] as? Bool != true,
+          let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      else { throw BusinessError("invalid") }
+    guard let counter = ReviewedCounter.all.first(where: { $0.command == text }) else { throw BusinessError("unavailable") }
+    guard engine == "local", role.id == MacRole.xiaopi.id else { throw BusinessError("score_local_only") }
+    guard rig.localReady else { throw BusinessError("model_missing") }
+    let turn = ScoreTurn(request, scope: scope, reply: reply)
+    guard services?.counter.command == text, let grant = services?.claim(role: role.id, local: true, onRevoke: { [weak self, weak turn] in
+      guard let self, let turn, self.active === turn else { return }
+      self.cancel(reason: self.scope == turn.scope ? "cancelled" : "account_changed")
+    }) else { throw BusinessError("score_grant_required") }
+    turn.scoreRead = grant
     active = turn
     if recent.count >= 1024 { recent.removeAll() }
     recent.insert(request)
-
-    let complete: (Result<String, BusinessError>) -> Void = { [weak self] result in
-      guard let self = self, self.active === turn, self.scope == turn.scope else { return }
+    rig.send(prompt: text, context: [], role: role.id, persona: "", token: nil, origin: nil,
+             scoreRead: grant.read, delta: { _ in }) { [weak self] result in
+      guard let self, self.active === turn, self.scope == turn.scope else { return }
       self.active = nil
-      defer { if let grant = turn.scoreRead { self.services?.release(grant) } }
+      defer { self.services?.release(grant) }
       switch result {
-      case let .failure(failure):
-        if hosted && failure.code == "model_auth" { self.auth.invalidateModelCredentials() }
-        reply(self.error(failure.code))
+      case let .failure(failure): reply(self.error(failure.code))
       case let .success(answer):
-        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, answer.utf8.count <= 65536 else {
-          return reply(self.error("failed"))
-        }
-        if let grant = turn.scoreRead {
-          guard let counter, grant.valid, let value = grant.value else { return reply(self.error("cancelled")) }
-          guard answer.trimmingCharacters(in: .whitespacesAndNewlines) == String(value) else {
-            return reply(self.error("failed"))
-          }
-          // Render the authoritative tool receipt, never model-invented scores.
-          return reply(["text": counter.reply.replacingOccurrences(of: "{0}", with: String(value)), "temporary": true])
-        }
-        do { try self.store.append(role.id, thread: turn.thread, question: text, answer: answer, image: image) }
-        catch is MacConversations.InvalidThread { return reply(self.error("invalid")) }
-        catch { return reply(self.error("failed")) }
-        if let token = args["attachment"] as? String { self.store.discardChatImage(token) }
-        if let autoVoice = autoVoice {
-          self.speech.automatic(answer, since: autoVoice, enabled: self.store.preferences.voice, foreground: self.foreground, identifier: role.narration ?? self.store.preferences.systemVoice, store: self.store)
-        }
-        reply(["text": answer])
+        guard grant.valid, let value = grant.value else { return reply(self.error("cancelled")) }
+        guard answer == String(value) else { return reply(self.error("failed")) }
+        reply(["text": counter.reply.replacingOccurrences(of: "{0}", with: String(value)), "temporary": true])
       }
     }
-    let start: (MacAccount.ChatAccess?) -> Void = { [weak self] access in
-      guard let self = self, self.active === turn, self.scope == turn.scope else { return }
-      let search = RigSearch(MacConversations.hash(self.account))
-      turn.search = search
-      search.chat(text) { [weak self] prompt in
-        guard let self, self.active === turn, self.scope == turn.scope else { return }
-        self.rig.send(prompt: prompt, context: context, role: role.id,
-                    persona: role.instructions(firstTurn: context.isEmpty),
-                    scene: scene, image: image,
-                    token: access?.key, origin: access?.base,
-                    cloudModel: access?.model, custom: custom, scoreRead: turn.scoreRead?.read,
-                    delta: { [weak self] piece in
-        guard let self = self, self.active === turn, self.scope == turn.scope, turn.scoreRead == nil else { return }
-        self.channel.invokeMethod("delta", arguments: ["scope": turn.scope, "requestId": request, "text": piece])
-      }, completion: complete)
-      }
-    }
-    if hosted {
-      auth.chatAccess(model: store.preferences.cloudModel) { result in
-        switch result {
-        case let .success(token): start(token)
-        case let .failure(failure): complete(.failure(failure))
-        }
-      }
-    } else { start(nil) }
   }
-
 }
 
 private extension MacBusiness {

@@ -208,16 +208,7 @@ final class RigSearch: RigJob, @unchecked Sendable {
     }
   }
 
-  func chat(_ text: String, then: @escaping (String) -> Void) {
-    guard let target = endpoint else { return then(text) }
-    DispatchQueue.global(qos: .userInitiated).async {
-      let data = self.lookup("chat", text)
-      let prompt = data + "\n" + text
-      DispatchQueue.main.async {
-        then(data.isEmpty || prompt.unicodeScalars.count > 2000 || self.endpoint != target ? text : prompt)
-      }
-    }
-  }
+  var searchURL: String { endpoint?.url.absoluteString ?? "" }
 }
 
 
@@ -724,32 +715,65 @@ final class CompanionIndex: RigJob, @unchecked Sendable {
 }
 #endif
 
-#if canImport(FlutterMacOS) || canImport(Flutter)
-#if os(macOS)
-import FlutterMacOS
-#else
-import Flutter
-#endif
+// v3 uses one serial Rust mailbox across all pages. Only request.raw is
+// supplied by a page. Scope, commands, pump results and keys stay in the host.
+private extension BundledRig {
+  typealias TaskCall = @convention(c) (UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?
+  typealias TaskFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
+  static let taskCall = library.flatMap { dlsym($0,"phub_task_call") }.map { unsafeBitCast($0,to:TaskCall.self) }
+  static let taskFree = library.flatMap { dlsym($0,"phub_task_free") }.map { unsafeBitCast($0,to:TaskFree.self) }
+  static func task(_ args: RigJob.Row) -> String? {
+    guard let taskCall, let taskFree, let bytes = try? JSONSerialization.data(withJSONObject:args),
+      let output = bytes.withUnsafeBytes({ taskCall($0.bindMemory(to:UInt8.self).baseAddress,$0.count) })
+    else { return nil }
+    defer { taskFree(output) }
+    return String(validatingUTF8:output)
+  }
+}
 
-// The request is made in the host process. Only the resulting bytes and
-// delimited SSE events cross the private Flutter channel.
-private final class RigAgentJob: RigJob, @unchecked Sendable {
+final class RigAgentJob: RigJob, @unchecked Sendable {
   private var httpStatus: Int?
   private var exceeded = false
   private(set) var failureCode = "model_failed"
+  private let download: Bool
+  init(download: Bool = false) { self.download = download; super.init() }
+
+  // These signed objects are fetched without model credentials, redirects
+  // or cookies. Restrict the original authority too, before URL normalization.
+  static func imageURL(_ raw: String) -> URL? {
+    guard raw.utf8.count <= 8192, !raw.contains("\\"),
+      raw.range(of: #"^https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com(:443)?[/?]"#,
+                options:[.regularExpression,.caseInsensitive]) != nil,
+      let parts = URLComponents(string: raw), parts.fragment == nil, parts.user == nil, parts.password == nil,
+      parts.port == nil || parts.port == 443,
+      parts.queryItems?.contains(where: { $0.name == "X-Amz-Signature" }) == true
+    else { return nil }
+    return parts.url
+  }
   override func urlSession(
     _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     httpStatus = (response as? HTTPURLResponse)?.statusCode
+    if download && response.expectedContentLength > responseLimit {
+      exceeded = true
+      completionHandler(.cancel)
+      return
+    }
     super.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: completionHandler)
   }
   override func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    failureCode = BusinessError.rigFailure(
-      status: httpStatus, network: (error as? URLError)?.code, exceeded: exceeded)
+    if download {
+      if let httpStatus, httpStatus != 200 { failureCode = "image_http_\(httpStatus)" }
+      else if exceeded { failureCode = "too_large" }
+      else { failureCode = error == nil ? "invalid_image" : "image_download" }
+    } else {
+      failureCode = BusinessError.rigFailure(
+        status: httpStatus, network: (error as? URLError)?.code, exceeded: exceeded)
+    }
     super.urlSession(session, task: task, didCompleteWithError: error)
   }
-  override var responseLimit: Int { 18 << 20 }
+  override var responseLimit: Int { (download ? 12 : 18) << 20 }
   var emit: ((String) -> Void)?
   private var offset = 0
   override func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -765,96 +789,155 @@ private final class RigAgentJob: RigJob, @unchecked Sendable {
 }
 
 final class RigAgentChannel {
-  private let wire: FlutterMethodChannel
-  private let identity: () -> String?
-  private weak var auth: MacAccount?
-  private var scopes = [String:[String:String]]()
-  private var jobs = [String:(String, RigJob)]()
-  private let closed = "{\"ok\":false,\"error\":\"closed\"}"
-
-  init(_ messenger: FlutterBinaryMessenger, _ auth: MacAccount?, _ identity: @escaping () -> String?) {
-    wire = FlutterMethodChannel(name: "phub/rig/v1", binaryMessenger: messenger)
-    self.auth = auth
-    self.identity = identity
-    wire.setMethodCallHandler { [weak self] call, result in
-      guard let self else { return result(FlutterMethodNotImplemented) }
-      self.handle(call, result)
+  private typealias Row = RigJob.Row
+  private static let queue = DispatchQueue(label:"phub.rig.tasks", qos:.userInitiated)
+  private final class Scope {
+    let instance, owner, app: String
+    var pumping = false
+    var jobs = [String:RigJob]()
+    init(_ instance: String, _ owner: String, _ app: String) {
+      self.instance = instance
+      self.owner = owner
+      self.app = app
+    }
+    func call(_ cmd: String, _ args: Row = [:]) -> String? {
+      var packet: Row = ["cmd":cmd,"instance":instance,"owner":owner,"app":app]
+      packet.merge(args) { trusted, _ in trusted }
+      return BundledRig.task(packet)
     }
   }
+  private let identity: () -> String?
+  private weak var auth: MacAccount?
+  private var scopes = [String:Scope]()
+  private let closed = #"{"ok":false,"error":"closed"}"#
+  private let root: String
+
+  init(_ auth: MacAccount?, _ identity: @escaping () -> String?) {
+    self.auth = auth
+    self.identity = identity
+    var support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+    #if os(macOS)
+    // Match path_provider_foundation's existing Application Support path.
+    if let bundle = Bundle.main.bundleIdentifier { support.appendPathComponent(bundle) }
+    #endif
+    root = support.path
+  }
+  private func live(_ scope: Scope) -> Bool {
+    guard scopes[scope.instance] === scope else { return false }
+    guard identity() == scope.owner else { close(scope.instance); return false }
+    return true
+  }
   func request(_ raw: String, app: String, instance: String, reply: @escaping (String) -> Void) {
-    guard let owner = identity(), !app.isEmpty, raw.utf8.count <= 65536 else { return reply(closed) }
-    let args = ["owner":owner, "app":app, "instance":instance]
-    guard scopes[instance] == nil || scopes[instance] == args else { return reply(closed) }
-    scopes[instance] = args
-    wire.invokeMethod("request", arguments: args.merging(["raw":raw]) { a,_ in a }) { [weak self] value in
-      guard let self, self.scopes[instance] == args, self.identity() == owner, let text = value as? String
-      else { return reply("{\"ok\":false,\"error\":\"runtime\"}") }
-      reply(text)
+    dispatchPrecondition(condition:.onQueue(.main))
+    guard let owner = identity(), !owner.isEmpty, !app.isEmpty, !instance.isEmpty, raw.utf8.count <= 65536
+    else { return reply(closed) }
+    let scope = scopes[instance] ?? Scope(instance,owner,app)
+    guard scope.owner == owner, scope.app == app else { return reply(closed) }
+    scopes[instance] = scope
+    Self.queue.async { [self] in
+      let result = scope.call("request", ["root":root,"raw":raw])
+      DispatchQueue.main.async { [self] in
+        guard live(scope) else { return reply(closed) }
+        guard let result else { return reply(#"{"ok":false,"error":"runtime"}"#) }
+        reply(result)
+        // Also wake on cancel/resolve, including when Rust was waiting for a tool.
+        if !scope.pumping { pump(scope) }
+      }
     }
   }
   func close(_ instance: String) {
     guard let scope = scopes.removeValue(forKey: instance) else { return }
-    for (task, pair) in jobs where pair.0 == instance { jobs.removeValue(forKey:task)?.1.cancel() }
-    wire.invokeMethod("close", arguments: scope)
+    for job in scope.jobs.values { job.cancel() }
+    scope.jobs.removeAll()
+    Self.queue.async { _ = scope.call("close") }
   }
   func reset() { for instance in Array(scopes.keys) { close(instance) } }
-  private func handle(_ call: FlutterMethodCall, _ reply: @escaping FlutterResult) {
-    func error(_ code: String) { reply(FlutterError(code:code, message:nil, details:nil)) }
-    guard let args = call.arguments as? [String:Any], let task = args["task"] as? String,
-          let instance = args["instance"] as? String, let owner = args["owner"] as? String,
-          scopes[instance]?["owner"] == owner, identity() == owner else { return error("closed") }
-    if call.method == "cancel" {
-      if jobs[task]?.0 == instance { jobs.removeValue(forKey:task)?.1.cancel() }
-      return reply(nil)
+
+  private func pump(_ scope: Scope) {
+    guard live(scope) else { return }
+    scope.pumping = true
+    Self.queue.async { [self] in
+      let packet = scope.call("pump").flatMap { try? JSONSerialization.jsonObject(with:Data($0.utf8)) as? Row }
+      DispatchQueue.main.async { [self] in
+        guard live(scope) else { return }
+        guard let busy = packet?["busy"] as? Bool else { return close(scope.instance) }
+        let job = packet?["job"] as? Row
+        if let job { start(job, scope) }
+        if !busy && job == nil { scope.pumping = false; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(job == nil ? 20 : 0)) { self.pump(scope) }
+      }
     }
-    guard jobs[task] == nil else { return error("busy") }
-    func finish(_ job: RigJob, _ value: Any?, failure: String = "model_failed") {
-      guard jobs[task]?.1 === job, identity() == owner else { return error("cancelled") }
-      jobs.removeValue(forKey:task)
-      if let value { reply(value) } else { error(failure) }
+  }
+
+  private func start(_ args: Row, _ scope: Scope) {
+    guard let op = args["op"] as? String, let task = args["task"] as? String else { return close(scope.instance) }
+    if op == "cancel" { scope.jobs.removeValue(forKey:task)?.cancel(); return }
+    guard let id = args["id"] as? String else { return close(scope.instance) }
+    func send(_ cmd: String, _ value: Row) {
+      Self.queue.async {
+        _ = scope.call(cmd, value.merging(["task":task,"id":id]) { _, v in v })
+      }
     }
-    if call.method == "search", let query = args["query"] as? String {
-      let job = RigSearch(owner)
-      jobs[task] = (instance, job)
+    guard scope.jobs[task] == nil else { return send("reply",["error":"busy"]) }
+    func finish(_ job: RigJob, _ value: Row) {
+      guard live(scope), scope.jobs[task] === job else { return }
+      scope.jobs.removeValue(forKey:task)
+      send("reply", value)
+    }
+    if op == "search", let query = args["query"] as? String {
+      let job = RigSearch(scope.owner)
+      scope.jobs[task] = job
       DispatchQueue.global().async {
         let value = job.lookup("chat", "/search " + query)
-        DispatchQueue.main.async { finish(job, value) }
+        DispatchQueue.main.async { finish(job, ["text":value]) }
       }
       return
     }
-    guard call.method == "post", let auth, let op = args["op"] as? String,
-          let path = ["chat":"chat/completions","stream":"chat/completions","generate":"images/generations","edit":"images/edits"][op],
-          let body = args["body"] as? FlutterStandardTypedData, let mime = args["mime"] as? String
-    else { return error("invalid_request") }
-    let job = RigAgentJob()
-    jobs[task] = (instance, job)
+    let job = RigAgentJob(download: op == "download")
+    scope.jobs[task] = job
+    func perform(_ request: URLRequest) {
+      DispatchQueue.global().async {
+        let value: Row
+        if let bytes = try? job.perform(request,timeout:request.timeoutInterval) {
+          if op == "download" && bytes.count < 16 { value = ["error":"invalid_image"] }
+          else { value = op == "stream" ? [:] : ["data":bytes.base64EncodedString()] }
+        } else { value = ["error":job.failureCode] }
+        DispatchQueue.main.async { finish(job,value) }
+      }
+    }
+    if op == "download" {
+      guard let raw = args["url"] as? String, let url = RigAgentJob.imageURL(raw)
+      else { return finish(job,["error":"image_origin"]) }
+      return perform(URLRequest(url:url,timeoutInterval:40))
+    }
+    guard let auth, auth.session != nil else { return finish(job,["error":"unauthorized"]) }
+    guard let path = ["chat":"chat/completions","stream":"chat/completions","generate":"images/generations","edit":"images/edits"][op],
+          let encoded = args["body"] as? String, let mime = args["mime"] as? String
+    else { return finish(job,["error":"invalid_request"]) }
     if op == "stream" {
       job.emit = { [weak self, weak job] data in
         DispatchQueue.main.async {
-          guard let self, let job, self.jobs[task]?.1 === job, self.identity() == owner else { return }
-          self.wire.invokeMethod("chunk", arguments: ["task":task,"data":data])
+          guard let self, let job, self.live(scope), scope.jobs[task] === job else { return }
+          send("chunk",["text":data])
         }
       }
     }
     auth.chatAccess(model:"gpt-6-luna") { [self] result in
-      guard jobs[task]?.1 === job, identity() == owner else { return error("cancelled") }
-      guard case let .success(access) = result else { return finish(job, nil, failure: "credentials_unavailable") }
+      guard live(scope), scope.jobs[task] === job else { return }
+      guard case let .success(access) = result else { return finish(job,["error":"credentials_unavailable"]) }
       let base = access.base.lastPathComponent == "v1" ? access.base : access.base.appendingPathComponent("v1")
       let timeout: TimeInterval = path.hasPrefix("images/") ? 1200 : 300
-      var request = URLRequest(url:base.appendingPathComponent(path),timeoutInterval:timeout)
-      request.httpMethod = "POST"
-      request.setValue("Bearer " + access.key,forHTTPHeaderField:"Authorization")
-      request.setValue(mime,forHTTPHeaderField:"Content-Type")
-      request.httpBody = body.data
-      let api = request
       DispatchQueue.global().async {
-        let data = try? job.perform(api,timeout:timeout)
-        DispatchQueue.main.async {
-          finish(job, data.map { FlutterStandardTypedData(bytes: op == "stream" ? Data() : $0) },
-                 failure: job.failureCode)
+        guard let body = Data(base64Encoded:encoded) else {
+          return DispatchQueue.main.async { finish(job,["error":"invalid_request"]) }
         }
+        var request = URLRequest(url:base.appendingPathComponent(path),timeoutInterval:timeout)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + access.key,forHTTPHeaderField:"Authorization")
+        request.setValue(mime,forHTTPHeaderField:"Content-Type")
+        request.httpBody = body
+        perform(request)
       }
     }
   }
 }
-#endif

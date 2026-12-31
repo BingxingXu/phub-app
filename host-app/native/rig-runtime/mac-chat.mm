@@ -36,11 +36,8 @@ struct Turn {
         return emit(@{@"op":@"model", @"prompt":prompt});
     }
 #else
-using phub::actionGrammar;
-
 struct Turn : phub::AppleModel, phub::ScoreProtocol {
     using phub::AppleModel::AppleModel;
-    std::string actions;
 
     bool prepare(NSString *prompt, const std::string &grammar, NSString *instruction = nil) {
         if (!request[@"file"]) return emit(@{@"op":@"model", @"prompt":prompt});
@@ -69,7 +66,7 @@ struct Turn : phub::AppleModel, phub::ScoreProtocol {
         }
     }
 
-    bool prepare(NSString *prompt) { return prepare(prompt, actions); }
+    bool prepare(NSString *prompt) { return prepare(prompt, {}); }
 #endif
     NSDictionary *exchange(NSDictionary *event) {
 #if !PHUB_CLOUD_ONLY
@@ -135,21 +132,11 @@ int main() {
         NSString *mode = turn.request[@"mode"] ?: @"stream";
 #if !PHUB_CLOUD_ONLY
         turn.scoring = [mode isEqual:@"score"];
-        if (turn.request[@"image"] || turn.request[@"projector"]) {
-#if PHUB_VISION
-            if (turn.scoring || turn.request[@"actions"] || !turn.request[@"file"] ||
-                ![turn.request[@"image"] isKindOfClass:NSString.class] ||
-                ![turn.request[@"projector"] isKindOfClass:NSString.class]) return 1;
-#else
-            return 1;
-#endif
-        }
         if (turn.scoring) {
             if (![PH_LOCAL_COMMANDS containsObject:prompt] || ![turn.request[@"file"] isKindOfClass:NSString.class] ||
                 ![turn.request[@"context"] isEqual:@[]] || turn.request[@"actions"]) return 1;
-        } else if (![mode isEqual:@"stream"]) return 1;
-        if (turn.request[@"actions"] && (!turn.request[@"file"] ||
-            !actionGrammar(turn.request[@"actions"], turn.actions))) return 1;
+        } else if (![mode isEqual:@"stream"] || turn.request[@"file"]) return 1;
+        if (turn.request[@"actions"] || turn.request[@"projector"] || turn.request[@"image"]) return 1;
 #endif
         NSMutableDictionary *payload = [@{@"mode":mode, @"prompt":prompt} mutableCopy];
         if (NSString *jpeg = turn.request[@"imageBase64"]) {
@@ -163,7 +150,6 @@ int main() {
         NSString *answer = decode(out.data(), n)[@"text"];
         if (![answer isKindOfClass:NSString.class] || !answer.length) return 3;
 #if !PHUB_CLOUD_ONLY
-        if (!turn.actions.empty() && ![turn.request[@"actions"] containsObject:answer]) return 3;
         if (turn.scoring && (!turn.answered || ![answer isEqual:[turn.receipt[@"score"] stringValue]])) return 3;
 #endif
         return emit(@{@"op":@"done", @"text":answer}) ? 0 : 4;

@@ -186,7 +186,7 @@ class AvatarServiceTest {
         launchRuntimeFixture().use { scenario ->
             lateinit var host: RuntimeFixtureActivity
             lateinit var provider: LocalProvider
-            val owner = ThreadKey(HOST_GUEST, HostChatLimits.newSession(), uuid())
+            val owner = ThreadKey(HOST_GUEST, uuid(), uuid())
             scenario.onActivity { a ->
                 host = a
                 val settings = HostCustomModel(a)
@@ -204,8 +204,12 @@ class AvatarServiceTest {
                 view = (mount.getChildAt(0) as AvatarLayer).player
                 agent = checkNotNull(mount.agentTurn(owner.account,uuid(),1,SystemClock.elapsedRealtime()+120000))
             }
-            val service = HostChatService(context,null,null)
-            val role = HostCharacter(owner.character,"测试","","","","natural",false)
+            val voice = HostVoicePlayer(context)
+            fun react(text: String, systemPrompt: String, avatarReply: ChatAvatarReply, onDelta: (String) -> Unit = {}): String {
+                val request = ChatRequest(systemPrompt, avatarReply.instruction, listOf(HostChatMessagePayload("user", text)),
+                    emptyList(), HostChatCall(), { chunk -> avatarReply.delta(chunk, onDelta) })
+                return avatarReply.finish(provider.generate(request))
+            }
             val stream = StringBuilder()
             val calls = mutableListOf<String>()
             val reaction = ChatAvatarReply(agent.chatInstruction) { m,e ->
@@ -213,21 +217,20 @@ class AvatarServiceTest {
                 inst.runOnMainSync { agent.react(m,e) }
             }
             try {
-                val reply = service.send(owner.account,owner.scope,role,"","我抽中了头奖！",provider=provider,
+                val reply = react("我抽中了头奖！",
                     systemPrompt="你是我的朋友。请务必调用歪头动作 tilt 和惊讶表情 surprised，再用中文祝贺我。",
                     avatarReply=reaction,onDelta={ stream.append(it) })
                 android.util.Log.i("PhubP3","offline calls=$calls reply=$reply")
                 assertEquals(reply,stream.toString().trim())
                 assertFalse(reply.contains("avatar:"))
-                assertEquals(reply,service.history(owner.account,owner.scope,role.id).last().content)
                 assertEquals(listOf("tilt,surprised"),calls)
                 SystemClock.sleep(200)
                 assertEquals(avatarMotions.keys.indexOf("tilt"),view.lastMotion)
                 assertEquals(view.faces.getValue("surprised"),view.activeExpression)
                 val done = java.util.concurrent.CountDownLatch(1)
                 scenario.onActivity {
-                    service.voice.speak(reply,VoiceChoice(VoiceStyle.LTVOX)) { done.countDown() }
-                    mount.followSpeech(service.voice)
+                    voice.speak(reply,VoiceChoice(VoiceStyle.LTVOX)) { done.countDown() }
+                    mount.followSpeech(voice)
                 }
                 val levels = mutableListOf<Float>()
                 fun capture(label: String) {
@@ -261,7 +264,6 @@ class AvatarServiceTest {
                 assertTrue("render loop stopped",view.frames > start + 8)
                 // No explicit action or expression requested in these independent conversations.
                 for ((i,input) in listOf("我刚刚中了五百万！", "好恶心，我的饭里有虫子！").withIndex()) {
-                    service.clearThread(owner.account,owner.scope,role.id)
                     scenario.onActivity {
                         agent = checkNotNull(mount.agentTurn(owner.account,uuid(),i+2L,SystemClock.elapsedRealtime()+120000))
                     }
@@ -270,7 +272,7 @@ class AvatarServiceTest {
                         chosen.add("$m,$e")
                         inst.runOnMainSync { agent.react(m,e) }
                     }
-                    val answer = service.send(owner.account,owner.scope,role,"",input,provider=provider,
+                    val answer = react(input,
                         systemPrompt="你是我的朋友，用中文自然地回应我。",avatarReply=natural)
                     android.util.Log.i("PhubP3","natural case=$i calls=$chosen reply=$answer")
                     assertFalse(answer.contains("avatar:"))
@@ -283,8 +285,7 @@ class AvatarServiceTest {
                     if (face in view.faces) assertEquals(view.faces.getValue(face),view.activeExpression)
                 }
             } finally {
-                inst.runOnMainSync { service.voice.shutdown() }
-                service.clearThread(owner.account,owner.scope,role.id)
+                inst.runOnMainSync { voice.shutdown() }
             }
         }
     }

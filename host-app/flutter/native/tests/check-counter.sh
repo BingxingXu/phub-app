@@ -35,9 +35,28 @@ cat > "$temp/main.swift" <<'SWIFT'
 import Foundation
 func request(_ text: String) throws -> URLRequest {
   try RigCloud.request(origin: URL(string: "https://example.invalid"), token: "no-network", model: "test",
-    role: "guest", persona: "", history: [], prompt: text, scene: "")
+    role: "guest", persona: "", prompt: text)
 }
-_ = try request("hello")
+let cloud = try request("hello")
+let custom = try HostCustomModel(address:"https://example.invalid/v1",model:"test",secret:"no-network")
+for req in [cloud, try custom.request(persona:"",prompt:"hello")] {
+  let raw = req.httpBody!
+  let body = try JSONSerialization.jsonObject(with: raw) as! [String:Any]
+  precondition(body["model"] as? String == "test" && body["stream"] as? Bool == true)
+  precondition((body["messages"] as? [[String:Any]])?.last?["content"] as? String == "hello")
+  precondition(req.value(forHTTPHeaderField:"Authorization") == "Bearer no-network")
+  precondition(!String(decoding:raw,as:UTF8.self).contains("no-network"))
+}
+let json = #"{"choices":[{"message":{"content":"你好"}}]}"#
+let delta = #"data: {"choices":[{"delta":{"content":"你好"}}]}"# + "\r\n\r\n"
+for raw in [json, delta + "data: [DONE]\r\n\r\n"] {
+  let text = try BundledRig.gameReply(status:200, data:Data(raw.utf8))
+  precondition(text == "你好")
+}
+for (status, raw) in [(200,delta), (401,json), (429,json), (200,"{}")] {
+  let invalid = try? BundledRig.gameReply(status:status, data:Data(raw.utf8))
+  precondition(invalid == nil)
+}
 precondition(ReviewedCounter.select(nil) == nil && ReviewedCounter.select("unknown") == nil)
 for row in ReviewedCounter.all { precondition(ReviewedCounter.select(row.id)?.command == row.command) }
 _ = try request("/unrelated")
@@ -45,9 +64,16 @@ precondition(!ReviewedCounter.all.contains { $0.command == "/lap-count_2" })
 for command in ["/score", "/points", "/Lap-count_2", " /SCORE ", "/lap-count_2", "\t/points\n"] {
   do { _ = try request(command); fatalError("local command reached cloud adapter") }
   catch let error as BusinessError { precondition(error.code == "invalid") }
+  do { _ = try custom.request(persona:"",prompt:command); fatalError("local command reached custom adapter") }
+  catch let error as BusinessError { precondition(error.code == "invalid") }
 }
 SWIFT
-swiftc -module-cache-path "$temp/cache" "$host/"{ReviewedApp,generated/Catalog}.swift \
+rig=${PHUB_RIG_LIB:-../native/rig-runtime/target/debug/libphub_rig_runtime.a}
+if [[ -z ${PHUB_RIG_LIB:-} ]]; then
+  cargo build --locked --manifest-path ../native/rig-runtime/Cargo.toml --target-dir ../native/rig-runtime/target
+fi
+bash ../native/rig-runtime/agent-dylib.sh "$rig" "$temp/libPHubRig.dylib"
+swiftc -D PHUB_PROVIDER_TEST -module-cache-path "$temp/cache" "$host/"{ReviewedApp,generated/Catalog}.swift \
   macos/Runner/{MacAccount,MacRig}.swift "$temp/main.swift" -o "$temp/check"
 "$temp/check"
 swiftc -module-cache-path "$temp/cache" "$host/"{ReviewedApp,generated/Catalog}.swift \

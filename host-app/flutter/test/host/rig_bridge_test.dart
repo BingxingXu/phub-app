@@ -1,170 +1,99 @@
-import 'dart:async';
+@DefaultAsset('package:phub_desktop/host/services/rig_image.dart')
+library;
+
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phub_desktop/host/services/rig_bridge.dart';
 
-import 'package:phub_desktop/host/services/rig_skill.dart' show RigFailure;
-
-import 'rig_service_test.dart' show doc, frame;
+@Native<Pointer<Utf8> Function(Pointer<Utf8>, Size)>(symbol: 'phub_task_call')
+external Pointer<Utf8> _call(Pointer<Utf8> input, int length);
+@Native<Void Function(Pointer<Utf8>)>(symbol: 'phub_task_free')
+external void _free(Pointer<Utf8> output);
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('phub/rig/v1');
-  const scope = {'owner': 'A', 'app': 'B', 'instance': 'C'};
-  final messenger =
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  Future<dynamic> native(String method, Map<String, dynamic> args) async {
-    final response = Completer<ByteData?>();
-    await messenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(MethodCall(method, args)),
-      response.complete,
-    );
-    return channel.codec.decodeEnvelope((await response.future)!);
-  }
+  late Directory root;
+  final pages = <String, Map<String, String>>{};
+  Map invoke(Map envelope) => using((arena) {
+    final input = jsonEncode(envelope).toNativeUtf8(allocator: arena);
+    final out = _call(input, input.length);
+    if (out == nullptr) throw StateError('No task response');
+    try {
+      return jsonDecode(out.toDartString()) as Map;
+    } finally {
+      _free(out);
+    }
+  });
 
-  Future<Map<String, dynamic>> request(
-    Map<String, dynamic> body, {
-    String app = 'B',
-    String instance = 'C',
-  }) async => jsonDecode(
-    await native('request', {
-      ...scope,
+  Map request(
+    Map raw, {
+    String page = 'a',
+    String app = 'game',
+    String owner = 'one',
+  }) {
+    final scope = {
+      'root': root.path,
+      'instance': page,
+      'owner': owner,
       'app': app,
-      'instance': instance,
-      'raw': jsonEncode(body),
-    }),
-  );
-  test(
-    'native scope overrides payload, streams via channel and closes a launch',
-    () async {
-      final root = await Directory.systemTemp.createTemp('rig-channel');
-      await installRigBridge(directory: root.path);
-      addTearDown(() async {
-        for (final identity in [
-          scope,
-          {...scope, 'app': 'other'},
-          {...scope, 'instance': 'new'},
-        ]) {
-          await native('close', identity);
-        }
-        messenger.setMockMethodCallHandler(channel, null);
-        channel.setMethodCallHandler(null);
-        await root.delete(recursive: true);
-      });
-      final posted = <Map>[], cancelled = <String>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        final args = call.arguments as Map;
-        if (call.method == 'cancel') {
-          cancelled.add(args['task']);
-          return null;
-        }
-        posted.add(args);
-        for (final chunk in [
-          frame({'role': 'assistant', 'content': '你好'}),
-          frame({}, 'stop'),
-          'data: [DONE]\n\n',
-        ]) {
-          await native('chunk', {'task': args['task'], 'data': chunk});
-        }
-        return Uint8List(0);
-      });
-      expect(
-        (await request({
-          'op': 'install',
-          'app': 'other',
-          'id': 'demo',
-          'files': {'SKILL.md': doc},
-        }))['ok'],
-        true,
-      );
-      expect((await request({'op': 'list'}, app: 'other'))['skills'], isEmpty);
-      expect((await request({'op': 'list'}, instance: 'new'))['skills'], [
-        'demo',
-      ]);
-      expect((await request({'op': 'list'}, app: ''))['error'], 'denied');
-      expect(
-        (await request({'op': 'write', 'text': 'x' * 66000}))['error'],
-        'too_large',
-      );
-      final start = await request({
-        'op': 'run',
-        'skill': 'demo',
-        'stream': true,
-        'prompt': 'go',
-        'owner': 'other',
-      });
-      final task = start['task'];
-      final poll = {'op': 'poll', 'task': task};
-      expect((await request(poll, instance: 'new'))['error'], 'missing_task');
-      final events = <Map>[];
-      for (int i = 0; i < 500; i++) {
-        events.addAll(List<Map>.from((await request(poll))['events']));
-        if (events.any((e) => e['type'] == 'done' || e['type'] == 'error')) {
-          break;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(events.last['text'], '你好', reason: '$events');
-      expect(events.where((e) => e['type'] == 'delta').single['text'], '你好');
-      expect(posted.single['owner'], 'A');
-      expect(posted.single['instance'], 'C');
-      expect(posted.single['op'], 'stream');
-      expect(cancelled, [task]);
-      await native('close', scope);
-      await native('chunk', {'task': task, 'data': 'late'});
-      expect((await request(poll))['error'], 'missing_task');
-    },
-  );
-
-  for (final cancel in [false, true]) {
-    test(
-      'SSE finish before native completion serializes the next tool (cancel=$cancel)',
-      () async {
-        final root = await Directory.systemTemp.createTemp('rig-finish');
-        await installRigBridge(directory: root.path);
-        final backend = NativeRigBackend('turn', 'A', 'C');
-        final release = Completer<void>();
-        final ops = <String>[];
-        addTearDown(() async {
-          if (!release.isCompleted) release.complete();
-          backend.shutdown();
-          messenger.setMockMethodCallHandler(channel, null);
-          channel.setMethodCallHandler(null);
-          await root.delete(recursive: true);
-        });
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'cancel') return null;
-          final op = call.arguments['op'] as String;
-          ops.add(op);
-          if (op == 'stream') {
-            await native('chunk', {'task': 'turn', 'data': 'data: [DONE]\n\n'});
-            await release.future;
-          }
-          return Uint8List(1);
-        });
-        expect(await backend.stream({}).first, contains('[DONE]'));
-        final next = backend.post('generate', 'application/json', Uint8List(1));
-        await Future<void>.delayed(Duration.zero);
-        expect(ops, ['stream']);
-        if (cancel) backend.close();
-        release.complete();
-        if (cancel) {
-          await expectLater(
-            next,
-            throwsA(
-              isA<RigFailure>().having((e) => e.code, 'code', 'cancelled'),
-            ),
-          );
-          expect(ops, ['stream']);
-        } else {
-          expect(await next, hasLength(1));
-          expect(ops, ['stream', 'generate']);
-        }
-      },
-    );
+    };
+    pages.putIfAbsent(page, () => scope);
+    return invoke({...scope, 'cmd': 'request', 'raw': jsonEncode(raw)});
   }
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('rig-');
+    expect(
+      request({
+        'op': 'install',
+        'app': 'other',
+        'owner': 'two',
+        'id': 'demo',
+        'files': {'SKILL.md': '---\nname: demo\n---\n回答用户。'},
+      })['ok'],
+      isTrue,
+    );
+  });
+  tearDown(() {
+    for (final scope in pages.values) {
+      invoke({...scope, 'cmd': 'close'});
+    }
+    pages.clear();
+    root.deleteSync(recursive: true);
+  });
+  test('only the trusted page identity selects Skill files', () {
+    const list = {'op': 'list'};
+    expect(request(list, app: 'other')['error'], 'denied');
+    expect(request(list, owner: 'two')['error'], 'denied');
+    expect(request(list, page: 'b', app: 'other')['skills'], isEmpty);
+    expect(request(list, page: 'c', owner: 'two')['skills'], isEmpty);
+    expect(request(list, page: 'd')['skills'], ['demo']);
+  });
+
+  test('invalid and oversized requests fail before dispatch', () {
+    expect(request({'op': 'write', 'text': 'x' * 66000})['ok'], isFalse);
+    expect(request({'op': 'pump'})['ok'], isFalse);
+  });
+
+  test('another launch cannot poll or cancel a running task', () {
+    final id = request({
+      'op': 'run',
+      'skill': 'demo',
+      'prompt': 'go',
+      'mcp': true,
+      'tools': ['measure'],
+    })['task'];
+    expect(id, isA<String>());
+    final cancel = {'op': 'cancel', 'task': id};
+    final poll = {'op': 'poll', 'task': id};
+    expect(request(poll, page: 'b')['error'], 'missing_task');
+    expect(request(cancel, page: 'b')['error'], 'missing_task');
+    expect(request(cancel)['ok'], isTrue);
+    expect(
+      request(poll)['events'],
+      contains(containsPair('code', 'cancelled')),
+    );
+  });
 }

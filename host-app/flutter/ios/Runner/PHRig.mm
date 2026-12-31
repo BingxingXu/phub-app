@@ -56,6 +56,7 @@ NSString *PHRunLocal(NSString *prompt, NSString *(^model)(NSString *)) {
 }
 
 #if PHUB_VISION
+#include "../../../native/rig-runtime/llama_api.h"
 #include "../../../native/rig-runtime/apple-model.h"
 static std::mutex gate;
 BOOL PHHasVision(void) { return YES; }
@@ -76,47 +77,6 @@ NSDictionary<NSString *, NSNumber *> *PHBenchmark(NSString *file, BOOL (^cancell
   (void)file; (void)cancelled;
   return nil;
 #endif
-}
-
-static NSString *generate(NSString *file, NSString *projector, NSData *image, NSArray *actions, NSString *persona,
-                 NSArray<NSDictionary<NSString *, NSString *> *> *history, NSString *prompt, BOOL (^cancelled)(void)) {
-#if PHUB_VISION
-  std::unique_lock<std::mutex> lock(gate, std::try_to_lock);
-  if (!lock || cancelled()) return nil;
-  NSMutableDictionary *config = [@{@"file":file, @"context":history, @"persona":persona} mutableCopy];
-  if (image) {
-    if (!projector) return nil;
-    config[@"image"] = [image base64EncodedStringWithOptions:0];
-    config[@"projector"] = projector;
-  }
-  phub::AppleModel model(config);
-  std::string grammar;
-  if (actions && !phub::actionGrammar(actions, grammar)) return nil;
-  if (!model.prepare(prompt, grammar)) return nil;
-  NSMutableString *answer = [NSMutableString string];
-  while (!cancelled()) {
-    NSString *piece = model.next();
-    if (!piece) return nil;
-    if (!piece.length) return answer;
-    [answer appendString:piece];
-  }
-#else
-  (void)actions; (void)file; (void)projector; (void)image; (void)persona; (void)history; (void)prompt; (void)cancelled;
-#endif
-  return nil;
-}
-
-NSString *PHQwen(NSString *file, NSString *projector, NSData *image, NSString *persona,
-                 NSArray<NSDictionary<NSString *, NSString *> *> *history, NSString *prompt, BOOL (^cancelled)(void)) {
-  return generate(file, projector, image, nil, persona, history, prompt, cancelled);
-}
-
-NSString *PHRunGame(NSString *file, NSString *persona, NSString *prompt,
-                    NSArray<NSString *> *actions, BOOL (^cancelled)(void)) {
-  return PHRunLocal(prompt, ^NSString *(NSString *request) {
-    if (cancelled() || ![request isEqual:prompt]) return nil;
-    return generate(file, nil, nil, actions, persona, @[], request, cancelled);
-  });
 }
 
 NSString *PHRunScore(NSString *file, NSString *command, NSString *(^model)(NSString *, NSString *),

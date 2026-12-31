@@ -1,9 +1,12 @@
 #pragma once
 #include "AgentPage.h"
 #include <string>
-#include <unistd.h>
+#include <functional>
+
+static std::function<void(const std::string&)> hostReport;
 
 static void report(const char *event) {
+    if (hostReport) { hostReport(std::string("PHUB ") + event + "\n"); return; }
     printf("PHUB %s\n", event);
     fflush(stdout);
 }
@@ -13,16 +16,15 @@ struct PublicState : phub::Publication {
     bool engine = false;
     bool ready = false;
     bool first = false;
-    int channel;
+    std::function<bool(const std::string&)> channel;
     phub::AgentPage page;
+    void (^published)(void) = nil;
     const std::string readyEvent;
-    explicit PublicState(int fd, const char *bridge = "published"):
-        channel(fd), readyEvent(std::string("bridge ") + bridge) {}
+    explicit PublicState(std::function<bool(const std::string&)> send, const char *bridge = "published"):
+        channel(std::move(send)), readyEvent(std::string("bridge ") + bridge) {}
 
     bool send(const std::string &line) {
-        auto frame = line + "\n";
-        // Frames are short, atomic pipe writes. Never block the window monitor.
-        return write(channel, frame.data(), frame.size()) == static_cast<ssize_t>(frame.size());
+        return channel && channel(line + "\n");
     }
 
     void publish(NSDictionary *state) {
@@ -40,10 +42,11 @@ struct PublicState : phub::Publication {
             }
             report("published");
         }
+        if (published) published();
     }
 
     void line(const std::string &s) {
-        if (s.rfind("Godot Engine v4.4.1.stable.official.49a5bc7b6 - ", 0) == 0) {
+        if (s == "PHUB_ENGINE 4.4.1") {
             engine = true;
             return;
         }

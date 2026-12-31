@@ -14,6 +14,7 @@ import org.junit.Test
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AgentActionTest {
     @get:Rule val compose = createEmptyComposeRule()
@@ -22,7 +23,8 @@ class AgentActionTest {
         val instrument = InstrumentationRegistry.getInstrumentation()
         val packet = JSONObject("""{"scene":"过桥","observation":"门厅","actions":[{"id":"left","label":"向左"}]}""")
         launchRuntimeFixture().use { scenario ->
-            for (mode in listOf("reject","cancel","accept")) {
+            for (mode in listOf("reject","cancel","revoke","accept")) {
+                val permitted = AtomicBoolean(true)
                 val replies = mutableListOf<Result<JSONObject>>()
                 val finished = CountDownLatch(1)
                 val sent = CountDownLatch(1)
@@ -31,6 +33,7 @@ class AgentActionTest {
                 scenario.onActivity { activity ->
                     action = HostAgentAction(activity,"account",packet,
                         catalog = { AgentCatalog(listOf(AgentRole("1","测试角色","v1")),listOf("model")) },
+                        allowed = permitted::get,
                         decide = { _,_,_ ->
                             sent.countDown()
                             allow.await(5,TimeUnit.SECONDS)
@@ -46,6 +49,7 @@ class AgentActionTest {
                 onView(withText(if (mode == "reject") "取消" else "确认一次")).perform(click())
                 if (mode!="reject") assertTrue(sent.await(4,TimeUnit.SECONDS))
                 if (mode=="cancel") scenario.onActivity { action.cancel() }
+                if (mode=="revoke") permitted.set(false)
                 allow.countDown()
                 assertTrue(finished.await(5,TimeUnit.SECONDS))
                 instrument.waitForIdleSync()

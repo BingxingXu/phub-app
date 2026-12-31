@@ -509,7 +509,8 @@ open class HostMiniappActivity : ComponentActivity() {
         }
         val root = File(cacheDir, "${DebugBundleVerifier.cacheDirectory(development)}/$appId/$releaseId/$buildId")
         val store = HostSessionStore(this)
-        val signedIn = store.load()?.userId
+        val pageLogin = store.load()
+        val signedIn = pageLogin?.userId
         val route = CompanionRoute(CompanionRuntime.LYNX, userId, signedIn,
             { DirectGameInference(::dialogueLocalModel) }, selection = gameSelection(signedIn))
         val page = route.page(agentConfig, { store.load()?.userId }, SystemClock::elapsedRealtime)
@@ -522,7 +523,7 @@ open class HostMiniappActivity : ComponentActivity() {
         }
         page.installPull { id -> agentEvent("agentContextPullV1", id.toString()) }
         page.setForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-        unwatchAccount = store.watchAccount(signedIn) {
+        unwatchAccount = store.watchLogin(signedIn, pageLogin?.loginId) {
             if (agentContext === page) {
                 capabilities?.appAuth?.accountChanged()
                 capabilities?.close()

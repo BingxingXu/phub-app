@@ -20,17 +20,14 @@ internal fun profileRoutes(signedIn: Boolean, configured: Boolean) = buildSet {
 
 internal class BusinessFailure(val code: String) : Exception(code)
 
-/** A cached market card by itself is not an installed role. Match the native inbox filter. */
-internal fun businessRoles(
-    context: Context,
-    owner: HostOwner,
-    inbox: InboxState = LocalChatRepository(HostChatStore.get(context)).inbox(owner.local),
-): List<HostCharacter> {
+/** Only installed role cards and the built-in card are exposed to this account. */
+internal fun businessRoles(context: Context, owner: HostOwner): List<HostCharacter> {
     val account = owner.local
-    val ids = localRoleIds(context.getSharedPreferences("chat-settings", 0), account, inbox.previews)
-    val local = RoleLibrary(context, account).withBuiltin()
-    return (local + inbox.cards).distinctBy { it.id }
-        .filter { it.id == local.first().id || it.id in ids }
+    val prefs = context.getSharedPreferences("chat-settings", Context.MODE_PRIVATE)
+    val ids = prefs.getStringSet("roles-$account", emptySet()).orEmpty() -
+        prefs.getStringSet("removed-$account", emptySet()).orEmpty()
+    val cards = RoleLibrary(context, account).withBuiltin()
+    return cards.filter { it.id == cards.first().id || it.id in ids }
 }
 
 /** One native identity per Flutter engine. Recreating the engine invalidates all old handles. */
@@ -40,13 +37,13 @@ internal class BusinessChannel(
     private val owner: HostOwner,
 ) : MethodChannel.MethodCallHandler {
     private val channel = MethodChannel(messenger, "phub/business/v1")
-    private val scope = HostAccountScope(owner.signedIn)
     private val store = HostSessionStore(activity)
+    private val scope = HostAccountScope(owner.signedIn, store.load()?.loginId)
     private val auth = hostClientConfig.takeIf { it.configured }?.let {
         HostAuthClient(requireNotNull(it.authOrigin), it.authKey, store).also { client -> client.restore() }
     }
     @Volatile private var disposed = false
-    private val chat = BusinessChat(activity, owner, ::current, ::delta, auth)
+    private val chat = BusinessChat(activity, owner, ::sameOwner, auth)
     private val market = BusinessMarket(activity, owner, auth, ::current)
     private val webMarket = HostWebMarket(activity, owner, auth, ::current)
     private val inventory = BusinessInventory(activity.applicationContext, owner.local, scope.id)
@@ -54,15 +51,10 @@ internal class BusinessChannel(
     init { channel.setMethodCallHandler(this) }
 
     // HostChannel watches account changes and synchronously disposes us on the main
-    // thread. Check storage at the call boundary, never decrypt tokens per text delta.
+    // thread. Check storage on both sides of each asynchronous operation.
     private fun current() = scope.active
-    private fun sameOwner() = current() && store.load()?.userId == owner.signedIn
-
-    private fun delta(requestId: String, text: String) {
-        activity.runOnUiThread {
-            if (current()) channel.invokeMethod("delta",
-                mapOf("scope" to scope.id, "requestId" to requestId, "text" to text))
-        }
+    private fun sameOwner() = current() && store.load().let {
+        scope.matches(it?.userId, it?.loginId) && store.activeLocalAccountId(it?.userId) == owner.local
     }
 
     private val localApps = FlutterLocalApps(activity, owner, ::sameOwner)
@@ -170,6 +162,7 @@ internal class BusinessChannel(
             add("permissions")
             add("localApps")
             addAll(listOf("sharedBle", "deviceList", "serviceList", "conversations", "threads", "newThread"))
+            add("gameCompanion")
             addAll(profiles)
             addAll(market.capabilities())
             addAll(webMarket.capabilities())
@@ -178,6 +171,8 @@ internal class BusinessChannel(
         }
         return options + mapOf(
             "localAppsOwner" to localApps.ownerKey,
+            "storageKey" to HostMediaFiles.digest(owner.local),
+            "chatDirectory" to activity.noBackupFilesDir.absolutePath,
             "scope" to scope.id, "roles" to roles, "signedIn" to (owner.signedIn != null),
             "name" to (session?.displayName ?: session?.email?.substringBefore('@')?.ifBlank { null } ?: "访客"),
             "appVersion" to BuildConfig.VERSION_NAME,
@@ -212,7 +207,8 @@ internal class BusinessChannel(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
-        if (!scope.accepts(store.load()?.userId, call.method, args["scope"])) {
+        val session = store.load()
+        if (!scope.accepts(session?.userId, call.method, args["scope"], session?.loginId)) {
             return result.error("account_changed", null, null)
         }
         activity.lifecycleScope.launch {
@@ -234,10 +230,9 @@ internal class BusinessChannel(
                         if (call.method == "devices") inventory.devices() else inventory.services()
                     }
                     "installedIcons", "market", "openPrivate", "download", "downloads", "remove" -> market.call(call.method, args)
-                    "conversations", "newThread", "history", "clear", "send", "cancel", "stopVoice",
-                    "allConversations", "restoreConversation", "discardConversation",
-                    "startRecording", "finishRecording", "recordingLevel", "cancelRecording", "chatRecording",
-                    "pickChatImage", "discardChatImage", "chatImage", "replayVoice", "settings", "installModel" ->
+                    "roleData", "modelAccess", "cancel", "stopVoice", "speakText",
+                    "startRecording", "finishRecording", "recordingLevel", "cancelRecording",
+                    "pickChatImage", "discardChatImage", "settings", "installModel" ->
                         chat.call(call.method, args)
                     else -> return@launch result.notImplemented()
                 }

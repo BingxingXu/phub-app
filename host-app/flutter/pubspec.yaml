@@ -53,6 +53,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/twilight.webp
+    - assets/role-chat/SKILL.md
+    - android/app/src/main/assets/companion/card.json
     - native/tinyasr/LICENSE
     - native/tinyasr/models/
     - android/app/src/main/assets/companion.lex

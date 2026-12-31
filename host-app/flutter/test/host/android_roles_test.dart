@@ -7,6 +7,34 @@ import 'package:phub_desktop/host/pages/android_roles.dart';
 import 'package:phub_desktop/host/services/business.dart';
 import 'package:phub_desktop/host/services/host_state.dart';
 
+import 'model_fixture.dart';
+
+class _Archive extends FixtureStore {
+  _Archive(String owner, this.rows, this.calls) : super(owner, (_) async => []);
+  final List<Map> rows, calls;
+  @override
+  Future<List<Map>> list(
+    Map<String, String> names, {
+    bool archive = false,
+  }) async => List.of(rows);
+  @override
+  Future<void> move(ChatKey key, ChatKey target, int revision) async {
+    calls.add({
+      'method': 'move',
+      'scope': owner,
+      'id': revision,
+      'role': target.role,
+    });
+    rows.clear();
+  }
+
+  @override
+  Future<void> clear(ChatKey key, {int? revision}) async {
+    calls.add({'method': 'clear', 'scope': owner, 'id': revision});
+    rows.clear();
+  }
+}
+
 void main() {
   final messenger =
       TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
@@ -62,14 +90,6 @@ void main() {
         };
       }
       if (call.method == 'stopVoice') return true;
-      if (call.method == 'history') return [];
-      if (call.method == 'allConversations') return archives;
-      if (call.method == 'restoreConversation' ||
-          call.method == 'discardConversation') {
-        calls.add({'method': call.method, ...call.arguments as Map});
-        archives.clear();
-        return call.method == 'restoreConversation' ? 'new-thread' : '';
-      }
       expect(call.method, 'hostRoles');
       final args = call.arguments as Map;
       calls.add(args);
@@ -81,6 +101,7 @@ void main() {
             return {
               'name': '青松',
               'prompt': '原始设定',
+              'scenario': '',
               'revision': '42',
               'seatApps': ?tables,
               'recording': recording,
@@ -106,7 +127,7 @@ void main() {
       }
       return {};
     });
-    b = Business();
+    b = Business(createStore: (owner, _) => _Archive(owner, archives, calls));
   });
   tearDown(() {
     b.dispose();
@@ -180,7 +201,8 @@ void main() {
   ) async {
     local = true;
     await show(tester, 'role.edit', 'local:one');
-    expect(find.byType(TextField), findsNWidgets(3));
+    expect(find.byType(TextField), findsNWidgets(4));
+    await tester.enterText(find.byKey(const ValueKey('role-scenario')), '海边');
     expect(find.text('角色经历'), findsNothing);
     await tester.enterText(find.byType(TextField).first, '');
     await tester.tap(find.text('保存'));
@@ -197,6 +219,7 @@ void main() {
       'action': 'save',
       'name': '青松',
       'prompt': '更新',
+      'scenario': '海边',
       'greeting': '你好',
       'id': 'local:one',
       'revision': '42',
@@ -318,7 +341,8 @@ void main() {
   });
 
   Map archived() => {
-    'archive': 'token',
+    'id': 7,
+    'role': 'removed',
     'name': '旧角色',
     'text': '上一句',
     'updatedAt': 10,
@@ -336,11 +360,12 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('青松'));
     await t.pumpAndSettle();
-    expect(b.selected, (role: 'local:one', thread: 'new-thread'));
+    expect(b.selected.role, 'local:one');
+    expect(b.selected.thread, startsWith('rig:'));
     expect(calls.last, {
-      'method': 'restoreConversation',
+      'method': 'move',
       'scope': owner,
-      'archive': 'token',
+      'id': 7,
       'role': 'local:one',
     });
     expect(find.text('打开'), findsOneWidget);
@@ -356,11 +381,7 @@ void main() {
     expect(calls.length, 1);
     await t.tap(find.text('确认删除'));
     await t.pumpAndSettle();
-    expect(calls.last, {
-      'method': 'discardConversation',
-      'scope': owner,
-      'archive': 'token',
-    });
+    expect(calls.last, {'method': 'clear', 'scope': owner, 'id': 7});
     expect(find.text('暂无聊天记录'), findsOneWidget);
   });
   test('Stale archive cannot delete after owner change', () async {

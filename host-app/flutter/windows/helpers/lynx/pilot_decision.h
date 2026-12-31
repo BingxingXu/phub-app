@@ -6,7 +6,9 @@
 namespace phub::lynx_host {
 struct PilotDecision {
   std::string prompt;
-  std::vector<std::string> actions;
+  nlohmann::json actions = nlohmann::json::array();
+  nlohmann::json context = nlohmann::json::object();
+  std::string seatRole{}, seatVersion{};
   static bool Text(const std::string& value, size_t limit) {
     return value.find_first_not_of(" \t\r\n") != std::string::npos && value.find('\0') == std::string::npos &&
       static_cast<size_t>(std::count_if(value.begin(), value.end(),
@@ -41,7 +43,7 @@ struct PilotDecision {
   static PilotDecision Parse(const std::string& op, const std::string& raw, const std::string& handle) {
     if (op == "play") {
       if (!Text(raw, 2000)) throw local::Failure{"invalid_scenario"};
-      return {raw, {}};
+      return {raw};
     }
     const bool seat = op == "seatAction";
     if (raw.size() > (seat ? 17000u : 16384u)) throw local::Failure{"invalid_actions"};
@@ -54,16 +56,16 @@ struct PilotDecision {
       throw local::Failure{"invalid_actions"};
     const auto& options = data.at("actions");
     if (!options.is_array() || options.empty() || options.size() > 12) throw local::Failure{"invalid_actions"};
-    PilotDecision out{data.dump(), {}};
-    if (out.prompt.size() > 16384) throw local::Failure{"invalid_actions"};
+    PilotDecision out{data.at("observation").get<std::string>()};
+    std::set<std::string> ids;
     for (const auto& item : options) {
       if (!item.is_object() || item.size() != 2 || !item.contains("id") || !item.contains("label") ||
           !item.at("id").is_string() || !item.at("label").is_string()) throw local::Failure{"invalid_actions"};
       const auto id = item.at("id").get<std::string>();
       if (id.empty() || id.size() > 40 || !Text(item.at("label").get<std::string>(), 50) ||
           id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
-          std::find(out.actions.begin(), out.actions.end(), id) != out.actions.end()) throw local::Failure{"invalid_actions"};
-      out.actions.push_back(id);
+          !ids.insert(id).second) throw local::Failure{"invalid_actions"};
+      out.actions.push_back(item);
     }
     return out;
   }

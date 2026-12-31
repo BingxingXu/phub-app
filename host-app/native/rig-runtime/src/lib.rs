@@ -1,13 +1,27 @@
 //! One call per agent turn. The host owns credentials, tools, I/O and cancellation.
 mod audio;
+mod conversation;
+mod game;
+mod provider;
+pub use provider::phub_provider;
+mod gd_bridge;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod gd_pipe;
+#[cfg(windows)]
+mod godot_windows;
+pub use game::phub_game_run;
 mod image;
+mod llama;
 pub use image::phub_rig_image;
 mod coach;
 pub use coach::phub_rig_coach;
+mod role_context;
 mod search;
 mod skill;
 mod skill_session;
+mod tasks;
 pub use skill_session::{phub_skill_free, phub_skill_start, phub_skill_step};
+pub use tasks::{phub_task_call, phub_task_free};
 mod video;
 mod video_meta;
 #[cfg(not(target_os = "android"))]
@@ -37,6 +51,9 @@ impl Drop for Scope {
     }
 }
 fn exchange(req: Value) -> io::Result<Value> {
+    if let Some(result) = game::intercept(&req) {
+        return result;
+    }
     #[cfg(not(target_os = "android"))]
     if let Some(reply) = video_page::intercept(&req) {
         return reply;
@@ -49,10 +66,13 @@ fn raw_exchange(req: Value) -> io::Result<Value> {
     if input.len() > LIMIT {
         return Err(io::Error::other("large request"));
     }
-    let mut out = Vec::<u8>::with_capacity(LIMIT);
-    // SAFETY: phub_rig_run keeps the callback live until this synchronous call returns.
-    let n = unsafe { cb(ctx, input.as_ptr(), input.len(), out.as_mut_ptr(), LIMIT) };
-    if !(1..=LIMIT as isize).contains(&n) {
+    // Cancellation is polled during prefill and sampling. A boolean response
+    // does not need the full model response buffer for every generated token.
+    let cap = if req["op"] == "cancelled" { 128 } else { LIMIT };
+    let mut out = Vec::<u8>::with_capacity(cap);
+    // SAFETY: the synchronous entry keeps the callback live until it returns.
+    let n = unsafe { cb(ctx, input.as_ptr(), input.len(), out.as_mut_ptr(), cap) };
+    if !(1..=cap as isize).contains(&n) {
         return Err(io::Error::other("host failed"));
     }
     unsafe { out.set_len(n as usize) }
@@ -247,7 +267,7 @@ pub unsafe extern "C" fn phub_rig_run(
     out: *mut u8,
     cap: usize,
 ) -> isize {
-    if len > LIMIT || input.is_null() || out.is_null() || HOST.get().is_some() {
+    if len > LIMIT || input.is_null() || out.is_null() || HOST.get().is_some() || game::active() {
         return -1;
     }
     std::panic::catch_unwind(|| {

@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
@@ -10,6 +11,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:phub_desktop/host/bootstrap.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import 'model_fixture.dart';
+
 class _ThemeDirectory extends PathProviderPlatform {
   final root = Directory.systemTemp.createTempSync('phub-theme-');
   @override
@@ -17,6 +20,7 @@ class _ThemeDirectory extends PathProviderPlatform {
 }
 
 void main() {
+  late FixtureHandler handle;
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = binding.defaultBinaryMessenger;
   const business = MethodChannel('phub/business/v1');
@@ -45,7 +49,7 @@ void main() {
     serviceWindow = Completer<bool>();
     turns = [];
     serviceOpened = false;
-    messenger.setMockMethodCallHandler(business, (call) async {
+    handle = (call) async {
       reads.add(call.method);
       return switch (call.method) {
         'state' => {
@@ -85,7 +89,7 @@ void main() {
         'history' => [
           if (replayEnabled) {'role': 'assistant', 'text': '已保存'},
         ],
-        'replayVoice' => (replays..add(Completer<bool>())).last.future,
+        'speakText' => (replays..add(Completer<bool>())).last.future,
         'stopVoice' => () {
           stops++;
           return true;
@@ -113,7 +117,7 @@ void main() {
           }
           return serviceWindow.future;
         }(),
-        'send' => () {
+        'fixtureGenerate' => () {
           turns.add(call);
           if (serviceError != null) {
             throw PlatformException(code: serviceError!);
@@ -126,7 +130,8 @@ void main() {
         'downloads' => [],
         _ => true,
       };
-    });
+    };
+    messenger.setMockMethodCallHandler(business, handle);
     messenger.setMockMethodCallHandler(host, (call) async {
       reads.add(call.method);
       return switch (call.method) {
@@ -154,7 +159,7 @@ void main() {
     t,
   ) async {
     images = true;
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('添加图片'));
     await t.pumpAndSettle();
@@ -168,7 +173,7 @@ void main() {
   testWidgets('resume on profile defers hidden tab reads until visible', (
     t,
   ) async {
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     Future<void> tab(String name) async {
       await t.tapAt(t.getCenter(find.bySemanticsLabel(name).first));
@@ -212,7 +217,7 @@ void main() {
     'leaving chat or hiding the host stops playback and ignores late failures',
     (t) async {
       replayEnabled = true;
-      await t.pumpWidget(const HostApp());
+      await t.pumpWidget(withModelFixture(HostApp(), handle));
       await t.pumpAndSettle();
       final play = find.byTooltip('朗读这条回复');
       final stop = find.byTooltip('停止朗读');
@@ -245,7 +250,7 @@ void main() {
   testWidgets('foreground and one-shot score denials explain recovery', (
     t,
   ) async {
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     await t.tapAt(t.getCenter(find.bySemanticsLabel('设备').first));
     await t.pumpAndSettle();
@@ -269,7 +274,7 @@ void main() {
   ) async {
     await t.binding.setSurfaceSize(const Size(1200, 760));
     addTearDown(() => t.binding.setSurfaceSize(null));
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     await t.tapAt(t.getCenter(find.bySemanticsLabel('设备').first));
     await t.pumpAndSettle();
@@ -283,7 +288,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('发送'));
     await t.pumpAndSettle();
-    expect(turns.single.arguments, containsPair('scope', 'a'));
+    expect(turns.single.arguments, isNot(contains('scope')));
     expect(turns.single.arguments, containsPair('role', '1'));
     expect(turns.single.arguments, containsPair('text', '/score'));
     expect(find.text('当前分数是 7 分。'), findsOneWidget);
@@ -291,7 +296,7 @@ void main() {
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     expect(find.text('当前分数是 7 分。'), findsNothing);
     await t.pumpWidget(const SizedBox());
@@ -321,7 +326,7 @@ void main() {
         t.platformDispatcher.clearPlatformBrightnessTestValue();
       });
       await initializeHost();
-      await t.pumpWidget(const HostApp());
+      await t.pumpWidget(withModelFixture(HostApp(), handle));
       await t.pumpAndSettle();
       expect(modes, [SystemUiMode.edgeToEdge.toString()]);
       await t.tapAt(t.getCenter(find.bySemanticsLabel('设备').first));
@@ -373,7 +378,7 @@ void main() {
       t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       addTearDown(t.view.reset);
       addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
-      await t.pumpWidget(const HostApp());
+      await t.pumpWidget(withModelFixture(HostApp(), handle));
       await t.pumpAndSettle();
       await t.tapAt(t.getCenter(find.bySemanticsLabel('我的').first));
       await t.pumpAndSettle();
@@ -442,7 +447,7 @@ void main() {
       t.platformDispatcher.clearPlatformBrightnessTestValue();
     });
     Future<void> start(String label) async {
-      await t.pumpWidget(const HostApp());
+      await t.pumpWidget(withModelFixture(HostApp(), handle));
       await t.pumpAndSettle();
       await t.tapAt(t.getCenter(find.bySemanticsLabel(label).first));
       await t.pumpAndSettle();
@@ -522,7 +527,7 @@ void main() {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(390, 800);
       addTearDown(t.view.reset);
-      await t.pumpWidget(const HostApp());
+      await t.pumpWidget(withModelFixture(HostApp(), handle));
       await t.pumpAndSettle();
       Future<void> tab(String label) async {
         await t.tapAt(t.getCenter(find.bySemanticsLabel(label).first));
@@ -572,7 +577,7 @@ void main() {
       addTearDown(t.view.reset);
       addTearDown(t.platformDispatcher.clearLocalesTestValue);
       t.platformDispatcher.localesTestValue = const [Locale('en', 'US')];
-      await t.pumpWidget(const HostApp());
+      await t.pumpWidget(withModelFixture(HostApp(), handle));
       await t.pumpAndSettle();
       expect(find.bySemanticsLabel('Devices'), findsWidgets);
       await t.tapAt(t.getCenter(find.bySemanticsLabel('Devices').first));
@@ -590,7 +595,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(390, 800);
     addTearDown(t.view.reset);
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     final send = find.byKey(const ValueKey('chat-send'));
     expect(
@@ -605,7 +610,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(390, 800);
     addTearDown(t.view.reset);
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     for (final tab in ['设备', '应用', '设备']) {
       await t.tapAt(t.getCenter(find.bySemanticsLabel(tab).first));
@@ -621,7 +626,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(390, 800);
     addTearDown(t.view.reset);
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
     final start = t.getCenter(find.bySemanticsLabel('聊天').first);
     final end = t.getCenter(find.bySemanticsLabel('应用').first);
@@ -660,7 +665,7 @@ void main() {
         t.view.resetPhysicalSize();
         t.platformDispatcher.clearTextScaleFactorTestValue();
       });
-      await t.pumpWidget(const HostApp());
+      await t.pumpWidget(withModelFixture(HostApp(), handle));
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('chat-input')), findsOneWidget);
       checkIcons('聊天');

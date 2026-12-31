@@ -1,6 +1,7 @@
 extends Node
 
 signal window_resized(info: Dictionary)
+signal published(state: Dictionary)
 signal paused
 signal resumed
 signal action(id: String)
@@ -11,6 +12,7 @@ signal agent_result(id: int, status: String)
 var _window := {}
 var _last_window := {}
 var _host
+var _rig_available := false
 var _seq := 0
 var _hidden := false
 var _was_paused := false
@@ -25,6 +27,9 @@ var _advice_tag := RegEx.create_from_string("^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}
 
 func _ready():
 	process_mode = PROCESS_MODE_ALWAYS
+	_rig_available = ClassDB.class_exists("PhubRig")
+	# On desktop and iOS the host SceneTree drains the queue.
+	set_process(_rig_available and OS.get_name() == "Android")
 	if Engine.has_singleton("PhubGame"):
 		_host = Engine.get_singleton("PhubGame")
 		_host.connect("host_event", _receive)
@@ -32,6 +37,17 @@ func _ready():
 	get_viewport().size_changed.connect(_notify_window)
 	if _has_window_bridge():
 		_host.observe_window(false)
+
+# Poll the Rust command queue even when the scene tree is paused.
+func _process(_delta: float):
+	for i in 64:
+		var raw := _exchange("")
+		if raw.is_empty():
+			return
+		if raw == "close":
+			set_process(false)
+			return
+		_receive(raw)
 
 # The host owns the picker and displays the result. No local URI or image is returned.
 func open_image_studio(analysis: String, edit: String) -> bool:
@@ -57,7 +73,7 @@ func _rig_finish(id: String, value: Dictionary):
 		pending.resolved.emit(value)
 
 func rig_request(request: Dictionary) -> Dictionary:
-	if not _host or not _host.has_signal("rig_v3"):
+	if not _rig_available:
 		return {"ok":false,"error":"unsupported"}
 	var grant: bool = request.get("op") == "authorize"
 	var raw := "authorizeAgent" if grant else "v3:" + JSON.stringify(request)
@@ -69,7 +85,13 @@ func rig_request(request: Dictionary) -> Dictionary:
 	_rig_pending[id] = pending
 	get_tree().create_timer(120.0 if grant else 15.0, true, false, true).timeout.connect(
 		_rig_finish.bind(id, {"ok":false,"error":"timeout"}))
-	_host.rig_request(id,raw)
+	var frame := "PHUB_RIG " + JSON.stringify({"id":id,"raw":raw})
+	if frame.to_utf8_buffer().size() >= 65536:
+		_rig_pending.erase(id)
+		return {"ok":false,"error":"too_large"}
+	if _exchange(frame) != "ok":
+		_rig_pending.erase(id)
+		return {"ok":false,"error":"closed"}
 	return await pending.resolved
 
 func rig_upload(bytes: PackedByteArray, skill_id := "") -> Dictionary:
@@ -214,6 +236,19 @@ func _notify_window() -> void:
 		_last_window = info.duplicate()
 		window_resized.emit(info)
 
+func _exchange(frame: String) -> String:
+	return ClassDB.class_call_static("PhubRig", "exchange", frame)
+
+func _rig_publication(state: Dictionary) -> bool:
+	var raw := JSON.stringify(state, "", false, true)
+	if raw.to_utf16_buffer().size() > 32768 or _exchange("PHUB_PUBLISH " + raw) != "ok":
+		return false
+	published.emit(state)
+	return true
+
+func _rig_context(raw: String) -> bool:
+	return _exchange("PHUB_AGENT " + raw) == "ok"
+
 # Only wire fields cross the bridge. Local scoring and aiming metadata stay in the game.
 func _wire_actions(actions: Array) -> Array:
 	var result := []
@@ -225,13 +260,13 @@ func publish(phase: String, score: int, observation: String, actions: Array):
 	_seq += 1
 	_pending = ""
 	_choices = actions.map(func(option): return option.id)
-	if _host:
-		_host.publish(JSON.stringify({"phase": phase, "score": score, "seq": _seq,
-			"observation": observation, "actions": _wire_actions(actions), "paused": _hidden}))
+	if _rig_available:
+		_rig_publication({"phase": phase, "score": score, "seq": _seq,
+			"observation": observation, "actions": _wire_actions(actions), "paused": _hidden})
 
 # V2 is opt-in. Do not synthesize a stage, a score or a model event.
 func publish_state(fields: Dictionary, actions: Array = []) -> bool:
-	if not _host or not _host.has_signal("public_state_v2"):
+	if not _rig_available:
 		return false
 	if fields.is_empty() or fields.size() > 20 or not _scalar_dictionary(fields):
 		return false
@@ -244,7 +279,7 @@ func publish_state(fields: Dictionary, actions: Array = []) -> bool:
 		return false
 	var choices := []
 	if not actions.is_empty():
-		if not _host.has_signal("public_actions_v1") or not fields.get("observation") is String or fields.observation.strip_edges().is_empty():
+		if not fields.get("observation") is String or fields.observation.strip_edges().is_empty():
 			return false
 		var valid_id := RegEx.create_from_string("^[A-Za-z0-9_-]{1,40}\\z")
 		for option in actions:
@@ -259,15 +294,13 @@ func publish_state(fields: Dictionary, actions: Array = []) -> bool:
 	_seq += 1
 	_pending = ""
 	_choices = choices
-	_host.publish(JSON.stringify(state, "", false, true))
-	return true
+	return _rig_publication(state)
 
 func agent_supports_context() -> bool:
-	# Android Godot's dynamically registered JNI methods are not discoverable by has_method.
-	return _host != null and _host.has_signal("agent_context_v1")
+	return _rig_available
 
 func agent_on_get_context(provider: Callable) -> Callable:
-	if not agent_supports_context() or not _host.has_signal("agent_context_pull_v1_ready"):
+	if not agent_supports_context() or not _host or not _host.has_signal("agent_context_pull_v1_ready"):
 		return func(): pass
 	_registration += 1
 	var token := _registration
@@ -284,7 +317,7 @@ func _pull_packet(op: String, data: Dictionary):
 	_agent_id += 1
 	var raw := JSON.stringify({"v": 1, "op": op, "id": _agent_id, "data": data}, "", false, true)
 	if raw.to_utf16_buffer().size() <= 32768:
-		_host.agent_context(raw)
+		_rig_context(raw)
 
 func _answer_pull(request_id: int):
 	if _hidden or request_id <= 0:
@@ -310,7 +343,7 @@ func agent_advice_fields(locale: String, first: String, second: String) -> Dicti
 
 # Explicit local progress, independent of agent context, role or game rules.
 func set_recent_progress(data: Dictionary) -> int:
-	if not _host or not _host.has_signal("recent_progress_v1"):
+	if not _rig_available:
 		_agent_id += 1
 		_agent_pending[_agent_id] = true
 		_finish_agent.call_deferred(_agent_id, "unsupported")
@@ -373,8 +406,9 @@ func _agent_request(op: String, data: Variant, valid: bool) -> int:
 		var raw := JSON.stringify({"v": 1, "op": op, "id": id, "data": data}, "", false, true)
 		if raw.to_utf16_buffer().size() > 32768:
 			_finish_agent.call_deferred(id, "too_large")
+		elif not _rig_context(raw):
+			_finish_agent.call_deferred(id, "closed")
 		else:
-			_host.agent_context(raw)
 			get_tree().create_timer(5.0, true, false, true).timeout.connect(_finish_agent.bind(id, "timeout"))
 	return id
 
@@ -388,7 +422,7 @@ func _receive(raw: String):
 		return
 	match data.get("type"):
 		"rig_v3":
-			var reply = JSON.parse_string(data.get("reply",""))
+			var reply = data.get("result")
 			if reply is Dictionary:
 				_rig_finish.call_deferred(str(data.id),reply)
 		"rig_v1":

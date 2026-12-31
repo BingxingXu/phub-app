@@ -334,6 +334,7 @@ internal class HostCapabilitySession(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
 
+        if (agentPlayback != null) companionPrefs.unregisterOnSharedPreferenceChangeListener(companionChanges)
         runOnMain { rigBridge?.close(); rigBridge=null; appAuth.close() }
         synchronized(resources) { resources.clear() }
         if (groupDelegate.isInitialized()) runOnMain { groups.close() }
@@ -1286,6 +1287,23 @@ internal class HostCapabilitySession(
     private var gameCompanion: HostGameCompanion? = null
 
     @Volatile private var oneAction: HostAgentAction? = null
+    private val companionAccess = CompanionAccess((agentPlayback as? HostChatAgentPlayback)?.account ?: userId)
+    private val companionPrefs = activity.getSharedPreferences(COMPANION_PREFS, 0)
+    private var oneActionRevision = 0L
+    private fun stillAllowed(revision: Long) =
+        companionAccess.current(revision, companionAccess.revision(companionPrefs))
+    private val companionChanges = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, name ->
+        if (name == null || name == companionAccess.policy) {
+            if (oneAction != null && !stillAllowed(oneActionRevision)) oneAction?.cancel()
+            pendingAgent?.takeUnless { stillAllowed(it.revision) }?.let {
+                abortAgent("inactive", "游戏陪玩已关闭", it)
+            }
+        }
+    }
+    init {
+        if (agentPlayback != null) companionPrefs.registerOnSharedPreferenceChangeListener(companionChanges)
+    }
+
     @Volatile private var controller: HostAgentController? = null
     private val pageTools = PageMcp { payload ->
         (activity as? HostMiniappActivity)?.agentEvent("phubPageToolV1",payload.put("kind","tool").toString())
@@ -1361,11 +1379,21 @@ internal class HostCapabilitySession(
             return@runOnMain
         }
         if (input.optString("scene").isBlank()) return@runOnMain reject("invalid_value")
+        val revision = companionAccess.revision(companionPrefs)
+        if (!companionAccess.allowed(revision)) return@runOnMain reject("inactive")
         synchronized(pendingAgentLock) {
             if (oneAction != null || pendingAgent != null || controller?.busy == true) return@runOnMain reject("busy")
-            oneAction = HostAgentAction(activity,userId,input, title = appName.orEmpty()) { result ->
+            oneActionRevision = revision
+            oneAction = HostAgentAction(activity, userId, input, title = appName.orEmpty(),
+                preferred = { ids ->
+                    companionAccess.preferred(companionPrefs.getString(companionAccess.key(appId), null),
+                        companionPrefs.getString(companionAccess.defaultRole, null), ids)
+                }, allowed = { stillAllowed(revision) }) { result ->
                 oneAction = null
-                if (!closed.get()) result.fold({ HostCapabilityJson.success(cb,it) }, { reject(agentErrorCode(it)) })
+                if (!closed.get()) {
+                    if (!stillAllowed(revision)) reject("inactive")
+                    else result.fold({ HostCapabilityJson.success(cb,it) }, { reject(agentErrorCode(it)) })
+                }
             }
         }
         oneAction?.start()
@@ -1422,7 +1450,9 @@ internal class HostCapabilitySession(
         if (rawScenario.codePointCount(0, rawScenario.length) > MAX_AGENT_SCENARIO_CHARACTERS) {
             return HostCapabilityJson.error(callback, "invalid_scenario", "角色扮演场景超过 2000 个字符")
         }
-        val pending = PendingAgentTurn(callback)
+        val revision = companionAccess.revision(companionPrefs)
+        if (!companionAccess.allowed(revision)) return HostCapabilityJson.error(callback, "inactive", "游戏陪玩已关闭")
+        val pending = PendingAgentTurn(callback, revision)
         synchronized(pendingAgentLock) {
             if (pendingAgent != null || oneAction != null || controller?.busy == true) {
                 return HostCapabilityJson.error(callback, "busy", "已有角色扮演回合正在进行")
@@ -1435,6 +1465,9 @@ internal class HostCapabilitySession(
             }
             if (activity.isFinishing || activity.isDestroyed) {
                 return@runOnMain finishAgentError(pending, "unavailable", "页面已关闭")
+            }
+            if (pending.settled || !stillAllowed(revision)) {
+                return@runOnMain finishAgentError(pending, "inactive", "游戏陪玩已关闭")
             }
             val turn = try {
                 playback.play(
@@ -1468,7 +1501,8 @@ internal class HostCapabilitySession(
         }
         result.fold(
             onSuccess = { reply ->
-                HostCapabilityJson.success(pending.callback, JSONObject().put("reply", reply))
+                if (!stillAllowed(pending.revision)) HostCapabilityJson.error(pending.callback, "inactive", "游戏陪玩已关闭")
+                else HostCapabilityJson.success(pending.callback, JSONObject().put("reply", reply))
             },
             onFailure = { error ->
                 val failure = error as? HostAgentTurnException
@@ -1490,9 +1524,10 @@ internal class HostCapabilitySession(
         HostCapabilityJson.error(pending.callback, code, message)
     }
 
-    private fun abortAgent(code: String, message: String) {
+    private fun abortAgent(code: String, message: String, expected: PendingAgentTurn? = null) {
         val pending = synchronized(pendingAgentLock) {
             val current = pendingAgent
+            if (expected != null && current !== expected) return
             pendingAgent = null
             current?.settled = true
             current
@@ -2074,7 +2109,7 @@ internal class HostCapabilitySession(
         val name: String,
     )
 
-    private class PendingAgentTurn(val callback: LynxCallback) {
+    private class PendingAgentTurn(val callback: LynxCallback, val revision: Long) {
         @Volatile
         var turn: HostAgentTurn? = null
 

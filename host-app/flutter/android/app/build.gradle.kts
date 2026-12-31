@@ -45,7 +45,6 @@ if (clientConfig.values.any { it.isNotEmpty() }) {
 
 flutter { source = "../.." }
 val rigRoot = providers.gradleProperty("phubRigRoot").orNull?.let { file(it) }
-    ?: file("../../../native/rig-runtime/out/jniLibs").takeIf { it.resolve("arm64-v8a/libphub_rig.so").isFile }
 val distributionDir = file(providers.gradleProperty("phubDistributionDir")
     .orElse("../../../../../workbench/shared").get())
 val phaserNative = providers.gradleProperty("phaserNative").isPresent
@@ -229,7 +228,8 @@ android {
         // Keep the video prompt compatible with prebuilt Rig libraries accepting mode=video.
         val rules = file("../../../native/rig-runtime/src/video_preparation.txt").readText().trim()
         buildConfigField("String", "VIDEO_PREPARATION_RULES", groovy.json.JsonOutput.toJson(rules))
-        buildConfigField("boolean", "PHUB_RIG", (rigRoot != null).toString())
+        externalNativeBuild.cmake.arguments += "-DPHUB_BUILD_RIG_JNI=${if (rigRoot == null) "ON" else "OFF"}"
+        buildConfigField("boolean", "PHUB_RIG", "true")
         buildConfigField("boolean", "PHUB_FLUTTER_HOST", "true")
         buildConfigField("boolean", "PHASER_NATIVE", "false")
         buildConfigField("boolean", "PHASER_REVIEWED_RELEASE", "false")
@@ -291,8 +291,16 @@ android {
                 manifestPlaceholders["hostAppLabel"] = if (providers.gradleProperty("videoPrepSandbox").isPresent) "PHub 备课验证" else "phub 视频测试"
             } else if (providers.gradleProperty("miniGameSandbox").isPresent) {
                 val parity = providers.gradleProperty("paritySandbox").isPresent
-                applicationIdSuffix = if (parity) ".parity.minigametest" else ".minigametest"
-                manifestPlaceholders["hostAppLabel"] = if (parity) "PHub 宿主验证" else "phub 小游戏测试"
+                applicationIdSuffix = when {
+                    parity -> ".parity.minigametest"
+                    providers.gradleProperty("rigChatSandbox").isPresent -> ".rigchat.minigametest"
+                    else -> ".minigametest"
+                }
+                manifestPlaceholders["hostAppLabel"] = when {
+                    parity -> "PHub 宿主验证"
+                    providers.gradleProperty("rigChatSandbox").isPresent -> "PHub Rig 验证"
+                    else -> "phub 小游戏测试"
+                }
             } else if (providers.gradleProperty("voiceSandbox").isPresent) {
                 applicationIdSuffix = ".voicetest"
                 manifestPlaceholders["hostAppLabel"] = "phub 语音测试"

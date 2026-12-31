@@ -1,3 +1,4 @@
+#import "../apple/PHRigAccess.h"
 #import "../apple/PHReviewedApps.h"
 #import "PHMacPage.h"
 #import "../apple/PHRecentProgress.h"
@@ -29,6 +30,7 @@ NSDictionary *unavailable(NSString *code) {
   PHLynxStorage *_store;
   BOOL _declared, _closed;
   NSAlert *_sheet;
+  __weak NSAlert *_companionSheet;
   NSNumber *_rigConsent, *_agentConsent;
   PHGameAnswer _agentReply;
   NSString *_nonce;
@@ -37,6 +39,11 @@ NSDictionary *unavailable(NSString *code) {
 - (NSURL *)hostContents {
   // The signed helper is nested at Contents/Helpers/PHub Lynx.app.
   return NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
+}
+- (void)refreshCompanionAccess {
+  [_game refreshCompanionAccess];
+  if (_companionSheet && _sheet == _companionSheet && _window.attachedSheet == _sheet.window)
+    [_window endSheet:_sheet.window returnCode:NSAlertFirstButtonReturn];
 }
 - (void)receiveCompanionEngine:(NSString *)engine { _game.companionEngine = engine; }
 - (void)receiveCompanion:(NSString *)frame { [_game receiveCompanion:frame]; }
@@ -105,9 +112,9 @@ NSDictionary *unavailable(NSString *code) {
         PHMacPage *page = weak;
         if (!page.visible) return answer(unavailable(@"closed"));
         if (human) return [page ballot:input reply:answer];
-        NSString *persona = [PHGameSession personaForSeat:seat input:input];
+        NSDictionary *persona = [PHGameSession personaForSeat:seat input:input];
         if (!persona) return answer(unavailable(@"invalid_value"));
-        [page->_game decideSeat:seat input:input persona:[persona stringByAppendingString:page->_table.seatStyle ?: @""] reply:answer];
+        [page->_game decideSeat:seat input:input persona:(page->_table.seatStyle ?: persona) reply:answer];
       } progress:^(NSDictionary *event) {
         PHMacPage *page = weak;
         if (!page.emit || !page.visible) return;
@@ -160,10 +167,13 @@ NSDictionary *unavailable(NSString *code) {
           [NSString stringWithFormat:@"允许%@根据本局事件和已启用的陪玩词典用系统语音陪玩？再次点击陪玩可停止。",weak.companionName] :
           [op isEqual:@"authorizeSeat"] ?
           @"允许本地角色小皮在 3 分钟内代操作当前席位，最多 5 步？" :
-          [op isEqual:@"act"] ? @"允许本地角色小皮选择一次游戏操作？" :
+          [op isEqual:@"act"] ? @"允许本机角色选择一次游戏操作？" :
           @"允许本地角色小皮根据本局场景给出一次建议？";
-        [weak confirm:detail message:[([op isEqual:@"start"] ? weak.companionDisclosure : @"只使用本机模型。") stringByAppendingString:@"切到其他应用、关闭或撤权时停止。"]
+        PHMacPage *page = weak;
+        if (!page || page->_sheet) return answer(NO);
+        [page confirm:detail message:[([op isEqual:@"start"] ? weak.companionDisclosure : @"只使用本机模型。") stringByAppendingString:@"切到其他应用、关闭或撤权时停止。"]
              button:@"允许" answer:answer];
+        page->_companionSheet = page->_sheet;
       }];
     _game.sendCompanion = ^(NSString *frame) {
       PHMacPage *page = weak;
@@ -219,8 +229,8 @@ NSDictionary *unavailable(NSString *code) {
       if (_sheet || _window.attachedSheet) return reply(unavailable(@"busy"));
       NSAlert *consent = [NSAlert new];
       _sheet = consent;
-      consent.messageText = @"允许此应用在本次使用 AI 工具？";
-      consent.informativeText = @"应用可保存自己的 Skill 和文件，向模型发送任务、工具结果和所选素材，接收回答和图片。可能调用应用工具、已开启的搜索及生图服务并多次扣费。关闭应用后授权失效。";
+      consent.messageText = PHRigPermission;
+      consent.informativeText = PHRigDisclosure;
       [consent addButtonWithTitle:@"取消"];
       [consent addButtonWithTitle:@"允许本次"];
       NSUInteger epoch = _epoch;
@@ -234,10 +244,7 @@ NSDictionary *unavailable(NSString *code) {
     NSData *payload = [[args[0] substringFromIndex:3] dataUsingEncoding:NSUTF8StringEncoding];
     if (!payload.length || payload.length > 65536) return reply(unavailable(@"invalid_request"));
     if (!self.visible || !_window.keyWindow) {
-      // Only service an existing task when the page loses focus.
-      id request = [NSJSONSerialization JSONObjectWithData:payload options:0 error:nil];
-      id op = [request isKindOfClass:NSDictionary.class] ? request[@"op"] : nil;
-      if (![@[@"poll", @"cancel", @"resolve"] containsObject:op]) return reply(unavailable(@"background"));
+      if (!PHRigBackgroundOperation(payload)) return reply(unavailable(@"background"));
     }
     _nonce = NSUUID.UUID.UUIDString;
     _agentReply = [reply copy];

@@ -139,7 +139,7 @@ internal data class HostChatMessagePayload(
     val role: String, val content: String, val jpeg: ByteArray? = null, val rigParts: JSONArray? = null,
 ) {
     fun wireContent(): Any {
-        check(jpeg == null) { "Images must pass through Rig first" }
+        check(jpeg == null) { "Encode the validated image before sending" }
         return rigParts ?: content
     }
 }

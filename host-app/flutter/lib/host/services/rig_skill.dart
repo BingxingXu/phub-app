@@ -124,6 +124,8 @@ Future<String> runRigSkill({
   List<List<String>> history = const [],
   RigCancellation? cancellation,
   RigProgress? progress,
+  String? roleSystem,
+  ({String name, RigJson args})? contextTool,
 }) async {
   final stop = cancellation ?? RigCancellation();
   stop.check();
@@ -162,7 +164,14 @@ Future<String> runRigSkill({
           if (text == null) throw const FormatException('Missing skill file');
           reply = {'text': text};
         case 'tools_list':
+          if (roleSystem != null) progress?.call({'type': 'discovery'});
           reply = {
+            'roleSystem': ?roleSystem,
+            if (contextTool != null)
+              'contextTool': {
+                'name': contextTool.name,
+                'args': contextTool.args,
+              },
             'tools': [
               for (final e in registry.entries)
                 {

@@ -17,7 +17,7 @@ Web 游戏可在 `tt.onShow` 或用户操作后调用。宿主可能在首屏之
 
 Phaser Native 可在首个场景准备好后调用 `phub.game.ready?.()`，无需伪造计分状态。Android 和 macOS 同时检查就绪信号与实际首帧，继续接受旧版计分快照。iOS 和 Windows 沿用首帧判定。进度接口独立于就绪信号。iOS、macOS 和 Windows 每帧最多同时等待 32 个请求，保存最后一个值并分别回执。切出前台时尚未提交的请求可能收到 `closed`。回到前台后应按当前状态重新上报，避免重放旧请求。旧版运行器可能没有这两个方法。
 
-Godot 游戏需要在 PCK 内包含带有 `set_recent_progress` 的 SDK。桌面和 iOS 使用支持 `recent_progress_v1` 的引导脚本，游戏先用 `publish_state` 或原有 `publish` 发布有效的初始状态，再上报进度。通过 `agent_result` 按请求 ID 读取结果。旧宿主可能返回 `unsupported`，页面暂停或关闭时可能返回 `closed`。游戏可继续运行。
+Godot 游戏需要在 PCK 内包含带有 `set_recent_progress` 的 SDK。四端通过 `PhubRig` 扩展传递进度，游戏先用 `publish_state` 或原有 `publish` 发布有效的初始状态，再上报进度。通过 `agent_result` 按请求 ID 读取结果。旧宿主可能返回 `unsupported`，页面暂停或关闭时可能返回 `closed`。游戏可继续运行。
 
 一次调用只接受一种形式。当前值和总量均为整数，满足 0 ≤ current ≤ total ≤ 2147483647 且 total ≥ 1。percent 是 0 到 100 的整数。传 `{clear: true}` 清空进度，保留访问记录。达到 100% 不代表胜利或生成回放。禁止附带自定义文案、网址、身份标识或任意其他字段。
 

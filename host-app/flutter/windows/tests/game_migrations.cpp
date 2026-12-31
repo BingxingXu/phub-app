@@ -13,14 +13,14 @@ int main(int argc,char** argv) {
   const std::string stage=argv[2], id="local:"+std::string(32,'a'), version(32,'b');
   J data;
   if (stage=="empty") {
-    auto guest=Guest::Read("",false);
+    auto guest=Guest::Read("");
     guest.Create(id,"Player","P");
     data=J::parse(guest.Write());
     data["roles"][1]["sevenSeat"]="blue";
     data["roles"][1]["seatVersion"]=version;
     data["iceRole"]=id;
   } else std::ifstream(argv[1])>>data;
-  auto guest=Guest::Read(data.dump(),false);
+  auto guest=Guest::Read(data.dump());
   if (stage=="other") guest.RolesFor("other").companion=id;
   auto removed=guest;
   removed.Remove(id,removed.Get(id).revision);
@@ -54,12 +54,12 @@ int main(int argc,char** argv) {
     assert(TableForHandle("game:"+version)==Table("puzzle"));
     assert(GameHandle("puzzle",version)=="game:"+version);
     assert(GameHandle("twin",version)=="game:twin:"+version);
-    assert(Guest::Read(saved.dump(),false).Write()==guest.Write());
+    assert(Guest::Read(saved.dump()).Write()==guest.Write());
     auto conflict=saved;
     conflict["iceRole"]=kBuiltin;
     conflict["roles"][1]["sevenSeat"]="red";
     conflict["roles"][1]["seatVersion"]=std::string(32,'c');
-    assert(Guest::Read(conflict.dump(),false).Write()==guest.Write());
+    assert(Guest::Read(conflict.dump()).Write()==guest.Write());
   }
   std::ofstream(argv[1])<<saved.dump();
 }

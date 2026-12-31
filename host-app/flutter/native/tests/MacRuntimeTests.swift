@@ -25,7 +25,7 @@ private struct MacRuntimeTests {
   static func helper(_ path: URL) throws {
     let args = CommandLine.arguments
     guard let (helper, bridge) = entries[args[1]], path.lastPathComponent == "PHub" + helper else { exit(64) }
-    if helper == "Web" || helper == "Lynx" {
+    if helper == "Web" || helper == "Lynx" || helper == "Godot" {
       guard args.count == 3 && [key, alternate].contains(args[2]) else { exit(65) }
     } else if args.count != 2 { exit(66) }
     let folder = (0..<5).reduce(path) { current, _ in current.deletingLastPathComponent() }
@@ -50,17 +50,33 @@ private struct MacRuntimeTests {
     }
     if mode == "clean" { exit(0) }
     if mode == "hang" { sleep(8); exit(99) }
+    let rpc = "283D1301-FB24-4F42-9DA7-D43194BA8ED1 "
+    let large = Data(String(repeating:"测", count:20000).utf8).base64EncodedString()
+    if mode == "rig" {
+      say("PHUB rpc+ " + rpc + large.prefix(60000) + "\nPHUB rpc " + rpc + large.dropFirst(60000) + "\n")
+    }
+    var prefix = false
     while let command = readLine() {
+      if mode == "rig", command == "rpc+ " + rpc + large.prefix(60000) {
+        prefix = true
+        continue
+      }
+      if mode == "rig", prefix, command == "rpc " + rpc + large.dropFirst(60000) {
+        try record("rig")
+        continue
+      }
       if mode == "companion", command == "companion-engine cloud" {
         let event = ["id": "283D1301-FB24-4F42-9DA7-D43194BA8ED1", "role":"player", "engine":"cloud",
                      "prompt":String(repeating:"赢", count:1800), "persona":String(repeating:"好", count:480)]
         say("PHUB companion " + (try JSONEncoder().encode(event)).base64EncodedString() + "\n")
+      } else if mode == "companion", command == "companion-access" {
+        try record("companion-access")
       } else if mode == "companion", command.hasPrefix("companion ") {
         let data = Data(base64Encoded: String(command.dropFirst(10)))!
         let response = try JSONDecoder().decode([String:String].self, from: data)
         if response["text"] == "恭喜" { try record("companion") }
       } else if command == "focus" { try record("focus") }
-      else if command == "weight qwen" && ["ice-x", "silent-seven"].contains(args[1]) { try record("weight") }
+      else if command == "weight qwen" && ["ice-x", "silent-seven", "orbit-tap"].contains(args[1]) { try record("weight") }
       else if command == "revoke" { try record("revoke") }
       else if command == "coach " + frame { try record("coach") }
       else { exit(78) }
@@ -211,9 +227,36 @@ private struct MacRuntimeTests {
       guard let pid = m.snapshot().first?["pid"] as? Int else { return false }
       return FileManager.default.fileExists(atPath: mark("companion", pid: Int32(pid)).path)
     }
+    m.refreshCompanionAccess()
+    wait("companion access changed") {
+      guard let pid = m.snapshot().first?["pid"] as? Int else { return false }
+      return FileManager.default.fileExists(atPath: mark("companion-access", pid: Int32(pid)).path)
+    }
     try close(m, row)
     wait("companion reaped") { m.allReaped }
     print("PASS companion cloud round trip without local weights")
+  }
+
+  static func rig() throws {
+    try mode("rig")
+    let m = RuntimeManager(contents: root)
+    defer { m.shutdown() }
+    var scope: String?
+    var closed = false
+    m.onRig = { raw, app, instance, reply in
+      precondition(app == "orbit-tap" && raw == String(repeating:"测",count:20000))
+      scope = instance
+      reply(raw)
+    }
+    m.onRigClose = { closed = $0 == scope }
+    let row = try m.open(id: "orbit-tap", requestId: "rig", storageKey: key)
+    wait("Godot Rig reply") {
+      guard let pid = m.snapshot().first?["pid"] as? Int else { return false }
+      return FileManager.default.fileExists(atPath: mark("rig", pid: Int32(pid)).path)
+    }
+    try close(m,row)
+    wait("Godot Rig closed") { closed && m.allReaped }
+    print("PASS Godot Rig transport, long UTF-8 messages and instance close")
   }
 
   static func failures() throws {
@@ -330,6 +373,7 @@ private struct MacRuntimeTests {
     try catalog()
     try transport()
     try companion()
+    try rig()
     try failures()
     try isolation()
   }

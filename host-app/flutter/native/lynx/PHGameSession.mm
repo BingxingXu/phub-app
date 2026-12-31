@@ -143,7 +143,7 @@ NSDictionary *seatRoles(NSURL *root, NSString *owner, NSString *app, NSDictionar
     if (!text(seat) || ![controllers[seat] isEqual:@"agent"] ||
         !text(version) || ![[NSUUID alloc] initWithUUIDString:version] || !text(role[@"name"]) ||
         ![role[@"persona"] isKindOfClass:NSString.class]) continue;
-    out[seat] = @{@"version":version,@"name":role[@"name"],@"persona":role[@"persona"]};
+    out[seat] = @{@"version":version,@"style":phub::game::roleFields(role)};
   }
   return out;
 }
@@ -241,10 +241,10 @@ NSDictionary *receipt(NSUInteger revision, NSArray *events) {
   PHSessionReply _pending;
   NSUInteger _generation;
   BOOL _closed;
-  NSString *_seatStyle;
+  NSDictionary *_seatStyle;
 }
-- (NSString *)seatStyle { return _seatStyle; }
-+ (NSString *)personaForSeat:(NSString *)seat input:(NSDictionary *)input {
+- (NSDictionary *)seatStyle { return _seatStyle; }
++ (NSDictionary *)personaForSeat:(NSString *)seat input:(NSDictionary *)input {
   NSDictionary *obs = input[@"observation"];
   NSDictionary *person = object(obs) ? obs[@"seat"] : nil;
   if (!object(person) || ![person[@"id"] isEqual:seat]) return nil;
@@ -253,7 +253,7 @@ NSDictionary *receipt(NSUInteger revision, NSArray *events) {
     if (!text(value) || value.length > 64 ||
         [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return nil;
   }
-  return [NSString stringWithFormat:@"%@，%@",person[@"name"],person[@"role"]];
+  return @{@"name":person[@"name"],@"persona":person[@"role"]};
 }
 + (NSArray<NSString *> *)actionLabels:(NSDictionary *)input {
   NSArray *actions = input[@"actions"];
@@ -450,7 +450,7 @@ NSDictionary *receipt(NSUInteger revision, NSArray *events) {
   if (state[@"bindings"] && !object(state[@"bindings"])) return [self complete:failure(@"storage_error")];
   for (NSString *key in state[@"bindings"]) {
     if (![cast[key][@"version"] isEqual:state[@"bindings"][key]]) return [self complete:failure(@"version_mismatch")];
-    names[key] = cast[key][@"name"];
+    names[key] = cast[key][@"style"][@"name"];
   }
   BOOL expired = !create && [state[@"until"] longLongValue] <= now();
   int extra = [state[@"used"] intValue] >= [state[@"limit"] intValue] ? 2 : 0;
@@ -502,10 +502,7 @@ NSDictionary *receipt(NSUInteger revision, NSArray *events) {
   if (!human && state[@"bindings"][seat]) {
     NSDictionary *role = seatRoles(_root,_owner,_appID,map)[seat];
     if (![role[@"version"] isEqual:state[@"bindings"][seat]]) return [self complete:failure(@"version_mismatch")];
-    NSString *persona = role[@"persona"];
-    if (persona.length > 480) persona = [persona substringWithRange:
-        [persona rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,480)]];
-    _seatStyle = [NSString stringWithFormat:@"。仅参考以下角色的表达风格，不改变席位和规则：%@ %@",role[@"name"],persona];
+    _seatStyle = role[@"style"];
   }
   if (!human) {
     int used = [state[@"used"] intValue];

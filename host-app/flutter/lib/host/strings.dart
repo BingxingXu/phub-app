@@ -40,15 +40,12 @@ extension HostTranslation on BuildContext {
   }
 }
 
-String voiceName(
-  BuildContext context,
-  Map voice, [
-  String? sample,
-]) => switch (voice['id']) {
-  'LTVOX' => "LtVox-${context.tr('内置女声')}",
-  'NEUTTS' => "NeuTTS Mini 1-${sample ?? context.tr('女声')}",
-  _ => "${voice['title']}-${voice['label']}",
-};
+String voiceName(BuildContext context, Map voice, [String? sample]) =>
+    switch (voice['id']) {
+      'LTVOX' => "LtVox-${context.tr('内置女声')}",
+      'NEUTTS' => "NeuTTS Mini 1-${sample ?? context.tr('女声')}",
+      _ => "${voice['title']}-${voice['label']}",
+    };
 
 const _english = <String, String>{
   '请填写 HTTPS 地址、模型和所需的音色 ID。':
@@ -64,10 +61,8 @@ const _english = <String, String>{
       'Speech request or playback failed. Check the URL, model and network.',
   '自定义语音合成 API': 'Custom speech synthesis API',
   '自定义语音识别 API': 'Custom speech recognition API',
-  '启用后，试听和聊天朗读的文本将发送至此服务，可能产生费用。':
-      'Previews and spoken chat replies send text to this service. Charges may apply.',
-  '在聊天中按住说话，确认后录音将发送至此服务进行识别，可能产生费用。':
-      'Chat recordings are sent to this service only after confirmation. Charges may apply.',
+  '启用后，试听和聊天朗读的文本将发送至此服务，可能产生费用。': 'Previews and spoken chat replies send text to this service. Charges may apply.',
+  '在聊天中按住说话，确认后录音将发送至此服务进行识别，可能产生费用。': 'Chat recordings are sent to this service only after confirmation. Charges may apply.',
   '服务地址': 'Service URL',
   '音色 ID': 'Voice ID',
   '保存并启用': 'Save and enable',
@@ -103,8 +98,7 @@ const _english = <String, String>{
       'Choose a JSON file containing a character name and prompt.',
   '请选择含有效服务 ID 的服务清单 JSON 文件。':
       'Choose a JSON manifest with a valid service ID.',
-  '将按本地清单下载并安装已验证的服务。':
-      'Download and install the verified service specified by the local manifest.',
+  '将按本地清单下载并安装已验证的服务。': 'Download and install the verified service specified by the local manifest.',
   '导入角色': 'Import character',
   '语音识别模型': 'Speech recognition model',
   '首次陪看备课时自动下载': 'Downloads automatically on first video preparation',
@@ -132,16 +126,13 @@ const _english = <String, String>{
   '未知权限': 'Unknown permission',
   '撤销“{0}”的全部授权？': 'Revoke all access for “{0}”?',
   '不再向“{0}”分享{1}？': 'Stop sharing with “{0}”?\n{1}',
-  '应用需要重新授权才能继续获取这些信息。已分享的数据由开发者管理。':
-      'The app will need permission to access this data again. The developer manages data already shared.',
+  '应用需要重新授权才能继续获取这些信息。已分享的数据由开发者管理。': 'The app will need permission to access this data again. The developer manages data already shared.',
   '撤销全部': 'Revoke all',
   '编辑资料': 'Edit profile',
   '兑换码充值': 'Redeem code',
-  '注册未完成，请检查邮箱和密码，或联系管理员。':
-      'Couldn\'t register. Check your email and password or contact your administrator.',
+  '注册未完成，请检查邮箱和密码，或联系管理员。': 'Couldn\'t register. Check your email and password or contact your administrator.',
   '无法发送重置邮件，请稍后再试。': 'Couldn\'t send a reset email. Try again later.',
-  '无法登录，请检查邮箱和密码并确认已验证邮箱。':
-      'Check your email and password and make sure you\'ve verified your email.',
+  '无法登录，请检查邮箱和密码并确认已验证邮箱。': 'Check your email and password and make sure you\'ve verified your email.',
   '请求过于频繁，请稍后再试。': 'Too many requests. Try again later.',
   '请检查 Google Play 服务，或使用邮箱登录。':
       'Check Google Play services or sign in with email.',
@@ -152,24 +143,20 @@ const _english = <String, String>{
   '暂时无法确认兑换结果，请刷新余额后再试。':
       'Redemption is unconfirmed. Refresh your balance before trying again.',
   '退出当前账号？': 'Sign out?',
-  '当前回复将停止，聊天记录、下载内容和蓝牙设备保留在此设备的原账号中。':
-      'The current reply will stop. Chats, downloads and Bluetooth devices will remain under this account on this device.',
+  '当前回复将停止，聊天记录、下载内容和蓝牙设备保留在此设备的原账号中。': 'The current reply will stop. Chats, downloads and Bluetooth devices will remain under this account on this device.',
   '取消': 'Cancel',
   '退出': 'Sign out',
   '访客': 'Guest',
   '未登录': 'Signed out',
-  '当前安装包未配置账号服务，可继续使用访客功能。':
-      'Account services aren\'t configured in this build. You can continue as a guest.',
+  '当前安装包未配置账号服务，可继续使用访客功能。': 'Account services aren\'t configured in this build. You can continue as a guest.',
   '登录': 'Sign in',
   '退出登录': 'Sign out',
   '请输入有效邮箱。': 'Enter a valid email address.',
   '请输入密码。': 'Enter your password.',
   '如果邮箱已注册，请查看重置邮件并按指引修改密码。':
       'If the email is registered, follow the instructions in the reset email.',
-  '注册请求已提交。如收到验证邮件，请先验证邮箱，再登录。':
-      'Registration submitted. If you receive a verification email, verify your address before signing in.',
-  '请使用与二维码匹配的工作台账号登录，验证后将继续打开小程序。':
-      'Sign in with the Workbench account for this QR code. The mini app will open after verification.',
+  '注册请求已提交。如收到验证邮件，请先验证邮箱，再登录。': 'Registration submitted. If you receive a verification email, verify your address before signing in.',
+  '请使用与二维码匹配的工作台账号登录，验证后将继续打开小程序。': 'Sign in with the Workbench account for this QR code. The mini app will open after verification.',
   '邮箱': 'Email',
   '密码': 'Password',
   '隐藏密码': 'Hide password',
@@ -199,14 +186,12 @@ const _english = <String, String>{
   '请在系统设置中允许 PHub 访问附近设备。':
       'Allow PHub to access nearby devices in system settings.',
   '请打开蓝牙后重试。': 'Turn on Bluetooth and try again.',
-  '只读检测失败，请检查蓝牙连接和设备距离后重试。':
-      'Read-only check failed. Check your Bluetooth connection and move closer to the device.',
+  '只读检测失败，请检查蓝牙连接和设备距离后重试。': 'Read-only check failed. Check your Bluetooth connection and move closer to the device.',
   '检测结果已过期，请重新检测设备。': 'Results expired. Check the device again.',
   '控制方已变化，请刷新后重新确认。': 'The controller has changed. Refresh and confirm again.',
   '此服务依赖蓝牙设备，不能作为普通服务运行。':
       'This service requires Bluetooth hardware and cannot run on its own.',
-  '服务清单、安装授权或下载内容未通过校验。':
-      'Couldn\'t verify the service manifest, installation authorization or download.',
+  '服务清单、安装授权或下载内容未通过校验。': 'Couldn\'t verify the service manifest, installation authorization or download.',
   '设备或服务正忙，请先结束其他连接或任务。':
       'Device or service busy. Close other connections or tasks first.',
   '确认': 'Confirm',
@@ -217,12 +202,9 @@ const _english = <String, String>{
   '读取': 'Read',
   '写入': 'Write',
   '通知': 'Notify',
-  '安装后可检测设备是否匹配受信配置，暂不支持设备控制。':
-      'After installation, you can check the device against trusted profiles. Device control is unavailable.',
-  '此平台仅保存服务包，暂不支持运行外部服务。':
-      'This platform can store service packages but cannot run external services.',
-  '将下载并校验指定版本。安装不会启动服务、连接设备或授予小程序控制权。':
-      'PHub will download and verify this version. Installation won\'t start the service, connect a device or grant control to mini apps.',
+  '安装后可检测设备是否匹配受信配置，暂不支持设备控制。': 'After installation, you can check the device against trusted profiles. Device control is unavailable.',
+  '此平台仅保存服务包，暂不支持运行外部服务。': 'This platform can store service packages but cannot run external services.',
+  '将下载并校验指定版本。安装不会启动服务、连接设备或授予小程序控制权。': 'PHub will download and verify this version. Installation won\'t start the service, connect a device or grant control to mini apps.',
   '安装服务': 'Install service',
   '已安装 v{0}': 'Installed v{0}',
   '已关联服务': 'Service linked',
@@ -232,28 +214,23 @@ const _english = <String, String>{
   '停用服务': 'Disable service',
   '连接设备': 'Connect device',
   '添加设备': 'Add device',
-  '当前平台支持只读检测和关联，暂不支持设备控制。':
-      'This platform supports read-only inspection and linking, but not device control.',
-  '启用后可关联匹配设备。小程序控制设备仍需单独授权。':
-      'Enable to link compatible devices. Mini apps still need separate permission to control them.',
+  '当前平台支持只读检测和关联，暂不支持设备控制。': 'This platform supports read-only inspection and linking, but not device control.',
+  '启用后可关联匹配设备。小程序控制设备仍需单独授权。': 'Enable to link compatible devices. Mini apps still need separate permission to control them.',
   '打开系统设置': 'Open system settings',
   '蓝牙设备': 'Bluetooth device',
   '{0} 未确认停止，请使用设备上的实体停止按钮。':
       '{0} Stop unconfirmed. Use the physical stop button on the device.',
   '请填写 1 至 80 个字符的设备名称': 'Enter a device name of 1–80 characters',
   '保存设备': 'Save device',
-  '仅在当前账号下保存名称和设备记录，不修改系统蓝牙配对。':
-      'Saves the name and device under this account only. System Bluetooth pairings won\'t change.',
+  '仅在当前账号下保存名称和设备记录，不修改系统蓝牙配对。': 'Saves the name and device under this account only. System Bluetooth pairings won\'t change.',
   '仅保留本地蓝牙配对信息，不关联设备服务。':
       'Save the Bluetooth pairing locally without linking a service.',
-  '关联「{0}」v{1}。本次只保存关联记录，不启动服务或控制设备。':
-      'Link “{0}” v{1}. This saves the link without starting the service or controlling the device.',
+  '关联「{0}」v{1}。本次只保存关联记录，不启动服务或控制设备。': 'Link “{0}” v{1}. This saves the link without starting the service or controlling the device.',
   '关联「{0}」v{1}。小程序仍需另行申请控制权。':
       'Link “{0}” v{1}. Mini apps still need to request control separately.',
   '撤销控制并停止': 'Revoke control and stop',
   '请求停止设备': 'Request device stop',
-  'PHub 将撤销控制并请求停止。请检查设备的实际状态。未确认停止时，请使用实体停止按钮。':
-      'PHub will revoke control and request a stop. Check the device. If it hasn\'t stopped, use its physical stop button.',
+  'PHub 将撤销控制并请求停止。请检查设备的实际状态。未确认停止时，请使用实体停止按钮。': 'PHub will revoke control and request a stop. Check the device. If it hasn\'t stopped, use its physical stop button.',
   '已连接': 'Connected',
   '未连接': 'Disconnected',
   '未安装': 'Not installed',
@@ -279,8 +256,7 @@ const _english = <String, String>{
   '扩展属性': 'Extended properties',
   '已核对设备型号和特征。关联不会授予控制权。':
       'Model and characteristics verified. Linking won\'t grant control.',
-  '型号和特征由设备提供，未验证厂商身份。':
-      'The device reported its model and characteristics. Manufacturer identity is unverified.',
+  '型号和特征由设备提供，未验证厂商身份。': 'The device reported its model and characteristics. Manufacturer identity is unverified.',
   '未通过验证，只能保留基础蓝牙配对。':
       'Verification failed. Only basic Bluetooth pairing is available.',
   '设备名称': 'Device name',
@@ -298,25 +274,20 @@ const _english = <String, String>{
   '添加蓝牙设备': 'Add Bluetooth device',
   '设备详情': 'Device details',
   '刷新': 'Refresh',
-  '连接后只读检查设备型号、服务和特征，检测完成后会断开连接，不发送控制指令。':
-      'Connect to read the device model, services and characteristics, then disconnect. No control commands will be sent.',
-  '广播名称仅供参考。连接后将只读检查设备型号、服务和特征，不写入控制指令。':
-      'The advertised name is a hint only. The check reads the device model, services and characteristics without sending control commands.',
+  '连接后只读检查设备型号、服务和特征，检测完成后会断开连接，不发送控制指令。': 'Connect to read the device model, services and characteristics, then disconnect. No control commands will be sent.',
+  '广播名称仅供参考。连接后将只读检查设备型号、服务和特征，不写入控制指令。': 'The advertised name is a hint only. The check reads the device model, services and characteristics without sending control commands.',
   '全部': 'All',
   '部分标签或收藏未能同步，请重试。': 'Some tags or favorites didn\'t sync. Try again.',
   '移除「{0}」？': 'Remove “{0}”?',
-  '角色将从本机列表移除，聊天记录可在全部历史中接续或删除。':
-      'The character will be removed from this device. Resume or delete chats in All chats.',
-  '自建角色及其头像、模型和提示词将被删除，无法恢复。聊天记录会保留。':
-      'This permanently deletes your character, avatar, model and prompt. Chats will be kept.',
+  '角色将从本机列表移除，聊天记录可在全部历史中接续或删除。': 'The character will be removed from this device. Resume or delete chats in All chats.',
+  '自建角色及其头像、模型和提示词将被删除，无法恢复。聊天记录会保留。': 'This permanently deletes your character, avatar, model and prompt. Chats will be kept.',
   '角色将从本机列表移除，聊天记录会保留。':
       'This removes the character from this device and keeps your chats.',
   '同时清除个人设置': 'Also clear personal settings',
   '从本机移除': 'Remove from device',
   '本机角色': 'My characters',
   '包含动态模型': 'Includes animated avatar',
-  '此构建未启用动态形象，仅安装角色资料':
-      'This build installs character details only. Animated avatars are disabled.',
+  '此构建未启用动态形象，仅安装角色资料': 'This build installs character details only. Animated avatars are disabled.',
   '提示词': 'Prompt',
   '开场白': 'Opening message',
   '已赞': 'Liked',
@@ -342,14 +313,12 @@ const _english = <String, String>{
   '停止试听': 'Stop preview',
   '已保存的动态形象': 'Saved avatar',
   '请输入 1 至 64 个字符的角色名称。': 'Enter a character name of 1–64 characters.',
-  '提示词和场景各限 2,000 个字符，开场白上限为 8,000 个字符。':
-      'Prompt and scene can each contain up to 2,000 characters. The opening message can contain up to 8,000.',
+  '提示词和场景各限 2,000 个字符，开场白上限为 8,000 个字符。': 'Prompt and scene can each contain up to 2,000 characters. The opening message can contain up to 8,000.',
   '新导入的动态形象': 'Imported avatar',
   '无法读取此图片，请重新选择。': 'Couldn\'t read the image. Choose another one.',
   '无法载入模型，请检查 ZIP 文件和模型资源。':
       'Couldn\'t load the model. Check the ZIP file and model assets.',
-  '请等待模型显示后再保存。若模型无法显示，请移除或重新导入。':
-      'Wait for the model to appear before saving. If it doesn\'t appear, remove or reimport it.',
+  '请等待模型显示后再保存。若模型无法显示，请移除或重新导入。': 'Wait for the model to appear before saving. If it doesn\'t appear, remove or reimport it.',
   '动态模型': 'Animated avatar',
   '导入包含 model3.json 的 Live2D ZIP 文件':
       'Import a Live2D ZIP containing model3.json',
@@ -376,14 +345,12 @@ const _english = <String, String>{
   '可在「我的」中的语音模型页面下载模型或导入声音。':
       'Download models or import voices under Me → Voice models.',
   '{0}对局席位': '{0}seat',
-  '开局确认后，本机模型使用角色设定。更换角色或设定后，原绑定存档无法继续。':
-      'The local model uses these character settings once the game starts. Changing the character or settings prevents resuming linked saves.',
+  '开局确认后，本机模型使用角色设定。更换角色或设定后，原绑定存档无法继续。': 'The local model uses these character settings once the game starts. Changing the character or settings prevents resuming linked saves.',
   '不参与': 'Not playing',
   '角色经历': 'Character history',
   '管理对话中可引用的游戏经历': 'Manage game memories available in chats',
   '保存': 'Save',
-  '仅用于你与此角色的对话。使用远端模型时会发送给所选服务。':
-      'Used only in chats with this character. Sent to the selected service when using a remote model.',
+  '仅用于你与此角色的对话。使用远端模型时会发送给所选服务。': 'Used only in chats with this character. Sent to the selected service when using a remote model.',
   '删除经历': 'Delete memory',
   '撤销引用': 'Revoke access',
   '确认并允许引用': 'Confirm and allow use',
@@ -395,8 +362,7 @@ const _english = <String, String>{
   '将删除与「{0}」的这段聊天记录，操作无法撤销。': 'This permanently deletes the chat with “{0}”.',
   '确认删除': 'Confirm deletion',
   '选择接续对话的角色': 'Choose a character to resume this chat',
-  '历史记录将移入该角色的新独立会话，其他对话不受影响。':
-      'History will move to a new chat with this character. Other chats won\'t change.',
+  '历史记录将移入该角色的新独立会话，其他对话不受影响。': 'History will move to a new chat with this character. Other chats won\'t change.',
   '请先创建或添加另一个角色': 'Create or add another character first',
   '暂无聊天记录': 'No chats yet',
   '角色已移除 · 点击找回\n': 'Character removed · Tap to recover\n',
@@ -412,8 +378,7 @@ const _english = <String, String>{
   '保留经历后，对应角色仍可引用已确认的内容。':
       'Characters can still use confirmed memories if you keep them.',
   '删除后将无法再次查看本局回放。': 'You won\'t be able to watch this replay again.',
-  '将断开当前连接并从此账号移除设备记录。系统蓝牙配对不会改变。':
-      'This disconnects and removes the device from this account. System Bluetooth pairings won\'t change.',
+  '将断开当前连接并从此账号移除设备记录。系统蓝牙配对不会改变。': 'This disconnects and removes the device from this account. System Bluetooth pairings won\'t change.',
   '同时删除经历': 'Delete memories too',
   '保留经历': 'Keep memories',
   '已配对设备': 'Paired devices',
@@ -430,8 +395,7 @@ const _english = <String, String>{
   '取消连接': 'Cancel connection',
   '连接': 'Connect',
   '保存为{0}的经历': 'Save as a memory for {0}',
-  '仅在与此角色聊天时引用最近三条已确认的经历。使用远端模型时会发送给所选服务，可在角色编辑页撤销。':
-      'Only the last three confirmed memories are used in chats with this character. Remote models receive them. Revoke access in the character editor.',
+  '仅在与此角色聊天时引用最近三条已确认的经历。使用远端模型时会发送给所选服务，可在角色编辑页撤销。': 'Only the last three confirmed memories are used in chats with this character. Remote models receive them. Revoke access in the character editor.',
   '返回对局列表': 'Back to games',
   '对局总结': 'Game summary',
   '第 {0} 步': 'Step {0}',
@@ -442,8 +406,7 @@ const _english = <String, String>{
   '保存经历 · {0} 席 {1}': 'Save memory · Seat {0} · {1}',
   '附近与已记住的设备': 'Nearby and saved devices',
   '附近设备': 'Nearby devices',
-  '点书签将设备记在当前账号下。点击已保存设备的连接按钮会查找并连接该设备。此操作不会更改系统蓝牙配对。':
-      'Tap the bookmark to save a device to this account. Tap Connect to find and connect to a saved device. System Bluetooth pairings won\'t change.',
+  '点书签将设备记在当前账号下。点击已保存设备的连接按钮会查找并连接该设备。此操作不会更改系统蓝牙配对。': 'Tap the bookmark to save a device to this account. Tap Connect to find and connect to a saved device. System Bluetooth pairings won\'t change.',
   '本次启动后还未打开应用': 'No apps opened this session',
   '还没有已完成的对局': 'No completed games',
   '此应用或版本与本机已验证的运行包不匹配。':
@@ -457,8 +420,7 @@ const _english = <String, String>{
   '请扫描 PHub 的小程序发布码或开发预览码。':
       'Scan a PHub mini app release or developer preview code.',
   '图片中没有找到二维码，请选择更清晰的图片。': 'No QR code found. Choose a clearer image.',
-  '未获得相机权限，可从相册选择二维码，或在系统设置中允许相机访问。':
-      'Camera access denied. Choose a QR code from your photos or allow camera access in Settings.',
+  '未获得相机权限，可从相册选择二维码，或在系统设置中允许相机访问。': 'Camera access denied. Choose a QR code from your photos or allow camera access in Settings.',
   '相机暂不可用，请关闭其他相机应用或从相册选择图片。':
       'Camera unavailable. Close other camera apps or choose a photo.',
   '登录已过期，请重新登录后扫码。': 'Sign in again before scanning.',
@@ -499,12 +461,10 @@ const _english = <String, String>{
   '玫瑰红': 'Rose',
   '界面语言': 'Interface language',
   '使用代理': 'Use proxy',
-  '保存后应用于登录、聊天和市场下载。仅使用可信代理，代理可看到访问的域名。':
-      'Applies to sign-in, chat and market downloads. Use a trusted proxy. It can see the domains you visit.',
+  '保存后应用于登录、聊天和市场下载。仅使用可信代理，代理可看到访问的域名。': 'Applies to sign-in, chat and market downloads. Use a trusted proxy. It can see the domains you visit.',
   '保存后应用于登录、聊天、市场下载和小程序网络请求。':
       'Applies to sign-in, chat, market downloads and mini app requests.',
-  '关闭后直接连接。开启后留空跟随系统设置，也可以填写代理地址。':
-      'Turn off for a direct connection. When on, enter an address or leave blank to use system settings.',
+  '关闭后直接连接。开启后留空跟随系统设置，也可以填写代理地址。': 'Turn off for a direct connection. When on, enter an address or leave blank to use system settings.',
   '代理地址': 'Proxy address',
   '未检测到系统代理，请填写主机和端口。': 'No system proxy found. Enter a host and port.',
   '留空使用系统代理 {0}': 'Leave blank to use the system proxy {0}',
@@ -515,19 +475,15 @@ const _english = <String, String>{
   '未配置用于测试连接的服务器。': 'No test server configured.',
   '外部搜索 · SearXNG': 'External search · SearXNG',
   '允许所有 Agent 搜索': 'Allow all agents to search',
-  '输入“搜索 + 关键词”可在聊天时查询。开启后，备课、陪看和游戏还会用视频或应用标题查询背景。关键词会发给该服务，摘要会交给当前模型。':
-      'Type “搜索” followed by keywords in chat. Video preparation, co-watching and games may also search by video or app title. This service receives your keywords and the current model receives summaries.',
+  '输入“搜索 + 关键词”可在聊天时查询。开启后，备课、陪看和游戏还会用视频或应用标题查询背景。关键词会发给该服务，摘要会交给当前模型。': 'Type “搜索” followed by keywords in chat. Video preparation, co-watching and games may also search by video or app title. This service receives your keywords and the current model receives summaries.',
   'SearXNG 地址': 'SearXNG address',
-  '请使用支持 JSON 的 HTTPS 服务。开关只影响当前账号和设备。':
-      'Use an HTTPS service that supports JSON. Applies only to this account and device.',
+  '请使用支持 JSON 的 HTTPS 服务。开关只影响当前账号和设备。': 'Use an HTTPS service that supports JSON. Applies only to this account and device.',
   '更新搜索地址': 'Update search address',
   '保存并开启搜索': 'Save and enable search',
   '正在使用自定义 API': 'Custom API active',
   '兼容 Chat Completions 的服务': 'Chat Completions compatible service',
-  '保存并启用后，对话内容和角色提示词将发送至指定服务。API 密钥按账号加密保存在此设备上。':
-      'When enabled, chats and character prompts go to this service. The API key is stored encrypted on this device for this account.',
-  '检测到旧版共用的 API 配置。原配置仍保留，请在当前账号下重新填写地址和密钥。':
-      'An older shared API configuration was found and retained. Enter the address and key again for this account.',
+  '保存并启用后，对话内容和角色提示词将发送至指定服务。API 密钥按账号加密保存在此设备上。': 'When enabled, chats and character prompts go to this service. The API key is stored encrypted on this device for this account.',
+  '检测到旧版共用的 API 配置。原配置仍保留，请在当前账号下重新填写地址和密钥。': 'An older shared API configuration was found and retained. Enter the address and key again for this account.',
   'HTTPS 服务地址': 'HTTPS endpoint',
   '模型 ID': 'Model ID',
   'API Key（地址不变可留空）': 'API key (optional for the same endpoint)',
@@ -542,15 +498,16 @@ const _english = <String, String>{
   '音视频分片': 'Audio and video segments',
   '全部缓存': 'All cache',
   '清除{0}': 'Clear {0}',
-  '仅清除当前账号的角色预览图片缓存，保留已安装的头像、原声和聊天记录。':
-      'Clear only this account\'s character preview images. Installed avatars, voices and chats will stay.',
-  '将影响本设备所有账号的媒体缓存，保留应用和聊天记录。':
-      'Clear cached media for all accounts on this device. Apps and chats will stay.',
+  '仅清除当前账号的角色预览图片缓存，保留已安装的头像、原声和聊天记录。': 'Clear only this account\'s character preview images. Installed avatars, voices and chats will stay.',
+  '将影响本设备所有账号的媒体缓存，保留应用和聊天记录。': 'Clear cached media for all accounts on this device. Apps and chats will stay.',
   '清除': 'Clear',
   '游戏陪玩': 'Game companion',
+  '陪玩授权、角色和模型': 'Game permissions, characters and models',
+  '允许游戏请求陪玩和代玩': 'Allow games to request a companion or a move',
+  '与角色聊天共用模型': 'Same model as character chat',
+  '开启后仍需在游戏内确认。关闭会撤销当前陪玩和代玩授权，不影响独立多角色对局和 AI 工具。': 'You still confirm in the game. Turning this off revokes current companion and move permissions. Multi-character sessions and AI tools have separate permissions.',
   '陪玩角色': 'Companion character',
-  '下次在游戏中开启陪玩时生效。只向模型提供角色设定和本局事件。':
-      'Applies next time you enable the game companion. The model receives only the character settings and current game events.',
+  '下次在游戏中开启陪玩时生效。只向模型提供角色设定和本局事件。': 'Applies next time you enable the game companion. The model receives only the character settings and current game events.',
   '词典设置': 'Dictionary settings',
   '启用陪玩词典': 'Use companion dictionary',
   '匹配关键词，为对话提供语气示例。': 'Match keywords to provide tone examples in chat.',
@@ -559,8 +516,7 @@ const _english = <String, String>{
   '已导入 {0} 个关键词': 'Keywords imported: {0}',
   '使用云端模型时，匹配到的例句会随当前对话发送给模型。':
       'Cloud models receive matched examples along with the current chat.',
-  '导入 UTF-8 CSV 文件，每行填写关键词和回复，用逗号分隔。文件大小上限为 2 MB。':
-      'Import a UTF-8 CSV up to 2 MB. Put a keyword and reply on each line, separated by a comma.',
+  '导入 UTF-8 CSV 文件，每行填写关键词和回复，用逗号分隔。文件大小上限为 2 MB。': 'Import a UTF-8 CSV up to 2 MB. Put a keyword and reply on each line, separated by a comma.',
   '导入词典': 'Import dictionary',
   '替换词典': 'Replace dictionary',
   '移除词典': 'Remove dictionary',
@@ -604,13 +560,11 @@ const _english = <String, String>{
   '下载{0}': 'Download {0}',
   '下载或校验失败，点击重试': 'Download or verification failed. Tap to retry.',
   '约 {0} MiB': 'About {0} MiB',
-  '将从 Hugging Face 下载约 {0} MiB。文件校验通过后保存在此设备，建议使用无线网络。':
-      'Download about {0} MiB from Hugging Face. Verified files stay on this device. Wi-Fi recommended.',
+  '将从 Hugging Face 下载约 {0} MiB。文件校验通过后保存在此设备，建议使用无线网络。': 'Download about {0} MiB from Hugging Face. Verified files stay on this device. Wi-Fi recommended.',
   '下载视觉组件': 'Download vision component',
   '下载模型和视觉组件': 'Download model and vision component',
   '下载模型': 'Download model',
-  '将从 Hugging Face 下载 {0}。文件校验通过后保存在此设备，建议使用无线网络。':
-      'Download {0} from Hugging Face. Verified files stay on this device. Wi-Fi recommended.',
+  '将从 Hugging Face 下载 {0}。文件校验通过后保存在此设备，建议使用无线网络。': 'Download {0} from Hugging Face. Verified files stay on this device. Wi-Fi recommended.',
   '使用中': 'In use',
   '已安装': 'Installed',
   '本地测速': 'Benchmark',
@@ -627,8 +581,7 @@ const _english = <String, String>{
   '删除音色': 'Delete voice',
   '仅删除本机音色「{0}」。': 'Remove “{0}” from this device only.',
   '导入声音': 'Import voice',
-  '请选择获准使用的清晰单人录音。导入后会用作默认音色。':
-      'Choose a clear, single-speaker recording you have permission to use. It will become the default voice.',
+  '请选择获准使用的清晰单人录音。导入后会用作默认音色。': 'Choose a clear, single-speaker recording you have permission to use. It will become the default voice.',
   '音色名称': 'Voice name',
   '逐字填写录音内容': 'Enter an exact transcript of the recording',
   '选择 WAV / MP3 并导入': 'Choose and import WAV or MP3',
@@ -641,10 +594,12 @@ const _english = <String, String>{
   '分析中 · {0}': 'Analyzing · {0}',
   '分析已停止': 'Analysis stopped',
   '重试分析': 'Retry analysis',
-  '请重新选择需要分析的项目。已完成的其他轨道会保留。': 'Select the analyses to retry. Other completed tracks will be preserved.',
+  '请重新选择需要分析的项目。已完成的其他轨道会保留。':
+      'Select the analyses to retry. Other completed tracks will be preserved.',
   '播放器状态已更改，请重新操作。': 'Player state changed. Try again.',
   '分析任务已结束，请刷新后重试。': 'This analysis ended. Refresh and try again.',
-  '角色或模型已变更，请重新选择并确认。': 'The character or model changed. Choose again and confirm.',
+  '角色或模型已变更，请重新选择并确认。':
+      'The character or model changed. Choose again and confirm.',
   '所选扩展需要备课轨道': 'Selected extension requires AI preparation',
   '请选择已安装的角色': 'Select an installed character',
   '正在陪看 · {0}': 'Watching with {0}',
@@ -686,15 +641,11 @@ const _english = <String, String>{
   '有未完成的分析': 'Unfinished analysis',
   '{0} 条曲线': 'Curves: {0}',
   '下载当前视频': 'Download current video',
-  '将保存当前小程序已授权的视频。请保持应用在前台并保留原任务，关闭任务或撤权将丢弃未完成的下载。':
-      'Save the video authorized by the current mini app. Keep PHub in the foreground with the original task open. Closing it or revoking access discards incomplete downloads.',
-  '同时保存简介、热门评论，并分段读取和保存完整字幕、弹幕，供后续备课使用。':
-      'Also save the description, top comments and all subtitles and on-screen comments in batches for later preparation.',
-  '同时保存简介、热门评论和近期弹幕、字幕，供后续备课使用。':
-      'Also save the description, top comments, recent on-screen comments and subtitles for later preparation.',
+  '将保存当前小程序已授权的视频。请保持应用在前台并保留原任务，关闭任务或撤权将丢弃未完成的下载。': 'Save the video authorized by the current mini app. Keep PHub in the foreground with the original task open. Closing it or revoking access discards incomplete downloads.',
+  '同时保存简介、热门评论，并分段读取和保存完整字幕、弹幕，供后续备课使用。': 'Also save the description, top comments and all subtitles and on-screen comments in batches for later preparation.',
+  '同时保存简介、热门评论和近期弹幕、字幕，供后续备课使用。': 'Also save the description, top comments, recent on-screen comments and subtitles for later preparation.',
   '仅在非计费网络下载': 'Download only on unmetered networks',
-  '下载后在本机自动分析（可选）。退出应用或切换账号后清除排队计划。':
-      'Optionally analyze on this device after downloading. Quitting or switching accounts clears the queue.',
+  '下载后在本机自动分析（可选）。退出应用或切换账号后清除排队计划。': 'Optionally analyze on this device after downloading. Quitting or switching accounts clears the queue.',
   '仅在接电时启动分析': 'Start analysis only when plugged in',
   'AI 备课': 'AI preparation',
   'ASR + 大模型 · 对白、画面解说和分段摘要':
@@ -725,11 +676,9 @@ const _english = <String, String>{
       'Queue full. Wait for a download to finish or remove a paused task.',
   '查看播放信息': 'View playback info',
   '读取本次播放信息': 'Read playback info',
-  '允许宿主从当前小程序读取当前视频、播放位置、热门评论和近 15 秒的弹幕与字幕？仅在本机展示，不发送给模型。':
-      'Allow PHub to read the current video, playback position, top comments and the last 15 seconds of comments and subtitles from the mini app? Information stays on this device and won\'t go to the model.',
+  '允许宿主从当前小程序读取当前视频、播放位置、热门评论和近 15 秒的弹幕与字幕？仅在本机展示，不发送给模型。': 'Allow PHub to read the current video, playback position, top comments and the last 15 seconds of comments and subtitles from the mini app? Information stays on this device and won\'t go to the model.',
   '下载当前视频和音轨': 'Download video and audio',
-  '请在视频小程序中打开视频，加载成功后返回这里。下载期间请保留原任务。':
-      'Open a video in the mini app and return here after it loads. Keep the original task open while downloading.',
+  '请在视频小程序中打开视频，加载成功后返回这里。下载期间请保留原任务。': 'Open a video in the mini app and return here after it loads. Keep the original task open while downloading.',
   '视频 · {0} 个 · {1}': 'Videos · {0} · {1}',
   '暂无下载任务': 'No downloads',
   '点击播放器右上角的下载按钮，即可在这里查看进度。':
@@ -740,27 +689,23 @@ const _english = <String, String>{
   '内置': 'Included',
   'v{0} · 读取{1} · 不联网': 'v{0} · Reads {1} · Offline',
   '移除扩展': 'Remove extension',
-  '保留视频和已有曲线，尚未完成的任务将无法再使用「{0}」。':
-      'Keep videos and existing curves. Unfinished tasks will lose access to “{0}”.',
+  '保留视频和已有曲线，尚未完成的任务将无法再使用「{0}」。': 'Keep videos and existing curves. Unfinished tasks will lose access to “{0}”.',
   '导入 MiniService 扩展': 'Import MiniService extension',
   '重新备课': 'Prepare again',
   '重试备课': 'Retry preparation',
   '开始备课': 'Start preparation',
   '陪看备课': 'Co-watching preparation',
-  '成功后替换原解说。请保持应用在前台。':
-      'This replaces the commentary on success. Keep the app in the foreground.',
+  '成功后替换原解说。请保持应用在前台。': 'This replaces the commentary on success. Keep the app in the foreground.',
   '可以返回下载列表。请保持应用在前台。':
       'You can return to downloads. Keep the app in the foreground.',
   '停止备课': 'Stop preparation',
   '{0}，原备课仍可使用。': '{0}. Your previous preparation is still available.',
   '{0} 条解说 · {1} 条对白': 'Commentary: {0} · Dialogue: {1}',
-  '角色会参考当前对白和画面解说，适时回应。普通播放不调用模型。':
-      'The character responds to dialogue and scene descriptions when appropriate. Standard playback doesn\'t use a model.',
+  '角色会参考当前对白和画面解说，适时回应。普通播放不调用模型。': 'The character responds to dialogue and scene descriptions when appropriate. Standard playback doesn\'t use a model.',
   '可预览备课内容，离线播放不调用模型。':
       'Preview prepared content. Offline playback doesn\'t use a model.',
   '耗时 {0} 秒': 'Took {0} s',
-  '当前版本未启用 AI 陪看，仍可离线播放视频。':
-      'AI co-watching is unavailable in this build. Offline playback still works.',
+  '当前版本未启用 AI 陪看，仍可离线播放视频。': 'AI co-watching is unavailable in this build. Offline playback still works.',
   '配置陪看模型': 'Configure co-watching model',
   '开启 AI 陪看': 'Enable AI co-watching',
   '陪看时会把可用的片名、当前播放位置、近期对白、画面解说、分析轨道、{1}的设定与近期回应发送给 {0}，可能产生 API 费用。若已开启外部搜索，还会用片名向 SearXNG 查询背景。退出播放器后停止。': 'Co-watching sends the available title, playback position, recent dialogue, scene descriptions, analysis tracks, and {1}\'s profile and recent replies to {0}. API charges may apply. If external search is enabled, SearXNG also receives the title. This stops when you leave the player.',
@@ -772,22 +717,18 @@ const _english = <String, String>{
   '生成跟随画面的解说': 'Generate synchronized commentary',
   '先配置支持图片和工具调用的自定义 API。':
       'Configure a custom API with image support and tool calling first.',
-  '识别对白 → 分析关键画面 → 生成解说和字幕\n{0}':
-      'Transcribe dialogue → Analyze key frames → Generate commentary and subtitles\n{0}',
+  '识别对白 → 分析关键画面 → 生成解说和字幕\n{0}': 'Transcribe dialogue → Analyze key frames → Generate commentary and subtitles\n{0}',
   '配置备课模型': 'Configure preparation model',
-  '首次使用需从 Hugging Face 下载约 240 MB 语音模型，建议使用 Wi-Fi。':
-      'First use downloads a speech model of about 240 MB from Hugging Face. Wi-Fi recommended.',
+  '首次使用需从 Hugging Face 下载约 240 MB 语音模型，建议使用 Wi-Fi。': 'First use downloads a speech model of about 240 MB from Hugging Face. Wi-Fi recommended.',
   '将从 Hugging Face 下载语音模型（约 240 MB）。\n\n':
       'This downloads a speech model of about 240 MB from Hugging Face.\n\n',
-  '本机识别对白后，将对白、关键帧、摘要以及可用的片名、简介、评论、弹幕和字幕发送给 {0}，可能产生 API 费用。':
-      'After local transcription, PHub sends dialogue, key frames, summaries and any available title, description, comments, on-screen comments and subtitles to {0}. API charges may apply.',
+  '本机识别对白后，将对白、关键帧、摘要以及可用的片名、简介、评论、弹幕和字幕发送给 {0}，可能产生 API 费用。': 'After local transcription, PHub sends dialogue, key frames, summaries and any available title, description, comments, on-screen comments and subtitles to {0}. API charges may apply.',
   '若已开启外部搜索，还会用片名向 SearXNG 查询背景。':
       'If external search is enabled, SearXNG also receives the video title. ',
   '\n\n请保持应用在前台。{0}': '\n\nKeep the app in the foreground. {0}',
   '成功后会替换旧解说。': 'This replaces the old commentary on success.',
   '删除备课': 'Delete preparation',
-  '仅删除解说和字幕，保留视频和分析曲线。':
-      'Delete commentary and subtitles only. Keep the video and analysis curves.',
+  '仅删除解说和字幕，保留视频和分析曲线。': 'Delete commentary and subtitles only. Keep the video and analysis curves.',
   '已暂停': 'Paused',
   '继续原任务': 'Resume task',
   '重新下载': 'Download again',
@@ -812,24 +753,20 @@ const _english = <String, String>{
   '下载或校验失败，可重新下载': 'Download or verification failed. Try downloading again.',
   '约 27 MB · 在本机分析': 'About 27 MB · Runs locally',
   '下载声音模型': 'Download audio model',
-  '将从 Hugging Face 下载约 27 MB 模型，视频和音频只在本机处理。':
-      'Download a model of about 27 MB from Hugging Face. Audio and video stay on this device.',
+  '将从 Hugging Face 下载约 27 MB 模型，视频和音频只在本机处理。': 'Download a model of about 27 MB from Hugging Face. Audio and video stay on this device.',
   '取消下载': 'Cancel download',
   '所选扩展需要声音曲线': 'Selected extension requires audio curves',
-  '将使用此视频已有的声音结果，无需重新运行声音模型。':
-      'This uses the existing audio results for this video without running the audio model again.',
+  '将使用此视频已有的声音结果，无需重新运行声音模型。': 'This uses the existing audio results for this video without running the audio model again.',
   '使用已下载的模型在本机分析': 'Analyze locally with the downloaded model',
   '当前版本未启用声音分析': 'Audio analysis is disabled in this build',
   '请先下载声音分析模型': 'Download the audio analysis model first',
   '继续时会复用已保存的采样和声音分数。': 'Resuming reuses saved samples and audio scores.',
-  '分析项已变化或不可用。恢复原选择和模型后可继续。':
-      'Analysis options have changed or are unavailable. Restore the original options and model to resume.',
+  '分析项已变化或不可用。恢复原选择和模型后可继续。': 'Analysis options have changed or are unavailable. Restore the original options and model to resume.',
   '继续分析': 'Resume analysis',
   '从头分析': 'Start over',
   '重新分析': 'Analyze again',
   '开始分析': 'Start analysis',
-  '将清除未完成的进度。成功后替换已有曲线。':
-      'This clears unfinished progress. Existing curves are replaced on success.',
+  '将清除未完成的进度。成功后替换已有曲线。': 'This clears unfinished progress. Existing curves are replaced on success.',
   '将用所选分析项替换原有分析结果，视频会保留。':
       'Replace previous results with the selected analyses. The video stays.',
   '存储管理': 'Storage',
@@ -911,6 +848,7 @@ const _english = <String, String>{
   '选部电影': 'Pick a movie',
   '推荐一部适合今晚看的轻松电影，别剧透。':
       'Recommend a light movie for tonight, without spoilers.',
+  '失败': 'Failed',
   '正在思考…': 'Thinking…',
   '复制整条': 'Copy message',
   '停止朗读': 'Stop reading',
@@ -954,8 +892,7 @@ const _english = <String, String>{
   '未能撤销授权，请重试': 'Couldn\'t revoke access. Try again.',
   '返回应用': 'Back to apps',
   '刷新授权': 'Refresh permissions',
-  '这里只列出你同意小程序访问的域名组。撤销后，小程序再次访问时需重新征得同意。':
-      'These are the domain groups you\'ve approved for mini apps. Revoking access requires the app to ask again next time.',
+  '这里只列出你同意小程序访问的域名组。撤销后，小程序再次访问时需重新征得同意。': 'These are the domain groups you\'ve approved for mini apps. Revoking access requires the app to ask again next time.',
   '暂无网络授权': 'No network permissions',
   '预览版': 'Preview',
   '持久授权': 'Persistent',
@@ -970,8 +907,7 @@ const _english = <String, String>{
   '回复结束后可删除': 'Delete after the reply finishes',
   '删除会话': 'Delete chat',
   '删除会话？': 'Delete chat?',
-  '将清除与{0}的这条会话及草稿，其他会话不受影响。无法撤销。':
-      'Permanently delete this chat with {0} and its draft. Other chats won\'t change.',
+  '将清除与{0}的这条会话及草稿，其他会话不受影响。无法撤销。': 'Permanently delete this chat with {0} and its draft. Other chats won\'t change.',
   '删除': 'Delete',
   '与{0}聊天': 'Chat with {0}',
   '草稿 · {0}': 'Draft · {0}',
@@ -981,6 +917,9 @@ const _english = <String, String>{
   '创建': 'Create',
   '最近对话': 'Recent chats',
   '重试加载会话': 'Retry loading chats',
+  '选择角色': 'Choose a character',
+  '默认陪玩角色': 'Default companion',
+  '跟随默认角色': 'Use the default companion',
   '选择角色开始聊天': 'Choose a character to start chatting',
   '全部历史与角色管理': 'Chat history & characters',
   '调用 {0}': 'Call {0}',
@@ -989,8 +928,7 @@ const _english = <String, String>{
   '允许一次': 'Allow once',
   '调用未发送，请检查参数或稍后重试。':
       'Call not sent. Check the parameters or try again later.',
-  '服务只在本页前台运行，最长 15 分钟。无法访问设备、文件或网络。请勿输入隐私信息。':
-      'The service runs only while this page is in the foreground, for up to 15 minutes. It can\'t access devices, files or the network. Don\'t enter private information.',
+  '服务只在本页前台运行，最长 15 分钟。无法访问设备、文件或网络。请勿输入隐私信息。': 'The service runs only while this page is in the foreground, for up to 15 minutes. It can\'t access devices, files or the network. Don\'t enter private information.',
   '服务会话已结束。': 'Service session ended.',
   '验证并启动': 'Verify and start',
   '结束会话': 'End session',
@@ -1023,8 +961,7 @@ const _english = <String, String>{
   '手动设置': 'Manual',
   '支持 HTTP 代理': 'Supports HTTP proxies',
   '支持 HTTP 或 socks5://主机:端口': 'Supports HTTP or socks5://host:port',
-  '用于小程序网络请求和媒体加载。仅使用可信代理，代理可以看到访问的域名。保存后重新打开小程序生效。':
-      'Used for mini app requests and media. Use a trusted proxy. It can see the domains you visit. Reopen the mini app after saving.',
+  '用于小程序网络请求和媒体加载。仅使用可信代理，代理可以看到访问的域名。保存后重新打开小程序生效。': 'Used for mini app requests and media. Use a trusted proxy. It can see the domains you visit. Reopen the mini app after saving.',
   '安装': 'Install',
   '卸载': 'Uninstall',
   '启用': 'Enable',
@@ -1044,8 +981,7 @@ const _english = <String, String>{
   '关闭{0}': 'Close {0}',
   '本次已授权': 'Allowed this session',
   '未授权': 'Not authorized',
-  '请在「我的」选择可用的本地模型后再授权小皮读取。':
-      'Select an available local model under Me before allowing Xiaopi to read.',
+  '请在「我的」选择可用的本地模型后再授权小皮读取。': 'Select an available local model under Me before allowing Xiaopi to read.',
   '读取状态': 'Read status',
   '刷新状态': 'Refresh status',
   '设置模式': 'Set mode',
@@ -1060,8 +996,7 @@ const _english = <String, String>{
   '卸载旧版本地服务？': 'Uninstall the older local service?',
   '卸载「{0}」？': 'Uninstall “{0}”?',
   '已从市场下载的服务会保留。': 'Market downloads will stay.',
-  '将移除此账号下所有市场版本。旧版本地服务会保留。':
-      'Remove all market versions for this account. Keep the older local service.',
+  '将移除此账号下所有市场版本。旧版本地服务会保留。': 'Remove all market versions for this account. Keep the older local service.',
   '将移除此账号下该服务的所有已安装版本。':
       'Remove all installed versions of this service for this account.',
   '服务详情': 'Service details',
@@ -1076,17 +1011,14 @@ const _english = <String, String>{
   '可订阅事件': 'Available events',
   '运行服务': 'Run service',
   '旧版本地服务': 'Older local service',
-  '保留了 v{0} 及其原有绑定。使用市场版需重新关联设备并授权。':
-      'Version {0} and its links were kept. To use the market version, relink the device and grant access again.',
+  '保留了 v{0} 及其原有绑定。使用市场版需重新关联设备并授权。': 'Version {0} and its links were kept. To use the market version, relink the device and grant access again.',
   '卸载旧版本地服务': 'Uninstall older local service',
   '卸载服务': 'Uninstall service',
   '运行本地服务示例': 'Run local service demo',
   '用示例小程序运行': 'Run with demo mini app',
   '允许示例小程序调用已安装服务？': 'Allow the demo mini app to use the installed service?',
-  '将联网核对「{0}」v{1} 的发布状态和接口。仅允许此页面读取状态和停止服务，不授予网络或设备权限。关闭页面或授权到期后失效。':
-      'PHub will check the release status and API of “{0}” v{1} online. This page can only read status and stop the service. It gains no network or device access. Access ends when the page closes or the grant expires.',
-  '允许示例小程序在本次页面内读取和停止内置示例服务？关闭页面后授权失效。示例不使用账号、网络或蓝牙。':
-      'Allow this page to read and stop the built-in demo service until you close it? The demo doesn\'t use your account, network or Bluetooth.',
+  '将联网核对「{0}」v{1} 的发布状态和接口。仅允许此页面读取状态和停止服务，不授予网络或设备权限。关闭页面或授权到期后失效。': 'PHub will check the release status and API of “{0}” v{1} online. This page can only read status and stop the service. It gains no network or device access. Access ends when the page closes or the grant expires.',
+  '允许示例小程序在本次页面内读取和停止内置示例服务？关闭页面后授权失效。示例不使用账号、网络或蓝牙。': 'Allow this page to read and stop the built-in demo service until you close it? The demo doesn\'t use your account, network or Bluetooth.',
   '允许本次运行': 'Allow this run',
   '已移除下载': 'Download removed',
   '下载完成': 'Download complete',
@@ -1116,8 +1048,7 @@ const _english = <String, String>{
   '请将 PHub 切回前台后重试。': 'Bring PHub to the foreground and try again.',
   '请切换到小皮并使用本地模型查询服务状态。':
       'Switch to Xiaopi and use a local model to check the service status.',
-  '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。':
-      'Under Devices, open Manage services, start the service and let Xiaopi read once. Retry within 60 seconds.',
+  '请在「设备」中打开「管理服务」，运行服务并点「允许小皮读取一次」，然后在 60 秒内重试。': 'Under Devices, open Manage services, start the service and let Xiaopi read once. Retry within 60 seconds.',
   '账号已变更，请重新打开。': 'Account changed. Reopen this page.',
   '请先登录或重新授权。': 'Sign in or grant access again.',
   '请检查输入或下载内容。': 'Check your input or download.',
@@ -1126,8 +1057,7 @@ const _english = <String, String>{
   '当前任务正在运行，请先停止。': 'Stop the current task first.',
   '已取消': 'Canceled',
   '操作未完成，请重试。': 'Couldn\'t complete the action. Try again.',
-  '在聊天和应用中显示动态角色，播放动作并切换表情。':
-      'Show an animated character in chats and apps, play motions and change expressions.',
+  '在聊天和应用中显示动态角色，播放动作并切换表情。': 'Show an animated character in chats and apps, play motions and change expressions.',
   'Live2D · 内置': 'Live2D · Built in',
   '视频服务 · Video Service': 'Video Service',
   '陪看 → 备课 · 对白识别、镜头分析和解说轨道':
@@ -1155,8 +1085,7 @@ const _english = <String, String>{
       'Couldn\'t start automatic analysis. Retry in video details.',
   '允许 {0} 联网并保存本地数据？': 'Allow {0} to use the network and store local data?',
   '本次窗口可访问以下来源：\n{0}\n\n': 'This window can access these sources:\n{0}\n\n',
-  '登录状态仅在本次窗口有效。关闭窗口、撤销权限或切换账号时会清除登录状态。应用数据保存在本机当前账号下。':
-      'Sign-in lasts for this window only. Closing it, revoking access or switching accounts clears the session. App data stays under this account on this device.',
+  '登录状态仅在本次窗口有效。关闭窗口、撤销权限或切换账号时会清除登录状态。应用数据保存在本机当前账号下。': 'Sign-in lasts for this window only. Closing it, revoking access or switching accounts clears the session. App data stays under this account on this device.',
   '本次允许': 'Allow once',
   '重新连接宿主': 'Reconnect to host',
   '应用状态已变化，请重试': 'App status changed. Try again.',

@@ -187,6 +187,10 @@ class _ChatPageState extends State<ChatPage> {
                       ],
                     ),
                   ),
+                  if (!b.busy &&
+                      b.error != null &&
+                      b.chatStatus.value.lastOrNull?.phase == StepPhase.failed)
+                    ChatActivity(steps: b.chatStatus.value),
                   if (b.error != null || (!_ready && role != null))
                     ConstrainedBox(
                       constraints: BoxConstraints(

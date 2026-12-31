@@ -24,7 +24,8 @@
 #include <mmsystem.h>
 #include <sapi.h>
 #include <flutter/method_channel.h>
-#include <flutter/method_result_functions.h>
+#include "task_host.h"
+#include <wincrypt.h>
 #include <map>
 #include <flutter/standard_method_codec.h>
 #if defined(_MSC_VER) && __has_include(<winrt/Windows.ApplicationModel.DataTransfer.h>) && __has_include(<shobjidl_core.h>)
@@ -38,7 +39,6 @@
 #include <deque>
 #include <mutex>
 #include <thread>
-#include <unordered_set>
 
 #ifdef PHUB_VIDEO_LIBRARY
 #include "videos.h"
@@ -62,13 +62,9 @@ const std::string& Text(const Map& args, const char* key) {
   return Argument<std::string>(args, key);
 }
 
-local::Target TargetFrom(const Map& args) {
-  local::Target target{Text(args, "role"), {}};
-  if (args.count(Value("thread"))) {
-    target.thread = Text(args, "thread");
-    if (target.thread.empty()) throw Failure{"invalid"};
-  }
-  return target;
+const local::Role& RequestedRole(const local::Guest& guest, const Map& args) {
+  if (args.count(Value("thread"))) throw Failure{"invalid"};
+  return guest.Get(Text(args, "role"));
 }
 
 // Worker never touches Flutter or owns its reply. A posted wakeup only asks
@@ -77,8 +73,11 @@ enum class AuthOp { none, login, refresh, logout, mail, page, directory, service
 
 struct Job {
   bool scoring = false;
-  std::string engine = "local", cloudModel;
-  local::CustomModel custom;
+  bool cloudAccess = false, localAccess = false, refreshKey = false, vision = false;
+  std::string role, cloudModel;
+  uint64_t roleRevision = 0;
+  local::VerifiedModel files;
+  local::CustomModel endpoint;
   std::atomic<bool> readRequested{false};
   std::atomic<int> score{-1};
   int scoreRevision = 0;
@@ -123,16 +122,9 @@ struct Job {
   UINT wake;
   std::string id;
   std::string prompt;
-  local::Target target;
-  std::vector<local::Message> history;
-  std::string persona, scene, searchOwner;
-  uint64_t revision = 0;
-  uint64_t voice_generation = 0;
-  bool externalSpeech = false;
   local::Path source;
   std::atomic<bool> cancelled{false};
   std::mutex mutex;
-  std::string chunks;
   std::string answer;
   const char* failure = nullptr;
   bool finished = false;
@@ -166,41 +158,13 @@ struct Job {
         account = local::Authenticate(email, password, auth == AuthOp::refresh ? &account : nullptr);
       } else if (!source.empty()) {
         local::Install(source, cancelled, weight);
-      } else {
-        auto delta = [this](std::string text) {
-          std::lock_guard<std::mutex> guard(mutex);
-          bool notify = chunks.empty();
-          chunks += text;
-          if (notify) PostMessageW(window, wake, 0, 0);
-        };
-        // Keep the original question for history. Only the model input gets
-        // a bounded, explicitly requested search result.
-        auto question = prompt;
-        if (!scoring && !PhPrivateCommand(prompt)) {
-          const auto web = local::RigSearch{}.Lookup(searchOwner, "chat", prompt, cancelled);
-          if (cancelled) throw Failure{"cancelled"};
-          if (!web.empty()) {
-            auto enriched = web + "\n" + prompt;
-            if (std::count_if(enriched.begin(), enriched.end(),
-                [](unsigned char c) { return (c & 0xc0) != 0x80; }) <= 2000)
-              question = std::move(enriched);
-          }
-        }
-        if (engine != "local") {
-          const auto jpeg = image ? local::JpegURL(image->jpeg, true) : std::string();
-          answer = local::RunHosted(question, cancelled, [&] {
-            if (engine == "custom") {
-              if (local::CustomModel::Load(account.owner).revision != custom.revision) throw Failure{"cancelled"};
-              return custom.Send(persona, history, question, scene, cancelled, delta, jpeg);
-            }
-            return local::CloudChat(account, cloudModel, target.role, persona, history, question, scene, cancelled, delta, jpeg);
-          }, jpeg);
-        } else {
-          answer = local::RunVerified(history, question, cancelled, delta, persona, scene, image.get(), Reader(), weight);
-        }
-        if (answer.find_first_not_of(" \t\r\n") == std::string::npos ||
-            answer.find('\0') != std::string::npos) failure = "failed";
-      }
+      } else if (cloudAccess) {
+        endpoint = local::CloudAccess(account, cloudModel, role, cancelled, refreshKey);
+      } else if (localAccess) {
+        files = local::VerifyModel(weight, vision, cancelled);
+      } else if (scoring) {
+        answer = local::ReadVerifiedScore(weight, prompt, cancelled, Reader());
+      } else throw Failure{"invalid"};
     } catch (Failure error) {
       failure = error.code;
     } catch (...) {
@@ -617,13 +581,14 @@ struct WindowsBusiness::Impl {
   RuntimeManager& runtimes;
   const UINT portraitReady = RegisterWindowMessageW(L"PHub.Business.v1.Portrait");
   const UINT wake = RegisterWindowMessageW(L"PHub.Business.v1.Drain");
+  const UINT taskReady = RegisterWindowMessageW(L"PHub.Business.v1.Task");
   std::string scope = local::Scope();
   local::Account account;
   std::vector<Entry> Companions() const {
     std::vector<Entry> apps;
 #ifdef PHUB_GAME_COMPANION
     for (const auto& entry : runtimes.Catalog())
-      if (entry.reason.empty() && packages::Companion(entry.id)) apps.push_back(entry);
+      if (entry.reason.empty() && (packages::Companion(entry.id) || entry.runtime=="godot")) apps.push_back(entry);
 #endif
     return apps;
   }
@@ -655,7 +620,7 @@ struct WindowsBusiness::Impl {
   void StopScan() {}
 #endif
   std::shared_ptr<local::Photo> attachment;
-  local::Target attachmentTarget;
+  std::string attachmentRole;
   std::string attachmentToken, attachmentEngine;
   std::string photoId, photo, rolePhoto, rolePhotoId, rolePhotoTarget;
   std::string zipToken, zipTarget, zipDigest;
@@ -669,131 +634,46 @@ struct WindowsBusiness::Impl {
   bool restored = false;
   ULONGLONG retryAfter = 0;
   flutter::MethodChannel<Value> channel;
-  flutter::MethodChannel<Value> agent;
-  struct AgentCall {
-    std::string task, instance, owner, op, query, mime;
-    std::vector<uint8_t> body;
-    std::atomic<bool> cancelled{false};
-    std::mutex mutex;
-    std::vector<std::string> chunks;
-    bool done=false;
-    Value answer;
-    const char* failure=nullptr;
-    Reply reply;
-  };
-  std::vector<std::shared_ptr<AgentCall>> agents;
-  std::map<std::string,std::string> launches;
-  void EndAgent(const std::string& session) {
-    auto it=launches.find(session);
-    if (it==launches.end()) return;
-    for (auto& work:agents) if(work->instance==session) work->cancelled=true;
-    Map args{{Value("owner"),Value(account.SignedIn()?account.owner:"windows-guest-v1")},
-             {Value("app"),Value(it->second)},{Value("instance"),Value(session)}};
-    launches.erase(it);
-    DrainAgents();
-    agent.InvokeMethod("close",std::make_unique<Value>(args));
+  std::unique_ptr<local::TaskHost> tasks;
+  static nlohmann::json Transport(const std::string& owner,const nlohmann::json& item,
+                                  const std::atomic<bool>& cancelled,const local::TaskHost::Reply& emit) {
+    const auto current=local::RestoreAccount();
+    if (cancelled || !current.SignedIn() || current.owner!=owner) throw Failure{"unauthorized"};
+    const auto op=item.at("op").get<std::string>();
+    if (op=="search") return {{"text",local::RigSearch{}.Lookup(owner,"chat",
+        "/search "+item.at("query").get<std::string>(),cancelled)}};
+    std::vector<uint8_t> data;
+    if (op=="download") data=local::RigDownload(item.at("url").get<std::string>(),cancelled);
+    else {
+      const auto& encoded=item.at("body").get_ref<const std::string&>();
+      if (encoded.empty() || encoded.size()>(70u<<20)) throw Failure{"invalid"};
+      DWORD len=static_cast<DWORD>(encoded.size()/4*3+3);
+      std::vector<uint8_t> body(len);
+      if (!CryptStringToBinaryA(encoded.data(),static_cast<DWORD>(encoded.size()),
+          CRYPT_STRING_BASE64|CRYPT_STRING_STRICT,body.data(),&len,nullptr,nullptr)) throw Failure{"invalid"};
+      body.resize(len);
+      data=local::RigPost(current,op,item.at("mime").get<std::string>(),std::move(body),cancelled,emit);
+    }
+    if (cancelled || local::RestoreAccount().owner!=owner) throw Failure{"cancelled"};
+    if (op=="stream") return nlohmann::json::object();
+    if (data.empty()) throw Failure{"model_failed"};
+    DWORD len=static_cast<DWORD>(((data.size()+2)/3)*4+1);
+    std::string encoded(len,'\0');
+    if (!CryptBinaryToStringA(data.data(),static_cast<DWORD>(data.size()),CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,
+                              encoded.data(),&len)) throw Failure{"model_failed"};
+    encoded.resize(len);
+    return {{"data",std::move(encoded)}};
   }
   void BindAgent() {
-    runtimes.onRigClose=[this](const std::string& id){EndAgent(id);};
+    runtimes.onRigClose=[this](const std::string& id){if (tasks) tasks->Close(id);};
     runtimes.onRig=[this](std::string app,std::string session,std::string raw,bool foreground,RuntimeManager::RigReply reply){
-      const auto failure=R"({"ok":false,"error":"runtime"})";
-      if (app.empty() || session.empty() || !CheckAccount()) return reply(failure);
-      if (!foreground) {
-        const auto request = nlohmann::json::parse(raw, nullptr, false);
-        if (!request.is_object() || !request.contains("op") ||
-            (request["op"] != "poll" && request["op"] != "resolve" && request["op"] != "cancel"))
-          return reply(R"({"ok":false,"error":"background"})");
-      }
-      launches[session]=app;
-      Map args{{Value("owner"),Value(account.SignedIn()?account.owner:"windows-guest-v1")},
-               {Value("instance"),Value(session)},{Value("app"),Value(app)},{Value("raw"),Value(raw)}};
-      auto result=std::make_unique<flutter::MethodResultFunctions<Value>>(
-        [reply,failure](const Value* value){
-          auto answer=value?std::get_if<std::string>(value):nullptr;
-          reply(answer?*answer:failure);
-        },
-        [reply,failure](const std::string&,const std::string&,const Value*){reply(failure);},
-        [reply,failure](){reply(failure);});
-      agent.InvokeMethod("request",std::make_unique<Value>(args),std::move(result));
-    };
-    agent.SetMethodCallHandler([this](const auto& call,Reply result){
       try {
-        const auto& args=std::get<Map>(*call.arguments());
-        const auto& id=Text(args,"task");
-        const auto& session=Text(args,"instance");
-        if(call.method_name()=="cancel"){
-          for(auto& work:agents) if(work->task==id && work->instance==session) work->cancelled=true;
-          DrainAgents();
-          return result->Success();
-        }
-        if(!CheckAccount() || !launches.count(session) || !account.SignedIn() || Text(args,"owner")!=account.owner)
-          return result->Error("unauthorized");
-        if(agents.size()>=16) return result->Error("busy");
-        auto work=std::make_shared<AgentCall>();
-        work->instance=session; work->owner=account.owner; work->task=id;
-        if(call.method_name()=="search") {
-          work->op="search"; work->query=Text(args,"query");
-        } else if(call.method_name()=="post") {
-          work->op=Text(args,"op"); work->mime=Text(args,"mime");
-          work->body=Argument<std::vector<uint8_t>>(args,"body");
-        } else return result->NotImplemented();
-        agents.push_back(work);
-        work->reply=std::move(result);
-        try {
-          // The worker retains no Flutter/window owner. Only the platform
-          // thread drains results; cancellation never blocks window shutdown.
-          std::thread([work,credentials=account,hwnd=window,signal=wake] {
-            Value answer;
-            const char* error=nullptr;
-            try {
-              if(work->op=="search") answer=Value(local::RigSearch{}.Lookup(work->owner,"chat","/search "+work->query,work->cancelled));
-              else answer=Value(local::RigPost(credentials,work->op,work->mime,std::move(work->body),work->cancelled,
-                [&](std::string data) {
-                  std::lock_guard<std::mutex> guard(work->mutex);
-                  if(work->cancelled) throw Failure{"cancelled"};
-                  work->chunks.emplace_back(std::move(data));
-                  if(work->chunks.size()==1) PostMessageW(hwnd,signal,0,0);
-                }));
-            } catch(const Failure& e){error=e.code;} catch(...){error="model_failed";}
-            std::lock_guard<std::mutex> guard(work->mutex);
-            work->done=true; work->answer=std::move(answer); work->failure=error;
-            if(!work->cancelled) PostMessageW(hwnd,signal,0,0);
-          }).detach();
-        } catch(...) {
-          agents.pop_back();
-          work->reply->Error("unavailable");
-        }
-      }catch(...){ if(result) result->Error("invalid_request"); }
-      DrainAgents();
-    });
-  }
-  void DrainAgents() {
-    for(auto it=agents.begin();it!=agents.end();) {
-      auto work=*it;
-      std::vector<std::string> chunks;
-      bool done;
-      {
-        std::lock_guard<std::mutex> guard(work->mutex);
-        chunks.swap(work->chunks);
-        done=work->done;
-      }
-      if(work->cancelled || work->owner!=account.owner || !launches.count(work->instance)){
-        work->cancelled=true;
-        work->reply->Error("cancelled");
-        work->reply.reset();
-        it=agents.erase(it);
-        continue;
-      }
-      for(auto& chunk:chunks) {
-        Map packet{{Value("task"),Value(work->task)},{Value("data"),Value(chunk)}};
-        agent.InvokeMethod("chunk",std::make_unique<Value>(packet));
-      }
-      if(!done){++it;continue;}
-      if(work->failure) work->reply->Error(work->failure);
-      else work->reply->Success(work->answer);
-      work->reply.reset();
-      it=agents.erase(it);
-    }
+        if (!available || !taskReady || !CheckAccount()) return reply(R"({"ok":false,"error":"unauthorized"})");
+        if (!tasks) tasks=std::make_unique<local::TaskHost>(local::TaskDirectory(),Transport,
+            [hwnd=window,signal=taskReady]{PostMessageW(hwnd,signal,0,0);});
+        tasks->Request(account.SignedIn()?account.owner:"windows-guest-v1",app,session,std::move(raw),foreground,reply);
+      } catch (...) { reply(R"({"ok":false,"error":"runtime"})"); }
+    };
   }
   Speaker speaker;
 #ifdef PHUB_BLE
@@ -887,14 +767,24 @@ struct WindowsBusiness::Impl {
 #ifdef PHUB_SYSTEM_SHARE
   SystemShare share;
 #endif
-  local::Target selected{local::kBuiltin, {}};
-  local::Drafts drafts;
+  local::VerifiedModel pinnedModel;
   local::Directory directory;
-  std::map<std::string, local::Archive> archives;
   std::unique_ptr<Job> job;
   std::string selectedEngine = "local", customRevision;
 
   std::vector<std::pair<std::string, std::string>> models;
+
+  static Value ModelCredentials(const local::CustomModel& endpoint) {
+    return Value(Map{{Value("url"), Value(endpoint.address)}, {Value("model"), Value(endpoint.model)},
+                     {Value("key"), Value(endpoint.key)}});
+  }
+
+  std::shared_ptr<local::Photo> SelectedPhoto(const Map& args, const std::string& role) const {
+    if (!args.count(Value("attachment"))) return {};
+    if (!attachment || attachmentEngine != selectedEngine || attachmentRole != role ||
+        Text(args, "attachment") != attachmentToken) throw Failure{"invalid"};
+    return attachment;
+  }
 
   bool CloudReady() const { return available && local::LoginConfigured() && account.SignedIn(); }
 
@@ -1053,7 +943,8 @@ struct WindowsBusiness::Impl {
     if (!modelChanged && name == selectedEngine && (name != "custom" || revision == customRevision)) return;
     selectedEngine = name;
     customRevision = revision;
-    if (job && !job->prompt.empty()) job->cancelled = true;
+    if (job && !job->role.empty()) job->cancelled = true;
+    pinnedModel = {};
     attachment.reset();
     speaker.Stop();
 #ifdef PHUB_SCORE
@@ -1150,7 +1041,6 @@ struct WindowsBusiness::Impl {
   Reply pending;
   Reply stopping;
   Reply scanStopping;
-  std::unordered_set<std::string> seen;
   bool available = false;
 
   struct MarketTask {
@@ -1328,8 +1218,7 @@ struct WindowsBusiness::Impl {
   }
 
   Impl(flutter::BinaryMessenger* messenger, HWND hwnd, RuntimeManager& manager)
-      : window(hwnd), runtimes(manager), channel(messenger, "phub/business/v1", &flutter::StandardMethodCodec::GetInstance()),
-        agent(messenger,"phub/rig/v1",&flutter::StandardMethodCodec::GetInstance()) {
+      : window(hwnd), runtimes(manager), channel(messenger, "phub/business/v1", &flutter::StandardMethodCodec::GetInstance()) {
     BindAgent();
     auto self = reinterpret_cast<UINT_PTR>(this);
     available = wake && SetWindowSubclass(window, WindowProc, self, 0);
@@ -1362,12 +1251,12 @@ struct WindowsBusiness::Impl {
         result->Error(denied.code);
 #endif
       } catch (Failure error) {
-        if (call.method_name() == "replayVoice" && std::string(error.code) == "failed")
+        if (call.method_name() == "speakText" && std::string(error.code) == "failed")
           result->Error("unavailable");
         else
           result->Error(error.code);
       } catch (...) {
-        result->Error(call.method_name() == "replayVoice" ? "unavailable" : "failed");
+        result->Error(call.method_name() == "speakText" ? "unavailable" : "failed");
       }
     });
   }
@@ -1375,8 +1264,7 @@ struct WindowsBusiness::Impl {
   ~Impl() {
     runtimes.onRig=nullptr;
     runtimes.onRigClose=nullptr;
-    agent.SetMethodCallHandler(nullptr);
-    for(auto& work:agents) { work->cancelled=true; work->reply->Error("cancelled"); work->reply.reset(); }
+    tasks.reset();
     CancelBenchmark();
     refreshCancelled = true;
     if (catalogRefresh.valid()) catalogRefresh.wait();
@@ -1438,8 +1326,11 @@ struct WindowsBusiness::Impl {
       self->FinishPortrait();
       return 0;
     }
+    if (msg == self->taskReady && msg) {
+      if (self->CheckAccount() && self->tasks) self->tasks->Drain();
+      return 0;
+    }
     if (msg == self->wake) {
-      self->DrainAgents();
       self->FinishMarket();
       self->Drain();
       return 0;
@@ -1500,7 +1391,6 @@ struct WindowsBusiness::Impl {
       directory = {};
       ++cacheGeneration;
       imageCache.clear();
-      archives.clear();
       speaker.Stop();
 #ifdef PHUB_SYSTEM_SHARE
       share.Reset();
@@ -1509,19 +1399,17 @@ struct WindowsBusiness::Impl {
 #ifdef PHUB_VIDEO_LIBRARY
       videos.Close();
 #endif
-      while(!launches.empty()) EndAgent(std::string(launches.begin()->first));
+      tasks.reset();
       runtimes.ChangeOwner(next.owner);
       attachment.reset();
       scope = std::move(nextScope);
-      selected = {local::kBuiltin, {}};
+      pinnedModel = {};
       rolePhoto.clear();
       rolePhotoId.clear();
       rolePhotoTarget.clear();
       DiscardModel();
       photoId.clear();
       photo.clear();
-      drafts = {};
-      seen.clear();
     }
     account = std::move(next);
     restored = true;
@@ -1627,7 +1515,6 @@ struct WindowsBusiness::Impl {
               throw;
             }
             if (staged) DiscardModel();
-            archives.clear();
             return result->Success(Value(Map{}));
           }
           directory = std::move(completed.directory);
@@ -1695,10 +1582,8 @@ struct WindowsBusiness::Impl {
   void Drain() {
     if (!job) return;
     bool done;
-    std::string text;
     {
       std::lock_guard<std::mutex> guard(job->mutex);
-      text.swap(job->chunks);
       done = job->finished;
     }
 #ifdef PHUB_SCORE
@@ -1722,11 +1607,7 @@ struct WindowsBusiness::Impl {
       }
     }
 #endif
-    if ((done || (job->engine != "local" && !text.empty())) && job->auth == AuthOp::none && !CheckAccount()) job->cancelled = true;
-    if (!text.empty() && !job->cancelled) {
-      channel.InvokeMethod("delta", std::make_unique<Value>(Map{
-        {Value("scope"), Value(scope)}, {Value("requestId"), Value(job->id)}, {Value("text"), Value(text)}}));
-    }
+    if (done && job->auth == AuthOp::none && !CheckAccount()) job->cancelled = true;
     if (!done) return;
     worker.join();
     auto completed = std::move(job);
@@ -1774,37 +1655,25 @@ struct WindowsBusiness::Impl {
 #endif
       return result->Success(Value(true));
     }
-    bool voice = false;
     try {
-      if (completed->engine == "custom" &&
-          local::CustomModel::Load(account.owner).revision != completed->custom.revision) throw Failure{"cancelled"};
-      local::UpdateGuest(account.owner, [&](local::Guest& guest) {
-        if (guest.engine != completed->engine || (guest.engine == "cloud" && guest.cloudModel != completed->cloudModel)) throw Failure{"cancelled"};
-        const auto now = std::chrono::system_clock::now().time_since_epoch();
-        guest.Append(completed->target, drafts, completed->revision,
-                     completed->prompt, completed->answer,
-                     std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
-                     completed->image ? local::Scope() : std::string());
-        voice = guest.Get(completed->target.role).voice;
-      }, completed->image.get());
-      if (completed->image == attachment) attachment.reset();
-      drafts.Forget(completed->target);
+      const auto guest = local::LoadGuest(account.owner);
+      if (completed->account.owner != account.owner || selectedEngine != guest.engine ||
+          guest.Get(completed->role).revision != completed->roleRevision)
+        return result->Error("cancelled");
+      if (completed->localAccess) {
+        if (guest.engine != "local" || local::SelectedWeight(guest.localModel) != completed->weight)
+          return result->Error("cancelled");
+        pinnedModel = std::move(completed->files);
+        Map files{{Value("path"), Value(pinnedModel.path)}, {Value("profile"), Value(pinnedModel.profile)}};
+        if (completed->vision) files.emplace(Value("projector"), Value(pinnedModel.projector));
+        return result->Success(Value(std::move(files)));
+      }
+      if (!completed->cloudAccess || !CloudReady() || guest.engine != "cloud" || guest.cloudModel != completed->cloudModel)
+        return result->Error("cancelled");
+      result->Success(ModelCredentials(completed->endpoint));
     } catch (Failure error) {
-      return result->Error(error.code);
-    } catch (...) {
-      return result->Error("failed");
-    }
-    result->Success(Value(Map{{Value("text"), Value(completed->answer)}}));
-    if (voice && !completed->externalSpeech && selected == completed->target && Foreground() &&
-        completed->voice_generation == speaker.playback.Generation()) {
-      // Speech failure must not turn a committed chat into a failed request.
-      try {
-        const auto settings = local::LoadGuest(account.owner);
-        auto choice = Speaker::RoleChoice(settings,settings.Narration(selected.role),false);
-        if (!choice.empty() || speaker.Native()) speaker.Synthesize(completed->answer,nullptr,false,choice);
-        else speaker.Speak(local::Wide(completed->answer), nullptr);
-      } catch (...) {}
-    }
+      result->Error(error.code);
+    } catch (...) { result->Error("failed"); }
   }
 
   Value State() {
@@ -1896,7 +1765,7 @@ struct WindowsBusiness::Impl {
     capabilities.emplace_back("allConversations");
     capabilities.emplace_back("chatScene");
     capabilities.emplace_back("threads");
-    capabilities.emplace_back("newThread");
+    capabilities.emplace_back("newThread");  // Drafts now live in Dart.
     if (available) capabilities.emplace_back("modelInstall");
     if (speaker.replay) capabilities.emplace_back("voice");
 #ifdef PHUB_SYSTEM_SHARE
@@ -1923,11 +1792,8 @@ struct WindowsBusiness::Impl {
     if (Vision(selectedIndex) >= 0 && !local::ModelPresent(Vision(selectedIndex))) capabilities.emplace_back("visionInstall");
 #endif
     if (available) capabilities.emplace_back("pickChatImage");
-    drafts.Prune(guest);
     List roles;
-    bool found = false;
     for (const auto& role : guest.Roles()) {
-      if (role.id == selected.role) found = true;
       std::string tone = role.id == local::kBuiltin ? "活泼" : "";
       for (auto word : {"高冷", "冷静", "寡言", "简洁", "少言", "活泼", "元气", "搞笑", "调皮", "幽默"}) {
         if (role.persona.find(word) != std::string::npos) {
@@ -1942,15 +1808,10 @@ struct WindowsBusiness::Impl {
       }
       roles.emplace_back(Map{{Value("avatarRevision"), Value(avatar)}, {Value("id"), Value(role.id)}, {Value("name"), Value(role.name)},
                              {Value("description"), Value(role.Description())},
-                             {Value("lexiconTone"), Value(tone)},
+                             {Value("lexiconTone"), Value(tone)}, {Value("voice"), Value(speaker.replay && role.voice)},
                              {Value("editable"), Value(role.id != local::kBuiltin)}});
     }
-    if (!found) {
-      speaker.Stop();
-      if (job && job->target == selected) job->cancelled = true;
-      selected = {local::kBuiltin, {}};
-    }
-    bool voice = speaker.replay && guest.Get(selected.role).voice;
+    bool voice = speaker.replay && guest.Get(local::kBuiltin).voice;
     return Value(Map{
       {Value("scope"), Value(scope)}, {Value("storageKey"), Value(account.SignedIn() ? account.owner : "windows-guest-v1")},
       {Value("name"), Value(account.SignedIn() ? account.name : "访客")}, {Value("signedIn"), Value(account.SignedIn())},
@@ -2064,6 +1925,7 @@ struct WindowsBusiness::Impl {
       if (it != roles.end()) {
         row.emplace(Value("revision"), Value(std::to_string(it->revision)));
         row[Value("name")] = Value(it->name);
+        row[Value("prompt")] = Value(it->persona);
         row[Value("greeting")] = Value(it->greeting);
       }
       rows.emplace_back(std::move(row));
@@ -2265,7 +2127,7 @@ struct WindowsBusiness::Impl {
 #endif
     };
     if (action == "begin" && create) {
-      Map detail{{Value("name"), Value("")}, {Value("prompt"), Value("")}};
+      Map detail{{Value("name"), Value("")}, {Value("prompt"), Value("")}, {Value("scenario"), Value("")}};
       addSeats(detail);
       return Value(detail);
     }
@@ -2274,7 +2136,9 @@ struct WindowsBusiness::Impl {
       const auto& role = guest.Get(Text(args, "id"));
       if (role.id == local::kBuiltin) throw Failure{"invalid"};
       Map result{{Value("name"), Value(role.name)}, {Value("prompt"), Value(role.persona)},
-                 {Value("greeting"), Value(role.greeting)}, {Value("original"), Value(role.original)},
+                 {Value("greeting"), Value(role.greeting)}, {Value("original"), Value(role.EditorDefault())},
+                 {Value("scenario"), Value(role.scenarioEdit.empty() ? role.scenario : role.scenarioEdit)},
+                 {Value("originalScenario"), Value(role.scenario)},
                  {Value("revision"), Value(std::to_string(role.revision))}};
       addSeats(result,&guest,role.id);
       result.emplace(Value("recording"), Value(!role.voice_hash.empty()));
@@ -2303,6 +2167,7 @@ struct WindowsBusiness::Impl {
           changed = guest.Get(id).name != Text(args,"name") || guest.Get(id).persona != Text(args,"prompt");
           guest.Edit(id, revision, Text(args, "name"), Text(args, "prompt"), Text(args, "greeting"));
         }
+        if (args.count(Value("scenario"))) guest.SetScenario(id,Text(args,"scenario"));
         // Editing a persona invalidates every outstanding binding to that role.
         if (changed) for (auto& [app,prefs] : guest.appRoles)
           if (prefs.seats.count(id)) prefs.seats.at(id).second = local::Scope();
@@ -2401,7 +2266,7 @@ struct WindowsBusiness::Impl {
       return reply->Success(State());
     }
     if (!CheckAccount() || Text(args, "scope") != scope)
-      throw Failure{method == "replayVoice" ? "unauthorized" : "account_changed"};
+      throw Failure{method == "speakText" ? "unauthorized" : "account_changed"};
     if (method == "localApps.open") {
       const auto& data = Argument<std::vector<uint8_t>>(args,"bundle");
       const auto& declaration = Text(args,"manifest");
@@ -2672,6 +2537,7 @@ struct WindowsBusiness::Impl {
       } else if (action == "album") {
         StopScan();
         next->image = std::make_shared<local::Photo>();
+        next->image->forScan = true;
         ChooseFile(false, next->image.get());
       } else {
         if (action == "camera") {
@@ -2862,6 +2728,7 @@ struct WindowsBusiness::Impl {
             if (!Foreground()) throw Failure{"foreground_required"};
             if (job || Measuring() || WeightBusy()) throw Failure{"busy"};
             CancelBenchmark();
+            pinnedModel = {};
             lastWeight = -1;
             refreshFailed = false;
             if (action == "download") {
@@ -2951,6 +2818,11 @@ struct WindowsBusiness::Impl {
           if (!Foreground()) throw Failure{"foreground_required"};
           return reply->Success(Value(Map{{Value("csv"), Value(ChooseFile(true))}}));
         }
+        if (action == "setCompanionAllowed") {
+          const bool allowed=Argument<bool>(args,"allowed");
+          const auto control=local::CompanionSettings(account.owner,&allowed);
+          return reply->Success(Value(Map{{Value("companionAllowed"),Value(control.allowed)}}));
+        }
         const auto apps = Companions();
         if (action == "selectCompanion") {
           const auto id = Text(args,"id");
@@ -2964,7 +2836,8 @@ struct WindowsBusiness::Impl {
         auto state = local::LexiconSettings(account.owner, action,
             action == "set" && Argument<bool>(args, "enabled"),
             action == "install" ? Argument<std::vector<uint8_t>>(args, "csv") : std::vector<uint8_t>{});
-        Map result{{Value("enabled"), Value(state.enabled)}};
+        Map result{{Value("enabled"), Value(state.enabled)},
+                   {Value("companionAllowed"),Value(local::CompanionSettings(account.owner).allowed)}};
         if (!apps.empty()) {
           const auto guest = local::LoadGuest(account.owner);
           List choices;
@@ -3015,60 +2888,13 @@ struct WindowsBusiness::Impl {
       }
       return reply->Success(LocalRoles(args));
     }
-    if (method == "allConversations") {
-      List values;
-      archives.clear();
-      for (const auto& [source, row] : local::LoadGuest(account.owner).Archives()) {
-        auto key = local::Scope();
-        archives.emplace(key, source);
-        Map item{{Value("archive"), Value(key)}, {Value("name"), Value(source.name)},
-                 {Value("text"), Value(row.text)}, {Value("updatedAt"), Value(row.updated_at)}};
-        if (!source.removed) {
-          item.emplace(Value("role"), Value(row.target.role));
-          if (!row.target.thread.empty()) item.emplace(Value("thread"), Value(row.target.thread));
-        }
-        values.emplace_back(std::move(item));
-      }
-      return reply->Success(Value(values));
-    }
-    if (method == "restoreConversation" || method == "discardConversation") {
-      if (job) throw Failure{"busy"};
-      auto it = archives.find(Text(args, "archive"));
-      if (it == archives.end()) throw Failure{"invalid"};
-      local::Target destination;
-      if (method == "restoreConversation") destination = {Text(args, "role"), local::Scope()};
-      speaker.Stop();
-      local::UpdateGuest(account.owner, [&](local::Guest& guest) {
-        guest.ChangeArchive(it->second, destination);
-      });
-      archives.erase(it);
-      return reply->Success(Value(destination.thread));
-    }
-    if (method == "conversations") {
-      List values;
-      for (const auto& row : local::LoadGuest(account.owner).Conversations()) {
-        Map item{{Value("role"), Value(row.target.role)}, {Value("text"), Value(row.text)},
-                 {Value("updatedAt"), Value(row.updated_at)}};
-        if (!row.target.thread.empty()) item.emplace(Value("thread"), Value(row.target.thread));
-        values.emplace_back(std::move(item));
-      }
-      return reply->Success(Value(values));
-    }
-    if (method == "newThread") {
-      if (args.count(Value("thread"))) throw Failure{"invalid"};
-      if (job) throw Failure{"busy"};
-      const auto guest = local::LoadGuest(account.owner);
-      return reply->Success(Value(drafts.NewThread(guest, Text(args, "role"), local::Scope())));
-    }
     if (method == "discardChatImage") {
       if (Text(args, "token") == attachmentToken) attachment.reset();
       return reply->Success(Value(true));
     }
-    if (method == "chatImage")
-      return reply->Success(Value(local::ChatImage(account.owner, TargetFrom(args), Text(args, "image"))));
     if (method == "pickChatImage") {
-      const auto target = TargetFrom(args);
-      if (job || !(selected == target) || !Foreground()) throw Failure{"unavailable"};
+      if (job || !Foreground()) throw Failure{"unavailable"};
+      const auto role = RequestedRole(local::LoadGuest(account.owner), args).id;
       const auto engine = selectedEngine;
       auto image = std::make_shared<local::Photo>();
       try { image->jpeg = ChooseFile(false, image.get()); }
@@ -3076,145 +2902,128 @@ struct WindowsBusiness::Impl {
         if (std::string(error.code) == "cancelled") return reply->Success(Value(Map{}));
         throw;
       }
-      if (engine != selectedEngine || job || !(selected == target)) throw Failure{"cancelled"};
-      local::LoadGuest(account.owner).History(target, drafts);
+      const auto guest = local::LoadGuest(account.owner);
+      if (engine != selectedEngine || job || guest.engine != engine) throw Failure{"cancelled"};
+      guest.Get(role);
       attachmentEngine = engine;
       attachmentToken = local::Scope();
-      attachmentTarget = target;
+      attachmentRole = role;
       attachment = image;
       return reply->Success(Value(Map{{Value("token"), Value(attachmentToken)}, {Value("bytes"), Value(image->jpeg)}}));
-    }
-    if (method == "history") {
-      auto limit = Argument<int32_t>(args, "limit");
-      if (limit < 1 || limit > 200) throw Failure{"invalid"};
-      const auto guest = local::LoadGuest(account.owner);
-      const auto target = TargetFrom(args);
-      List values;
-      for (const auto& line : guest.History(target, drafts).Recent(static_cast<size_t>(limit))) {
-        Map row{{Value("role"), Value(line.role)}, {Value("text"), Value(line.text)}};
-        if (!line.image.empty()) row.emplace(Value("image"), Value(line.image));
-        values.emplace_back(std::move(row));
-      }
-      const bool changed_role = selected.role != target.role;
-      if (!(selected == target)) {
-        attachment.reset();
-        speaker.Stop();
-        if (job && job->target == selected) job->cancelled = true;
-        selected = target;
-      }
-      reply->Success(Value(values));
-      // Voice settings belong to the role, not to individual conversations.
-      if (changed_role) channel.InvokeMethod("stateChanged", nullptr);
-      return;
     }
 #ifdef PHUB_SYSTEM_SHARE
     if (method == "shareText") {
       if (job) throw Failure{"busy"};
       if (!Foreground()) throw Failure{"foreground_required"};
-      const auto target = TargetFrom(args);
-      if (!(target == selected)) throw Failure{"invalid"};
-      const auto guest = local::LoadGuest(account.owner);
-      share.Show(window, guest.History(target, drafts).StoredMessage(Text(args, "author"), Text(args, "text")));
+      RequestedRole(local::LoadGuest(account.owner), args);
+      const auto& author = Text(args, "author");
+      const auto& message = Text(args, "text");
+      if ((author != "assistant" && author != "user") || message.size() > 65536 ||
+          message.find_first_not_of(" \r\n\t") == std::string::npos || message.find('\0') != std::string::npos)
+        throw Failure{"invalid"};
+      share.Show(window, message);
       return reply->Success(Value(true));
     }
 #endif
-    if (method == "replayVoice") {
+    if (method == "speakText") {
       if (job) throw Failure{"busy"};
       if (!speaker.replay) throw Failure{"unavailable"};
-      const auto target = TargetFrom(args);
-      if (!(target == selected)) throw Failure{"invalid"};
-      const auto guest = local::LoadGuest(account.owner);
-      const auto& message = guest.History(target, drafts).Replay(Text(args, "text"));
       if (!Foreground()) throw Failure{"foreground_required"};
-      return speaker.Replay(message, reply, Speaker::RoleChoice(guest,guest.Narration(target.role),false));
+      const auto& message = Text(args, "text");
+      if (message.size() > 65536 || message.find('\0') != std::string::npos ||
+          message.find_first_not_of(" \r\n\t") == std::string::npos) throw Failure{"invalid"};
+      const auto guest = local::LoadGuest(account.owner);
+      const auto& role = RequestedRole(guest, args);
+      const auto choice = Speaker::RoleChoice(guest, guest.Narration(role.id), false);
+      if (args.count(Value("replay")) && Argument<bool>(args, "replay"))
+        return speaker.Replay(message, reply, choice);
+      if (!role.voice) return reply->Success(Value(false));
+      if (!choice.empty() || speaker.Native()) speaker.Synthesize(message, nullptr, false, choice);
+      else if (!speaker.Speak(local::Wide(message), nullptr)) throw Failure{"unavailable"};
+      return reply->Success(Value(true));
     }
-    if (method == "send") {
+    if (method == "roleData") {
+      const auto guest = local::LoadGuest(account.owner);
+      const auto& card = RequestedRole(guest, args);
+      if (PhPrivateCommand(Text(args, "text")))
+        return reply->Success(Value(Map{{Value("private"), Value(true)}}));
+      if (Text(args, "engine") != selectedEngine || selectedEngine != guest.engine) throw Failure{"cancelled"};
+      const auto photo = SelectedPhoto(args, card.id);
+      if (Argument<bool>(args, "hasImage") != static_cast<bool>(photo)) throw Failure{"invalid"};
+      List memories;
+      if (selectedEngine == "local" || !account.owner.empty()) {
+        for (const auto& text : guest.ApprovedMemories(card.id)) memories.emplace_back(text);
+      }
+      std::string search;
+      try { search = local::SearchConfig::Load(account.owner).Endpoint(); } catch (...) {}
+      Map data{{Value("role"), Value(card.id)}, {Value("name"), Value(card.name)},
+               {Value("engine"), Value(selectedEngine)}, {Value("revision"), Value(std::to_string(card.revision))},
+               {Value("prompt"), Value(card.Prompt())}, {Value("original"), Value(card.original)},
+               {Value("scenario"), Value(card.scenario)}, {Value("scenarioEdit"), Value(card.scenarioEdit)},
+               {Value("description"), Value(card.description)}, {Value("greeting"), Value(card.greeting)},
+               {Value("searchUrl"), Value(search)}, {Value("memories"), Value(memories)}};
+      if (!CheckAccount() || Text(args,"scope") != scope) throw Failure{"account_changed"};
+      if (photo) data.emplace(Value("jpeg"), Value(photo->jpeg));
+      return reply->Success(Value(std::move(data)));
+    }
+    if (method == "modelAccess" || method == "privateCommand") {
       if (job || Measuring()) throw Failure{"busy"};
       auto next = std::make_unique<Job>();
-      next->target = TargetFrom(args);
-      if (!(next->target == selected)) throw Failure{"invalid"};
       next->id = Text(args, "requestId");
-      next->prompt = Text(args, "text");
-      const auto start = next->prompt.find_first_not_of(" \t\n\r");
-      if (start != std::string::npos) {
-        auto trimmed = next->prompt.substr(start, next->prompt.find_last_not_of(" \t\n\r") - start + 1);
-        if (PhPrivateCommand(trimmed)) next->prompt = trimmed;
-      }
-      const auto* counter = PhCounterCommand(next->prompt);
-      const bool counterRead = counter != nullptr;
-      if (!counterRead && PhPrivateCommand(next->prompt)) throw Failure{"unavailable"};
-      if (counterRead && selectedEngine != "local") throw Failure{"score_local_only"};
-#ifndef PHUB_SCORE
-      if (counterRead) throw Failure{"score_grant_required"};
-#endif
+      if (next->id.empty() || next->id.size() > 128) throw Failure{"invalid"};
       const auto guest = local::LoadGuest(account.owner);
-      if (selectedEngine != guest.engine) throw Failure{"cancelled"};
-      if (selectedEngine == "local") next->weight = local::SelectedWeight(guest.localModel);
-      if (args.count(Value("attachment"))) {
-        if (selectedEngine != attachmentEngine || !attachment || attachmentToken != Text(args, "attachment") ||
-            !(attachmentTarget == next->target) || counterRead) throw Failure{"invalid"};
-        if (selectedEngine == "local" && (Vision(next->weight) < 0 || !local::ModelPresent(Vision(next->weight))))
-          throw Failure{"vision_missing"};
-        next->image = attachment;
-      }
-      if (next->id.empty() || next->id.size() > 128 || next->prompt.empty() ||
-          next->prompt.size() > 8000 || local::Wide(next->prompt).size() > 2000 ||
-          next->prompt.find_first_not_of(" \n\r\t") == std::string::npos ||
-          !seen.insert(next->id).second) throw Failure{"invalid"};
-#ifdef PHUB_SCORE
-      if (counterRead) {
-        if (next->target.role != local::kBuiltin) throw Failure{"score_local_only"};
-        CheckService();
-        if (!service || &service->Profile() != counter || !Foreground()) throw Failure{"score_grant_required"};
-        service->Claim();
-        speaker.Stop();
-        next->scoring = true;
-        try {
-          ScoreChanged();
+      const auto& role = RequestedRole(guest, args);
+      next->role = role.id;
+      next->roleRevision = role.revision;
+      if (selectedEngine != guest.engine || Text(args, "engine") != selectedEngine) throw Failure{"cancelled"};
+      if (method == "modelAccess") {
+        if (!available) throw Failure{"unavailable"};
+        if (selectedEngine == "local") {
+          next->localAccess = true;
+          next->account.owner = account.owner;
+          next->weight = local::SelectedWeight(guest.localModel);
+          next->vision = Argument<bool>(args, "hasImage");
           return Start(std::move(next), reply);
-        } catch (...) {
-          service->Release("");
-          ScoreChanged();
-          throw;
         }
-      }
-#endif
-      // Capture both context and revision at acceptance. Another window can
-      // clear the chat before the worker starts, or while it is generating.
-      const auto& card = guest.Get(next->target.role);
-      next->revision = card.revision;
-      next->history = guest.History(next->target, drafts).Recent(18);
-      if (args.count(Value("scene"))) {
-        next->scene = Text(args, "scene");
-        if (next->scene.size() > 8000) throw Failure{"invalid"};
-        local::Wide(next->scene);
-        size_t count = 0;
-        for (unsigned char c : next->scene) if ((c & 0xc0) != 0x80) ++count;
-        if (count > 2000) throw Failure{"invalid"};
-      }
-      if (!counterRead && (selectedEngine == "local" || !account.owner.empty()))
-        next->scene = guest.ChatScene(card.id,next->scene);
-      next->engine = selectedEngine;
-      next->searchOwner = account.owner;
-      if (selectedEngine == "custom") {
-        next->custom = local::CustomModel::Load(account.owner);
-        if (next->custom.model.empty() || customRevision != next->custom.revision) throw Failure{"cancelled"};
-        next->account.owner = account.owner;
-        next->persona = card.persona;
-      } else if (selectedEngine == "cloud") {
-        if (!CloudReady() || (card.id != local::kBuiltin && !local::CardId(card.id))) throw Failure{"unauthorized"};
-        next->account = account;
+        if (selectedEngine == "custom") {
+          const auto endpoint = local::CustomModel::Load(account.owner);
+          if (endpoint.model.empty() || endpoint.revision != customRevision) throw Failure{"cancelled"};
+          if (!CheckAccount() || Text(args, "scope") != scope) throw Failure{"account_changed"};
+          return reply->Success(ModelCredentials(endpoint));
+        }
+        if (selectedEngine != "cloud" || !CloudReady()) throw Failure{"unauthorized"};
+        next->cloudAccess = true;
         next->cloudModel = guest.cloudModel;
-        next->persona = card.persona;
+        next->account = account;
+        next->refreshKey = args.count(Value("refresh")) && Argument<bool>(args, "refresh");
+        return Start(std::move(next), reply);
       }
-      if (card.id != local::kBuiltin) {
-        next->persona = "你是" + card.name + "。\n" + card.persona;
-        if (!card.greeting.empty() && next->history.empty()) next->persona += "\n开场白：" + card.greeting;
-      }
+      next->weight = local::SelectedWeight(guest.localModel);
+      const auto& text = Text(args, "text");
+      const auto start = text.find_first_not_of(" \t\n\r");
+      if (start == std::string::npos || text.size() > 8000 || args.count(Value("attachment")))
+        throw Failure{"invalid"};
+      next->prompt = text.substr(start, text.find_last_not_of(" \t\n\r") - start + 1);
+      const auto* counter = PhCounterCommand(next->prompt);
+      if (!counter) throw Failure{"unavailable"};
+      if (selectedEngine != "local" || next->role != local::kBuiltin) throw Failure{"score_local_only"};
+#ifdef PHUB_SCORE
+      CheckService();
+      if (!service || &service->Profile() != counter || !Foreground()) throw Failure{"score_grant_required"};
+      service->Claim();
       speaker.Stop();
-      next->voice_generation = speaker.playback.Generation();
-      next->externalSpeech = args.count(Value("externalSpeech")) && Argument<bool>(args,"externalSpeech");
-      return Start(std::move(next), reply);
+      next->scoring = true;
+      try {
+        ScoreChanged();
+        return Start(std::move(next), reply);
+      } catch (...) {
+        service->Release("");
+        ScoreChanged();
+        throw;
+      }
+#else
+      throw Failure{"score_grant_required"};
+#endif
     }
     if (method == "installModel" || method == "installVision") {
       if (job || Measuring() || WeightBusy()) throw Failure{"busy"};
@@ -3229,6 +3038,7 @@ struct WindowsBusiness::Impl {
       next->source = local::ChooseModel(window, next->weight);
       if (!CheckAccount() || scope != expected) throw Failure{"account_changed"};
       if (job || Measuring() || WeightBusy()) throw Failure{"busy"};
+      pinnedModel = {};
       return Start(std::move(next), reply);
     }
     if (method == "cancel") {
@@ -3240,20 +3050,6 @@ struct WindowsBusiness::Impl {
         stopping = std::move(reply);
         return;
       }
-    } else if (method == "clear") {
-      const auto target = TargetFrom(args);
-      if (drafts.Contains(target)) {
-        local::LoadGuest(account.owner).Get(target.role);
-        drafts.Forget(target);
-      } else {
-        local::UpdateGuest(account.owner, [&](local::Guest& guest) { guest.Clear(target); });
-      }
-      if (attachmentTarget == target) attachment.reset();
-      if (job && job->target == target) job->cancelled = true;
-      if (selected == target) {
-        speaker.Stop();
-        selected.thread.clear();
-      }
     } else if (method == "stopVoice") {
       if (job && job->IsPreview()) job->cancelled = true;
       speaker.Stop();
@@ -3264,7 +3060,6 @@ struct WindowsBusiness::Impl {
           throw Failure{"invalid"};
       }
       if (!args.count(Value("engine")) && !args.count(Value("voice"))) throw Failure{"invalid"};
-      if (args.count(Value("role")) && Text(args, "role") != selected.role) throw Failure{"invalid"};
       const bool setEngine = args.count(Value("engine")) != 0;
       const bool setVoice = args.count(Value("voice")) != 0;
       auto name = selectedEngine;
@@ -3282,7 +3077,7 @@ struct WindowsBusiness::Impl {
       if (setVoice && !speaker.replay) throw Failure{"unavailable"};
       const bool enabled = setVoice && Argument<bool>(args, "voice");
       local::UpdateGuest(account.owner, [&](local::Guest& guest) {
-        if (setVoice) guest.SetVoice(selected.role, enabled);
+        if (setVoice) guest.SetVoice(Text(args, "role"), enabled);
         if (setEngine) guest.engine = name;
       });
       if (setEngine) SelectEngine(name, revision);

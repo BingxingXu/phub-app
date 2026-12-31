@@ -39,6 +39,24 @@ struct CompanionTests {
     let reopened = MacConversations(account: "first", base: root)
     precondition(reopened.companionApps(apps).map { $0["roleId"] } == [MacRole.xiaopi.id, role.id])
     let other = MacConversations(account: "second", base: root)
+    let board = ReviewedApp("board", "board", "Godot", "published", "", "", .standard, false, [], [:])
+    _ = try store.selectCompanion(["id":role.id,"entryId":"board"], apps: apps + [board])
+    let original = store.companionPermit
+    var changes = 0
+    precondition(original == "default" && other.companionAllowed)
+    for args: [String:Any] in [[:],["allowed":1],["allowed":"false"]] {
+      do { _ = try store.setCompanionAllowed(args) { changes += 1 }; preconditionFailure() }
+      catch GuestInputError.invalid {}
+    }
+    for _ in 0..<2 {
+      let result = try store.setCompanionAllowed(["allowed":false]) { changes += 1 }
+      precondition(result == ["companionAllowed":false])
+    }
+    precondition(changes == 1 && !reopened.companionAllowed && other.companionAllowed)
+    let enabled = try reopened.setCompanionAllowed(["allowed":true]) { changes += 1 }
+    precondition(enabled == ["companionAllowed":true] && changes == 2)
+    precondition(store.companionAllowed && store.companionPermit != original)
+    precondition(store.companionApps(apps + [board]).map { $0["roleId"] } == [MacRole.xiaopi.id, role.id, role.id])
     precondition(other.companionApps(apps).allSatisfy { $0["roleId"] == MacRole.xiaopi.id })
     for request in [["id":role.id], ["id":role.id,"entryId":"unknown"], ["id":"missing","entryId":"left"]] {
       do { _ = try store.selectCompanion(request, apps: apps); preconditionFailure() }

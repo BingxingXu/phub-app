@@ -89,7 +89,8 @@ internal class HostChannel(
         registry.bindAccount(owner.local, owner.signedIn)
         commands.setMethodCallHandler(this)
         events.setStreamHandler(this)
-        unwatch = HostSessionStore(activity).watchAccount(owner.signedIn) {
+        val store = HostSessionStore(activity)
+        unwatch = store.watchLogin(owner.signedIn, store.load()?.loginId) {
             val next = HostOwner.read(activity)
             registry.bindAccount(next.local, next.signedIn)
             runCatching { HostServiceBroker.get(activity).onAccountChanged(next.signedIn) }
@@ -180,10 +181,7 @@ internal class HostChannel(
         activity.lifecycleScope.launch {
             val data = withContext(Dispatchers.IO) {
                 runCatching {
-                    catalog.read().associateBy {
-                        HostMediaFiles.digest(listOf("host-v1", owner.local, owner.signedIn, it.source, it.appId,
-                            it.build).joinToString("\u0000"))
-                    }
+                    catalog.read().associateBy { it.handle(owner) }
                 }.getOrNull()
             }
             when {

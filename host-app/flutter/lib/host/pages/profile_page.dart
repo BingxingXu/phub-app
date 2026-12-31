@@ -504,6 +504,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   context.tr('陪玩词典'),
                   CupertinoIcons.book,
                   colors.primary,
+                  b.supports('gameCompanion') ? context.tr('陪玩授权、角色和模型') : null,
                 ),
                 ?native(
                   'profile.videos',

@@ -298,22 +298,26 @@ class GameSession {
       const auto& input = turn_.at("inputs").at(actor_);
       options_ = Options(input,state_.at("spec"));
       Check(options_.size() <= 12);
-      J indexed = J::object();
+      job.context["seatId"] = actor_;
+      const auto& observation = input.at("observation");
+      job.prompt = observation.is_string() ? observation.get<std::string>() : observation.dump();
       for (const auto& choice : options_) {
         const auto id = std::to_string(job.actions.size());
-        job.actions.push_back(id);
-        indexed[id] = choice;
-        for (const auto& a : input.at("actions"))
-          if (a.at("id") == choice.at("actionId")) indexed[id]["label"] = a.at("label");
+        for (const auto& action : input.at("actions")) {
+          if (action.at("id") != choice.at("actionId")) continue;
+          job.actions.push_back({{"id",id},{"label",action.at("label")}});
+          // Public ballot numbers start at one. Keep the private zero-based
+          // mapping exclusively in the accepted choice returned by Rig.
+          if (choice.contains("lineId"))
+            job.context["lineIds"][std::to_string(job.actions.size())] = choice.at("lineId");
+        }
       }
-      J prompt{{"seatId",actor_},{"observation",input.at("observation")},{"options",indexed},
-        {"instruction","只扮演本席，根据观察选择一个候选项，只回复编号。"}};
       if (state_.at("bindings").contains(actor_)) {
         auto cast = local::GameCast(owner_,app_);
         Check(cast.count(actor_) && cast.at(actor_).version == state_.at("bindings").at(actor_),"version_mismatch");
-        prompt["roleStyle"] = cast.at(actor_).style;
+        job.seatRole = cast.at(actor_).role;
+        job.seatVersion = cast.at(actor_).version;
       }
-      job.prompt = prompt.dump();
       Check(job.prompt.size() <= 16384);
       auto next = state_;
       next["used"] = state_.at("used").get<int>() + 1;

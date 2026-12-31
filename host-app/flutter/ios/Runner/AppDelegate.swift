@@ -1,6 +1,8 @@
 import Flutter
 import UIKit
 
+extension RigAgentChannel: RuntimeRigService {}
+
 @MainActor
 private func installTheme(_ messenger: FlutterBinaryMessenger, view: UIView) {
   let channel = FlutterMethodChannel(name: "phub/theme", binaryMessenger: messenger)
@@ -55,7 +57,7 @@ class SceneDelegate: FlutterSceneDelegate {
         }, command: command) else { return nil }
         return { overlay.detach() }
       }
-      nativeRoot.rigAgent = business.rigChannel(host.binaryMessenger)
+      nativeRoot.rigAgent = business.rigChannel()
       business.presenter = host
       business.runtime = nativeRoot
       business.stateChanged = { [weak account] in account?.invokeMethod("stateChanged", arguments: nil) }
@@ -63,7 +65,6 @@ class SceneDelegate: FlutterSceneDelegate {
         guard let self else { return }
         account?.invokeMethod("showTasks", arguments: ["scope": self.business.scope])
       }
-      business.delta = { [weak account] in account?.invokeMethod("delta", arguments: $0) }
       business.scoreChanged = { [weak account] in account?.invokeMethod("scoreChanged", arguments: $0) }
       nativeRoot.event = { [weak runtime, weak self] state in
         if state["running"] as? Bool == true { self?.business.suspendService() }
@@ -192,7 +193,7 @@ private final class PageOverlay {
         guard let url = Bundle.main.url(forResource: "desktop-pet", withExtension: "png"),
               let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) else { return result(nil) }
         return result(["idle": FlutterStandardTypedData(bytes: bytes)])
-      case "home", "tasks", "revoke", "close":
+      case "home", "tasks", "revoke", "gameControls", "close":
         result(nil)
         DispatchQueue.main.async { command(call.method) }
         return

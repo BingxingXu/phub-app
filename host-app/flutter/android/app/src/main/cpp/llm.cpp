@@ -1,5 +1,6 @@
 #include <jni.h>
-#include "llm_sampling.h"
+#define PHUB_LLAMA_VISION 1
+#include "../../../../../../native/rig-runtime/llama_api.h"
 #include <thread>
 #include <mtmd-helper.h>
 #include <memory>
@@ -33,7 +34,7 @@ std::string bytes(JNIEnv *env, jbyteArray data) {
 void load(const std::string &path) {
     if (active == path && ctx) return;
     release();
-    static const bool initialized = []{ llama_backend_init(); return true; }();
+    phub::init_backend();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     model = llama_model_load_from_file(path.c_str(), mp);

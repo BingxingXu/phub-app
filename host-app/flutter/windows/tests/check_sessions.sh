@@ -25,6 +25,14 @@ echo 'PASS storage schema isolation'
 "$out/roles"
 "${CXX:-c++}" "${flags[@]}" helpers/lynx/game_session_test.cpp -o "$out/game"
 "$out/game"
-"${CXX:-c++}" "${flags[@]}" tests/game_protocol.cpp -o "$out/protocol"
+rig_libs=("${PHUB_RIG_LIB:-../../native/rig-runtime/out/libphub_rig_runtime.a}")
+if [[ $(uname -s) == Darwin ]]; then
+  rig_libs+=(-framework CoreFoundation -framework Security -Wl,-dead_strip)
+else
+  rig_libs+=(-ldl -lpthread -lm)
+fi
+"${CXX:-c++}" "${flags[@]}" tests/game_protocol.cpp "${rig_libs[@]}" -o "$out/protocol"
 "$out/protocol"
 echo 'PASS game sessions, replay projection and Godot status'
+"${CXX:-c++}" "${flags[@]}" tests/task_host.cpp "${rig_libs[@]}" -o "$out/tasks"
+"$out/tasks" "$(mktemp -d "$out/tasks.XXXXXX")"

@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:phub_desktop/host/services/distribution.dart';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
@@ -81,12 +82,16 @@ void main() {
       expect(args['scope'], 'owner');
       if (call.method == 'hostSettings' && args['page'] == 'profile.lexicon') {
         calls.add(args['action'] as String);
+        if (args['action'] == 'setCompanionAllowed') {
+          return {'companionAllowed': args['allowed']};
+        }
         if (args['action'] == 'selectCompanion') {
           expect(args['id'], 'role-2');
           return {'companionRole': 'role-2'};
         }
         return {
           'companionRole': 'role-1',
+          'companionAllowed': true,
           'enabled': true,
           'companionApps': [
             {'entryId': 'left', 'title': 'Left', 'roleId': 'role-1'},
@@ -336,6 +341,24 @@ void main() {
       expect(calls, ['read', 'selectCompanion']);
     },
   );
+
+  test('revoking game access preserves dictionary and role choices', () async {
+    Future<Map> change(String action, [bool? allowed]) => business.androidCall(
+      'hostSettings',
+      {'page': 'profile.lexicon', 'action': action, 'allowed': ?allowed},
+    );
+    final before = await change('read');
+    expect(before['companionAllowed'], isTrue);
+    final disabled = await change('setCompanionAllowed', false);
+    expect(disabled['companionAllowed'], isFalse);
+    expect(disabled['enabled'], isTrue);
+    expect(disabled['companionApps'], before['companionApps']);
+    expect(
+      (await change('setCompanionAllowed', true))['companionAllowed'],
+      isTrue,
+    );
+    expect(calls, ['read', 'setCompanionAllowed', 'setCompanionAllowed']);
+  });
 
   test(
     'Changing one companion keeps other game roles and dictionary',

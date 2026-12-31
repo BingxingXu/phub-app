@@ -44,7 +44,7 @@ iOS 任务按钮返回 Flutter 应用页，切换和关闭均校验原生任务�
 | Lynx | 原生任务与独立进程 | 独立 AppKit 进程，两个声明存储的应用按账号隔离 | 选配离线模板和账号存储，SDK 链接待验证 | SDK 4.3.0 独立窗口交叉链接 |
 | Phaser Canvas 2D | arm64 调试包 GPU / CPU | 原生进程实测 | 设备版链接 | 宿主交叉链接，需实际 DLL |
 | WebView 游戏 | 独立任务 | 独立 WebKit 子进程 | WKWebView 控制器 | 独立 WebView2，分账号存档桥，需系统运行时 |
-| Godot | 独立任务 | 4.4.1 离线样例进程 | iOS 15+ 可选 Godot 4.4.1 单线程 WebAssembly，内置 Orbit Tap，未验证。原生 libgodot 版本不兼容 | 指定 4.4.1 模板，校验窗口、绘制回调和初始计分，待验证 |
+| Godot | 4.4.1 独立任务，GDExtension 和 Rust socket | 4.4.1 原生进程，Rust 管道 | iOS 15+ arm64 可选原生 libgodot 4.7.3 分支，单个审核文本脚本包，待真机验证 | 4.4.1 原生模板，GDExtension 和 Rust 管道，待真机验证 |
 | 网络与视频 | 授权组、持久化与 Media3 分轨 | 可选 BiliLite 直连与 AVPlayer 分轨，授权仅在内存中 | 可选 BiliLite 预览和 AVPlayer 分轨，临时网络授权，默认关闭 | 选配 BiliLite 临时授权、扫码会话、封面和 Media Foundation 单文件及分轨 MP4，未验证首帧与音画同步 |
 | 蓝牙、MiniService | Flutter 管理页面与 Android 蓝牙、授权服务 | Flutter 蓝牙页，支持服务包管理与内置计分板 | Flutter 蓝牙页，内置计分板使用 JavaScriptCore | WinRT 可用时开放 Flutter 蓝牙页，计分板需 phub_score.lib |
 

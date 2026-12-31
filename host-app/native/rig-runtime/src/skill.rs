@@ -23,7 +23,7 @@ struct Turn {
     history: Vec<[String; 2]>,
 }
 
-fn identifier(id: &str) -> bool {
+pub(super) fn identifier(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
             .bytes()
@@ -75,6 +75,12 @@ fn invoke(id: &str, name: &str, args: Value) -> Option<String> {
 }
 
 pub(super) async fn run(input: Value) -> Result<Value, &'static str> {
+    dispatch(input, false).await
+}
+
+// Only the private host entry may select the built-in game registry.
+// In particular, setting a document's name to a built-in ID grants nothing.
+pub(super) async fn dispatch(input: Value, game: bool) -> Result<Value, &'static str> {
     let Turn {
         mode,
         skill,
@@ -82,7 +88,11 @@ pub(super) async fn run(input: Value) -> Result<Value, &'static str> {
         stream,
         history,
     } = serde_json::from_value(input).map_err(|_| "request")?;
-    if mode != "skill" || !identifier(&skill) || prompt.trim().is_empty() || prompt.len() > 16384 {
+    if mode != "skill"
+        || !identifier(&skill)
+        || prompt.trim().is_empty()
+        || prompt.len() > if game { 128 * 1024 } else { 16384 }
+    {
         return Err("request");
     }
     use rig_core::completion::message::Message;
@@ -102,7 +112,7 @@ pub(super) async fn run(input: Value) -> Result<Value, &'static str> {
     let mut names = HashSet::new();
     let budget = Arc::new(AtomicUsize::new(0));
     let mut tools = vec![];
-    for def in std::iter::once(&reference).chain(defs) {
+    for def in std::iter::once(&reference).filter(|_| !game).chain(defs) {
         let name = def["name"]
             .as_str()
             .filter(|n| identifier(n))
@@ -143,13 +153,45 @@ pub(super) async fn run(input: Value) -> Result<Value, &'static str> {
         .with_base_url("https://host.invalid/v1")
         .connect(Native)
         .chat("phub");
-    let agent = AgentBuilder::new(model).dynamic_tools(tools).build();
-    // Keep untrusted application content out of privileged system messages.
-    let message = json!({"skill":skill,"instructions":body,"request":prompt});
+    // Only the trusted host registry may opt its bundled role skill into a
+    // system message. Documents and miniapp requests cannot set this field.
+    let mut builder = AgentBuilder::new(model).dynamic_tools(tools);
+    let mut message = json!({"skill":skill,"request":prompt});
+    if let Some(system) = list.get("roleSystem") {
+        let system = system
+            .as_str()
+            .filter(|s| {
+                (skill == "role-chat"
+                    || (game
+                        && matches!(
+                            skill.as_str(),
+                            "game-companion" | "game-decision" | "game-service"
+                        )))
+                    && !s.trim().is_empty()
+                    && s.len() <= 65536
+                    && !s.contains('\0')
+            })
+            .ok_or("registry")?;
+        builder = builder.preamble(format!("{system}\n{body}"));
+    } else {
+        message["instructions"] = Value::String(body);
+    }
+    let agent = builder.build();
+    // A text-only provider cannot choose a tool. A trusted registry may bind
+    // one explicit user request to a read-only tool before the first inference.
+    // This field never comes from the skill document or the run request.
+    if let Some(call) = list.get("contextTool") {
+        let name = call["name"].as_str().ok_or("name")?;
+        if name == REFERENCE || !names.contains(name) {
+            return Err("registry");
+        }
+        let result = invoke(&skill, name, call["args"].clone()).ok_or("tool")?;
+        message["observation"] = json!({"name":name,"result":result});
+    }
     let run = agent
         .prompt(message.to_string())
         .history(history)
-        .max_turns(5);
+        .max_turns(if game { 1 } else { 5 });
     if stream {
         let mut items = run.stream();
         while let Some(item) = items.next().await {

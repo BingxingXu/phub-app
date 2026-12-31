@@ -8,7 +8,7 @@ std::string Scope();
 struct SeatRole {
   std::string version;
   std::wstring name;
-  std::string style;
+  std::string role;
 };
 std::map<std::string,SeatRole> GameCast(const std::string& owner, const std::string& app);
 // Called inside GameArchive after matching the saved version, before replacing it.

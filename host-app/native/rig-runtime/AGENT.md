@@ -1,10 +1,20 @@
 # Rig Agent v3 接入与验证
 
+## 从首页验收
+
+1. 在隔离的 Android 调试应用中冷启动，进入最近对话。提问简单算术，检查正在生成、Skill 和最终回答。发送“现在几点？”，核对 MCP 工具结果、时间和重新进入后的记录。
+2. 分别从应用列表打开 Lynx 和 Godot。使用 SDK 验收场景时，Lynx 将 [RigTask.tsx](../../flutter/native/tests/RigTask.tsx) 放入临时 miniapp 副本的 src/App.tsx 并编译，Godot 使用 sdk/godot/export-rig.sh。允许本次使用后两端应显示 Skill / MCP / cancel passed。退出、复开并拒绝，验证不能继续。不要点击生成图片按钮。这两份场景只进入调试样例目录。
+3. 对已授权的游戏，另行验收开启陪伴、一次有效动作、撤销和复开。开发样例不可冒充正式发布的多席位应用。页面退出后的独立执行和生命周期另做回归。
+
+## 角色和上下文
+
+Flutter 只把当前角色原文、编辑、场景和本线程的对话字段送入 [Rust 组装器](src/role_context.rs)。用户修改优先，开场白只用于首轮。搜索、经历、例句作为用户消息中的参考资料。临时回合不写入长期历史。游戏使用相同的人设优先级，另取本局允许的字段，不能读取聊天场景或历史。普通聊天的工具集由宿主决定，游戏任务不得自行继承。
+
 ## 一次调用如何完成
 
 1. 应用进入时请求当次授权。原生宿主根据登录身份、验证过的应用标识和启动实例确定作用域。调用方的 JSON 无法切换这三个值。拒绝后本次启动保持拒绝。授权通过后，应用自行选择何时发起任务。
 2. 应用通过 SDK 安装或写入自己的 Skill。宿主支持目录中按 `rig-v1/<SHA256(JSON([owner,app]))>/skill-<SHA256(id)>` 保存原子 JSON 快照，Android 根目录为应用的 filesDir。每份文件最多 64 KiB，每包最多 128 份文件和 2 MiB。私有存储上限为 64 MiB、256 个文件。删除和重新安装由应用决定。
-3. `run` 指定 Skill ID、任务、允许的工具名及可选附件。宿主冻结本轮文件快照，启动 [RigService](../../flutter/lib/host/services/rig_service.dart)。Dart 直接通过 FFI 调用 Rust 的 `phub_skill_start/step/free`。Rust 读 SKILL.md，校验 name，按需经 skill_reference 请求 references 内的 Markdown。宿主没有预置某个业务 Skill。
+3. `run` 指定 Skill ID、任务、允许的工具名及可选附件。[Rust 任务服务](src/tasks/mod.rs)冻结本轮文件快照，读取 SKILL.md，校验 name，按需经 skill_reference 请求 references 内的 Markdown。平台用 `phub_task_call` 发起请求，凭据和异步网络任务由独立的宿主接口处理。游戏只能提交 SDK 请求，无法提交宿主网络指令。普通角色聊天通过 Flutter FFI 使用同一个 Rig Skill 执行器。
 4. Rust 根据可用工具定义调用模型。原生层负责账号鉴权和网络，密钥不传到应用。模型选择工具后，内置工具在服务层执行，应用工具经 call 事件交给 JS 或 GDScript，应用的回执通过 resolve 返回 Rust 继续推理。应用工具必须自行验证参数、权限与副作用。
 5. SDK 轮询本机事件队列。事件包括 read、discovery、model、delta、tool、call、artifact、done、error。终态包含文本和资产列表，或错误码。轮询只取本地事件。生成和编辑请求收到 New API 返回的 data[0].url 后立即下载，凭据不带到下载地址。
 6. 取消、关闭页面或切换身份后停止本轮，迟到的回执无法写进后续任务。上游已经接受的请求仍可能收费。模型给出工具调用时，宿主可能还在释放上一条流式请求。服务会按任务串行发送网络请求，避免并发占用同一个原生任务。取消会跳过等待队列，同时丢弃尚未发给应用的回调。相同 Skill 和 conversation 同时只允许一轮。仅成功回合写入实例内历史，最多保留 12 轮和 48 KiB，clear 可清空。关闭实例会释放历史，持久 Skill 不受影响。
@@ -37,9 +47,9 @@ function submit(prompt: string) {
 
 skills 提供 install、list、read、write、remove。assets 提供 upload、read、preview、remove。附件使用私有 ID。上传参数为纯 Base64。原始读写分块为 24576 字节，preview 返回最长边 288 像素的内联 PNG。单帧请求最多 65536 字节。桥接命令为 authorizeAgent 和带 v3: 前缀的 JSON。
 
-## Android Godot
+## Godot
 
-[phub.gd](../../../sdk/godot/phub.gd) 的 rig_request 通过 Android 插件发送，回执由 host_event 中的 rig_v3 和请求 ID 关联。下例中 sdk 是已挂入场景的 PHub SDK 节点。
+[phub.gd](../../../sdk/godot/phub.gd) 的 rig_request 通过 GDExtension 的 PhubRig.exchange 发送 PHUB_RIG 帧，回执由 rig_v3 和请求 ID 关联。下例中 sdk 是已挂入场景的 PHub SDK 节点。
 
 ```gdscript
 func enter(sdk):

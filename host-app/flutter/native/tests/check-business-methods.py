@@ -26,7 +26,7 @@ def baseline():
     # Grouped Kotlin labels can span lines. Ignore strings inside branch bodies.
     labels = re.findall(r'^\s*("[^"]+"(?:\s*,\s*"[^"]+")*)\s*->', body, re.M)
     names = set(re.findall(r'"([^"]+)"', ",".join(labels)))
-    if not {"state", "hostManagement", "send"} <= names or len(labels) != body.count("->"):
+    if not {"state", "hostManagement", "roleData", "modelAccess", "speakText"} <= names or len(labels) != body.count("->"):
         raise ValueError("Review the Android dispatch format before comparing methods")
     return names
 
@@ -198,12 +198,44 @@ def rig_contract():
     android = "../debug-verifier-overlay/"
     plugin = "../plugins/phub_agent/android/src/main/kotlin/com/mydeepdesign/phub/"
     edges = {
-        plugin + "BusinessChat.kt": ("RigChatProvider(", "rig.generate("),
+        "lib/host/services/business.dart": ("agent.run(", "_call<Map>('roleData'", "_call<Map>('modelAccess'", "transport.generate(", "streaming.append(piece)"),
+        "lib/host/services/role_transport.dart": ("phub_provider", "runLocalModel("),
+        "lib/host/services/role_chat.dart": ("runRigSkill(", "contextTool:", "roleSystem: context.system", "history: context.history", "onDelta("),
+        "lib/host/services/rig_skill.dart": ("phub_skill_start", "phub_skill_step", "phub_skill_free"),
+        "lib/host/widgets/chat/transcript.dart": ("textStreamMessageBuilder:", "customMessageBuilder:"),
+        plugin + "BusinessChat.kt": ("roleData(", "modelAccess(", "verifiedAccess(", "projectorFile.absolutePath"),
+        "lib/host/services/local_model.dart": ("phub_llama_v2", "phub_local_start", "phub_local_poll", "phub_local_free"),
+        "../native/rig-runtime/src/llama.rs": ("api.tokenize", "api.decode", "api.sample", "api.piece"),
+        "android/app/src/main/cpp/llm.cpp": ("llama_api.h",),
+        "windows/helpers/business/llama_api.cpp": ("llama_api.h",),
+        "../native/rig-runtime/macos.sh": ("phub_llama_v2",),
+        "ios/build-rig.sh": ("phub_llama_v2",),
+        "lib/host/services/chat_ffi.dart": ("phub_chat_data", "phub_chat_free"),
+        "lib/host/services/chat_store.dart": ("await chatData(",),
+        "../native/rig-runtime/src/conversation.rs": ("role_context::chat(",),
         plugin + "RigChatProvider.kt": ("RigTurn {", '"stream"'),
         android + "HostCharacterChat.kt": ("RigChatProvider(selected)",),
         android + "HostAgentAction.kt": ("RigSeatChoices(input).decide", "rigStructuredTurn(input.toString(), call)"),
-        android + "HostGameCompanion.kt": ("RigGameExchange(prompt, call)", "rigStructuredTurn("),
-        android + "RigGameTurn.kt": ("RigTurn(::exchange)", '"local"'),
+        "../../sdk/godot/phub.gd": ('ClassDB.class_call_static("PhubRig", "exchange"', "PHUB_PUBLISH ", "PHUB_AGENT ", "published.emit(state)"),
+        "../native/rig-runtime/src/gd_bridge.rs": ("phub_godot_init", "struct PhubRig", "fn phub_godot_poll(", "fn phub_godot_command("),
+        "../native/rig-runtime/src/gd_pipe.rs": ("fn phub_godot_request(", "fn phub_godot_serve(", "phub_game_run("),
+        android + "RigGamePipe.kt": ("external fun serve(", "external fun request(", "external fun command("),
+        android + "GodotGameActivity.kt": ("getPluginGDExtensionLibrariesPaths", "inference.poll()", "inference.command("),
+        "native/godot/PhubGame.gd": ("GDExtensionManager.load_extension", 'ClassDB.class_call_static("PhubRig"'),
+        "native/godot/Runner.mm": ("phub_godot_open(", "phub_godot_write(", "phub_godot_read("),
+        "windows/runner/runtime_manager.cpp": ("phub_godot_open(", "phub_godot_write(", "phub_godot_read("),
+        "ios/GodotNative/Orbit.gd": ('ClassDB.class_call_static("PhubRig"',),
+        "ios/Runner/PHOrbitController.mm": ('"phub_godot_init"', '"phub_godot_command"', '"phub_godot_poll"'),
+        android + "HostGameCompanion.kt": ("generate(gameRequest(", "rigStructuredTurn(", "activity.inference.generate("),
+        android + "HostAgentContext.kt": ("RigGame.Companion::session", "session.begin(", "session.finish("),
+        android + "GodotTurn.kt": ("session.publish(", "session.consume("),
+        android + "RigGameTurn.kt": ("class RigGame(", "class RigGameSession", "external fun run(", '"cancelled"', '"model"', '"service"'),
+        "android/app/proguard-rules.pro": ("-keep class com.mydeepdesign.phub.RigGame {",),
+        android + "GameModelSelection.kt": ("RigGame(call)", "RigGameProvider"),
+        android + "LocalCompanion.kt": ("RigGame(call).turn(request)",),
+        "../native/rig-runtime/jni.cpp": ('"libphub_rig_runtime.so"', '"phub_rig_run"', '"phub_game_run"', '"phub_provider"', '"phub_llama_v2"'),
+        "../native/rig-runtime/src/game.rs": ("fn phub_game_run(", "skill::dispatch(input, true)", "llama::game(", "session::step(", "role_context::identity(", "role_context::game_context("),
+        "../native/rig-runtime/src/game_session.rs": ("struct GameSession", "Some(\"consume\")", "Some(\"finish\")"),
         "android/app/src/main/java/com/mydeepdesign/phub/RigSearch.kt":
             ('"web_search"', '"searchAvailable"', "revision == grant"),
         "../native/rig-runtime/src/search.rs": ('"web_search"', '"enabled"', '"context"'),
@@ -227,23 +259,47 @@ def rig_contract():
             ("RigWatchTurn.run(", "video.evidence(", "prep.start(", "VideoLibrary.lookup("),
         android + "VideoPrepAgent.kt": ("RigTurn {", '"video"'),
         android + "RigWatchTurn.kt": ("RigTurn {", '"watch"'),
-        "macos/Runner/MacBusiness.swift": ("rig.send(",),
-        "macos/Runner/MacRig.swift": ("Helpers/PHubRig",),
-        "native/lynx/PHGameAgent.mm": ("PHRunGame(", "Helpers/PHubRig"),
-        "ios/Runner/DeviceBusiness.swift": ("PHRunLocal(", "PHRunScore("),
-        "ios/Runner/PHRig.mm": ("return PHRunLocal(prompt",),
-        "windows/helpers/business/business.cpp": ("local::RunHosted(", "local::RunVerified("),
-        "windows/helpers/lynx/pilot.h": ("local::RunGame(", "job->title = profile_.app.title",
-                                        "job->title = table_.title", "make_unique<LiveCoach>(owner_,table_.title,data)"),
-        "windows/helpers/business/turn.cpp": ("RunHosted(prompt", '"score"', '"stream"'),
+        "macos/Runner/MacBusiness.swift": ("rig.chatAvailable", "store.channelModelAccess("),
+        "macos/Runner/MacRig.swift": ("Helpers/PHubRig", "phub_provider"),
+        "windows/helpers/business/cloud_chat.h": ("phub_provider(",),
+        "native/lynx/PHGameAgent.mm": ('"phub_game_run"', '"phub_llama_v2"', '_session.step(', '@"finish"', '@"cancel"'),
+        "native/godot/AgentPage.h": ('step(@"publish"', 'step(@"consume"'),
+        "ios/Runner/DeviceBusiness.swift": ("privateCommand", "store.channelModelAccess(", "PHRunScore("),
+        "ios/Runner/PHRig.mm": ("PHRunScore(",),
+        "windows/helpers/business/business.cpp": ("local::VerifyModel(", "modelAccess"),
+        "windows/helpers/lynx/pilot.h": ("job->Begin(", "job->Start(", "make_unique<LiveCoach>(owner_,table_.title,data)"),
+        "windows/helpers/godot_pilot.h": ("job->Begin(", "job->Start("),
+        "windows/helpers/business/game_rig.h": ("phub_game_run(", "phub_llama_v2()", 'request["op"]="session"'),
+        "windows/helpers/business/game_work.h": ("VerifyModel(", "rig.Run(request)", "CloudChat(", "policy.Begin(", "policy->Finish(", "policy->Cancel("),
+        "windows/helpers/business/turn.cpp": ('"score"', "Infer(command"),
         "macos/Runner/VideoPreparation.swift": ("phub_video_chunk(",),
         "windows/helpers/business/video_watch.h": ("turn->Run(input,phub_video_chunk)", "clock_.Tick("),
         "../plugins/phub_media/windows/watch_agent.h": ("auto size=rig(", "turn.Model(", "turn.Current()"),
         "windows/helpers/business/video_preparation.h": ("phub_video_chunk(",),
     }
-    for path in ("../native/rig-runtime/jni.cpp", "../native/rig-runtime/mac-chat.mm",
+    for path in ("../native/rig-runtime/mac-chat.mm",
                  "ios/Runner/PHRig.mm", "windows/helpers/business/turn.cpp", "native/voice/speech.cpp"):
         edges[path] = (*edges.get(path, ()), "phub_rig_run(")
+    for path in ("native/godot/PhubGame.gd", "ios/GodotNative/Orbit.gd", "../../sdk/godot/phub.gd"):
+        if any(legacy in source(path) for legacy in ("_host.publish(", "_host.agent_context(", "func agent_context(")):
+            raise ValueError(f"Retired Godot plugin transport in {path}")
+    for path, names in {
+        "../native/rig-runtime/jni.cpp": ("RigTaskNative_call", "phub_task_call", "phub_task_free"),
+        "../native/rig-runtime/src/tasks/mod.rs": ("fn phub_task_call(", "fn phub_task_free("),
+        android + "RigAgentBridge.kt": ("RigTaskClient(",),
+        "windows/helpers/business/task_host.h": ("phub_task_call", "phub_task_free"),
+        "macos/Runner/VideoPreparation.swift": ("phub_task_call", "phub_task_free"),
+        "../../sdk/godot/phub.gd": ("PHUB_RIG ", "rig_v3"),
+    }.items():
+        edges[path] = (*edges.get(path, ()), *names)
+    for path in ("lib/host/pages/android_settings.dart", "lib/host/services/business.dart",
+                 ANDROID.replace("BusinessChannel.kt", "FlutterSettings.kt"),
+                 "macos/Runner/MacBusiness.swift", "ios/Runner/DeviceBusiness.swift",
+                 "windows/helpers/business/business.cpp"):
+        edges[path] = (*edges.get(path, ()), "selectCompanion", "companionAllowed", "setCompanionAllowed")
+    for path in ("lib/main.dart", android + "RigAgentBridge.kt"):
+        if any(s in source(path) for s in ("rigServiceMain", "installRigBridge", "FlutterEngine(")):
+            raise ValueError(f"Unexpected Rig engine bootstrap in {path}")
     for path, names in edges.items():
         body = source(path)
         for name in names:
@@ -261,13 +317,33 @@ def rig_contract():
         if '"webContext"' not in source(path):
             raise ValueError(f"Missing search context in {path}")
     for path in ("ios/build-rig.sh", "../native/rig-runtime/agent-dylib.sh"):
-        if "-exported_symbol,_phub_rig_run" not in source(path):
-            raise ValueError(f"Missing Rig runtime export in {path}")
+        for symbol in ("phub_rig_run", "phub_game_run", "phub_godot_init"):
+            if f"-exported_symbol,_{symbol}" not in source(path):
+                raise ValueError(f"Missing {symbol} export in {path}")
+    for path, legacy in (("ios/Runner/PHOrbitController.mm", "WKWebView"),
+                         ("native/godot/PhubGame.gd", "read_buffer_from_stdin"),
+                         (android + "RigGameTurn.kt", "RigTurn"),
+                         ("native/lynx/PHGameAgent.mm", "PHRunGame("),
+                         ("windows/helpers/lynx/pilot.h", "local::RunGame(")):
+        if legacy in source(path):
+            raise ValueError(f"Legacy game agent dispatch in {path}")
     companion = source(android + "HostGameCompanion.kt")
     if re.search(r"return\s+route\.generate\(", companion):
         raise ValueError("Android companion bypasses Rig")
-    if "else selected" in source(android + "HostCharacterChat.kt").split("val generator =")[-1].split("val raw =")[0]:
-        raise ValueError("Android miniapp chat bypasses Rig")
+    for path in (plugin + "BusinessChat.kt",):
+        if any(token in source(path) for token in ("RigChatProvider(", "RigTurn {")):
+            raise ValueError("Flutter model transport must not start another Android Rig agent")
+    obsolete = {"chatContext", "chatModel", "localInference", "history", "chatImage", "chatRecording",
+                "allConversations", "restoreConversation", "discardConversation", "conversations", "clear"}
+    if obsolete & baseline():
+        raise ValueError("Old native role chat handlers on Android")
+    for path in HANDLERS.values():
+        if obsolete & handlers(path):
+            raise ValueError(f"Old native role turn in {path}")
+        if not {"roleData", "modelAccess", "speakText"} <= handlers(path):
+            raise ValueError(f"Missing Flutter role chat contract in {path}")
+    if "local::RunHosted(" in source(HANDLERS["Windows"]):
+        raise ValueError("Windows chat must not start a second Rig turn")
     if "RigSearch." in source("ios/Runner/RuntimeHost.swift"):
         raise ValueError("NativeSmoke cannot depend on the business search implementation")
     for path in (HANDLERS["macOS"], HANDLERS["iOS"]):
@@ -293,7 +369,7 @@ def benchmark_contract():
         HANDLERS["Windows"]: ("local::BenchmarkVerified", '"workingOn"', "CancelBenchmark()"),
         HANDLERS["macOS"]: ("benchmark.settings(", "benchmark.cancel()"),
         HANDLERS["iOS"]: ("benchmark.settings(", "benchmark.cancel()", "store.selectLocalModel(",
-                          'selectedLocal == "apple"', 'self.selectedLocal != "apple"'),
+                          'selectedLocal: String?', 'weight?.id'),
     }.items():
         if any(call not in source(path) for call in calls):
             raise ValueError(f"Missing benchmark adapter in {path}")
@@ -312,14 +388,15 @@ def weight_download():
             raise ValueError(f"Model download not wired in {path}")
     for path, tokens in {
         "macos/Runner/MacRig.swift": ("selectedWeight()?.file", "selectedWeight()?.vision?.file"),
-        "ios/Runner/DeviceBusiness.swift": ("weight: weight, history:", "weight.vision?.file?.path"),
-        "native/lynx/PHGameAgent.mm": ("phub::catalog::Builtin()", "gameModel(key, installed, bundled)"),
+        "ios/Runner/DeviceBusiness.swift": ("weight: weight, vision: PHHasVision()", "weight?.vision?.file"),
+        "native/lynx/PHGameAgent.mm": ("phub::catalog::Builtin()", "gameModel(key,installed,bundled)"),
         "windows/helpers/lynx/pilot.h": ("local::SelectedWeight(",),
         "windows/helpers/business/storage.cpp": ("Verify(path, cancelled, index)", "Verify(projector, cancelled, extra)"),
         "macos/Runner/VideoPreparation.swift": ("phub-companion-v1.json", "phub_weight_catalog("),
         "windows/helpers/business/account.cpp": ("phub-companion-v1.json", "phub_weight_catalog("),
-        "../native/rig-runtime/apple-model.h": ("phub::applyTemplate(", "phub::sampler("),
-        "windows/helpers/business/turn.cpp": ("applyTemplate(", "phub::sampler("),
+        "../native/rig-runtime/apple-model.h": ("phub::applyTemplate(",),
+        "windows/helpers/business/turn.cpp": ("applyTemplate(",),
+        "../native/rig-runtime/llama_api.h": ("phub::sampler(", "mode, choices"),
     }.items():
         if any(token not in source(path) for token in tokens):
             raise ValueError(f"Review model selection and updates in {path}")

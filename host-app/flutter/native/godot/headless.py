@@ -1,25 +1,31 @@
-"""Offline end-to-end test with the verified export template, SDK and untouched pack."""
+"""Run the SDK and unmodified pack with a verified template or a local test editor."""
 import os
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from build import HERE, prepare
+from build import HERE, prepare, prepare_resources, configured_packs
 
 
 def run(folder):
-    app = folder / "Test.app"
+    from fixture import install
+    install(folder / "Frameworks")
+    app = folder / "Helpers/Test.app"
     archive = Path(os.getenv("PHUB_GODOT_MAC_ZIP", HERE / "out/macos.zip"))
     pack = Path(os.getenv("PHUB_GODOT_PACK", HERE.parents[4] / "artifacts/flutter-host/bundled/godot/orbit-tap.pck"))
-    prepare(app, archive, pack)
     engine = app / "Contents/Helpers/orbit-tap.app/Contents"
-    game = folder / "PHubEngine"
-    shutil.copy2(engine / "MacOS/PHubEngine", game)
-    shutil.copy2(engine / "Resources/override.cfg", folder)
-    subprocess.run(["codesign", "--force", "--sign", "-", game], check=True)
+    game = engine / "MacOS/PHubEngine"
+    if editor := os.getenv("PHUB_TEST_EDITOR"):
+        entry, data = configured_packs(pack)[0]
+        prepare_resources(engine, entry, data, folder / "Frameworks")
+        shutil.copy2(editor, game)
+    else:
+        prepare(app, archive, pack)
+    subprocess.run(["codesign", "--force", "--sign", "-", engine.parent], check=True)
     for suite in ["ContextTests", "TurnTests"]:
         subprocess.run(["xcrun", "clang++", "-std=c++17", "-fobjc-arc", "-framework", "Foundation",
+                        "-L", folder / "Frameworks", "-lPHubRig", "-Wl,-rpath,@executable_path/Frameworks",
                         HERE / f"{suite}.mm", "-o", folder / suite], check=True)
     subprocess.run([folder / "ContextTests", HERE.parents[3] / "shared/fixtures/agent/context-v1.json"], check=True)
     reader, writer = os.pipe()

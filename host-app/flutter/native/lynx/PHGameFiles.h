@@ -30,7 +30,22 @@ inline NSData *readFile(int dir, NSString *name, NSUInteger limit = 1024*1024) {
   }
   return data;
 }
+// The rest of a role record (scenario, greeting, memories, voice, etc.)
+// must never cross the game model boundary, including for a bound seat.
+inline NSDictionary *roleFields(NSDictionary *role) {
+  NSString *name = [[role[@"name"] componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet]
+                    componentsJoinedByString:@" "];
+  NSString *current = role[@"persona"];
+  NSString *raw = [role[@"original"] isKindOfClass:NSString.class] ? role[@"original"] : current;
+  if ([role[@"id"] isKindOfClass:NSString.class] && [role[@"id"] hasPrefix:@"local:"]) raw = @"";
+  NSString *edit = [current isEqual:raw] ? @"" : current;
+  NSMutableDictionary *fields = [@{@"name":name,@"persona":raw,@"override":edit} mutableCopy];
+  if ([role[@"description"] isKindOfClass:NSString.class]) fields[@"description"] = role[@"description"];
+  return fields.copy;
+}
 inline NSDictionary *preferences(NSURL *root, NSString *owner) {
+  if (owner.length != 64 ||
+      [owner rangeOfString:@"[^a-f0-9]" options:NSRegularExpressionSearch].location != NSNotFound) return @{};
   File base(open(root.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY));
   File top(folder(base.fd,"PHub",NO));
   File chat(folder(top.fd,"Chat-v1",NO));

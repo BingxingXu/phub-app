@@ -12,6 +12,8 @@
 #include <thread>
 #endif
 #include "cloud_chat.h"
+#include "task_download.h"
+#include <condition_variable>
 #include "storage.h"
 #include "../../../native/voice/speech.h"
 #include <bcrypt.h>
@@ -96,7 +98,7 @@ void Network(bool ok) {
 
 struct Connection {
   Internet http{nullptr, WinHttpCloseHandle}, connection{nullptr, WinHttpCloseHandle};
-  Connection(const std::wstring& url, const std::string* probe, int timeout) {
+  Connection(const std::wstring& url, const std::string* probe, int timeout, DWORD flags=0) {
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
     parts.dwHostNameLength = static_cast<DWORD>(-1);
@@ -111,7 +113,7 @@ struct Connection {
       proxy = Wide(route.substr(7));
     }
     http.reset(WinHttpOpen(L"PHub/1", access, proxy.empty() ? nullptr : proxy.c_str(),
-                              nullptr, 0));
+                              nullptr, flags));
     Network(http && WinHttpSetTimeouts(http.get(), std::min(5000, timeout), std::min(8000, timeout),
                                       std::min(10000, timeout), timeout));
     connection.reset(WinHttpConnect(http.get(), hostname.c_str(), parts.nPort, 0));
@@ -123,7 +125,7 @@ struct Connection {
 // logon data, accept a downgraded transport, or expose error bodies to Dart.
 Json Request(const wchar_t* path, const Json& fields, const std::string& bearer = std::string(),
              const wchar_t* verb = L"POST", bool api = false, bool discard = false, std::vector<uint8_t>* media = nullptr, size_t media_limit = 262144,
-             ChatStream* chat = nullptr, const CustomModel* custom = nullptr, const std::string* probe = nullptr,
+             GameProvider* chat = nullptr, const CustomModel* custom = nullptr, const std::string* probe = nullptr,
              const std::atomic<bool>* prep = nullptr) {
   if (custom && (!api || (!chat && !prep) || !bearer.empty())) throw Failure{"invalid"};
   const bool manifest = api && (std::wstring_view(path).find(L"/distribution/") == 0 ||
@@ -156,6 +158,7 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
   Network(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                               nullptr, &status, &length, nullptr) != FALSE);
   if (custom && status == 401 && custom->revision.empty()) throw Failure{"model_auth"};
+  if (chat && status != 200) return chat->Response(status,{});
   if (!api && !bearer.empty() && status == 401) throw Failure{"unauthorized"};
   if (custom && status != 200 && status != 429) throw Failure{"failed"};
   if (status == 429) throw Failure{"rate_limited"};
@@ -173,8 +176,8 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
     Network(WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_TYPE, nullptr, mime, &bytes, nullptr));
     std::wstring type(mime);
     type = type.substr(0, type.find(L';'));
-    chat->sse = _wcsicmp(type.c_str(), L"text/event-stream") == 0;
-    if (!chat->sse && _wcsicmp(type.c_str(), L"application/json")) throw Failure{"failed"};
+    if (_wcsicmp(type.c_str(),L"text/event-stream") && _wcsicmp(type.c_str(),L"application/json"))
+      throw Failure{"failed"};
   }
   const auto deadline = GetTickCount64() + (prep ? 200000 : media_limit == 67108864 ? 180000 : 90000);
   std::string data;
@@ -189,16 +192,12 @@ Json Request(const wchar_t* path, const Json& fields, const std::string& bearer 
     if (media && GetTickCount64() >= deadline) throw Failure{"offline"};
     Network(WinHttpReadData(request.get(), buffer, sizeof(buffer), &n) != FALSE);
     if (!n) break;
-    if (chat) {
-      chat->Feed(buffer, n);
-      if (chat->ended) break;
-      continue;
-    }
+    if (chat && data.size()+n>1024*1024) throw Failure{"failed"};
     if (prep && data.size()+n>512*1024) throw Failure{"failed"};
     if (data.size() + n > (media ? media_limit : (api ? (manifest || listing ? 1024u : 2048u) : 512u) * 1024)) throw Failure{"failed"};
     data.append(buffer, n);
   }
-  if (chat) return chat->Finish();
+  if (chat) return chat->Response(status,data);
   if (media) {
     media->assign(data.begin(), data.end());
     return {};
@@ -466,7 +465,7 @@ void RequestMail(const std::string& action, const std::string& email, const std:
 
 namespace {
 Json Authorized(Account& account, const wchar_t* path, const wchar_t* verb, const Json& body,
-                std::vector<uint8_t>* media = nullptr, ChatStream* chat = nullptr, size_t media_limit = 1000000, bool supabase = false) {
+                std::vector<uint8_t>* media = nullptr, GameProvider* chat = nullptr, size_t media_limit = 1000000, bool supabase = false) {
   if (chat) chat->Check();
   if (!account.SignedIn()) throw Failure{"unauthorized"};
   auto refresh = [&] {
@@ -850,6 +849,8 @@ void CustomModel::Save(const std::string& owner, std::string url, std::string na
   *this = std::move(next);
 }
 
+#include "task_http.inc"
+
 // Account resolution and inference run only on a business worker. Never pass
 // an endpoint, cookie or key through a Lynx mapping or Flutter's codec.
 std::vector<uint8_t> RigPost(Account account,const std::string& op,const std::string& mime,
@@ -866,32 +867,21 @@ std::vector<uint8_t> RigPost(Account account,const std::string& op,const std::st
   base+=op=="generate"?"/images/generations":op=="edit"?"/images/edits":"/chat/completions";
   CustomModel endpoint{base,"rig",data.at("apiKey").get<std::string>(),""};
   auto path=CustomPath(endpoint);
-  Connection server(Wide(base),nullptr,image?1200000:300000);
-  Internet request(WinHttpOpenRequest(server.connection.get(),L"POST",path.c_str(),nullptr,nullptr,nullptr,
-                                      WINHTTP_FLAG_SECURE),WinHttpCloseHandle);
-  DWORD disabled=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_AUTHENTICATION;
-  Network(request && WinHttpSetOption(request.get(),WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)));
   const auto headers=Wide("Content-Type: "+mime+"\r\nAuthorization: Bearer "+endpoint.key+"\r\n");
-  auto size=static_cast<DWORD>(body.size());
+  TaskHttp request(Wide(base),path,L"POST",image?1200000:300000,cancelled);
   if (cancelled || RestoreAccount().owner!=account.owner) throw Failure{"cancelled"};
-  Network(WinHttpSendRequest(request.get(),headers.c_str(),static_cast<DWORD>(headers.size()),body.data(),size,size,0)
-          && WinHttpReceiveResponse(request.get(),nullptr));
-  DWORD status=0,length=sizeof(status);
-  Network(WinHttpQueryHeaders(request.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&length,nullptr)!=FALSE);
+  const DWORD status=request.Send(headers,body.data(),static_cast<DWORD>(body.size()));
   if (status!=200) throw Failure{status==429?"rate_limited":"model_failed"};
   std::vector<uint8_t> result;
   std::string pending;
   size_t total=0;
   for (;;) {
-    char block[16384];
-    DWORD count=0;
-    if (cancelled) throw Failure{"cancelled"};
-    Network(WinHttpReadData(request.get(),block,sizeof(block),&count)!=FALSE);
-    if (!count) break;
-    total+=count;
+    const auto part=request.Read();
+    if (part.empty()) break;
+    total+=part.size();
     if (total>(18u<<20)) throw Failure{"too_large"};
-    if(op!="stream") { result.insert(result.end(),block,block+count); continue; }
-    pending.append(block,count);
+    if(op!="stream") { result.insert(result.end(),part.begin(),part.end()); continue; }
+    pending.append(part);
     size_t end;
     while((end=pending.find('\n'))!=pending.npos) {
       auto line=pending.substr(0,end);
@@ -913,13 +903,14 @@ std::string CustomModel::Video(const std::string& raw,const std::atomic<bool>& c
   return Request(path.c_str(),body,"",L"POST",true,false,nullptr,0,nullptr,this,nullptr,&cancelled).dump();
 }
 
-std::string CustomModel::Send(const std::string& persona, const std::vector<Message>& history,
-                              const std::string& prompt, const std::string& scene,
-                              const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg) const {
+std::string CustomModel::Send(const std::string& system,const std::string& input,
+                              const std::atomic<bool>& cancelled) const {
   auto path = CustomPath(*this);
-  ChatStream stream(cancelled, delta, true);
-  auto body = ChatBody("", persona, history, prompt, scene, model, jpeg);
-  return Request(path.c_str(), body, "", L"POST", true, false, nullptr, 0, &stream, this).get<std::string>();
+  // Cloud endpoints come from CloudAccess. Saved custom endpoints always
+  // carry their account-scoped revision, which is checked before dispatch.
+  GameProvider provider(cancelled,revision.empty());
+  auto body = provider.Body(model,system,input);
+  return Request(path.c_str(), body, "", L"POST", true, false, nullptr, 0, &provider, this).get<std::string>();
 }
 
 static Json ModelCatalog(Account& account) {
@@ -935,9 +926,8 @@ static Json ModelCatalog(Account& account) {
   return rows;
 }
 
-std::string CloudChat(Account& account, const std::string& model, const std::string& role, const std::string& persona,
-                      const std::vector<Message>& history, const std::string& prompt, const std::string& scene,
-                      const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg) {
+CustomModel CloudAccess(Account& account, const std::string& model, const std::string& role,
+                        const std::atomic<bool>& cancelled, bool refresh) {
   if (!LoginConfigured() || !account.SignedIn() || RestoreAccount().owner != account.owner)
     throw Failure{"unauthorized"};
   if (role != kBuiltin && !CardId(role)) throw Failure{"unauthorized"};
@@ -947,34 +937,38 @@ std::string CloudChat(Account& account, const std::string& model, const std::str
   };
   static std::mutex lock;
   static Cached cached;
+  std::lock_guard<std::mutex> guard(lock);
+  if (cancelled) throw Failure{"cancelled"};
+  if (refresh || cached.session != account.access || cached.expires <= GetTickCount64() || account.Expired()) {
+    cached = {};
+    const auto data = Authorized(account, L"/functions/v1/newapi-credentials", L"POST",
+                                 Json::object(), nullptr, nullptr, 0, true);
+    auto base = data.at("baseUrl").get<std::string>();
+    while (!base.empty() && base.back() == '/') base.pop_back();
+    if (base.size() < 3 || base.compare(base.size() - 3, 3, "/v1")) base += "/v1";
+    cached = {account.access, base + "/chat/completions", data.at("apiKey").get<std::string>(), "", GetTickCount64() + 300000};
+  }
+  if (model.empty() && cached.fallback.empty()) {
+    auto rows = ModelCatalog(account);
+    if (rows.empty()) throw Failure{"unavailable"};
+    cached.fallback = rows.front().at("model_id").get<std::string>();
+  }
+  CustomModel endpoint{cached.address, model.empty() ? cached.fallback : model, cached.key, ""};
+  CustomPath(endpoint);
+  if (cancelled || RestoreAccount().owner != account.owner) throw Failure{"cancelled"};
+  return endpoint;
+}
+
+// Native game companions still use this transport. Flutter role chat only
+// requests a validated endpoint and keeps its entire model exchange in Dart.
+std::string CloudChat(Account& account,const std::string& model,const std::string& role,
+                      const std::string& system,const std::string& input,const std::atomic<bool>& cancelled) {
   for (int attempt = 0; attempt < 2; ++attempt) {
-    CustomModel endpoint;
-    {
-      std::lock_guard<std::mutex> guard(lock);
-      if (cancelled) throw Failure{"cancelled"};
-      if (cached.session != account.access || cached.expires <= GetTickCount64() || account.Expired()) {
-        cached = {};
-        const auto data = Authorized(account, L"/functions/v1/newapi-credentials", L"POST",
-                                     Json::object(), nullptr, nullptr, 0, true);
-        auto base = data.at("baseUrl").get<std::string>();
-        while (!base.empty() && base.back() == '/') base.pop_back();
-        if (base.size() < 3 || base.compare(base.size() - 3, 3, "/v1")) base += "/v1";
-        cached = {account.access, base + "/chat/completions", data.at("apiKey").get<std::string>(), "", GetTickCount64() + 300000};
-      }
-      if (model.empty() && cached.fallback.empty()) {
-        auto rows = ModelCatalog(account);
-        if (rows.empty()) throw Failure{"unavailable"};
-        cached.fallback = rows.front().at("model_id").get<std::string>();
-      }
-      endpoint = {cached.address, model.empty() ? cached.fallback : model, cached.key, ""};
-    }
-    if (cancelled || RestoreAccount().owner != account.owner) throw Failure{"cancelled"};
+    auto endpoint = CloudAccess(account, model, role, cancelled, attempt != 0);
     try {
-      return endpoint.Send(persona, history, prompt, scene, cancelled, delta, jpeg);
+      return endpoint.Send(system,input,cancelled);
     } catch (Failure error) {
       if (std::string(error.code) != "model_auth") throw;
-      std::lock_guard<std::mutex> guard(lock);
-      if (cached.session == account.access && cached.key == endpoint.key) cached = {};
     }
   }
   throw Failure{"model_auth"};
@@ -1060,6 +1054,7 @@ void Directory::Fetch(Account& account, const std::string& action, const std::st
       card.description = Bounded(row, "description", 8000);
       card.persona = Bounded(row, "persona", 8000);
       card.greeting = Bounded(row, "greeting", 8000);
+      if (row.contains("scenario") && row.at("scenario").is_string()) card.scenario = Bounded(row,"scenario",8000);
       Tags(card, row);
       ids.push_back(card.id);
       cards.erase(std::remove_if(cards.begin(), cards.end(), [&](const Card& c) { return c.id == card.id; }), cards.end());

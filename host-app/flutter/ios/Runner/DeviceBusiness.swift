@@ -1,17 +1,8 @@
 import Foundation
 
 extension MacConversations {
-  // Preserve the system-model default for existing accounts. A temporary
-  // fallback must not overwrite a user's selection.
-  func localModel(apple: Bool, qwen: Bool, installed: [String] = []) -> String? {
-    if let id = preferences.localModel, installed.contains(id) { return id }
-    if qwen && preferences.localModel == "qwen" { return "qwen" }
-    if apple { return "apple" }
-    return qwen ? "qwen" : installed.first
-  }
-
-  func selectLocalModel(_ id: String, apple: Bool, qwen: Bool, installed: [String] = []) throws {
-    guard installed.contains(id) || (id == "qwen" && qwen) || (id == "apple" && apple) else { throw GuestInputError.unavailable }
+  func selectLocalModel(_ id: String, installed: [String]) throws {
+    guard installed.contains(id) else { throw GuestInputError.unavailable }
     try update {
       $0.engine = "local"
       $0.localModel = id
@@ -49,8 +40,11 @@ import FoundationModels
 @MainActor
 final class DeviceBusiness {
   private(set) var scope = UUID().uuidString
+  private var companionApps: [ReviewedApp] {
+    ReviewedApp.all.filter { $0.role == .companion || $0.engine == .Godot }
+  }
   func runtimeAvatar(_ app: String) -> [String: Any]? {
-    let selected = store.companionApps(ReviewedApp.companions).first { $0["entryId"] == app }?["roleId"]
+    let selected = store.companionApps(companionApps).first { $0["entryId"] == app }?["roleId"]
     let id = selected ?? MacRole.xiaopi.id
     guard let data = try? store.avatar(["action": "read", "id": id]),
           let bytes = data["zip"] as? Data else { return nil }
@@ -58,13 +52,12 @@ final class DeviceBusiness {
   }
 
   private var store: MacConversations
-  func rigChannel(_ messenger: FlutterBinaryMessenger) -> RigAgentChannel {
-    RigAgentChannel(messenger,auth) { [weak self] in
+  func rigChannel() -> RigAgentChannel {
+    RigAgentChannel(auth) { [weak self] in
       self.map { MacConversations.hash(Self.account($0.auth)) }
     }
   }
   private let auth: MacAccount?
-  var delta: (([String: Any]) -> Void)?
   var stateChanged: (() -> Void)?
   private static func account(_ auth: MacAccount?) -> String {
     guard let id = auth?.session?.id else { return "guest" }
@@ -83,41 +76,29 @@ final class DeviceBusiness {
       oldValue?.startCompanion = nil
       runtime?.companionEngine = { [weak self] in
         guard let self else { return nil }
-        return self.engine == "local" && self.selectedLocal == "apple" ? "apple" : self.engine
+        return self.engine == "local" && self.useAppleForGame ? "apple" : self.engine
       }
       runtime?.startCompanion = { [weak self] request, reply in
-        guard let self, self.foreground else { return nil }
-        let turn = DeviceTurn()
+        guard let self, self.store.owns(Self.account(self.auth)),
+              let permit = self.store.companionPermit, permit == request.permit, let page = self.runtime?.topViewController else { return nil }
         let identity = self.scope
         let selected = self.store.preferences.cloudModel
-        func send(_ turn: DeviceTurn, _ url: URLRequest) {
-          turn.cloud(prompt: request.prompt, image: nil, request: url, custom: request.engine == "custom",
-            delta: { _ in }, done: { text, _ in
-              reply(self.scope == identity && self.foreground && self.engine == request.engine ? text : nil)
-            })
+        // The business presenter is the home page and is hidden during a
+        // game. Bind the authorization to this exact visible card instead.
+        let current = { [weak self, weak page] in
+          guard let self, let page, let runtime = self.runtime, self.scope == identity, self.store.owns(Self.account(self.auth)), self.store.companionPermit == permit,
+                runtime.topViewController === page, runtime.cards.values.contains(where: { $0 === page }),
+                page.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { return false }
+          if request.engine == "apple" { return self.engine == "local" && self.useAppleForGame }
+          return self.engine == request.engine && self.store.preferences.cloudModel == selected
         }
-        switch request.engine {
-        case "apple" where self.engine == "local" && self.selectedLocal == "apple":
-          turn.start(prompt: request.prompt, persona: request.persona, weight: nil, history: [], image: nil) {
-            reply(self.scope == identity && self.foreground ? $0 : nil)
-          }
-        case "custom" where self.engine == "custom":
-          guard let endpoint = HostCustomModel.read(Self.account(self.auth)),
-                let url = try? endpoint.request(persona: request.persona, history: [], prompt: request.prompt, scene: "")
-          else { return nil }
-          send(turn, url)
-        case "cloud" where self.engine == "cloud" && self.cloudReady:
-          self.auth?.chatAccess(model: selected) { [weak turn] result in
-            guard let turn, self.scope == identity, self.foreground, self.engine == "cloud",
-                  self.store.preferences.cloudModel == selected, let access = try? result.get(),
-                  let url = try? RigCloud.request(origin: access.base, token: access.key, model: access.model,
-                    role: request.role, persona: request.persona, history: [], prompt: request.prompt, scene: "")
-            else { return reply(nil) }
-            send(turn, url)
-          }
-        default: return nil
+        if request.engine == "apple", current() {
+          let turn = DeviceTurn()
+          turn.appleCompanion(prompt: request.prompt, persona: request.persona) { reply(current() ? $0 : nil) }
+          return { turn.cancel() }
         }
-        return { turn.cancel() }
+        return CompanionProvider.start(request, auth: self.auth, owner: Self.account(self.auth),
+                                       selected: selected, current: current, reply: reply)
       }
       runtime?.gameWeight = { [weak self] in self?.gameWeight?.id }
       runtime?.gameBackground = RigSearch.game
@@ -168,7 +149,7 @@ final class DeviceBusiness {
           presenter.viewIfLoaded?.window?.isHidden == false, !presenter.isBeingDismissed else { return false }
     return runtime == nil || runtime?.topViewController === presenter
   }
-  private var pending: (id: String, role: String, thread: String?, turn: DeviceTurn, reply: FlutterResult)?
+  private var pending: (id: String, turn: DeviceTurn, reply: FlutterResult)?
 
   init(store: MacConversations? = nil) {
     let account = store == nil ? MacAccount() : nil
@@ -211,16 +192,16 @@ final class DeviceBusiness {
   private var localWeights: [String] {
     Self.supportsQwen ? HostWeight.models.filter { $0.file != nil }.map { $0.id } : []
   }
-  private var weight: HostWeight? {
-    guard Self.supportsQwen else { return nil }
-    return selectedLocal == "apple" ? (qwenReady ? .model : nil) : HostWeight.find(selectedLocal)
-  }
+  // Ordinary chat only uses the verified GGUF selected for Rust. The system
+  // model remains available to the standalone game and private score APIs.
+  private var weight: HostWeight? { gameWeight }
+  private var useAppleForGame: Bool { appleReady && (weight == nil || store.preferences.localModel == "apple") }
+  private var scoreReady: Bool { weight != nil || useAppleForGame }
   private var visionReady: Bool { weight?.vision?.file != nil }
   static var supportsRemote: Bool { PHHasRig() }
   private var cloudReady: Bool { PHHasRig() && auth?.configured == true && auth?.session != nil }
   private var engine: String { store.preferences.engine ?? "local" }
-  private var selectedLocal: String? { store.localModel(apple: appleReady, qwen: qwenReady, installed: localWeights) }
-  private var localReady: Bool { selectedLocal != nil }
+  private var selectedLocal: String? { weight?.id }
   private var appleReady: Bool {
     #if canImport(FoundationModels)
     if #available(iOS 26.0, *) { return PHHasRig() && SystemLanguageModel.default.isAvailable }
@@ -428,7 +409,7 @@ final class DeviceBusiness {
         capabilities += ["permissions", "profile.videos"]
         if VideoPreparation.supported { capabilities.append("videoPreparation") }
       }
-      if runtime != nil && ReviewedApp.companions.contains(where: { catalog.contains($0.rawValue) }) { capabilities.append("gameCompanion") }
+      if runtime != nil && companionApps.contains(where: { catalog.contains($0.rawValue) }) { capabilities.append("gameCompanion") }
       if runtime != nil && catalog.contains(where: ReviewedApp.isTable) { capabilities += ["apps.replays", "publicReplays", "seatRoles"] }
       if runtime != nil && PHLynxController.hasServiceDemo() { capabilities.append("serviceDemo") }
       capabilities += ["services", "serviceList", "builtInServices"]
@@ -448,11 +429,11 @@ final class DeviceBusiness {
         if weight?.vision != nil && !visionReady { capabilities.append("visionInstall") }
       }
       if presenter != nil && (Self.supportsQwen || Self.supportsRemote) { capabilities.append("pickChatImage") }
-      if cloudReady || Self.supportsQwen || appleReady { capabilities.append("profile.model") }
+      if cloudReady || Self.supportsQwen { capabilities.append("profile.model") }
       let custom = PHHasRig() ? HostCustomModel.read(Self.account(auth)) : nil
       if Self.supportsRemote { capabilities.append("profile.api") }
-      let available = localReady
-      let localName = available ? (selectedLocal == "apple" ? "Apple · Rig" : weight?.displayName ?? "本地模型") : "本设备暂无可用模型"
+      let available = weight != nil
+      let localName = weight?.displayName ?? "本设备暂无可用模型"
       reply(["scope": scope, "storageKey": MacConversations.hash(Self.account(auth)),
              "name": auth?.session?.name ?? "访客", "signedIn": auth?.session != nil, "roles": store.roleSummaries,
              "customReady": custom != nil,
@@ -593,7 +574,7 @@ final class DeviceBusiness {
               throw BusinessError("busy")
             }
             guard let id = args["id"] as? String else { throw GuestInputError.invalid }
-            try store.selectLocalModel(id, apple: appleReady, qwen: qwenReady, installed: localWeights)
+            try store.selectLocalModel(id, installed: localWeights)
             runtime?.refreshGameWeight()
             services?.revokeReader()
             services?.refresh()
@@ -601,13 +582,12 @@ final class DeviceBusiness {
             modelArgs["action"] = "read"
           }
           var choices = [[String: String]]()
-          if appleReady { choices.append(["id": "apple", "label": "Apple 系统模型"]) }
           if qwenReady && local["modelCatalog"] as? Bool != true { choices.append(["id": "qwen", "label": "Qwen3.5 0.8B Q4_K_M"]) }
           local["localChoices"] = choices
           if args["action"] as? String == "delete" { runtime?.refreshGameWeight() }
           if engine == "local" && args["action"] as? String != "cloud" { local["local"] = selectedLocal }
           guard cloudReady, let auth else {
-            guard Self.supportsQwen || appleReady, modelArgs["action"] as? String == "read" else { throw BusinessError("unauthorized") }
+            guard Self.supportsQwen, modelArgs["action"] as? String == "read" else { throw BusinessError("unauthorized") }
             local["engine"] = engine
             local["cloud"] = false
             return reply(local)
@@ -644,7 +624,11 @@ final class DeviceBusiness {
           })
         }
         if args["page"] as? String == "profile.lexicon" {
-          let apps = runtime == nil ? [] : ReviewedApp.companions.filter { catalog.contains($0.rawValue) }
+          guard store.owns(Self.account(auth)) else { throw BusinessError("account_changed") }
+          if args["action"] as? String == "setCompanionAllowed" {
+            return reply(try store.setCompanionAllowed(args) { runtime?.refreshCompanionAccess() })
+          }
+          let apps = runtime == nil ? [] : companionApps.filter { catalog.contains($0.rawValue) }
           if args["action"] as? String == "selectCompanion" { return reply(try store.selectCompanion(args, apps: apps)) }
           guard let action = args["action"] as? String else { throw GuestInputError.invalid }
           let identity = scope
@@ -656,7 +640,7 @@ final class DeviceBusiness {
               guard self?.scope == identity else { return reply(FlutterError(code: "account_changed", message: nil, details: nil)) }
               if let error { return reply(FlutterError(code: error, message: nil, details: nil)) }
               let choices = self?.store.companionApps(apps) ?? []
-              var value: [String: Any] = ["enabled": enabled, "companionApps":choices]
+              var value: [String: Any] = ["enabled": enabled, "companionApps":choices, "companionAllowed":self?.store.companionAllowed ?? false]
               if choices.count == 1 { value["companionRole"] = choices[0]["roleId"] }
               if let csv { value["csv"] = FlutterStandardTypedData(bytes: csv) }
               reply(value)
@@ -727,8 +711,8 @@ final class DeviceBusiness {
         if pending?.id == request { cancel() }
         reply(true)
       case "stopVoice": speaker.stop(); reply(true)
-      case "replayVoice":
-        try speaker.replay(args, store: store, foreground: foreground, busy: pending != nil || presenter?.presentedViewController != nil) {
+      case "speakText":
+        try speaker.speakText(args, store: store, foreground: foreground, busy: pending != nil || presenter?.presentedViewController != nil) {
           switch $0 {
           case let .success(finished): reply(finished)
           case let .failure(error): fail(error.rawValue)
@@ -781,7 +765,7 @@ final class DeviceBusiness {
             let session = MacServiceSession(install: installation, current: { [weak self] in
               guard let self else { return false }
               return self.scope == expected && self.foreground && self.presenter?.presentedViewController == nil
-            }, role: MacRole.xiaopi.id, localReady: { [weak self] in self?.engine == "local" && self?.localReady == true })
+            }, role: MacRole.xiaopi.id, localReady: { [weak self] in self?.engine == "local" && self?.scoreReady == true })
             services = session
             session.open { [weak self, weak session] in
               DispatchQueue.main.async {
@@ -889,28 +873,12 @@ final class DeviceBusiness {
           reply(value)
           return
         }
-        guard let author = args["author"] as? String else { return fail("invalid") }
-        let text = try store.storedMessage(args, author: author)
+        guard let author = args["author"] as? String, ["user", "assistant"].contains(author) else { return fail("invalid") }
+        let text = try store.outputText(args)
         let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
         presenter.present(sheet, animated: true) { reply(true) }
-      case "allConversations":
-        reply(store.allConversations())
-      case "restoreConversation", "discardConversation":
-        guard pending == nil else { return fail("busy") }
-        speaker.stop()
-        reply(try store.changeArchive(args, restore: call.method == "restoreConversation"))
-      case "conversations":
-        let expected = scope
-        let read = store.summaryReader(store.roles)
-        DispatchQueue.global(qos: .userInitiated).async {
-          let rows = read()
-          DispatchQueue.main.async {
-            guard self.scope == expected else { return fail("account_changed") }
-            reply(rows)
-          }
-        }
       case "installModel", "installVision":
         guard !benchmark.busy else { throw BusinessError("busy") }
         #if canImport(PHubSpeech)
@@ -939,17 +907,19 @@ final class DeviceBusiness {
         guard let token = args["token"] as? String else { throw GuestInputError.invalid }
         store.discardChatImage(token)
         return reply(true)
-      case "newThread", "history", "clear", "send", "pickChatImage", "chatImage":
+      case "roleData", "modelAccess", "privateCommand", "pickChatImage":
         guard let role = store.roles.first(where: { $0.id == args["role"] as? String }) else { return fail("invalid") }
-        if call.method == "newThread" {
-          guard args["thread"] == nil else { return fail("invalid") }
-          guard pending == nil else { return fail("busy") }
-          speaker.stop()
-          return reply(try store.newThread(role.id))
+        guard args["thread"] == nil else { throw GuestInputError.invalid }
+        if call.method == "roleData" {
+          return reply(try store.channelRoleData(args, role: role,
+              owner: Self.account(auth), signedIn: auth?.session != nil))
         }
-        let thread = try store.resolveThread(role.id, args["thread"])
-        if call.method == "chatImage" {
-          return reply(FlutterStandardTypedData(bytes: try store.storedChatImage(args, role: role.id, thread: thread)))
+        if call.method == "modelAccess" {
+          if engine == "local", pending != nil || installing || benchmark.busy { return fail("busy") }
+          let identity = scope
+          return try store.channelModelAccess(args, role: role.id, owner: Self.account(auth), auth: auth,
+              available: Self.supportsRemote, weight: weight, vision: PHHasVision(),
+              current: { [weak self] in self?.scope == identity }, reply: reply)
         }
         if call.method == "pickChatImage" {
           let source = engine
@@ -959,129 +929,39 @@ final class DeviceBusiness {
             guard url != nil else { return reply([:]) }
             MacAccount.rolePhoto(url, chat: true) { [self] data in
               guard self.scope == identity, pending == nil && !installing, engine == source, let data,
-                    let token = try? store.selectChatImage(role.id, thread: thread, jpeg: data)
+                    let token = try? store.selectChatImage(role.id, jpeg: data)
                 else { return reply(FlutterError(code: "invalid", message: nil, details: nil)) }
               reply(["token": token, "bytes": FlutterStandardTypedData(bytes: data)])
             }
           }
         }
-        if call.method == "history" {
-          return reply(try store.history(role.id, thread: thread, limit: args["limit"] as? Int ?? 50))
-        }
-        if call.method == "clear" {
-          speaker.stop()
-          if pending?.role == role.id && pending?.thread == thread { cancel() }
-          try store.clear(role.id, thread: thread)
-          return reply(true)
-        }
-        guard pending == nil else { return fail("busy") }
-        speaker.stop()
-        let autoVoice = foreground && store.preferences.voice && args["externalSpeech"] as? Bool != true ? speaker.generation : nil
-        let hosted = engine == "cloud"
-        let custom = engine == "custom" ? HostCustomModel.read(Self.account(auth)) : nil
-        let remote = engine != "local"
-        if hosted {
-          guard cloudReady, !role.id.hasPrefix("local:") else { return fail("unauthorized") }
-        } else if remote {
-          guard PHHasRig(), custom != nil else { return fail("unavailable") }
-        } else if !localReady { return fail("model_missing") }
+        guard pending == nil, !installing, !benchmark.busy else { return fail("busy") }
         guard let id = args["requestId"] as? String, (1...128).contains(id.utf8.count),
               let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               (1...2000).contains(text.unicodeScalars.count) else { return fail("invalid") }
-        guard !installing, !benchmark.busy else { return fail("busy") }
-        let image = try store.attachment(args, role: role.id, thread: thread)
-        let privateCommand = ReviewedCounter.isPrivate(text)
-        if image != nil && privateCommand { return fail("invalid") }
-        if image != nil && !remote && !visionReady { return fail("vision_missing") }
-        if privateCommand {
-          guard let counter = ReviewedCounter.all.first(where: { $0.command == text }) else { return fail("unavailable") }
-          guard !remote, role.id == MacRole.xiaopi.id else { return fail("score_local_only") }
-          let turn = DeviceTurn()
-          guard services?.counter.command == text, let grant = services?.claim(role: role.id, local: true, onRevoke: { [weak self, weak turn] in
-            if let self, let turn, self.pending?.turn === turn { self.cancel() }
-          }) else { return fail("score_grant_required") }
-          scoreRead = grant
-          pending = (id, role.id, thread, turn, reply)
-          turn.score(command: text, file: selectedLocal == "apple" ? nil : weight?.file?.path, grant: grant) { [weak self] answer in
-            guard let self, self.pending?.turn === turn else { return }
-            self.pending = nil
-            self.scoreRead = nil
-            defer { self.services?.release(grant) }
-            guard grant.valid, let value = grant.value, answer == String(value) else { return fail("failed") }
-            reply(["text": counter.reply.replacingOccurrences(of: "{0}", with: String(value)), "temporary": true])
-          }
-          return
-        }
-        let history = try store.history(role.id, thread: thread, limit: remote ? 12 : 8).map {
-          ["role": $0["role"] ?? "", "text": $0["text"] ?? ""]
-        }
-        let context = history.map {
-          "\($0["role"] ?? ""): \($0["text"] ?? "")"
-        }.joined(separator: "\n").suffix(1800)
-        let scene: String
-        if remote && auth?.session == nil { scene = try MacConversations.scene(args) }
-        else { scene = try store.chatScene(args, role:role.id) }
-        let persona = role.instructions(firstTurn: context.isEmpty)
-        let instructions = scene.isEmpty ? persona : persona + "\n当前场景：" + scene
+        guard args["attachment"] == nil, args["hasImage"] as? Bool != true else { return fail("invalid") }
+        guard let counter = ReviewedCounter.all.first(where: { $0.command == text }) else { return fail("unavailable") }
+        guard engine == "local", role.id == MacRole.xiaopi.id else { return fail("score_local_only") }
+        guard scoreReady else { return fail("model_missing") }
         let turn = DeviceTurn()
-        pending = (id, role.id, thread, turn, reply)
-        let identity = scope
-        let complete: @MainActor (String?, String?) -> Void = { [weak self] answer, error in
-          guard let self, self.scope == identity, self.pending?.turn === turn else { return }
+        guard services?.counter.command == text, let grant = services?.claim(role: role.id, local: true, onRevoke: { [weak self, weak turn] in
+          if let self, let turn, self.pending?.turn === turn { self.cancel() }
+        }) else { return fail("score_grant_required") }
+        scoreRead = grant
+        pending = (id, turn, reply)
+        turn.score(command: text, file: useAppleForGame ? nil : weight?.file?.path, grant: grant) { [weak self] answer in
+          guard let self, self.pending?.turn === turn else { return }
           self.pending = nil
-          if hosted && error == "model_auth" { self.auth?.invalidateModelCredentials() }
-          guard let answer, answer.utf8.count <= 65536,
-                !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fail(error ?? "failed") }
-          do { try self.store.append(role.id, thread: thread, question: text, answer: answer, image: image) }
-          catch { return fail("failed") }
-          if let token = args["attachment"] as? String { self.store.discardChatImage(token) }
-          if let autoVoice {
-            self.speaker.automatic(answer, since: autoVoice, enabled: self.store.preferences.voice, foreground: self.foreground, identifier: role.narration ?? self.store.preferences.systemVoice, store: self.store)
-          }
-          reply(["text": answer])
-        }
-        let search = RigSearch(MacConversations.hash(Self.account(auth)))
-        turn.search = search
-        search.chat(text) { [weak self] text in
-          guard let self, self.scope == identity, self.pending?.turn === turn else { return }
-          func start(_ request: URLRequest) {
-            turn.cloud(prompt: text, image: image, request: request, custom: custom != nil, delta: { [weak self, weak turn] piece in
-              guard let self, let turn, self.scope == identity, self.pending?.turn === turn else { return }
-              self.delta?(["scope": identity, "requestId": id, "text": piece])
-            }, done: complete)
-          }
-          if let custom {
-            do { start(try custom.request(persona: persona, history: history, prompt: text, scene: scene, image: image)) }
-            catch { complete(nil, "invalid") }
-            return
-          }
-          if hosted {
-            guard let auth = self.auth else { return complete(nil, "unauthorized") }
-            auth.chatAccess(model: self.store.preferences.cloudModel) { [weak self] result in
-              guard let self, self.scope == identity, self.pending?.turn === turn else { return }
-              switch result {
-              case .failure(let error): complete(nil, error.code)
-              case .success(let access):
-                do {
-                  let request = try RigCloud.request(origin: access.base, token: access.key, model: access.model, role: role.id,
-                    persona: persona, history: history, prompt: text, scene: scene, image: image)
-                  start(request)
-                } catch let error as BusinessError { complete(nil, error.code) }
-                catch { complete(nil, "invalid") }
-              }
-            }
-            return
-          }
-          let weight = image != nil || self.selectedLocal != "apple" ? self.weight : nil
-          turn.start(prompt: weight != nil ? text : "\(context)\nuser: \(text)", persona: instructions,
-                     weight: weight, history: history, image: image) { complete($0, nil) }
+          self.scoreRead = nil
+          defer { self.services?.release(grant) }
+          guard grant.valid, let value = grant.value, answer == String(value) else { return fail("failed") }
+          reply(["text": counter.reply.replacingOccurrences(of: "{0}", with: String(value)), "temporary": true])
         }
       default: fail("unavailable")
       }
     } catch let error as BusinessError { fail(error.code) }
     catch let error as GuestInputError { fail(error.rawValue) }
     catch let error as ChatVoiceError { fail(error.rawValue) }
-    catch is MacConversations.InvalidThread { fail("invalid") }
     catch { fail("failed") }
   }
 }
@@ -1111,99 +991,24 @@ private final class AccountDocumentPicker: NSObject, UIDocumentPickerDelegate {
 /// The synchronous native model callback blocks only the dedicated worker.
 /// Cancellation releases the wait even if device generation has not stopped.
 private final class DeviceTurn: @unchecked Sendable {
-  var search: RigSearch?
   private let lock = NSLock()
   private var task: Task<Void, Never>?
   private let ready = DispatchSemaphore(value: 0)
   private var stopped = false
   private var answer: String?
-  private var network: URLSession?
-  private var failure: String?
 
   func cancel() {
     lock.lock()
     stopped = true
     let job = task
-    let session = network
-    network = nil
     lock.unlock()
-    search?.cancel()
-    session?.invalidateAndCancel()
     job?.cancel()
     ready.signal()
   }
 
-  // Rig invokes the model synchronously on a worker. Only authenticated,
-  // complete responses are returned to Rig. Deltas remain provisional.
-  func cloud(prompt: String, image: Data?, request: URLRequest, custom: Bool, delta: @escaping @MainActor (String) -> Void,
-             done: @escaping @MainActor (String?, String?) -> Void) {
+  func appleCompanion(prompt: String, persona: String, done: @escaping @MainActor (String?) -> Void) {
     DispatchQueue.global(qos: .userInitiated).async { [self] in
-      let output = PHRunHosted(prompt, image) { [self] value in
-        guard value == prompt else { return nil }
-        DispatchQueue.main.async { [self] in beginCloud(request, custom: custom, delta: delta) }
-        guard ready.wait(timeout: .now() + 95) == .success else { cancel(); return nil }
-        lock.lock()
-        defer { lock.unlock() }
-        return stopped ? nil : answer
-      }
-      DispatchQueue.main.async { [self] in
-        lock.lock()
-        let error = failure
-        let valid = !stopped && output == answer
-        lock.unlock()
-        done(valid ? output : nil, error)
-      }
-    }
-  }
-
-  @MainActor private func beginCloud(_ request: URLRequest, custom: Bool, delta: @escaping @MainActor (String) -> Void) {
-    var text = ""
-    let delegate = RigCloud(custom: custom) { [weak self] frame in
-      guard let self else { return }
-      switch frame {
-      case .failure(let error): self.endCloud(nil, error.code)
-      case .success(let row):
-        if let piece = row["text"] as? String {
-          guard text.utf8.count + piece.utf8.count <= 65536 else { return self.endCloud(nil, "failed") }
-          text += piece
-          delta(piece)
-        } else if row["end"] as? Bool == true {
-          self.endCloud(text, nil)
-        } else { self.endCloud(nil, "failed") }
-      }
-    }
-    lock.lock()
-    guard !stopped && network == nil else { lock.unlock(); return }
-    let session = delegate.session()
-    network = session
-    lock.unlock()
-    session.dataTask(with: request).resume()
-  }
-
-  private func endCloud(_ text: String?, _ error: String?) {
-    lock.lock()
-    guard let session = network else { lock.unlock(); return }
-    network = nil
-    failure = error
-    answer = text
-    lock.unlock()
-    session.invalidateAndCancel()
-    ready.signal()
-  }
-
-  func start(prompt: String, persona: String, weight: HostWeight?, history: [[String: String]], image: Data?, done: @escaping @MainActor (String?) -> Void) {
-    DispatchQueue.global(qos: .userInitiated).async { [self] in
-      let output = PHRunLocal(prompt) { [self] request in
-        if let weight {
-          guard let file = weight.file else { return nil }
-          return PHQwen(file.path, weight.vision?.file?.path, image, persona, history, request) { [self] in
-            lock.lock()
-            defer { lock.unlock() }
-            return stopped
-          }
-        }
-        return apple(persona, request)
-      }
+      let output = apple(persona,prompt)
       DispatchQueue.main.async { done(output) }
     }
   }

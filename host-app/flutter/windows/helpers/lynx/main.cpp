@@ -189,7 +189,7 @@ void DeliverMedia(napi_env env, napi_value callback, void*, void* data) {
   napi_close_handle_scope(env,scope);
 }
 // One outstanding IPC exchange per JS client. The ID discards replies
-// arriving after a timeout. No window or JS thread blocks on Flutter.
+// arriving after a timeout. No window or JS thread blocks on the host.
 bool SubmitRig(napi_env env,napi_value callback,const std::string& json) {
   std::lock_guard<std::mutex> guard(agentLock);
   if (agentWait.valid() && agentWait.wait_for(std::chrono::milliseconds(2))!=std::future_status::ready) return false;
@@ -294,7 +294,7 @@ napi_value Dispatch(napi_env env, napi_callback_info info) {
           if (agentConsent.compare_exchange_strong(expected,-1)) {
             int choice=MessageBoxW(target,L"应用可保存自己的 Skill 和文件，向模型发送任务、工具结果和所选素材，接收回答和图片。可能调用应用工具、已开启的搜索及生图服务并多次扣费。关闭应用后授权失效。",
                 L"允许此应用在本次使用 AI 工具？",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);
-            agentConsent = choice == IDYES && window.load() == target ? 1 : 2;
+            agentConsent = choice == IDYES && window.load() == target && GetForegroundWindow()==target && !IsIconic(target) ? 1 : 2;
           }
           result=agentConsent==1 ? R"({"ok":true,"granted":true})" : R"({"ok":true,"granted":false})";
         } else if (rig && raw.compare(0,3,"v3:")==0) {

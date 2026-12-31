@@ -6,7 +6,7 @@
 #include <mutex>
 #include <thread>
 #include "pilot_decision.h"
-#include "companion_model.h"
+#include "../business/game_work.h"
 #ifdef PHUB_SESSION_RELEASE
 #include "live_coach.h"
 #else
@@ -79,26 +79,15 @@ class Pilot {
     }
     napi_close_handle_scope(env, scope);
   }
-  struct Work {
+  struct Work : local::GameWork {
     Request request;
-    std::atomic<bool> cancelled{false}, done{false};
-    std::thread thread;
-    ULONGLONG deadline = 0;
-    PilotDecision decision;
-    std::string title, companionStyle;
-#ifndef PHUB_SESSION_RELEASE
-    GameFeedback feedback;
-    std::string engine, revision, role;
-#endif
-    std::string owner;
-    std::shared_ptr<local::RigSearch> search;
-    std::string result;
-    const char* failure = nullptr;
+    bool decision = false;
     explicit Work(Request request) : request(std::move(request)) {}
   };
   std::mutex lock_;
   std::deque<Request> inbox_;
   bool closed_ = false, asking_ = false;
+  local::GamePolicy policy_;
   std::unique_ptr<Work> work_;
   std::shared_ptr<local::RigSearch> search_=std::make_shared<local::RigSearch>();
   std::string handle_;
@@ -183,7 +172,7 @@ class Pilot {
         request.op == "resumeSession") StopCoach();
     if (work_) {
       if (!game_session_.Cancels(request.op, request.value)) return request.Fail("busy");
-      work_->cancelled = true;
+      work_->Cancel();
     }
     PilotDecision parsed;
     asking_ = true;
@@ -215,7 +204,7 @@ class Pilot {
     } catch (...) { asking_ = false; throw; }
     asking_ = false;
     if (!reply.is_null()) return request.Reply(reply);
-    Launch(request, std::move(parsed));
+    Launch(hwnd,request,std::move(parsed));
   }
   void Start(HWND hwnd, Request& request, const std::string* result = nullptr) {
     try { Process(hwnd,request,result); }
@@ -224,15 +213,15 @@ class Pilot {
   }
 #else
   bool listening_ = false;
-  std::string companionStyle_;
+  local::GameGrant grant_;
+  local::CompanionAccess access_;
   std::string owner_;
   ISpVoice* voice_ = nullptr;
   GameFeedback feedback_;
-  std::string companionEngine_, companionRevision_, companionRole_;
 
   void Silence() {
     if (voice_) voice_->Speak(nullptr,SPF_ASYNC | SPF_PURGEBEFORESPEAK,nullptr);
-    if (work_ && work_->request.op == "event") work_->cancelled = true;
+    if (work_ && work_->request.op == "event") work_->Cancel();
   }
   void Speak(const std::string& line) {
     if (!listening_ || line.empty() || !voice_) return;
@@ -280,41 +269,36 @@ class Pilot {
       Revoke();
       return request.Reply({{"ok",true},{"active",false}});
     }
+    if (listening_ || !handle_.empty() || work_) {
+      if (!local::CompanionCurrent(access_)) {
+        Revoke();
+        return request.Fail("inactive");
+      }
+    } else access_=local::CompanionSettings(owner_);
+    if (!access_.allowed) return request.Fail("inactive");
     if (op == "start") {
       if (work_) return request.Fail("busy");
       const auto generation = generation_;
-      const auto guest = local::LoadGuest(owner_);
-      const auto& role = guest.Get(guest.RolesFor(profile_.app.id).companion);
-      auto name = local::Wide(role.name);
+      const auto grant = local::GameGrant::Companion(owner_,profile_.app.id);
+      auto name = local::Wide(grant.name);
       for (auto& c : name) if (c < 32 || c == 127) c = L' ';
-      const auto revision = guest.engine == "custom" ? local::CustomModel::Load(owner_).revision : std::string{};
-      const auto disclosure = guest.engine == "cloud" ? L"本局事件和角色设定将发送到 PHub 云端。" :
-          guest.engine == "custom" ? L"本局事件和角色设定将发送到自定义 API。" : L"仅在本机处理。";
       const auto question = L"允许" + name + L"根据本局事件和已启用的陪玩词典用系统语音陪玩？" +
-          disclosure + L"切出窗口或再次点击陪玩可停止。";
+          grant.Disclosure() + L"切出窗口或再次点击陪玩可停止。";
       asking_ = true;
       int result = MessageBoxW(hwnd,question.c_str(),
                                profile_.app.caption,MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
       asking_ = false;
-      if (generation != generation_ || !Active(hwnd)) return request.Fail("closed");
+      if (generation != generation_ || !Active(hwnd) || !local::CompanionCurrent(access_)) return request.Fail("closed");
       if (result != IDYES) return request.Fail("consent_required");
       if (!voice_ && FAILED(CoCreateInstance(CLSID_SpVoice,nullptr,CLSCTX_INPROC_SERVER,IID_ISpVoice,
                                               reinterpret_cast<void**>(&voice_)))) return request.Fail("unavailable");
       handle_.clear();
       left_ = 0;
-      size_t length = std::min<size_t>(role.persona.size(),1440);
-      while (length && length < role.persona.size() && (role.persona[length] & 0xc0) == 0x80) --length;
-      companionStyle_ = "你是" + role.name + "。" + role.persona.substr(0,length) +
-          "。只回一句简短的中文陪伴，不报数据，不指挥。";
-      companionRole_ = role.id;
-      companionEngine_ = guest.engine;
-      companionRevision_ = revision;
+      grant_ = grant;
       listening_ = true;
       return request.Reply({{"ok",true},{"active",true}});
     }
     if (op == "event") {
-      if (!listening_) return request.Fail("inactive");
-      if (work_) return request.Fail("busy");
       if (local::Wide(request.value).size()>1800) return request.Fail("invalid_event");
       std::string prompt = request.value;
       int64_t ttl = 20000;
@@ -327,9 +311,8 @@ class Pilot {
       }
       if (ttl < 1000 || ttl > 30000 || prompt.find('\0') != std::string::npos || !PilotDecision::Text(prompt,1800))
         return request.Fail("invalid_event");
-      request.Reply({{"ok",true},{"active",true}});
-      Launch(request,PilotDecision{prompt,{}});
-      work_->deadline = GetTickCount64() + static_cast<ULONGLONG>(ttl);
+      if (!listening_) return request.Fail("inactive");
+      Launch(hwnd,request,PilotDecision{prompt},ttl);
       return;
     }
     const bool seat = op == "seatAction", grant = op == "authorizeSeat";
@@ -346,11 +329,12 @@ class Pilot {
       const auto generation = generation_;
       asking_ = true;
       const auto question = std::wstring(L"允许小皮代操作") + profile_.delegateLabel + L"席位 3 分钟，最多 5 步？";
-      auto answer = MessageBoxW(hwnd, grant ? question.c_str() :
-          op == "act" ? L"允许小皮使用本机模型选择一次操作？" : L"允许小皮使用本机模型提供一次建议？",
+      const auto step = std::wstring(listening_ ? L"允许当前陪玩角色" : L"允许小皮") +
+          (op == "act" ? L"使用本机模型选择一次操作？" : L"使用本机模型提供一次建议？");
+      auto answer = MessageBoxW(hwnd, grant ? question.c_str() : step.c_str(),
           profile_.app.caption, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
       asking_ = false;
-      if (generation != generation_ || !Active(hwnd)) return request.Fail("closed");
+      if (generation != generation_ || !Active(hwnd) || !local::CompanionCurrent(access_)) return request.Fail("closed");
       if (answer != IDYES) return request.Fail("consent_required");
     }
     if (grant) {
@@ -360,75 +344,49 @@ class Pilot {
       return request.Reply({{"ok",true},{"handle",handle_},{"limit",left_}});
     }
     if (seat) --left_;
-    Launch(request, std::move(parsed));
+    Launch(hwnd,request,std::move(parsed));
   }
 #endif
-  void Launch(Request& request, PilotDecision parsed) {
-    work_ = std::make_unique<Work>(request);
-    auto* job = work_.get();
-    job->decision = std::move(parsed);
-    job->deadline = GetTickCount64() + 60000;
-    job->owner = owner_;
-    job->search = search_;
-    try {
+  void Launch(HWND hwnd,Request& request,PilotDecision parsed,int64_t ttl = 60000) {
+    auto job = std::make_unique<Work>(request);
+    job->decision = !parsed.actions.empty();
 #ifdef PHUB_SESSION_RELEASE
-      job->title = table_.title;
+    const local::CompanionAccess* access=nullptr;
 #else
-      job->title = profile_.app.title;
-      if (request.op == "event") {
-        job->engine = companionEngine_;
-        job->role = companionRole_;
-        job->revision = companionRevision_;
-        job->feedback = feedback_;
-        job->companionStyle = companionStyle_;
-      }
+    const auto* access=&access_;
 #endif
-      job->thread = std::thread([job] {
-        try {
-#ifndef PHUB_SESSION_RELEASE
-          if (job->request.op == "event") {
-            try { job->result = DictionaryReply(job->owner,job->decision.prompt,job->feedback); }
-            catch (...) {} // An optional dictionary must not disable local inference.
-          }
+    const auto status = job->Begin(policy_,owner_,Active(hwnd),work_!=nullptr,job->decision,ttl,access);
+    if (status != "accepted") return request.Fail(status.c_str());
+    local::GameGrant grant;
+    std::function<std::string()> dictionary;
+#ifdef PHUB_SESSION_RELEASE
+    const auto title = table_.title;
+    if (!parsed.seatRole.empty()) {
+      grant.role=std::move(parsed.seatRole);
+      grant.appId=table_.id;
+      grant.seat=parsed.context.at("seatId").get<std::string>();
+      grant.seatVersion=std::move(parsed.seatVersion);
+    }
+#else
+    const auto title = profile_.app.title;
+    if (request.op == "act" || request.op == "play") {
+      grant = grant_.LocalStep(listening_);
+    } else if (request.op == "event") {
+      grant = grant_;
+      dictionary = [owner=owner_,prompt=parsed.prompt,feedback=feedback_] {
+        return DictionaryReply(owner,prompt,feedback);
+      };
+    }
 #endif
-          if (!job->cancelled && job->result.empty()) {
-            const auto& title = job->title;
-            const auto web = job->search->Lookup(job->owner,"game",title,job->cancelled);
-            auto prompt = job->decision.prompt;
-            if (!web.empty() && web.size()+1+prompt.size() <= 16384) prompt = web + "\n" + prompt;
-            if (!job->cancelled) {
-              const auto guest = local::LoadGuest(job->owner);
-              auto offline = [&](const std::string& id) {
-                return local::RunGame(prompt,job->decision.actions,job->cancelled,job->companionStyle,
-                                      local::SelectedWeight(id));
-              };
-#ifndef PHUB_SESSION_RELEASE
-              if (job->request.op == "event") {
-                if (job->engine != guest.engine) throw local::Failure{"cancelled"};
-                const CompanionModel model{guest.engine, guest.cloudModel, guest.localModel};
-                job->result = model.Generate(offline, [&](const std::string& id) {
-                  auto account = local::RestoreAccount();
-                  if (account.owner != job->owner) throw local::Failure{"unauthorized"};
-                  return local::CloudChat(account,id,job->role,job->companionStyle,{},prompt,"",
-                                          job->cancelled,[](std::string) {});
-                }, [&] {
-                  const auto endpoint = local::CustomModel::Load(job->owner);
-                  if (endpoint.revision.empty() || endpoint.revision != job->revision ||
-                      (local::LoginConfigured() && local::RestoreAccount().owner != job->owner))
-                    throw local::Failure{"cancelled"};
-                  return endpoint.Send(job->companionStyle,{},prompt,"",job->cancelled,[](std::string) {});
-                });
-              } else
-#endif
-              job->result = offline(guest.localModel);
-            }
-          }
-        }
-        catch (local::Failure error) { job->failure = error.code; }
-        catch (...) { job->failure = "inference_failed"; }
-        job->done = true;
-      });
-    } catch (...) { work_.reset(); throw; }
+    Json input{{"task",job->decision ? "decision" : "companion"},{"event",std::move(parsed.prompt)},
+               {"context",std::move(parsed.context)}};
+    if (job->decision) input["actions"] = std::move(parsed.actions);
+    job->Start(owner_,title,std::move(grant),std::move(input),search_,std::move(dictionary));
+    if (request.op == "event") {
+      request.Reply({{"ok",true},{"active",true}});
+      job->request.callback = nullptr;
+    }
+    work_ = std::move(job);
     request.callback = nullptr;
   }
 
@@ -481,14 +439,14 @@ class Pilot {
 #else
     Silence();
     listening_ = false;
-    companionStyle_.clear();
+    grant_ = {};
     feedback_.Reset();
     if (voice_) { voice_->Release(); voice_ = nullptr; }
 #endif
     ++generation_;
     handle_.clear();
     left_ = 0;
-    if (work_) work_->cancelled = true;
+    if (work_) work_->Cancel();
     std::deque<Request> discarded;
     { std::lock_guard<std::mutex> guard(lock_); discarded.swap(inbox_); }
     for (auto& item : discarded) item.Fail("closed");
@@ -497,7 +455,9 @@ class Pilot {
     if (asking_) return;
     const auto now = GetTickCount64();
 #ifndef PHUB_SESSION_RELEASE
-    if (listening_ && !Active(hwnd)) Revoke();
+    if ((listening_ && !Active(hwnd)) ||
+        ((listening_ || !handle_.empty() || (work_ && !work_->cancelled)) && !local::CompanionCurrent(access_)))
+      Revoke();
 #endif
     if (!handle_.empty() && (now >= expires_ || !Active(hwnd))) Revoke();
     // Resolve pending revocations before delivering a completed action.
@@ -538,11 +498,16 @@ class Pilot {
     }
 #endif
     if (work_) {
-      if (!Active(hwnd) || now >= work_->deadline) work_->cancelled = true;
+      if (!work_->done && (!Active(hwnd) || now >= work_->deadline)) work_->Cancel();
       if (work_->done) {
         auto job = std::move(work_);
         job->thread.join();
-        if (job->cancelled) job->request.Fail(now >= job->deadline ? "timeout" : "closed");
+        bool active = Active(hwnd);
+#ifndef PHUB_SESSION_RELEASE
+        if (job->request.op == "event") active = active && listening_;
+        if (job->request.op == "seatAction") active = active && !handle_.empty() && GetTickCount64() < expires_;
+#endif
+        if (!job->Finish(owner_,active) || !Active(hwnd)) job->request.Fail(GetTickCount64() >= job->deadline ? "timeout" : "closed");
         else if (job->failure) job->request.Fail(job->failure);
         else {
 #ifdef PHUB_SESSION_RELEASE
@@ -551,7 +516,7 @@ class Pilot {
           if (job->request.op == "event") {
             try { Speak(job->result); } catch (...) {}
           } else if (job->result.empty()) job->request.Fail("invalid_reply");
-          else job->request.Reply({{"ok",true},{job->decision.actions.empty() ? "reply" : "actionId", job->result}});
+          else job->request.Reply({{"ok",true},{job->decision ? "actionId" : "reply", job->result}});
           if (!left_) handle_.clear();
 #endif
         }

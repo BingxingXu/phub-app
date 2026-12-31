@@ -1,7 +1,4 @@
 #include <counter_config.h>
-#ifdef PHUB_VISION
-#include "vision.h"
-#endif
 #include "turn.h"
 
 #include "llama.h"
@@ -10,7 +7,6 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cstring>
-#include <exception>
 #include <memory>
 #include <stdexcept>
 
@@ -20,10 +16,6 @@ using Json = nlohmann::json;
 constexpr int kResponseTokens = 384;
 constexpr int kContext = 4096;
 constexpr int kBatch = 512;
-const char* const kPersona =
-    "你是小皮，戴着企鹅帽，活泼、体贴，偶尔调皮。像朋友一样接住对方的感受，用简短自然的中文聊天。"
-    "看电影时不剧透，玩游戏时不指挥、不责怪。只谈你实际知道的内容，不编造画面或操作。";
-
 std::string ChatML(const std::string& role, std::string text) {
   if (role != "system" && role != "assistant" && role != "user")
     throw std::invalid_argument("role");
@@ -33,14 +25,10 @@ std::string ChatML(const std::string& role, std::string text) {
   return "<|im_start|>" + role + "\n" + text + "<|im_end|>\n";
 }
 
+// Only the one-use score grant uses this adapter.
 struct Turn {
-  const Photo* image;
-  const std::string& projector;
   const std::string& file;
-  const std::vector<Message>& history;
-  const std::string& persona;
   const std::atomic<bool>& cancelled;
-  const std::function<void(std::string)>& delta;
   std::unique_ptr<llama_model, decltype(&llama_model_free)> model{nullptr, llama_model_free};
   std::unique_ptr<llama_context, decltype(&llama_free)> ctx{nullptr, llama_free};
   std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler{nullptr, llama_sampler_free};
@@ -48,7 +36,6 @@ struct Turn {
   const llama_vocab* vocab = nullptr;
   int remaining = kResponseTokens;
   llama_pos position = 0;
-  bool ended = false;
   ScoreRead read{};
   std::string command{};
   Json receipt = nullptr;
@@ -68,12 +55,12 @@ struct Turn {
       throw std::runtime_error("decode");
   }
 
-  void Prepare(const std::string& prompt, const std::string& instruction = std::string(), const char* grammar = nullptr) {
+  void Prepare(const std::string& prompt, const std::string& instruction, const char* grammar) {
     batch.reset();
     sampler.reset();
     ctx.reset();
     position = 0;
-    remaining = grammar ? 64 : kResponseTokens;
+    remaining = 64;
     initializeLlama();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
@@ -93,48 +80,22 @@ struct Turn {
     if (!ctx || cancelled) throw std::runtime_error("context");
     vocab = llama_model_get_vocab(model.get());
     const auto profile = weightProfile(file);
-    if (grammar) {
-      sampler.reset(llama_sampler_chain_init(llama_sampler_chain_default_params()));
-      if (!sampler || !vocab) throw std::runtime_error("sampler");
-      auto filter = llama_sampler_init_grammar(vocab, grammar, "root");
-      if (!filter) throw std::runtime_error("grammar");
-      llama_sampler_chain_add(sampler.get(), filter);
-      llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
-    } else if (!read && vocab && profile != Profile::Default) {
-      sampler = phub::sampler(vocab, false, nullptr, 0, LLAMA_DEFAULT_SEED, profile);
-    } else sampler.reset(llama_sampler_init_greedy());
+    sampler.reset(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+    if (!sampler || !vocab) throw std::runtime_error("sampler");
+    auto filter = llama_sampler_init_grammar(vocab, grammar, "root");
+    if (!filter) throw std::runtime_error("grammar");
+    llama_sampler_chain_add(sampler.get(), filter);
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
     batch.reset(llama_batch_ext_init(ctx.get()));
     if (!vocab || !sampler || !batch) throw std::runtime_error("init");
     const auto question = ChatML("user", prompt) + "<|im_start|>assistant\n<think>\n\n</think>\n\n";
     std::vector<llama_token> tokens(kContext - kResponseTokens);
-#ifdef PHUB_VISION
-    VisionInput photo;
-    if (image && !photo.Load(model.get(), projector.c_str(), image->width, image->height, image->rgb))
-      throw std::runtime_error("projector");
-#else
-    if (image) throw std::runtime_error("unsupported");
-#endif
-    // Drop only whole turns. The system instruction and current prompt are mandatory.
-    for (size_t first = 0; first <= history.size(); first += 2) {
-      std::string input = ChatML("system", instruction.empty() ? persona : instruction);
-      for (size_t i = first; i < history.size(); ++i) input += ChatML(history[i].role, history[i].text);
-#ifdef PHUB_VISION
-      if (image) {
-        auto status = photo.Prefill(ctx.get(), input, question, kResponseTokens, position);
-        if (status == VisionInput::Status::tooLong) continue;
-        if (status != VisionInput::Status::ready) throw std::runtime_error("vision");
-        return;
-      }
-#endif
-      input += question;
-      applyTemplate(input, profile);
-      int n = llama_tokenize(vocab, input.data(), static_cast<int>(input.size()),
-                             tokens.data(), static_cast<int>(tokens.size()), true, true);
-      if (n <= 0) continue;
-      for (int i = 0; i < n; i += kBatch) Decode(tokens.data() + i, std::min(kBatch, n - i));
-      return;
-    }
-    throw std::runtime_error("prompt");
+    auto input = ChatML("system", instruction) + question;
+    applyTemplate(input, profile);
+    const int n = llama_tokenize(vocab, input.data(), static_cast<int>(input.size()),
+                                 tokens.data(), static_cast<int>(tokens.size()), true, true);
+    if (n <= 0) throw std::runtime_error("prompt");
+    for (int i = 0; i < n; i += kBatch) Decode(tokens.data() + i, std::min(kBatch, n - i));
   }
 
   std::string Next() {
@@ -214,33 +175,13 @@ struct Turn {
     return {{"local", answer}};
   }
 
-  Json Exchange(const Json& event) {
-    if (cancelled) throw std::runtime_error("cancelled");
-    if (read) return ScoreExchange(event);
-    const auto op = event.at("op").get<std::string>();
-    if (op == "model" && !ctx) {
-      Prepare(event.at("body").at("messages").back().at("content").get<std::string>());
-      return Json::object();
-    }
-    if (op == "delta") {
-      delta(event.at("text").get<std::string>());
-      return {{"continue", !cancelled}};
-    }
-    if (op != "next" || !ctx) throw std::runtime_error("unexpected operation");
-    if (ended) return Json::object();
-    auto piece = Next();
-    ended = piece.empty();
-    const Json choice = {{"index", 0}, {"delta", ended ? Json::object() : Json{{"content", piece}}},
-                         {"finish_reason", ended ? Json("stop") : Json(nullptr)}};
-    const Json chunk = {{"id", "phub"}, {"model", "phub"}, {"created", 0},
-                        {"object", "chat.completion.chunk"}, {"choices", Json::array({choice})}};
-    return {{"sse", "data: " + chunk.dump() + "\n\n" + (ended ? "data: [DONE]\n\n" : "")}};
-  }
 };
 
 ptrdiff_t Exchange(void* context, const uint8_t* data, size_t size, uint8_t* out, size_t capacity) noexcept {
   try {
-    auto reply = static_cast<Turn*>(context)->Exchange(Json::parse(data, data + size)).dump();
+    auto* turn = static_cast<Turn*>(context);
+    if (turn->cancelled || !turn->read) return -1;
+    auto reply = turn->ScoreExchange(Json::parse(data, data + size)).dump();
     if (reply.size() > capacity) return -1;
     std::memcpy(out, reply.data(), reply.size());
     return static_cast<ptrdiff_t>(reply.size());
@@ -250,105 +191,19 @@ ptrdiff_t Exchange(void* context, const uint8_t* data, size_t size, uint8_t* out
 }
 }  // namespace
 
-// The local Rig adapter makes exactly one model request. Only the native
-// provider sees the account credential. Never substitute a local answer.
-std::string RunHosted(const std::string& prompt, const std::atomic<bool>& cancelled,
-                      const std::function<std::string()>& model, const std::string& jpeg) {
-  if (cancelled || prompt.empty() || PhPrivateCommand(prompt)) return {};
-  struct Request {
-    const std::string& prompt;
-    const std::atomic<bool>& cancelled;
-    const std::function<std::string()>& model;
-    const std::string& jpeg;
-    std::exception_ptr error{};
-    std::string answer{};
-    bool called = false;
-  } state{prompt, cancelled, model, jpeg};
-  auto callback = [](void* opaque, const uint8_t* data, size_t size, uint8_t* out, size_t capacity) noexcept -> ptrdiff_t {
-    auto& request = *static_cast<Request*>(opaque);
-    if (request.cancelled || request.called) return -1;
-    request.called = true;
-    try {
-      const auto event = Json::parse(data, data + size);
-      const auto& messages = event.at("body").at("messages");
-      if (event.at("op") != "model" || !messages.is_array() || messages.size() != 1 ||
-          messages.front().at("role") != "user") return -1;
-      const auto& content = messages.front().at("content");
-      if (request.jpeg.empty()) {
-        if (content != request.prompt) return -1;
-      } else if (!content.is_array() || content.size() != 2 ||
-                 content.at(0).at("text") != request.prompt ||
-                 content.at(1).at("image_url").at("url") != request.jpeg) return -1;
-      request.answer = request.model();
-      if (request.cancelled || request.answer.empty() || request.answer.size() > 65536) return -1;
-      const auto payload = Json{{"local", request.answer}}.dump();
-      if (payload.size() > capacity) return -1;
-      std::memcpy(out, payload.data(), payload.size());
-      return static_cast<ptrdiff_t>(payload.size());
-    } catch (...) {
-      request.error = std::current_exception();
-      return -1;
-    }
-  };
-  Json turn{{"mode", "local"}, {"prompt", prompt}};
-  if (!jpeg.empty()) {
-    const std::string prefix = "data:image/jpeg;base64,";
-    if (jpeg.rfind(prefix, 0) != 0) return {};
-    turn["imageBase64"] = jpeg.substr(prefix.size());
-  }
-  auto input = turn.dump();
-  std::vector<uint8_t> output(RigLimit);
-  auto length = phub_rig_run(reinterpret_cast<const uint8_t*>(input.data()), input.size(), &state, callback,
-                             output.data(), output.size());
-  if (state.error) std::rethrow_exception(state.error);
-  if (cancelled || !state.called || length <= 0 || length > static_cast<ptrdiff_t>(output.size())) return {};
-  return Json::parse(output.data(), output.data() + length).at("text") == state.answer ? state.answer : std::string();
-}
-
-std::string GameInference(const std::string& path, const std::string& prompt,
-                          const std::vector<std::string>& actions, const std::atomic<bool>& cancelled, const std::string& companionStyle) {
-  if (actions.size() > 12 || prompt.empty() || prompt.size() > 16384) return {};
-  std::string grammar;
-  for (const auto& action : actions) {
-    if (action.empty() || action.size() > 40 ||
-        action.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-") != std::string::npos)
-      return {};
-    grammar += grammar.empty() ? "root ::= \"" : " | \"";
-    grammar += action + "\"";
-  }
-  const std::string persona = actions.empty() && !companionStyle.empty() ? companionStyle : actions.empty() ? "你是小皮，在信号突围中提供一句简短的中文游戏建议。"
-                                               : "你是小皮。根据棋局和候选操作只回复一个可用的操作 id。";
-  const std::string projector;
-  const std::vector<Message> history;
-  const std::function<void(std::string)> delta = [](std::string) {};
-  Turn turn{nullptr, projector, path, history, persona, cancelled, delta};
-  auto answer = RunHosted(prompt, cancelled, [&] {
-    return turn.Infer(prompt, persona, grammar.empty() ? nullptr : grammar.c_str());
-  });
-  if (answer.size() > 4096 || (!actions.empty() && std::find(actions.begin(), actions.end(), answer) == actions.end()))
-    return {};
-  return answer;
-}
-
-std::string Generate(const std::string& path, const std::vector<Message>& context,
-                     const std::string& prompt, const std::atomic<bool>& cancelled,
-                     const std::function<void(std::string)>& delta,
-                     const std::string& persona, const std::string& scene,
-                     const Photo* image, const std::string& projector, const ScoreRead& read) {
-  if (read && (image || !context.empty() || !PhCounterCommand(prompt) || !scene.empty() || !persona.empty())) return {};
-  if (cancelled || prompt.empty() || context.size() % 2) return {};
-  std::string instructions = persona.empty() ? kPersona : persona;
-  if (!scene.empty()) instructions += "\n当前场景：" + scene;
-  Turn turn{image, projector, path, context, instructions, cancelled, delta};
+std::string ReadScore(const std::string& path, const std::string& prompt,
+                      const std::atomic<bool>& cancelled, const ScoreRead& read) {
+  if (!read || cancelled || !PhCounterCommand(prompt)) return {};
+  Turn turn{path, cancelled};
   turn.read = read;
-  if (read) turn.command = prompt;
-  const auto request = Json{{"mode", read ? "score" : "stream"}, {"prompt", prompt}}.dump();
+  turn.command = prompt;
+  const auto request = Json{{"mode", "score"}, {"prompt", prompt}}.dump();
   std::vector<uint8_t> out(RigLimit);
   auto n = phub_rig_run(reinterpret_cast<const uint8_t*>(request.data()), request.size(),
                         &turn, Exchange, out.data(), out.size());
   if (cancelled || n <= 0 || n > static_cast<ptrdiff_t>(out.size())) return {};
   const auto answer = Json::parse(out.data(), out.data() + n).value("text", "");
-  if (read && (!turn.answered || answer != turn.receipt.at("score").dump())) return {};
+  if (!turn.answered || answer != turn.receipt.at("score").dump()) return {};
   return answer;
 }
 }  // namespace phub::local

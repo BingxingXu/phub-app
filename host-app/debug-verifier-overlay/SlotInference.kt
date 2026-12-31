@@ -28,9 +28,7 @@ internal object SlotInference {
             putString("scenario",request.scenario)
             putStringArrayList("messages",ArrayList(request.messages.flatMap { listOf(it.role,it.content) }))
             putStringArrayList("experiences",ArrayList(request.experiences))
-            putString("task",request.gameTask?.name)
             putInt("limit",limit)
-            putInt("choiceCount", request.choiceCount)
             putBoolean("stream",request.delta != null)
             request.image?.invoke()?.let { image ->
                 val out = ByteArrayOutputStream()
@@ -107,8 +105,7 @@ internal object SlotInference {
                 val request = ChatRequest(input.getString("prompt").orEmpty(), input.getString("scenario").orEmpty(),
                     messages,input.getStringArrayList("experiences").orEmpty(),call,
                     if (input.getBoolean("stream")) ({ piece -> send(TOKEN,piece) }) else null,
-                    if (image == null) null else ({ image }),input.getString("task")?.let(PromptTask::valueOf),
-                    input.getInt("choiceCount"))
+                    if (image == null) null else ({ image }))
                 var count = 0
                 val answer = LocalEngine.run(file,request,input.getInt("limit").coerceIn(1,512),projector) { count = it }
                 if (!call.isCancelled) send(DONE,answer,count)

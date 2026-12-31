@@ -17,8 +17,6 @@ import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal class ChatRecording(val key: ThreadKey, val wav: ByteArray, val id: String = UUID.randomUUID().toString())
-
 /** A press owns a single bounded, memory-only PCM stream. A permission dialog
  * ends the gesture, so granting permission never starts a hidden recording. */
 internal class ChatRecorder(private val activity: ComponentActivity) {
@@ -26,17 +24,14 @@ internal class ChatRecorder(private val activity: ComponentActivity) {
         "phub.chat.mic." + UUID.randomUUID(), ActivityResultContracts.RequestPermission(),
     ) {}
     private var capture: Capture? = null
-    var draft: ChatRecording? = null
-        private set
 
-    fun start(key: ThreadKey): Boolean {
+    fun start(): Boolean {
         if (capture != null || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
             throw BusinessFailure("busy")
         if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             throw BusinessFailure("microphone")
         }
-        draft = null
         val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) throw BusinessFailure("unavailable")
         val input = AudioRecord(MediaRecorder.AudioSource.MIC, 16000, AudioFormat.CHANNEL_IN_MONO,
@@ -44,7 +39,7 @@ internal class ChatRecorder(private val activity: ComponentActivity) {
         try {
             input.startRecording()
             check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-            capture = Capture(input, key)
+            capture = Capture(input)
         } catch (e: Exception) {
             input.release()
             throw BusinessFailure("microphone")
@@ -52,7 +47,7 @@ internal class ChatRecorder(private val activity: ComponentActivity) {
         return true
     }
 
-    private class Capture(val input: AudioRecord, val key: ThreadKey) {
+    private class Capture(val input: AudioRecord) {
         @Volatile var running = true
         @Volatile var peak = 0
         val pcm = ByteArrayOutputStream()
@@ -100,9 +95,7 @@ internal class ChatRecorder(private val activity: ComponentActivity) {
         try {
             val wav = withContext(Dispatchers.IO) { active.finish() }
             if (capture !== active) throw BusinessFailure("cancelled")
-            val clip = ChatRecording(active.key, wav)
-            draft = clip
-            return mapOf("token" to clip.id, "wav" to wav)
+            return mapOf("token" to UUID.randomUUID().toString(), "wav" to wav)
         } finally {
             if (capture === active) capture = null
         }
@@ -110,7 +103,6 @@ internal class ChatRecorder(private val activity: ComponentActivity) {
     fun cancel() {
         capture?.running = false
         capture = null
-        draft = null
     }
     fun dispose() {
         cancel()

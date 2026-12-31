@@ -85,7 +85,7 @@ class GameBenchmarkTest {
                         "opt_danger","opt_safe" -> "照原意简短提醒，保留方向。"
                         "investigate","vote","testimony" -> COACH_PROMPT.removeSuffix("初始游戏状态")
                         "danger","safe","shortDanger","shortSafe" -> "你是领航员，先回应玩家的处境，再给一条可行建议。中文30字以内。"
-                        else -> companion + PromptTask.COMPANION.instruction
+                        else -> companion + "用一句简短口语回应玩家当下的感受，不虚构操作。"
                     }
                     val question = if (text.startsWith("{")) "游戏状态 " + publicSnapshot(JSONObject(text)) else text
                     var first = -1L

@@ -14,12 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import dev.ai.elements.ui.chat.MessageItem
-import dev.ai.elements.core.model.FilePart
-import dev.ai.elements.ui.chat.FileLoader
-import dev.ai.elements.ui.chat.LocalFileLoader
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import dev.ai.elements.core.model.Message
 import dev.ai.elements.core.model.TextPart
 import dev.ai.elements.core.model.Role
@@ -94,14 +88,7 @@ internal fun Transcript(
     retry: () -> Unit,
     actions: @Composable (HostChatMessage) -> Unit,
 ) = key(state.owner) {
-    val context = LocalContext.current.applicationContext
-    val owner = state.owner
-    val loader = remember(context, owner) {
-        FileLoader { url -> withContext(Dispatchers.IO) { HostChatStore.get(context).image(owner, url) } }
-    }
-    CompositionLocalProvider(LocalFileLoader provides loader) {
-        TranscriptList(state, stream, scrollRequest, retry, actions)
-    }
+    TranscriptList(state, stream, scrollRequest, retry, actions)
 }
 
 @Composable
@@ -175,10 +162,7 @@ internal fun HostChatMessage.toElement(streaming: Boolean): Message {
     return Message(
         id = id,
         role = if (role == "user") Role.USER else Role.ASSISTANT,
-        parts = buildList {
-            imageUrl?.let { add(FilePart("$id:image", "image/jpeg", it)) }
-            add(TextPart(id, content, isStreaming = streaming))
-        },
+        parts = listOf(TextPart(id, content, isStreaming = streaming)),
         createdAt = createdAt,
     )
 }

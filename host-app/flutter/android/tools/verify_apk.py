@@ -28,6 +28,25 @@ def check_build_paths(name, data):
         raise ValueError(f"Local compiler path found in {name}, rebuild the library")
 
 
+def check_godot_bridge(dex_files, release):
+    # Match complete short ASCII DEX strings, including their one-byte ULEB128
+    # length. The independent debug pull marker starts with "agent_context".
+    required = {b"PHUB_PUBLISH ", b"PHUB_AGENT ", b"PHUB_RIG ", b"rig_v3",
+                b"observe_window", b"set_companion_areas", b"open_image_studio"}
+    retired = {b"rig_request", b"agent_context", b"agent_context_v1", b"public_state_v2",
+               b"public_actions_v1", b"recent_progress_v1", b"agent_context_pull_v1"}
+    for dex in dex_files:
+        if release and b"Lcom/tiktok/sparkling/debugtool/SparklingDebugTool;" in dex:
+            raise ValueError("Unexpected debug tool in release")
+        for name in required | retired:
+            if bytes([len(name)]) + name + b"\x00" in dex:
+                if name in retired:
+                    raise ValueError(f"Retired Godot bridge in APK: {name.decode()}")
+                required.remove(name)
+    if required:
+        raise ValueError(f"Missing Godot bridge strings: {sorted(required)}")
+
+
 def check_lynx_constructors(path, dexdump):
     # Lynx uses the exact class name and Class.newInstance(), not a direct DEX call.
     required = {
@@ -184,13 +203,14 @@ def check(path, release, community=False, distribution=None):
                              "lib/arm64-v8a/libphub_clear_key.so", "lib/arm64-v8a/libphub_avatar.so", "lib/arm64-v8a/libayatsuri_capi.so",
                              "assets/licenses/ayatsuri/LICENSE", "assets/licenses/ayatsuri/LICENSE-MIT",
                              "assets/licenses/ayatsuri/THIRD-PARTY.md"})
-            required.update({"lib/arm64-v8a/libphub_llm.so", "assets/licenses/llama.cpp.txt"})
+            required.update({"lib/arm64-v8a/libphub_llm.so", "assets/licenses/llama.cpp.txt",
+                             "lib/arm64-v8a/libphub_rig.so", "lib/arm64-v8a/libphub_rig_runtime.so"})
         required.update("assets/tinymix/" + name for name in ("zh.dict", "en.dict", "symbols", "rules", "terms", "fixes"))
         if release:
             required.add("assets/dexopt/baseline.prof")
             if not community and abi == "arm64-v8a":
                 required.update(f"lib/{abi}/{lib}.so" for lib in (
-                    "libphub_rig", "libphub_phaser", "libgodot_android",
+                    "libphub_phaser", "libgodot_android",
                 ))
                 required.update("assets/phaser-runtime/" + name for name in (
                     "phaser.min.js", "environment.js", "host.js", "adapter.js",
@@ -212,16 +232,28 @@ def check(path, release, community=False, distribution=None):
         if any(name.startswith(("assets/tts/", "assets/audio-tagging/")) or name.endswith(("libphubruntime.so", "libonnxruntime4j_jni.so")) or "kokoro" in name.lower() or name.endswith(("voices.bin", ".onnx", ".npy", "flowlm_shared.data", ".keystore", ".jks"))
                for name in names if name not in REQUIRED):
             raise ValueError("Unexpected voice pack or signing files")
+        if abi == "arm64-v8a":
+            if apk.read("assets/phub-rig.gdextension") != (Path(__file__).resolve().parents[1] /
+                    "app/src/main/assets/phub-rig.gdextension").read_bytes():
+                raise ValueError("Unexpected Godot extension descriptor")
+            for library_name, symbols in {
+                "libphub_rig_runtime.so": ("phub_godot_init", "phub_godot_request", "phub_godot_serve",
+                                           "phub_godot_poll", "phub_godot_command", "phub_provider",
+                                           "phub_game_run", "phub_skill_start", "phub_task_call", "phub_task_free"),
+                "libphub_rig.so": ("RigGamePipe_serve", "RigGamePipe_request", "RigGamePipe_command",
+                                   "RigGamePipe_watch", "RigGamePipe_shutdown", "RigGamePipe_poll",
+                                   "RigGameProvider_transform", "RigTaskNative_call"),
+            }.items():
+                library = apk.read(f"lib/{abi}/{library_name}")
+                for symbol in symbols:
+                    if symbol.encode() + b"\0" not in library:
+                        raise ValueError(f"Missing Rig binding {symbol} in {library_name}")
         if release:
-            for library_name in ("libphub_llm.so", "libphub_rig.so"):
+            for library_name in ("libphub_llm.so", "libphub_rig.so", "libphub_rig_runtime.so"):
                 entry = f"lib/{abi}/{library_name}"
                 if entry in names:
                     check_build_paths(library_name, apk.read(entry))
-            for name in names:
-                if name.endswith(".dex"):
-                    dex = apk.read(name)
-                    if b"Lcom/tiktok/sparkling/debugtool/SparklingDebugTool;" in dex:
-                        raise ValueError("Unexpected debug tool in release")
+        check_godot_bridge((apk.read(name) for name in names if name.endswith(".dex")), release)
         print(f"PASS {path.name} {abi}, {path.stat().st_size / 1048576:.1f} MiB")
     checker = Path(__file__).resolve().parents[3] / "tests/check-apk-pages.py"
     subprocess.run([sys.executable, str(checker), str(path)], check=True)

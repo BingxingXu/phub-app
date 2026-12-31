@@ -36,7 +36,11 @@ for field in WORKBENCH_AUTH_ORIGIN WORKBENCH_RELEASE_ORIGIN WORKBENCH_AUTH_KEY; 
 done
 mkdir -p "$base/Helpers"
 cp "$host/Helpers/"{PHubService,PHubRig} "$base/Helpers/"
-cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib "$base/Frameworks/"
+cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib \
+  "$host/Frameworks/"{libPHubRig,libPHubLlama}.dylib "$base/Frameworks/"
+for library in "$host/Frameworks/"libmtmd*.dylib; do
+  if [[ -f "$library" ]]; then cp "$library" "$base/Frameworks/"; fi
+done
 cp -R "$host/Resources/scoreboard" "$base/Resources/"
 cp -c "$host/Resources/rig-qw08.gguf" "$base/Resources/" ||
   cp "$host/Resources/rig-qw08.gguf" "$base/Resources/"

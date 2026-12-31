@@ -2,11 +2,13 @@
 
 宿主使用 Godot 4.4.1 stable Android AAR。工作台的「应用」页列出 APK 中 `assets/godot/<id>.pck`，id 由小写字母、数字、短横线或下划线组成，首位为字母或数字，最多 64 位。空目录不会生成入口。发布时只放审核过的包，保留游戏需要的授权文件。
 
+新包携带本目录的 `phub.gd`，由宿主加载签名的 Rust GDExtension。游戏无需携带动态库或扩展描述。通过 `Phub.publish_state`、`Phub.agent_init` 和 `Phub.agent_update_context` 发送公开状态，监听 `Phub.action` 收取已确认的动作。游戏包必须更新 SDK。Android 的 PhubGame 单例只提供窗口、角色避让区域和图像工作室等平台能力。[运行器说明](../../host-app/flutter/native/godot/protocol.md)列出四端的加载和通信方式。
+
 每次打开和重新加载都在同一 APK 的私有 `:godot` 进程启动引擎。主进程管理会话和本地模型，退出时回收游戏进程。用户存档按账号摘要及游戏 id 分目录。两个进程共享 Android UID，目录分开和单步授权都不能隔离恶意脚本。从 Workbench 下载的 PCK 会在启动前校验摘要并提示脚本风险。未限制发布者，校验不保证脚本安全，请仅打开可信来源的游戏。
 
 ## 接入现有项目
 
-1. 使用与宿主版本一致的 Godot 编辑器，按 Android 预设导出资源包。未接桥的游戏可以运行，菜单弹窗内的暂停、事件反馈和代玩需要下面的脚本。
+1. 使用与宿主版本一致的 Godot 编辑器，按 Android 预设导出资源包。未接入 SDK 的游戏可以运行，菜单弹窗内的暂停、事件反馈和代玩需要下面的脚本。
 2. 将本目录的 `phub.gd` 注册为名为 `Phub` 的 Autoload，放在游戏适配器之前。游戏适配器在启动、阶段切换、得分和收到 `Phub.paused` 时调用 `Phub.publish(phase, score, observation, actions)`。首次发布在场景就绪后执行。阶段为 menu、playing 或 end，得分传整数。局面只包含可公开的信息。候选为最多 12 个含唯一 id 和 label 的字典，没有可执行操作时传空数组。id 使用 1 至 40 个英文字母、数字、短横线或下划线，标签最多 50 字。完整状态不超过 16 KiB。
 3. 监听 `Phub.action`，仅将已知 id 映射到游戏动作。脚本进入菜单时保存原暂停状态，恢复时再执行用户授权的选择。始终运行的节点需自行处理暂停。未连接 Android 宿主时可以留在编辑器运行。
 4. 从 Workbench 分发时，将单个未加密的 PCK 和可选的 agent.json 放在 ZIP 根目录，在「新建项目 → 小游戏 → 导入 ZIP」中上传，构建后选择发布范围。单文件上限 8 MiB，解压后合计上限 32 MiB。
@@ -14,11 +16,11 @@
 
 ## 无计分游戏与最近使用
 
-新游戏可以用 `Phub.publish_state({"weather":"rain","lit":false})` 发布公开状态，无需声明阶段或分数。它返回是否已交给支持该协议的桥。旧宿主返回 false，有旧版状态的游戏可继续调用 `Phub.publish`。游戏在暂停和恢复时重发当前状态，保持内容一致。桌面和 iOS 的审核包须设置 `application/run/main_scene`，指向包内的 .tscn 或 .scn 场景。
+新游戏可以用 `Phub.publish_state({"weather":"rain","lit":false})` 发布公开状态，无需声明阶段或分数。它返回是否已把状态交给扩展。未加载 PhubRig 时返回 false。`Phub.publish` 与 `Phub.publish_state` 共享同一扩展通道。游戏在暂停和恢复时重发当前状态，保持内容一致。桌面和 iOS 的审核包须设置 `application/run/main_scene`，指向包内的 .tscn 或 .scn 场景。
 
-状态是非空扁平字典，沿用上下文的 20 个键、键长 32、字符串值长 128、紧凑 JSON 长 1024 的码点上限。保留 `publicStateVersion`、`seq`、`paused` 和 `actions`。只在支持动作的 Android 桥上传入第二个参数作为候选列表，同时提供非空字符串 `observation`。代选仍需暂停确认。新版状态不会自动生成得分提示或结局评论。
+状态是非空扁平字典，沿用上下文的 20 个键、键长 32、字符串值长 128、紧凑 JSON 长 1024 的码点上限。保留 `publicStateVersion`、`seq`、`paused` 和 `actions`。提供动作时传入第二个参数作为候选列表，同时提供非空字符串 `observation`。代选仍需暂停确认。新版状态不会自动生成得分提示或结局评论。
 
-四端最近使用进度与上述公开状态分别上报。桌面和 iOS 在首个有效公开状态之后接收进度。调用 `Phub.set_recent_progress({"current":4,"total":12})`、`Phub.set_recent_progress({"percent":47})` 或 `Phub.set_recent_progress({"clear":true})`。通过 `agent_result` 接收请求结果。旧插件返回 `unsupported`。详见[通用进度约定](../recent-progress.md)。
+四端最近使用进度与上述公开状态分别上报。桌面和 iOS 在首个有效公开状态之后接收进度。调用 `Phub.set_recent_progress({"current":4,"total":12})`、`Phub.set_recent_progress({"percent":47})` 或 `Phub.set_recent_progress({"clear":true})`。通过 `agent_result` 接收请求结果。扩展不可用时返回 `unsupported`。详见[通用进度约定](../recent-progress.md)。
 
 ## 响应式布局与陪玩浮层
 
@@ -41,7 +43,7 @@ func relayout(info):
 
 ## 应用上下文与事件
 
-Autoload 提供 `Phub.agent_init(config)`、`Phub.agent_update_context(snapshot)` 和 `Phub.agent_emit(event, options)`，三者立即返回本页的整数请求 id。连接 `Phub.agent_result(id, status)` 接收异步回执。`Phub.agent_supports_context()` 可用于能力检测，旧插件及无插件的编辑器返回 false。
+Autoload 提供 `Phub.agent_init(config)`、`Phub.agent_update_context(snapshot)` 和 `Phub.agent_emit(event, options)`，三者立即返回本页的整数请求 id。连接 `Phub.agent_result(id, status)` 接收异步回执。`Phub.agent_supports_context()` 可用于能力检测，未加载 PhubRig 的环境返回 false。
 
 ```gdscript
 func _ready():
@@ -64,9 +66,9 @@ func _on_agent_result(id: int, status: String):
 - 首次有效更新快照或发出事件后，普通陪玩使用新事件通道。建议在首次 `Phub.publish` 前同步快照，避免旧事件重复触发。本地分数及暂停确认继续依赖 `Phub.publish`。代玩仅使用当前 seq、observation 和 actions。
 - 页面隐藏时新请求返回 `closed`，旧回执失效。监听 `Phub.resumed`，恢复时提交新快照。回执只含请求 id 与状态，游戏脚本不接收角色资料或回复。角色选择、开关及本地模型推理仍由宿主管理。
 
-Android Debug 支持实验能力 `agentContextPullV1`。调用 `var stop = Phub.agent_on_get_context(func(): return {"hp": player.hp})` 注册同步快照函数。离开场景时调用 `stop.call()` 注销。每页只保留最后一次注册，旧注销函数不影响新注册。普通陪玩获准且事件没有快照时，宿主最多等 150 ms，失败就用当前有效缓存。拉取不会改变代玩观察、暂停确认或已缓存的快照。旧插件和正式构建跳过注册，请继续主动推送。
+Android Debug 支持实验能力 `agentContextPullV1`。调用 `var stop = Phub.agent_on_get_context(func(): return {"hp": player.hp})` 注册同步快照函数。离开场景时调用 `stop.call()` 注销。每页只保留最后一次注册，旧注销函数不影响新注册。普通陪玩获准且事件没有快照时，宿主最多等 150 ms，失败就用当前有效缓存。拉取不会改变代玩观察、暂停确认或已缓存的快照。不支持调试拉取的环境跳过注册，请继续主动推送。
 
-SDK 的回执、旧插件兼容及暂停时序可用桌面 Godot 的 headless 模式验证。在 phub-app 根目录执行以下命令。
+SDK 的消息帧、回执及暂停时序可用桌面 Godot 的 headless 模式验证。在 phub-app 根目录执行以下命令。
 
 ```sh
 project=$(mktemp -d)
@@ -102,6 +104,21 @@ cd android
 - `HostGameShell.kt` 统一挂载视口、角色立绘、顶部胶囊和系统栏，`HostGameMenu` 负责版本、技术详情和权限页之间的切换。打开子面板时继续暂停，关闭最后一层才恢复。Lynx 仍由原有权限会话管理授权。
 - `HostMiniappActivity.kt` 从已校验的清单传入展示信息。Lynx 包可以自行绘制左侧按钮与实时比分，避免添加第二个同功能控件。WebView 与 Godot 在 `MiniGameActivity.kt` 共用左侧按钮和反馈、暂停与重载逻辑。WebView 继续尊重 game.json 的 showStatusBar，并保留 48 dp 顶部安全区。
 - `HostGameCompanion.kt` 中的 GameViewport 统一处理竖屏消息预留区与横屏浮层。Godot 在引擎启动后再次同步沉浸模式，避免引擎初始化时重新显示系统栏。
+
+## 检查旧包和重新导出的 SDK
+
+在 phub-app 根目录执行以下命令。第一条清点已有 PCK，第二条用于检查新导出的开发包。
+
+```sh
+python3 tools/audit_godot_sdk.py old.pck
+python3 tools/audit_godot_sdk.py --require-direct new.pck
+```
+
+工具只读 Godot 4.4 的独立 PCK 目录和根目录中的 `phub.gd` 或 `phub.gdc`。读取压缩脚本需要 libzstd。每行输出一个包的 SDK 摘要、Android 状态和事件通道标记 `direct`、任务通道标记 `task`。严格模式遇到未知 SDK、缺失任一通道或损坏的包会返回非零值。同一编辑器和相同导出选项下，可将可信样例的 `sdk` 值传给 `--sdk-sha256`，逐包匹配编译后的脚本。标记仅供排查，不能证明运行时已加载扩展，也不能用来授权。
+
+重新导出时使用当前的 `sdk/godot/phub.gd`。在 Android 调试包中从 Flutter 首页「应用」打开游戏，先验证手动操作、公开状态和得分，再开启陪伴和「让角色操作」，检查动作确实改变了游戏，关闭后确认停止。退出重进应保留游戏进度，并要求重新授权操作。
+
+新版宿主已删除旧版 Agent 入口。只含旧版 SDK 的已下载包需要更新。打包预览时，可在对应的 `assets/godot/<id>.json` 中填写市场清单相同的 `deviceOrientation`（`landscape` 或 `portrait`），用同样的启动方向检查触控和画面。主动启用自动旋转的游戏仍可在启动后切换方向。
 
 ## Rig Agent 真机验收
 

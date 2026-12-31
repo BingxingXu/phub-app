@@ -25,6 +25,8 @@ internal class HostCatalog(private val activity: ComponentActivity, val owner: H
     ) {
         val versions get() = if (runtime == "lynx") HostDirectPolicy.capabilities else emptyMap()
         val available get() = reason == null && required.all { it in versions }
+        fun handle(owner: HostOwner) = HostMediaFiles.digest(
+            listOf("host-v1", owner.local, owner.signedIn, source, appId, build).joinToString("\u0000"))
         fun display(id: String): Map<String, Any?> = mapOf(
             "capabilities" to versions, "required" to required, "optional" to optional,
             "missingReasons" to HostDirectPolicy.missingReasons,

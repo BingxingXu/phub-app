@@ -13,6 +13,7 @@
 - (void)receiveWeight:(NSString *)key;
 - (void)receiveBackground:(NSString *)text;
 @property(nonatomic,copy) void (^sendCompanion)(NSString *frame);
+- (void)refreshCompanionAccess;
 - (void)receiveCompanionEngine:(NSString *)engine;
 - (void)receiveCompanion:(NSString *)frame;
 - (void)receiveCoach:(NSString *)frame;

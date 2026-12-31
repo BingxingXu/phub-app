@@ -12,8 +12,68 @@ class LocalCompanionTest {
     @get:Rule val folder = TemporaryFolder()
     private val guest = HOST_GUEST
     private val card = HostCharacter("guest-role", "游客角色", "", "一起玩", "", "natural", false)
-    private val prompt = HostPromptComposer.compose(PromptRole.from(card, null), PromptTask.COMPANION,
-        AgentFrame(AgentConfig(), emptyMap(), emptyList(), "破纪录了"))
+    private val prompt = gameRequest(PromptRole.from(card, null), "破纪录了")
+
+    @Test fun onlySavedGameChoicesOverrideTheAccountDefault() {
+        val policy = CompanionAccess("a")
+        val roles = listOf("builtin", "default", "chosen")
+        assertEquals("chosen", policy.preferred("chosen", "default", roles))
+        assertEquals("default", policy.preferred("removed", "default", roles))
+        assertEquals("default", policy.preferred(null, "default", roles))
+        assertEquals("builtin", policy.preferred(null, "removed", roles))
+        assertNotEquals(policy.defaultRole, CompanionAccess("b").defaultRole)
+        assertNotEquals(policy.policy, CompanionAccess("b").policy)
+    }
+
+    @Test fun disablingOnlyClearsThisAccountsRestorationAndOffOnInvalidatesTheOldGrant() {
+        val policy = CompanionAccess("a")
+        val keys = setOf("a/game/enabled", "a/game/engine", "a/game/grant", "a/second/enabled",
+            "a/game/audio", "a/game", "aa/game/enabled", "b/second/enabled", policy.defaultRole)
+        assertEquals(setOf("a/game/enabled", "a/game/engine", "a/game/grant", "a/second/enabled"),
+            policy.grants(keys).toSet())
+        assertTrue(policy.allowed(0))
+        assertFalse(policy.current(0, 1))
+        assertFalse(policy.current(1, 1))
+        assertFalse(policy.current(0, 2))
+        assertTrue(policy.current(2, 2))
+    }
+
+    @Test fun revocationBlocksNewEventsAndLateRepliesButScopedWatchIsIndependent() {
+        val access = CompanionAccess("a")
+        var revision = 0L
+        val page = fixturePage(AgentConfig(), "a", { "a" }, { 0L })
+        val calls = mutableListOf<AgentContextTurn>()
+        page.bind({ calls.add(it) }, {}, allowed = { access.current(0, revision) })
+        page.setForeground(true)
+        page.setRole("buddy")
+        assertEquals(AgentEventStatus.ACCEPTED, page.emit("one"))
+        revision = 1
+        assertEquals(AgentEventStatus.INACTIVE, page.emit("two"))
+        revision = 2
+        assertFalse(page.complete(calls.single()))
+        assertEquals("inactive", page.beginDecision(1000, true).status)
+        assertEquals(AgentEventStatus.INACTIVE, page.emit("three"))
+        val release = page.bindScoped({}, {})
+        page.setRole("watch")
+        assertEquals(AgentEventStatus.STORED, page.emit("watch", silent = true))
+        release()
+        page.setRole("buddy")
+        assertEquals(AgentEventStatus.INACTIVE, page.emit("four", silent = true))
+        assertEquals(1, calls.size)
+    }
+
+    @Test fun revokingTheToggleRejectsAnInFlightSingleStep() {
+        var allowed = true
+        val page = fixturePage(AgentConfig(), "a", { "a" }, { 0L })
+        page.bind({}, {}, allowed = { allowed })
+        val ticket = page.beginDecision(1000, true)
+        assertEquals("accepted", ticket.status)
+        allowed = false
+        assertFalse(page.finishDecision(ticket.ticket, true))
+        allowed = true
+        assertFalse(page.finishDecision(ticket.ticket, true))
+        assertEquals("accepted", page.beginDecision(1000, true).status)
+    }
 
     @Test fun signedInCompanionUsesLocalWithoutChangingOwnerChecks() {
         val model = Inference()
@@ -65,8 +125,8 @@ class LocalCompanionTest {
     private class Inference(override val model: String? = "ready") : LocalGameInference {
         val requests = mutableListOf<String>()
         var fail = false
-        override fun generate(prompt: HostPromptInput, call: HostChatCall, decision: Boolean): String {
-            requests += prompt.user
+        override fun generate(request: JSONObject, call: HostChatCall): String {
+            requests += request.toString()
             check(!fail)
             return "太棒了！"
         }
@@ -85,13 +145,14 @@ class LocalCompanionTest {
             val route = CompanionRoute(runtime, "old", signedIn, { direct }, ipc)
             assertTrue(route.admitted(null))
             assertEquals(guest, route.account)
-            val page = route.page(AgentConfig(), { signedIn }, { now })
+            val page = route.page(AgentConfig(), { signedIn }, { now }, ::fixtureAdmission)
             val turns = mutableListOf<AgentContextTurn>()
             var cancelled = 0
             page.setForeground(true)
             page.bind({ turn ->
                 turns += turn
-                val input = HostPromptComposer.compose(PromptRole.from(card, null), PromptTask.COMPANION, turn.frame)
+                val input = gameRequest(PromptRole.from(card, null), requireNotNull(turn.frame.event),
+                    turn.frame.gameContext())
                 assertEquals("太棒了！", route.generate(input, HostChatCall()) {
                     authorization.run { cloud++; "cloud" }
                 })
@@ -133,7 +194,7 @@ class LocalCompanionTest {
             val route = CompanionRoute(runtime, guest, null, { Inference() }, Inference())
             assertFalse(route.allowVoice(VoiceStyle.CLOUD))
             assertTrue(route.allowVoice(VoiceStyle.LTVOX))
-            assertEquals(runtime == CompanionRuntime.LYNX, route.restoreAllowed(null, false, false))
+            assertFalse(route.restoreAllowed(null, false, false))
             assertFalse(route.restoreAllowed(true, true, false))
             assertFalse(route.restoreAllowed(true, false, true))
             assertTrue(route.restoreAllowed(true, false, false))
@@ -179,7 +240,7 @@ class LocalCompanionTest {
             assertTrue(route.admitted("token"))
             assertEquals("cloud",
                 route.generate(prompt, HostChatCall()) { "cloud" })
-            val page = route.page(AgentConfig(), { owner }, { 0L })
+            val page = route.page(AgentConfig(), { owner }, { 0L }, ::fixtureAdmission)
             page.setForeground(true)
             page.setRole("private")
             var pending: AgentContextTurn? = null
@@ -195,12 +256,12 @@ class LocalCompanionTest {
 
     @Test fun onlyCurrentPageCanMountItsAvatar() {
         val stale = CompanionRoute(CompanionRuntime.LYNX, "previous", "current", { Inference() })
-        val page = stale.page(AgentConfig(), { "current" }, { 0L })
+        val page = stale.page(AgentConfig(), { "current" }, { 0L }, ::fixtureAdmission)
         assertNull(stale.avatarOwner(page))
         assertFalse(page.isCurrentPage())
         var owner: String? = null
         val guestRoute = CompanionRoute(CompanionRuntime.LYNX, "previous", owner, { Inference() })
-        val guestPage = guestRoute.page(AgentConfig(), { owner }, { 0L })
+        val guestPage = guestRoute.page(AgentConfig(), { owner }, { 0L }, ::fixtureAdmission)
         assertEquals(guest, guestRoute.avatarOwner(guestPage))
         owner = "new"
         assertNull(guestRoute.avatarOwner(guestPage))
@@ -244,19 +305,24 @@ class LocalCompanionTest {
         selected.second.setLastModified(selected.second.lastModified() + 5000)
         assertEquals(first, choose())
         var calls = 0
-        val direct = DirectGameInference(::choose) { file, request, limit ->
+        val direct = DirectGameInference(::choose) { request, _ ->
             calls++
-            assertEquals(first.second, file)
-            assertEquals(prompt.user, request.messages.single().content)
-            assertEquals(if (request.gameTask == PromptTask.DECISION) 16 else 64, limit)
+            assertEquals(first.second.absolutePath, request.getString("path"))
+            assertEquals("qwen", request.getString("profile"))
+            assertEquals("local", request.getString("engine"))
+            assertEquals(prompt.getString("event"), request.getString("event"))
+            assertEquals(if (calls == 1) "companion" else "decision", request.getString("task"))
             "ok"
         }
         assertEquals(first.first.name, direct.prepare())
-        assertEquals("ok", direct.generateWithBudget(prompt, HostChatCall()))
-        assertEquals("ok", direct.generateWithBudget(prompt.copy(task = PromptTask.DECISION), HostChatCall()))
+        assertEquals("ok", direct.generate(prompt, HostChatCall()))
+        assertFalse(prompt.has("path"))
+        val ballot = gameRequest(PromptRole.from(card, null), "破纪录了",
+            actions = org.json.JSONArray("""[{"id":"wait","label":"等候"}]"""))
+        assertEquals("ok", direct.generate(ballot, HostChatCall()))
         assertTrue(first.second.delete())
         assertNull(choose())
-        assertTrue(runCatching { direct.generateWithBudget(prompt, HostChatCall()) }.isFailure)
+        assertTrue(runCatching { direct.generate(prompt, HostChatCall()) }.isFailure)
         assertEquals(2, calls)
     }
 }

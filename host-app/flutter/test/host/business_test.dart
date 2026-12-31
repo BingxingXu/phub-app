@@ -1,15 +1,21 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phub_desktop/host/services/business.dart';
 
+import 'model_fixture.dart';
+
 void main() {
+  late FixtureHandler handle;
   final messenger =
       TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   const channel = MethodChannel('phub/business/v1');
   late Business business;
+  late ModelFixture agent;
   late Map<String, Object> state;
   late List<MethodCall> calls;
   late Map<String, FutureOr<Object?> Function(Map)> native;
@@ -28,11 +34,22 @@ void main() {
     if (reply != null) channel.codec.decodeEnvelope(reply);
   }
 
-  Future<void> delta(String id, String text, {String scope = 'owner:1'}) =>
-      deliver('delta', {'scope': scope, 'requestId': id, 'text': text});
+  final streams = <String, void Function(String)>{};
+  Future<void> delta(String id, String text) async {
+    streams[id]?.call(text);
+  }
+
+  FixtureTransport transport() => FixtureTransport(
+    handle,
+    scope: business.scope,
+    onStream: (id, fn) => streams[id] = fn,
+  );
+  FixtureStore store(String owner, String directory) =>
+      FixtureStore(owner, handle);
 
   setUp(() async {
     calls = [];
+    streams.clear();
     state = {
       'scope': 'owner:1',
       'signedIn': true,
@@ -53,13 +70,18 @@ void main() {
       'cancel': (_) => true,
       'stopVoice': (_) => true,
     };
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    handle = (call) async {
       calls.add(call);
       final handler = native[call.method];
       if (handler == null) throw UnimplementedError(call.method);
       return handler(call.arguments as Map);
-    });
-    business = Business();
+    };
+    messenger.setMockMethodCallHandler(channel, handle);
+    business = Business(
+      createStore: store,
+      createTransport: transport,
+      createChatTurn: () => agent = ModelFixture(),
+    );
     await business.refresh();
     expect(business.ready, isTrue);
     expect(business.messages.single.text, 'owner:1/a');
@@ -94,21 +116,124 @@ void main() {
     },
   );
 
+  test(
+    'native context and matching deltas pass through a real Rig session once',
+    () async {
+      business.dispose();
+      native['history'] = (_) => [
+        {'role': 'user', 'text': '上个问题'},
+        {'role': 'assistant', 'text': '历史回答'},
+      ];
+      business = Business(createStore: store, createTransport: transport);
+      await business.refresh();
+      final pieces = <String>[];
+      business.streaming.addListener(() => pieces.add(business.partial));
+      native['roleData'] = (args) => {
+        'role': args['role'],
+        'name': 'Alice',
+        'prompt': '言简意赅',
+        'scenarioEdit': '下雪',
+        'revision': 5,
+        'engine': 'local',
+      };
+      native['fixtureGenerate'] = (args) async {
+        await delta(args['requestId'], '雪');
+        await delta(args['requestId'], '停了');
+        return {'text': '雪停了'};
+      };
+      await business.send('天气如何');
+      expect(business.error, isNull);
+      expect(requests('roleData').single.arguments['scope'], 'owner:1');
+      final args = requests('fixtureGenerate').single.arguments as Map;
+      expect(args['system'], contains('言简意赅'));
+      expect(args['system'], contains('下雪'));
+      expect(args['system'], contains('以当前角色的身份'));
+      expect(args['history'], hasLength(2));
+      expect(args['contextRevision'], 5);
+      expect(args['modelText'], '天气如何');
+      expect(pieces, ['雪', '雪停了']);
+      expect(business.messages.last.text, '雪停了');
+      expect(business.messages.last.steps.single.phase, StepPhase.done);
+      expect(business.streaming.text, isEmpty);
+    },
+  );
+
+  test('only Rust history survives restart and model access never sees prompt data', () async {
+    final directory = await Directory.systemTemp.createTemp('phub-business-');
+    addTearDown(() => directory.delete(recursive: true));
+    state['storageKey'] = 'stable-account';
+    state['chatDirectory'] = directory.path;
+    state['voice'] = false;
+    native['roleData'] = (args) => {
+      'name': 'Alice',
+      'role': args['role'],
+      'prompt': '角色修改',
+      'engine': 'local',
+    };
+    native['history'] = (_) => [
+      {'role': 'user', 'text': 'old'},
+      {'role': 'assistant', 'text': 'legacy'},
+    ];
+    native['fixtureGenerate'] = (args) {
+      expect(args['system'], contains('角色修改'));
+      expect(args['history'], isEmpty);
+      return {'text': 'new answer'};
+    };
+    calls.clear();
+    native['modelAccess'] = (_) => {'path': '/test.gguf', 'profile': 'qwen'};
+    Future<void> restart() async {
+      business.dispose();
+      business = Business(
+        createTransport: () => FixtureTransport(handle, checkAccess: true),
+      );
+      await business.refresh();
+      expect(business.error, isNull);
+    }
+
+    await restart();
+    await business.send('new question');
+    expect(business.error, isNull);
+    await restart();
+    expect(business.messages.map((m) => m.text), [
+      'new question',
+      'new answer',
+    ]);
+    await business.send('/time');
+    expect(business.error, isNull);
+    expect(requests('fixtureGenerate'), hasLength(1));
+    expect(requests('history'), isEmpty);
+    expect(
+      (requests('modelAccess').single.arguments as Map).keys,
+      unorderedEquals(['engine', 'role', 'requestId', 'hasImage', 'scope']),
+    );
+    await restart();
+    expect(business.messages.last.steps.last.name, 'local_time');
+    expect(business.messages, hasLength(4));
+    state['scope'] = 'owner:2';
+    state['storageKey'] = 'other-account';
+    await business.refresh();
+    expect(business.messages, isEmpty);
+  });
+
   test('stream deltas and typing stay local to the conversation', () async {
     final response = Completer<Map>();
-    native['send'] = (_) => response.future;
+    native['fixtureGenerate'] = (_) => response.future;
     var updates = 0;
     business.addListener(() => updates++);
     business.draft = 'hello';
     final typing = updates;
     final turn = business.send('hello');
     final before = updates;
-    await delta(requests('send').single.arguments['requestId'], 'a');
+    agent.status(const ChatStep('role-chat', StepPhase.done));
+    expect(business.chatStatus.value.single.name, 'role-chat');
+    await delta(requests('fixtureGenerate').single.arguments['requestId'], 'a');
+    expect(business.streaming.text, 'a');
     final during = updates;
     response.complete({'text': 'answer'});
     await turn;
     expect(typing, 0);
     expect(during, before);
+    expect(business.streaming.text, isEmpty);
   });
 
   test(
@@ -168,7 +293,7 @@ void main() {
         'import' => pick.future,
         _ => throw StateError('unexpected write'),
       };
-      native['send'] = (_) => {'text': '模型答复'};
+      native['fixtureGenerate'] = (_) => {'text': '模型答复'};
       Future<Map> settings(String action) => business.androidCall(
         'hostSettings',
         {'page': 'profile.lexicon', 'action': action},
@@ -177,7 +302,7 @@ void main() {
       pick.complete({'csv': utf8.encode('关键词,回复\n蓝莓派,<bad>')});
       expect((await settings('import'))['badRow'], 2);
       await business.send('蓝莓派');
-      final args = requests('send').single.arguments as Map;
+      final args = requests('fixtureGenerate').single.arguments as Map;
       expect(args['scene'], contains('香喷喷'));
       expect(business.messages.last.text, '模型答复');
       final delayed = Completer<Map>();
@@ -190,7 +315,9 @@ void main() {
       native['hostSettings'] = (_) => {'enabled': false};
       await business.send('蓝莓派');
       expect(
-        (requests('send').last.arguments as Map).containsKey('scene'),
+        (requests('fixtureGenerate').last.arguments as Map).containsKey(
+          'scene',
+        ),
         isFalse,
       );
     },
@@ -200,22 +327,22 @@ void main() {
     'streams only matching deltas and commits the final text once',
     () async {
       final reply = Completer<Map>();
-      native['send'] = (_) => reply.future;
+      native['fixtureGenerate'] = (_) => reply.future;
       business.draft = ' hello ';
       final pending = business.send(business.draft);
       await business.send('duplicate');
-      final args = requests('send').single.arguments as Map;
+      final args = requests('fixtureGenerate').single.arguments as Map;
       final id = args['requestId'] as String;
       expect(args, {
         'scope': 'owner:1',
         'role': 'a',
         'requestId': id,
+        'engine': 'local',
         'text': 'hello',
       });
       expect(business.busy, isTrue);
       expect(business.draft, isEmpty);
       await delta('old', 'wrong turn');
-      await delta(id, 'wrong owner', scope: 'owner:0');
       await delta(id, '你');
       await delta(id, '好');
       expect(business.partial, '你好');
@@ -237,11 +364,17 @@ void main() {
     'cancellation restores a draft and ignores replies during the next turn',
     () async {
       final first = Completer<Map>();
-      native['send'] = (_) => first.future;
+      native['fixtureGenerate'] = (_) => first.future;
       final pending = business.send('old');
-      final id = requests('send').single.arguments['requestId'] as String;
+      final id =
+          requests('fixtureGenerate').single.arguments['requestId'] as String;
+      final oldAgent = agent;
+      oldAgent.status(
+        const ChatStep('local_time', StepPhase.running, tool: true),
+      );
       await delta(id, 'partial');
       await business.cancel();
+      expect(business.chatStatus.value, isEmpty);
       expect(requests('cancel').single.arguments, {
         'scope': 'owner:1',
         'requestId': id,
@@ -249,10 +382,12 @@ void main() {
       expect(business.draft, 'old');
       expect(business.messages.single.text, 'owner:1/a');
       final second = Completer<Map>();
-      native['send'] = (_) => second.future;
+      native['fixtureGenerate'] = (_) => second.future;
       final next = business.send('new');
       first.complete({'text': 'old answer'});
       await pending;
+      oldAgent.status(const ChatStep('local_time', StepPhase.done, tool: true));
+      expect(business.chatStatus.value, isEmpty);
       await delta(id, 'old delta');
       expect(business.partial, isEmpty);
       expect(business.busy, isTrue);
@@ -289,61 +424,56 @@ void main() {
     },
   );
 
-  test(
-    'history expands to a bounded window and clear targets only the selected role',
-    () async {
-      native['history'] = (args) => history('row', args['limit'] as int);
-      native['clear'] = (_) => true;
-      await business.refresh();
-      expect(business.hasMore, isTrue);
-      for (var i = 0; i < 5; i++) {
-        await business.moreHistory();
-      }
-      expect(business.messages, hasLength(200));
-      expect(business.hasMore, isFalse);
-      expect(requests('history').skip(1).map((e) => e.arguments['limit']), [
-        50,
-        100,
-        150,
-        200,
-      ]);
-      await business.clear();
-      expect(requests('clear').single.arguments, {
-        'scope': 'owner:1',
-        'role': 'a',
-      });
-      expect(business.messages, isEmpty);
-    },
-  );
+  test('history expands to a bounded window and clear targets only the selected role', () async {
+    native['history'] = (args) => history('row', args['limit'] as int);
+    native['clear'] = (_) => true;
+    await business.refresh();
+    expect(business.hasMore, isTrue);
+    for (var i = 0; i < 5; i++) {
+      await business.moreHistory();
+    }
+    expect(business.messages, hasLength(200));
+    expect(business.hasMore, isFalse);
+    expect(requests('history').skip(1).map((e) => e.arguments['limit']), [
+      50,
+      100,
+      150,
+      200,
+    ]);
+    await business.clear();
+    expect(requests('clear').single.arguments, {
+      'scope': 'owner:1',
+      'role': 'a',
+    });
+    expect(business.messages, isEmpty);
+  });
 
-  test(
-    'native identity change cancels the previous turn and invalidates all drafts',
-    () async {
-      business.draft = 'private a';
-      await business.selectRole('b');
-      final reply = Completer<Map>();
-      native['send'] = (_) => reply.future;
-      final pending = business.send('private b');
-      final id = requests('send').single.arguments['requestId'] as String;
-      await delta(id, 'private partial');
-      state['scope'] = 'owner:2';
-      await deliver('stateChanged');
-      expect(requests('cancel').single.arguments, {
-        'scope': 'owner:1',
-        'requestId': id,
-      });
-      reply.complete({'text': 'old owner reply'});
-      await pending;
-      await delta(id, 'old owner delta');
-      expect(business.scope, 'owner:2');
-      expect(business.roleId, 'a');
-      expect(business.messages.single.text, 'owner:2/a');
-      expect(business.partial, isEmpty);
-      expect(business.draft, isEmpty);
-      await business.selectRole('b');
-      expect(business.draft, isEmpty);
-    },
-  );
+  test('native identity change cancels the previous turn and invalidates all drafts', () async {
+    business.draft = 'private a';
+    await business.selectRole('b');
+    final reply = Completer<Map>();
+    native['fixtureGenerate'] = (_) => reply.future;
+    final pending = business.send('private b');
+    final id =
+        requests('fixtureGenerate').single.arguments['requestId'] as String;
+    await delta(id, 'private partial');
+    state['scope'] = 'owner:2';
+    await deliver('stateChanged');
+    expect(requests('cancel').single.arguments, {
+      'scope': 'owner:1',
+      'requestId': id,
+    });
+    reply.complete({'text': 'old owner reply'});
+    await pending;
+    await delta(id, 'old owner delta');
+    expect(business.scope, 'owner:2');
+    expect(business.roleId, 'a');
+    expect(business.messages.single.text, 'owner:2/a');
+    expect(business.partial, isEmpty);
+    expect(business.draft, isEmpty);
+    await business.selectRole('b');
+    expect(business.draft, isEmpty);
+  });
 
   test(
     'logout clears private state and rejects a late market response',
@@ -388,7 +518,7 @@ void main() {
     'an uninstalled role cannot finish writing into its replacement',
     () async {
       final reply = Completer<Map>();
-      native['send'] = (_) => reply.future;
+      native['fixtureGenerate'] = (_) => reply.future;
       final pending = business.send('alice question');
       state['roles'] = [
         {'id': 'b', 'name': 'Bob'},
@@ -407,7 +537,7 @@ void main() {
     () async {
       final reply = Completer<Map>();
       final stopped = Completer<bool>();
-      native['send'] = (_) => reply.future;
+      native['fixtureGenerate'] = (_) => reply.future;
       native['cancel'] = (_) => stopped.future;
       native['logout'] = (_) => true;
       final turn = business.send('question');
@@ -431,7 +561,7 @@ void main() {
   test(
     'failed send restores the unsent text without surfacing native details',
     () async {
-      native['send'] = (_) =>
+      native['fixtureGenerate'] = (_) =>
           throw PlatformException(code: 'offline', message: 'secret');
       await business.send('retry');
       expect(business.draft, 'retry');
@@ -451,9 +581,11 @@ void main() {
         {'role': 'a', 'thread': '', 'text': 'invalid', 'updatedAt': 0},
         {'role': 'deleted', 'thread': 'gone', 'text': 'hidden', 'updatedAt': 0},
       ];
-      native['newThread'] = (_) => 'other';
-      native['history'] = (a) => history(a['thread'] as String? ?? 'original');
-      native['send'] = (a) => {'text': 'reply'};
+      native['history'] = (a) =>
+          (a['thread'] as String? ?? '').startsWith('rig:')
+          ? []
+          : history(a['thread'] as String? ?? 'original');
+      native['fixtureGenerate'] = (a) => {'text': 'reply'};
       native['clear'] = (_) => true;
       await business.refresh();
       expect((await business.conversations()).map((e) => e.text), [
@@ -462,15 +594,22 @@ void main() {
       ]);
       business.draft = 'home draft';
       expect(await business.newThread('a'), isTrue);
-      expect(business.messages.single.text, 'other');
+      expect(business.messages, isEmpty);
+      final fresh = business.thread;
+      expect(fresh, startsWith('rig:'));
       expect(business.draft, isEmpty);
       business.draft = 'second draft';
       await business.selectRole('a');
       expect(business.draft, 'home draft');
-      await business.selectRole('a', thread: 'other');
+      await business.selectRole('a', thread: fresh);
       expect(business.draft, 'second draft');
+      await business.selectRole('a', thread: 'other');
+      expect(business.messages.single.text, 'other');
       await business.send('hey');
-      expect(requests('send').single.arguments['thread'], 'other');
+      expect(
+        requests('fixtureGenerate').single.arguments.containsKey('thread'),
+        isFalse,
+      );
       await business.clear();
       expect(requests('clear').single.arguments, {
         'scope': 'owner:1',
@@ -488,16 +627,12 @@ void main() {
     () async {
       state['capabilities'] = ['threads', 'newThread'];
       await business.refresh();
-      native['newThread'] = (_) => '';
       await expectLater(
-        business.newThread('a'),
+        business.newThread('missing'),
         throwsA(isA<PlatformException>()),
       );
-      final creation = Completer<String>();
-      native['newThread'] = (_) => creation.future;
       final pending = business.newThread('a');
       await business.selectRole('b');
-      creation.complete('stale');
       expect(await pending, isFalse);
       expect(business.roleId, 'b');
       expect(business.thread, isNull);

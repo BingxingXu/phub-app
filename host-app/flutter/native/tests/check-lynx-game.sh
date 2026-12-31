@@ -16,9 +16,12 @@ base="$app/Contents"
 mkdir -p "$base/MacOS" "$base/Helpers" "$base/Frameworks"
 cp -R "$host/Helpers/PHub Lynx.app/Contents/Resources" "$base/"
 cp "$work/js/dist/main.lynx.bundle" "$base/Resources/test.bundle"
-cp "$host/Helpers/PHubRig" "$base/Helpers/"
 cp "$host/Helpers/PHub Lynx.app/Contents/Frameworks/libLynx.dylib" "$base/Frameworks/"
-cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib "$base/Frameworks/"
+cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib \
+  "$host/Frameworks/"{libPHubRig,libPHubLlama}.dylib "$base/Frameworks/"
+for library in "$host/Frameworks/"libmtmd*.dylib; do
+  if [[ -f "$library" ]]; then cp "$library" "$base/Frameworks/"; fi
+done
 cp -c "$host/Resources/rig-qw08.gguf" "$base/Resources/" ||
   cp "$host/Resources/rig-qw08.gguf" "$base/Resources/"
 cp native/Info.plist "$base/"

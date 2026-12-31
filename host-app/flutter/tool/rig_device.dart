@@ -8,12 +8,10 @@ import 'package:window_manager/window_manager.dart' as wm;
 import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:phub_desktop/host/services/rig_bridge.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!Platform.isMacOS) return;
-  await installRigBridge(onTestStage: (stage) => debugPrint('Rig: $stage'));
   final start = Completer<void>();
   runApp(
     MaterialApp(

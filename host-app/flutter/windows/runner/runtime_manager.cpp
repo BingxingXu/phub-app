@@ -17,6 +17,11 @@
 #include "runtime_pins.h"
 #ifdef PHUB_GODOT_BRIDGE
 #include "../helpers/godot_status.h"
+#include "../../../native/rig-runtime/rig.h"
+#ifdef PHUB_GODOT_PILOT
+#include "../helpers/godot_pilot.h"
+#include "../helpers/godot_tasks.h"
+#endif
 #endif
 
 namespace phub {
@@ -57,6 +62,7 @@ const std::vector<Package> catalog = [] {
     const auto folder = L"godot\\" + std::wstring(id.begin(),id.end());
     apps.push_back({game.id, game.title, "Godot 小游戏", "godot", L"godot\\PHubGodot.exe",
       PHUB_GODOT_PIN, {{folder + L"\\game.pck", game.digest}, {L"godot\\PhubGame.gd", PHUB_GODOT_BRIDGE_PIN},
+      {L"godot\\PhubRig.gdextension", PHUB_GODOT_EXTENSION_PIN}, {L"godot\\phub_rig_runtime.dll", PHUB_GODOT_DLL_PIN},
       {folder + L"\\override.cfg", game.configDigest}}, Channel::scene});
   }
   for (const auto& profile : packages::companionProfiles)
@@ -167,10 +173,16 @@ BOOL CALLBACK FindWindowForPid(HWND hwnd, LPARAM data) {
 }
 
 // No inherited session credentials, proxy overrides or loader search paths.
-std::wstring Environment(HANDLE writer, HANDLE reader, HANDLE transfer, HANDLE service, HANDLE update, HANDLE progress, HANDLE studio) {
+std::wstring Environment(HANDLE writer, HANDLE reader, HANDLE transfer, HANDLE service, HANDLE update, HANDLE progress, HANDLE studio,
+                         HANDLE gameRead, HANDLE gameWrite) {
   std::wstring block;
-  for (const auto* name : {L"APPDATA", L"LOCALAPPDATA", L"PHUB_OWNER_PIPE", L"PHUB_PROGRESS", L"PHUB_READY", L"PHUB_SERVICE", L"PHUB_STUDIO", L"PHUB_UPDATE", L"PHUB_VIDEO", L"ProgramData", L"SystemRoot",
+  for (const auto* name : {L"APPDATA", L"LOCALAPPDATA", L"PHUB_GODOT_READ", L"PHUB_GODOT_WRITE", L"PHUB_OWNER_PIPE", L"PHUB_PROGRESS", L"PHUB_READY", L"PHUB_SERVICE", L"PHUB_STUDIO", L"PHUB_UPDATE", L"PHUB_VIDEO", L"ProgramData", L"SystemRoot",
                             L"TEMP", L"TMP", L"USERPROFILE", L"WINDIR"}) {
+    if (wcscmp(name,L"PHUB_GODOT_READ")==0 || wcscmp(name,L"PHUB_GODOT_WRITE")==0) {
+      HANDLE endpoint=wcscmp(name,L"PHUB_GODOT_READ")==0 ? gameRead : gameWrite;
+      if (endpoint) block.append(name).append(L"=").append(std::to_wstring(reinterpret_cast<uintptr_t>(endpoint))).push_back(0);
+      continue;
+    }
     if (wcscmp(name, L"PHUB_OWNER_PIPE") == 0) {
       if (reader) block.append(L"PHUB_OWNER_PIPE=").append(std::to_wstring(reinterpret_cast<uintptr_t>(reader))).push_back(0);
       continue;
@@ -221,34 +233,46 @@ struct RuntimeManager::Task {
   phub::ProgressSlot progressSlot;
   std::string progress, visitHandle;
 #ifdef PHUB_GODOT_BRIDGE
-  Handle commands;
+  // The Rust session borrows these handles. Destroy it before closing either
+  // endpoint, including startup failure and account-switch unwinding.
+  Handle fromGame, toGame;
+  std::unique_ptr<void,decltype(&phub_godot_free)> transport{nullptr,phub_godot_free};
   GodotStatus orbit;
-  std::string partial;
+#ifdef PHUB_GODOT_PILOT
+  std::unique_ptr<GodotPilot> pilot;
+  std::shared_ptr<GodotTasks> sceneTasks;
+#endif
+  bool SendScene(const std::string& command) {
+    return command.empty() || phub_godot_write(transport.get(),
+        reinterpret_cast<const uint8_t*>(command.data()),command.size())==0;
+  }
   bool DrainScene() {
-    // Bound per-tick work. Each reply is smaller than a command and at
-    // most 32 requests can remain active for this offline page.
-    for (int pass=0;pass<8;++pass) {
-      DWORD available=0,count=0;
-      if (!PeekNamedPipe(signal.value,nullptr,0,nullptr,&available,nullptr)) return false;
-      if (!available) break;
-      char block[4096];
-      if (!ReadFile(signal.value,block,std::min<DWORD>(available,sizeof(block)),&count,nullptr) || !count)
-        return false;
-      partial.append(block,count);
-      size_t end=0;
-      while ((end=partial.find('\n'))!=partial.npos) {
-        auto line=partial.substr(0,end);
-        partial.erase(0,end+1);
-        if (!line.empty() && line.back()=='\r') line.pop_back();
-        auto reply=orbit.Line(line);
-        if (reply.empty()) continue;
-        DWORD written=0;
-        if (!WriteFile(commands.value,reply.data(),static_cast<DWORD>(reply.size()),&written,nullptr) ||
-            written!=reply.size()) return false;
-      }
-      if (partial.size()>65536) return false;
+#ifdef PHUB_GODOT_PILOT
+    while (!sceneTasks->outgoing.empty()) {
+      if (!SendScene(sceneTasks->outgoing.front())) return false;
+      sceneTasks->outgoing.pop_front();
     }
+#endif
+    // Bound UI-thread dispatch. Rust owns buffering, partial frames and I/O.
+    std::array<uint8_t,65536> packet;
+    for (int count=0;count<32;++count) {
+      const auto size=phub_godot_read(transport.get(),packet.data(),packet.size());
+      if (size<0 || static_cast<size_t>(size)>packet.size()) return false;
+      if (!size) break;
+      const std::string line(reinterpret_cast<const char*>(packet.data()),static_cast<size_t>(size));
+#ifdef PHUB_GODOT_PILOT
+      if (line.compare(0,9,"PHUB_RIG ")==0) {
+        if (!sceneTasks->Receive(line)) return false;
+      } else if (!SendScene(pilot->Line(orbit,line))) return false;
+#else
+      if (!SendScene(orbit.Line(line))) return false;
+#endif
+    }
+#ifdef PHUB_GODOT_PILOT
+    return SendScene(pilot->Tick(WindowHandle(),orbit));
+#else
     return true;
+#endif
   }
 #endif
 
@@ -285,6 +309,10 @@ struct RuntimeManager::Task {
     if (channel == Channel::frames || channel == Channel::web || channel == Channel::storage || channel == Channel::media || channel == Channel::owner || channel == Channel::session) args += L" --app=" + package;
     if (channel == Channel::scene) {
 #ifdef PHUB_GODOT_BRIDGE
+#ifdef PHUB_GODOT_PILOT
+      pilot=std::make_unique<GodotPilot>(owner,id,app.title);
+      sceneTasks=std::make_shared<GodotTasks>();
+#endif
       const auto script = working + L"\\PhubGame.gd";
       working += L"\\" + package;
       args += L" --main-pack \"" + working + L"\\game.pck\" --script \"" + script +
@@ -295,24 +323,24 @@ struct RuntimeManager::Task {
     }
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(STARTUPINFOW);
-    Handle writer, reader, service;
+    Handle writer, reader, service, gameRead, gameWrite;
     HANDLE inherited = nullptr, videoMap = nullptr;
     std::vector<unsigned char> attributes;
     DWORD flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
 #ifdef PHUB_GODOT_BRIDGE
-    Handle gameRead, gameWrite;
     if (channel == Channel::scene) {
+      // Only these two private endpoints reach the child. The engine's
+      // stdout and stderr never enter the extension protocol.
       DWORD mode=PIPE_NOWAIT;
-      if (!CreatePipe(&gameRead.value,&commands.value,nullptr,65536) ||
-          !CreatePipe(&signal.value,&gameWrite.value,nullptr,65536) ||
-          !SetNamedPipeHandleState(gameRead.value,&mode,nullptr,nullptr) ||
-          !SetNamedPipeHandleState(commands.value,&mode,nullptr,nullptr) ||
+      if (!CreatePipe(&gameRead.value,&toGame.value,nullptr,65536) ||
+          !CreatePipe(&fromGame.value,&gameWrite.value,nullptr,65536) ||
+          !SetNamedPipeHandleState(toGame.value,&mode,nullptr,nullptr) ||
+          !SetNamedPipeHandleState(gameWrite.value,&mode,nullptr,nullptr) ||
           !SetHandleInformation(gameRead.value,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT) ||
           !SetHandleInformation(gameWrite.value,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)) return false;
-      startup.StartupInfo.dwFlags|=STARTF_USESTDHANDLES;
-      startup.StartupInfo.hStdInput=gameRead.value;
-      startup.StartupInfo.hStdOutput=gameWrite.value;
-      startup.StartupInfo.hStdError=gameWrite.value;
+      transport.reset(phub_godot_open(reinterpret_cast<uintptr_t>(fromGame.value),
+                                     reinterpret_cast<uintptr_t>(toGame.value)));
+      if (!transport) return false;
       inherited=gameRead.value;
     }
 #endif
@@ -379,7 +407,7 @@ struct RuntimeManager::Task {
       else studioMap.Reset();
     }
     if (inherited) handles[count++] = inherited;
-    if (HANDLE extra = videoMap ? videoMap : startup.StartupInfo.hStdOutput) handles[count++] = extra;
+    if (HANDLE extra = videoMap ? videoMap : gameWrite.value) handles[count++] = extra;
     if (!update.empty()) {
       if ((channel != Channel::storage && channel != Channel::owner && channel != Channel::session &&
            channel != Channel::media && channel != Channel::web) || !approval::CreateUpdate(update,script.value)) return false;
@@ -399,7 +427,8 @@ struct RuntimeManager::Task {
       startup.StartupInfo.cb = sizeof(startup);
       flags |= EXTENDED_STARTUPINFO_PRESENT;
     }
-    auto environment = Environment(writer.value, reader.value, videoMap, service.value, script.value, progressMap.value, studioMap.value);
+    auto environment = Environment(writer.value, reader.value, videoMap, service.value, script.value, progressMap.value, studioMap.value,
+                                   gameRead.value, gameWrite.value);
     PROCESS_INFORMATION child{};
     const BOOL created = CreateProcessW(path.c_str(), args.data(), nullptr, nullptr, count != 0,
         flags, environment.data(), working.c_str(), &startup.StartupInfo, &child);
@@ -431,6 +460,10 @@ struct RuntimeManager::Task {
     } else if (!TerminateJobObject(job.value, 0) && WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0) {
       return false;
     }
+#ifdef PHUB_GODOT_PILOT
+    pilot.reset();
+    sceneTasks.reset();
+#endif
     snapshot.state = "closing";
     deadline = GetTickCount64() + 4000;
     return true;
@@ -439,7 +472,7 @@ struct RuntimeManager::Task {
   bool Ready() {
     if (!WindowHandle()) return false;
 #ifdef PHUB_GODOT_BRIDGE
-    if (commands.value) return orbit.Ready();
+    if (channel==Channel::scene) return transport && orbit.Ready();
 #endif
     if (!signal.value) return true;
     DWORD available = 0, received = 0;
@@ -462,20 +495,30 @@ struct RuntimeManager::Task {
       resources.clear();
       signal.Reset();
 #ifdef PHUB_GODOT_BRIDGE
-      commands.Reset();
+      transport.reset();
+      fromGame.Reset();
+      toGame.Reset();
+#ifdef PHUB_GODOT_PILOT
+      pilot.reset();
+      sceneTasks.reset();
+#endif
       orbit=GodotStatus{};
-      partial.clear();
 #endif
       return true;
     }
 #ifdef PHUB_GODOT_BRIDGE
-    if (commands.value && !closing && !DrainScene()) {
+    if (transport && !closing && !DrainScene()) {
+#ifdef PHUB_GODOT_PILOT
+      pilot.reset();
+      sceneTasks.reset();
+#endif
+      transport.reset();
       TerminateJobObject(job.value,1);
       return false;
     }
 #endif
     if (snapshot.state == "opening" && Ready()) {
-      if (channel != Channel::scene) signal.Reset();
+      signal.Reset();
       snapshot.state = "ready";
     } else if (snapshot.state == "ready" || snapshot.state == "background") {
       const HWND hwnd = WindowHandle();
@@ -638,6 +681,10 @@ bool RuntimeManager::Control(const std::string& session, int64_t generation, boo
   for (const auto& task : tasks_) {
     if (task->snapshot.session == session && task->snapshot.generation == generation) {
       if (!task->Control(close)) return false;
+      if (close && task->agentOpen && onRigClose) {
+        onRigClose(task->snapshot.session);
+        task->agentOpen=false;
+      }
       task->snapshot.seq = ++sequence_;
       if (!close) { task->activation = task->snapshot.seq; ActivateMedia(*task); }
       if (!close && onVisit && task->snapshot.state == "ready") task->visitHandle = onVisit(owner_, task->snapshot.entry, task->progress);
@@ -683,6 +730,52 @@ bool RuntimeManager::Poll() {
   for (auto& task : tasks_) {
     studio(*task);
     const bool moved = task->Poll();
+    if (moved && !task->process.value) {
+      if (task->agentOpen && onRigClose) onRigClose(task->snapshot.session);
+      task->agentOpen=false;
+      task->studioSlot.reset();
+    }
+#ifdef PHUB_GODOT_PILOT
+    if (task->sceneTasks && task->orbit.Ready() && !task->sceneTasks->incoming.empty()) {
+      auto& queue=task->sceneTasks->incoming;
+      auto item=std::move(queue.front());
+      queue.pop_front();
+      task->agentOpen=true;
+      std::weak_ptr<GodotTasks> weak=task->sceneTasks;
+      requests.emplace_back([this,weak,item=std::move(item),hwnd=task->WindowHandle(),pid=task->pid,
+                             app=task->snapshot.entry,instance=task->snapshot.session] {
+        using Consent=GodotTasks::Consent;
+        auto page=weak.lock();
+        if (!page) return;
+        const auto foreground=[hwnd,pid] {
+          DWORD current=0;
+          return hwnd && GetWindowThreadProcessId(hwnd,&current) && current==pid &&
+                 GetForegroundWindow()==hwnd && !IsIconic(hwnd) && IsWindowVisible(hwnd);
+        };
+        if (item.raw=="authorizeAgent") {
+          if (!foreground()) return page->Respond(item.id,{{"ok",false},{"error","background"}});
+          if (page->consent==Consent::none) {
+            page->consent=Consent::asking;
+            // MessageBox pumps window messages. Do not retain the task or
+            // let a response authorize a replacement process.
+            page.reset();
+            int answer=MessageBoxW(hwnd,L"游戏可保存自己的 Skill 和文件，向模型发送任务、工具结果和所选素材，"
+                L"接收回答和图片。可能调用游戏工具、已开启的搜索及生图服务并多次扣费。关闭游戏后授权失效。",
+                L"允许此游戏在本次使用 AI 工具？",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION);
+            page=weak.lock();
+            if (!page) return;
+            page->consent=(answer==IDYES && foreground()) ? Consent::granted : Consent::denied;
+          }
+          return page->Respond(item.id,{{"ok",true},{"granted",page->consent==Consent::granted}});
+        }
+        if (page->consent!=Consent::granted || item.raw.compare(0,3,"v3:")!=0 || !onRig)
+          return page->Respond(item.id,{{"ok",false},{"error","denied"}});
+        onRig(app,instance,item.raw.substr(3),foreground(),[weak,id=item.id](std::string value) {
+          if (auto target=weak.lock()) target->Respond(id,nlohmann::json::parse(value,nullptr,false));
+        });
+      });
+    }
+#endif
     if (onPet && task->snapshot.state == "ready") {
       if (HWND window = task->WindowHandle()) {
         const auto id = reinterpret_cast<UINT_PTR>(RemovePropW(window, pet::kRequest));

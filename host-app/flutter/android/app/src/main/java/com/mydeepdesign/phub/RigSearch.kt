@@ -19,6 +19,8 @@ internal class RigSearch(context: Context, private val owner: String) {
             it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
     }?.let { if (it.pathSegments.last() == "search") it else it.newBuilder().addPathSegment("search").build() }
 
+    fun searchUrl() = if (enabled) endpoint(address)?.toString().orEmpty() else ""
+
     fun settings() = mapOf("searchAvailable" to BuildConfig.PHUB_RIG, "searchAddress" to address,
         "searchEnabled" to enabled)
 

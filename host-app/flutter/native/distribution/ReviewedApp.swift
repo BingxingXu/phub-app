@@ -336,6 +336,7 @@ struct LynxApproval: Equatable {
 final class CompanionChannel {
   struct Request: Decodable {
     let id, engine, prompt, persona, role: String
+    let permit: String?
   }
   typealias Start = (Request, @escaping (String?) -> Void) -> (() -> Void)?
   private var pending: String?
@@ -358,7 +359,7 @@ final class CompanionChannel {
     guard let request = try? JSONDecoder().decode(Request.self, from: data),
           UUID(uuidString: request.id) != nil, pending == nil,
           ["cloud", "custom", "apple"].contains(request.engine),
-          (1...2000).contains(request.prompt.utf16.count), request.persona.utf16.count <= 2000,
+          (1...2000).contains(request.prompt.utf16.count), request.persona.unicodeScalars.count <= 16200,
           (1...256).contains(request.role.utf8.count) else { return }
     pending = request.id
     let finish: (String?) -> Void = { [weak self] text in

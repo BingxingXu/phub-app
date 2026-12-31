@@ -7,7 +7,7 @@ import org.junit.Test
 class AgentContextBridgeTest {
     private var now = 0L
     private val turns = mutableListOf<AgentContextTurn>()
-    private val page = HostAgentContext(AgentConfig(description = "游戏"), "guest", { "guest" }, { now }).apply {
+    private val page = fixturePage(AgentConfig(description = "游戏"), "guest", { "guest" }, { now }).apply {
         setForeground(true)
         setRole("buddy")
         bind({ turns.add(it) }, {})

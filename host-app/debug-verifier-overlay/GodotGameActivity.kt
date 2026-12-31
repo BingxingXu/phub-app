@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.view.View
 import android.view.WindowManager.LayoutParams
@@ -62,9 +63,23 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
     }
     internal val gameKey get() = download?.appId ?: "godot-$game"
     internal val owner by lazy { requireNotNull(launch.getString("owner")) }
-    internal val inference by lazy {
-        GameInference(requireNotNull(endpoint), launch.getString("model"))
+    internal lateinit var inference: RigGamePipe
+        private set
+
+    internal fun watchAccount(changed: () -> Unit) {
+        runCatching {
+            requireNotNull(endpoint).send(Message.obtain(null, WATCH_ACCOUNT).apply {
+                replyTo = Messenger(Handler(mainLooper) {
+                    if (it.what == ACCOUNT_CHANGED && it.sendingUid == Process.myUid()) {
+                        rigBridge?.close()
+                        changed()
+                    }
+                    true
+                })
+            })
+        }.onFailure { changed() }
     }
+
     private var gameSurface: View? = null
     private var directory: File? = null
     private var fragment: GodotFragment? = null
@@ -85,6 +100,7 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
             snapshot = null
             agentBridge?.close()
             agentBridge = null
+            gameSurface?.removeCallbacks(drainRig)
             bridge?.stopWindowUpdates()
             gameSurface = null
             bridge = null
@@ -152,10 +168,20 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
                 val host = requireNotNull(msg.replyTo)
                 host.binder.linkToDeath(died, 0)
                 endpoint = host
-                launch = msg.data.unpack()
-                if (download == null) require(game in godotGames(this))
-                download?.let {
-                    requestedOrientation = if (it.spec.deviceOrientation == "landscape")
+                val socket = msg.data.getParcelable<ParcelFileDescriptor>("rigPipe")
+                try {
+                    launch = msg.data.unpack()
+                    val model = launch.getString("model")
+                    check((socket != null) == (model != null || gameSelection.engine != "local"))
+                    inference = RigGamePipe.client(socket, model)
+                } catch (failure: Throwable) {
+                    socket?.close()
+                    throw failure
+                }
+                // Bundled previews may declare the same orientation as a market package.
+                val orientation = download?.spec?.deviceOrientation ?: godotListing(game).deviceOrientation
+                orientation?.let {
+                    requestedOrientation = if (it == "landscape")
                         android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 }
@@ -199,6 +225,8 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
         if (presented) report(GODOT_READY)
     }
 
+    private var descriptor: File? = null
+
     override fun getFilesDir(): File = directory ?: super.getFilesDir()
 
     internal fun prepare() {
@@ -219,12 +247,21 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
         val temp = File(root, "game.tmp")
         if (pack != null) temp.writeBytes(pack) else assets.open("godot/$game.pck").use { input -> temp.outputStream().use { input.copyTo(it) } }
         check(temp.renameTo(File(root, "game.pck")))
+        // With --main-pack the Android filesystem backend can open the same
+        // absolute app-private paths as the PCK. Never resolve from res:// or
+        // use a relative library name next to a writable save.
+        val library = File(applicationInfo.nativeLibraryDir, "libphub_rig_runtime.so")
+        val config = assets.open("phub-rig.gdextension").bufferedReader().use { it.readText() }
+        descriptor = File.createTempFile("host-", ".gdextension", root).apply {
+            writeText(config.replace("libphub_rig_runtime.so", library.absolutePath))
+        }
+        if (BuildConfig.DEBUG && packageName.endsWith(".minigametest")) probe.delete()
     }
 
     internal fun mount(frame: FrameLayout, ready: () -> Unit, snapshot: (JSONObject) -> Unit) {
         // Install the page bridge before the engine can run its Autoload _ready callbacks.
         agentBridge = GodotAgentBridge(requireNotNull(agentContext))
-        agentContext?.installPull { id -> bridge?.send("agentContextPullV1", id) }
+        agentContext?.installPull { id -> send("agentContextPullV1", id) }
         this.ready = ready
         this.snapshot = snapshot
         val surface = FragmentContainerView(this).apply { id = View.generateViewId() }
@@ -244,43 +281,126 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
     override fun onGodotMainLoopStarted() = runOnUiThread {
         fragment?.godot?.enableImmersiveMode(true, true)
         gameSystemBars(window.decorView)
+        gameSurface?.postOnAnimation(drainRig)
         ready?.invoke()
     }
     override fun onGodotForceQuit(instance: Godot) = runOnUiThread { finish() }
     override fun onGodotRestartRequested(instance: Godot) = runOnUiThread { setResult(RESULT_OK); finish() }
     override fun onNewGodotInstanceRequested(args: Array<String>): Int = -1
 
+    // Debug evidence contains only fixed event names, never a page payload or a model reply.
+    private val probe by lazy { File(cacheDir, "rig-engine-" + Process.myPid()) }
+    private val observed = mutableSetOf<String>()
+    private fun markExtension(event: String) {
+        if (BuildConfig.DEBUG && packageName.endsWith(".minigametest") && observed.add(event)) {
+            probe.writeText(observed.joinToString("\n"))
+        }
+    }
+
+    // The extension owns the event queue. Limit UI work per frame even under a noisy publisher.
+    private val drainRig = object : Runnable {
+        override fun run() {
+            val plugin = bridge ?: return
+            val surface = gameSurface ?: return
+            if (isDestroyed || isFinishing) return
+            for (index in 0 until 64) {
+                val packet = inference.poll()?.decodeToString() ?: break
+                when {
+                    packet.startsWith("PHUB_PUBLISH ") ->
+                        receivePublicState(packet.removePrefix("PHUB_PUBLISH "))
+                    packet.startsWith("PHUB_AGENT ") ->
+                        receiveContext(packet.removePrefix("PHUB_AGENT "))
+                    packet.startsWith("PHUB_RIG ") -> receiveRig(packet.removePrefix("PHUB_RIG "))
+                    packet == "PHUB_ENGINE $GODOT_VERSION" -> markExtension(GODOT_VERSION)
+                }
+            }
+            if (bridge === plugin) surface.postOnAnimation(this)
+        }
+    }
+
+    // Only PhubRig receives gameplay commands and agent replies. The Android singleton
+    // sends window and image-studio events separately.
+    private fun command(frame: ByteArray) {
+        if (bridge != null && !inference.command(frame)) finish()
+    }
+
+    private fun send(type: String, version: Long = 0, id: String = "") {
+        command(JSONObject().put("type", type).put("seq", version).put("id", id).toString().toByteArray())
+    }
+
     private fun syncVisibility() {
-        if (connected) bridge?.send(if (visible) "resume" else "pause")
+        if (connected) send(if (visible) "resume" else "pause")
+    }
+
+    private fun connect() {
+        if (!connected) {
+            connected = true
+            syncVisibility()
+        }
     }
 
     internal fun applyAction(version: Long, id: String): Boolean {
-        val current = bridge ?: return false
-        if (!connected || visible || !turn.consume(version, id)) return false
-        current.send("act", version, id)
+        if (bridge == null) return false
+        val active = connected && !visible && canHelp() && !isDestroyed &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        if (!turn.consume(version, id, active)) return false
+        send("act", version, id)
         return true
     }
 
+    private fun receiveRig(packet: String) {
+        val page = bridge ?: return
+        if (!authorized) return
+        val request = runCatching { JSONObject(packet) }.getOrNull() ?: return
+        val id = request.opt("id") as? String ?: return
+        val raw = request.opt("raw") as? String ?: return
+        val client = rigBridge ?: RigAgentBridge(this, gameKey).also { rigBridge = it }
+        client.request(raw) { value ->
+            if (bridge !== page) return@request
+            val response = JSONObject().put("type", "rig_v3").put("id", id)
+            val bytes = response.put("result", JSONObject(value)).toString().toByteArray()
+            // The command queue reserves one byte for the frame delimiter.
+            command(if (bytes.size < 65536) bytes else
+                response.put("result", rigTaskError("too_large")).toString().toByteArray())
+        }
+    }
+
+    private fun receivePublicState(raw: String) {
+        if (snapshot == null || raw.length > 16384) return
+        val state = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        if (!turn.accept(state)) return
+        connect()
+        snapshot?.invoke(state)
+        if (BuildConfig.DEBUG) {
+            markExtension("publish")
+            if (game == "rig-test" && state.opt("rigProof") == "task_denied") markExtension("task_denied")
+            if (game == "rig-test" && state.opt("rigProof") == "move_left") markExtension("move_left")
+        }
+    }
+
+    private fun receiveContext(raw: String) {
+        val agent = agentBridge ?: return
+        connect()
+        val receipt = agent.handle(raw) ?: return
+        command(receipt.toString().toByteArray())
+        if (BuildConfig.DEBUG && receipt.opt("status") == "ok") markExtension("agent")
+    }
+
     inner class GamePlugin(engine: Godot) : GodotPlugin(engine) {
-        private val agent = agentBridge
         override fun getPluginName() = "PhubGame"
+        override fun getPluginGDExtensionLibrariesPaths() = setOf(requireNotNull(descriptor).absolutePath)
         // Register versioned capability markers as signals so Godot 4.4 Android scripts
         // can detect dynamically registered JNI methods without relying on has_method.
         override fun getPluginSignals() = buildSet {
             add(SignalInfo("host_event", String::class.java))
-            add(SignalInfo("agent_context_v1"))
-            add(SignalInfo("public_state_v2"))
-            add(SignalInfo("recent_progress_v1"))
-            add(SignalInfo("public_actions_v1"))
             add(SignalInfo("image_studio_v1"))
             add(SignalInfo("rig_v1"))
-            add(SignalInfo("rig_v3"))
             add(SignalInfo("window_info_v1"))
             add(SignalInfo("companion_areas_v1"))
             if (BuildConfig.DEBUG) add(SignalInfo("agent_context_pull_v1_ready"))
         }
-        fun send(type: String, version: Long = 0, id: String = "") {
-            emitSignal("host_event", JSONObject().put("type",type).put("seq",version).put("id",id).toString())
+        private fun studioStatus(type: String, id: String) {
+            emitSignal("host_event", JSONObject().put("type", type).put("seq", 0).put("id", id).toString())
         }
 
         // Only games that opt in receive geometry. Rects are relative to the
@@ -369,15 +489,6 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
                 .put("safe",relative(safe)).put("companion",relative(playerRect)).toString())
         }
 
-        @UsedByGodot fun rig_request(requestId: String, raw: String) {
-            runOnUiThread {
-                if(bridge !== this || !authorized || requestId.length>64)return@runOnUiThread
-                val engine=rigBridge ?: RigAgentBridge(this@GodotGameActivity,gameKey).also { rigBridge=it }
-                engine.request(raw){ value ->
-                    if(bridge===this)emitSignal("host_event",JSONObject().put("type","rig_v3").put("id",requestId).put("reply",value).toString())
-                }
-            }
-        }
         @UsedByGodot fun rig(raw: String) {
             runOnUiThread {
                 if (bridge !== this || !authorized) return@runOnUiThread
@@ -385,9 +496,9 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
                     val status = if (raw == "authorize") {
                         if (ok) "granted" else "denied"
                     } else if (ok) "completed" else "cancelled"
-                    if (bridge === this) send("rig_v1", id = status)
+                    if (bridge === this) studioStatus("rig_v1", status)
                 }
-                if (!started) send("rig_v1", id = "unavailable")
+                if (!started) studioStatus("rig_v1", "unavailable")
             }
         }
 
@@ -395,41 +506,24 @@ class GodotGameActivity : MiniGameActivity(), GodotHost {
             runOnUiThread {
                 if (bridge !== this || !authorized) return@runOnUiThread
                 val started = studio.open(raw, gameTitle, { completed ->
-                    if (bridge === this) send("image_studio_v1", id = if (completed) "completed" else "cancelled")
+                    if (bridge === this) studioStatus("image_studio_v1", if (completed) "completed" else "cancelled")
                 })
-                if (!started) send("image_studio_v1", id = "unavailable")
-            }
-        }
-
-        @UsedByGodot fun publish(raw: String) {
-            if (raw.length > 16384) return
-            val state = runCatching { JSONObject(raw) }.getOrNull() ?: return
-            runOnUiThread {
-                if (bridge !== this || snapshot == null || !turn.accept(state)) return@runOnUiThread
-                if (!connected) { connected = true; syncVisibility() }
-                snapshot?.invoke(state)
-            }
-        }
-
-        @UsedByGodot fun agent_context_pull_v1(): Boolean = BuildConfig.DEBUG
-
-        @UsedByGodot fun agent_context(raw: String) {
-            runOnUiThread {
-                if (bridge !== this || agent == null) return@runOnUiThread
-                if (!connected) { connected = true; syncVisibility() }
-                val receipt = agent.handle(raw) ?: return@runOnUiThread
-                emitSignal("host_event", receipt.toString())
+                if (!started) studioStatus("image_studio_v1", "unavailable")
             }
         }
     }
 
     override fun onDestroy() {
         rigBridge?.close()
+        gameSurface?.removeCallbacks(drainRig)
+        if (::inference.isInitialized) inference.close()
+        if (BuildConfig.DEBUG && packageName.endsWith(".minigametest")) probe.delete()
         // Leave user saves intact. The verified download cache owns the persistent pack.
         main.removeCallbacksAndMessages(null)
         endpoint?.let { runCatching { it.binder.unlinkToDeath(died, 0) } }
         if (bound) unbindService(connection)
         endpoint = null
+        descriptor?.delete()
         directory?.let { File(it, "game.pck").delete() }
         super.onDestroy()
         // Only this private process owns the engine. Never terminate the host.

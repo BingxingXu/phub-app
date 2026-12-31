@@ -11,14 +11,7 @@ internal data class ChatRequest(
     val prompt: String, val scenario: String, val messages: List<HostChatMessagePayload>,
     val experiences: List<String>, val call: HostChatCall?, val delta: ((String) -> Unit)?,
     val image: (() -> Bitmap)? = null,
-    val gameTask: PromptTask? = null,
-    val choiceCount: Int = 0,
-) {
-    init {
-        // Counts come from validated actions expanded by RigSeatChoices, never from prompt text.
-        require(choiceCount == 0 || (gameTask == PromptTask.DECISION && choiceCount in 1..128))
-    }
-}
+)
 
 internal fun interface ChatModelProvider {
     fun generate(request: ChatRequest): String
@@ -125,16 +118,9 @@ internal object LocalEngine {
             }
             val policy = LocalReplyPolicy.forRequest(request)
             val mini = file.nameWithoutExtension == LocalFiles.miniCPM.name
-            val qwenGame = request.gameTask != null && file.nameWithoutExtension == LocalFiles.qwen.name
-            val count = try {
-                generate(file.path.toByteArray(), format(request, policy, mini).toByteArray(), rgb, w, h,
-                    projector, sink, minOf(limit, policy.limit), policy.precise || onToken != null, policy == LocalReplyPolicy.CHAT,
-                    mini, qwenGame, LocalFiles.models.any { it.isCompanion && it.name == file.nameWithoutExtension },
-                    request.choiceCount)
-            } catch (failure: Exception) {
-                if (request.gameTask != null && failure.message == "Context exceeded") throw localPromptOverflow()
-                throw failure
-            }
+            val count = generate(file.path.toByteArray(), format(request, policy, mini).toByteArray(), rgb, w, h,
+                projector, sink, minOf(limit, policy.limit), policy.precise || onToken != null, policy == LocalReplyPolicy.CHAT,
+                mini, false, LocalFiles.models.any { it.isCompanion && it.name == file.nameWithoutExtension }, 0)
             if (request.call?.isCancelled == true) throw HostChatCancelledException()
             sink.finish()
             tokens(count)

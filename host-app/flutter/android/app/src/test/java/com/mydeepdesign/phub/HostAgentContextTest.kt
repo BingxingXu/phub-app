@@ -10,7 +10,7 @@ class HostAgentContextTest {
         var owner = account
         var cancelled = 0
         val calls = mutableListOf<AgentContextTurn>()
-        val context = HostAgentContext(AgentConfig(description = "static", rules = "rule"),
+        val context = fixturePage(AgentConfig(description = "static", rules = "rule"),
             agentPageOwner(account, local), { agentPageOwner(owner, local) }, { now })
         init {
             context.bind({ calls += it }, { cancelled++ })
@@ -56,7 +56,7 @@ class HostAgentContextTest {
                 val hp = 100 - second
                 if (second % period == 0) page.context.replace(JSONObject().put("生命", hp))
                 val frame = page.context.freeze("还剩多少生命？")
-                val prompt = HostPromptComposer.compose(PromptRole("小雨", "队友", null), PromptTask.CHAT, frame)
+                val prompt = HostPromptComposer.compose(PromptRole("小雨", "队友", null), frame)
                 prompt.context!!.getJSONObject("snapshot").getInt("生命") != hp
             }
             assertTrue(page.calls.isEmpty())
@@ -175,6 +175,28 @@ class HostAgentContextTest {
         assertTrue(page.finish())
         assertEquals(1, page.calls.size)
         assertEquals(AgentEventStatus.ACCEPTED, page.emit("third"))
+    }
+
+    @Test fun expiredReplacedAndRevokedTurnsCannotDeliverOrConsumeAnotherTicket() {
+        val page = Page()
+        assertEquals(AgentEventStatus.ACCEPTED, page.emit("old"))
+        page.now = page.calls.single().deadlineMs
+        assertFalse(page.finish())
+        val first = page.context.beginDecision(1000, true)
+        assertEquals("accepted", first.status)
+        assertEquals(AgentEventStatus.BUSY, page.emit("busy"))
+        page.now = first.deadlineMs
+        val next = page.context.beginDecision(1000, true)
+        assertTrue(next.ticket > first.ticket)
+        assertFalse(page.context.finishDecision(first.ticket, true))
+        assertFalse(page.context.finishDecision(next.ticket, false))
+        assertFalse(page.context.finishDecision(next.ticket, true))
+        val revoked = page.context.beginDecision(1000, true)
+        page.context.cancelDecision()
+        assertFalse(page.context.finishDecision(revoked.ticket, true))
+        val fresh = page.context.beginDecision(1000, true)
+        assertTrue(page.context.finishDecision(fresh.ticket, true))
+        assertFalse(page.context.finishDecision(fresh.ticket, true))
     }
 
     @Test fun closedAndHiddenPagesDoNotRequeueOrAcceptLateReplies() {

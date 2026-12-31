@@ -34,8 +34,8 @@ class Boundary(unittest.TestCase):
         production = set(sources())
         for name in ('native/phaser-runtime/js/host.js', 'native/phaser-runtime/src/runtime.c',
                      'native/phaser-runtime/src/android_gl.rs', 'native/service-runtime/quickjs-jni.c',
-                     'native/service-runtime/video/service.js', 'flutter/ios/GodotWeb/launch.js',
-                     'flutter/ios/GodotWeb/index.html', 'flutter/android/app/src/main/assets/video-hooks/brightness.js'):
+                     'native/service-runtime/video/service.js', 'flutter/ios/GodotNative/Runtime.mm',
+                     'flutter/ios/GodotNative/Instance.h', 'flutter/android/app/src/main/assets/video-hooks/brightness.js'):
             self.assertIn(HOST/name, production, name)
             self.assertTrue(violations(name, 'if (app === "bililite") return'))
         self.assertNotIn(HOST/'native/phaser-runtime/tests/host.js', production)
@@ -69,7 +69,7 @@ class Boundary(unittest.TestCase):
 
     def test_godot_bootstraps_use_the_project_scene(self):
         production = set(sources())
-        for name in ("flutter/ios/GodotWeb/Orbit.gd", "flutter/native/godot/PhubGame.gd"):
+        for name in ("flutter/ios/GodotNative/Orbit.gd", "flutter/native/godot/PhubGame.gd"):
             self.assertIn(HOST/name, production)
             self.assertTrue(violations(name,'change_scene_to_file("res://main.tscn")'))
             self.assertFalse(violations(name,'ProjectSettings.get_setting("application/run/main_scene")'))

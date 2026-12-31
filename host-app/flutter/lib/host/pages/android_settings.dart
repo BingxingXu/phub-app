@@ -36,17 +36,24 @@ Future<void> openAndroidSettings(
   String page,
 ) async {
   if (!_titles.containsKey(page)) throw ArgumentError.value(page);
-  await pushProfilePage<void>(context, page, (_) => _SettingsPage(b, page));
+  final origin = ModalRoute.of(context)?.settings.name;
+  await pushProfilePage<void>(
+    context,
+    page,
+    (_) => _SettingsPage(b, page, origin: origin),
+  );
 }
 
 class _SettingsPage extends StatefulWidget {
   const _SettingsPage(
     this.business,
     this.page, {
+    this.origin,
     this.videoId,
     this.cloudVoice = false,
   });
   final bool cloudVoice;
+  final String? origin;
   final String? videoId;
   final Business business;
   final String page;
@@ -74,6 +81,7 @@ class _SettingsState extends State<_SettingsPage> {
   Completer<void>? _videoRefresh;
   bool _videoDetailOpen = false;
   Timer? poll;
+  AppLifecycleListener? companionLifecycle;
   bool tinyBusy = false;
   String? tinyResult;
   Future<void> tinyAction(String language, bool test) async {
@@ -195,6 +203,13 @@ class _SettingsState extends State<_SettingsPage> {
   void initState() {
     super.initState();
     scope = b.scope;
+    if (page == 'profile.lexicon' && b.supports('gameCompanion')) {
+      companionLifecycle = AppLifecycleListener(
+        onResume: () {
+          if (mounted && ModalRoute.of(context)?.isCurrent == true) run('read');
+        },
+      );
+    }
     if (page == 'profile.asr' && !b.supports('profile.videos')) {
       data = {'prepSupported': false};
     } else {
@@ -204,6 +219,7 @@ class _SettingsState extends State<_SettingsPage> {
 
   @override
   void dispose() {
+    companionLifecycle?.dispose();
     poll?.cancel();
     if (playingCustom && b.scope == scope) b.playback.stop();
     if (page == 'profile.voice' && b.scope == scope) unawaited(_stopVoice());
@@ -710,23 +726,73 @@ class _SettingsState extends State<_SettingsPage> {
     ),
   ];
 
-  List<Widget> lexicon() => [
-    if (b.supports('gameCompanion') && b.roles.isNotEmpty)
-      group(context.tr('游戏陪玩'), [
-        for (final app
-            in data.containsKey('companionApps')
-                ? rows('companionApps')
-                : <Map>[
-                    {'roleId': data['companionRole']},
-                  ])
+  Widget companionSettings() {
+    final allowed = data['companionAllowed'] as bool?;
+    final roleIds = data['companionRoleIds'] as List?;
+    final roles = b.roles
+        .where((r) => roleIds == null || roleIds.contains(r.id))
+        .toList();
+    final engine = switch (b.engine) {
+      'cloud' => context.tr('PHub 云端'),
+      'custom' => context.tr('自定义 API'),
+      _ => context.tr('本地模型'),
+    };
+    final defaults = data['companionDefault'] == true;
+    final apps = <Map>[
+      if (defaults || !data.containsKey('companionApps'))
+        {
+          'roleId': data['companionRole'],
+          if (defaults) 'title': context.tr('默认陪玩角色'),
+        },
+      ...rows('companionApps'),
+    ];
+    return group(context.tr('游戏陪玩'), [
+      if (allowed != null)
+        SwitchListTile(
+          key: const ValueKey('companion-access'),
+          title: Text(context.tr('允许游戏请求陪玩和代玩')),
+          subtitle: Text(
+            context.tr('开启后仍需在游戏内确认。关闭会撤销当前陪玩和代玩授权，不影响独立多角色对局和 AI 工具。'),
+          ),
+          value: allowed,
+          onChanged: busy
+              ? null
+              : (value) => run('setCompanionAllowed', args: {'allowed': value}),
+        ),
+      if (b.supports('profile.model'))
+        ListTile(
+          title: Text(context.tr('与角色聊天共用模型')),
+          subtitle: Text(
+            [
+              engine,
+              if (b.model.isNotEmpty && b.model != engine) b.model,
+            ].join(' · '),
+          ),
+          trailing: const Icon(CupertinoIcons.chevron_forward),
+          onTap: busy
+              ? null
+              : () async {
+                  if (widget.origin == 'profile.model') {
+                    Navigator.of(context).pop();
+                    return;
+                  }
+                  await openAndroidSettings(context, b, 'profile.model');
+                  if (mounted && scope == b.scope) await run('read');
+                },
+        ),
+      if (roles.isNotEmpty)
+        for (final app in apps)
           Padding(
             padding: const EdgeInsets.all(16),
             child: DropdownButtonFormField<String>(
               icon: const Icon(CupertinoIcons.chevron_down, size: 18),
-              key: ValueKey((app['entryId'], app['roleId'])),
-              initialValue: b.roles.any((role) => role.id == app['roleId'])
+              key: ValueKey((app['entryId'], app['roleId'], message)),
+              initialValue:
+                  (defaults && app['entryId'] != null && app['roleId'] == '') ||
+                      roles.any((role) => role.id == app['roleId'])
                   ? app['roleId']
-                  : b.roles.first.id,
+                  : null,
+              hint: Text(context.tr('选择角色')),
               isExpanded: true,
               decoration: InputDecoration(
                 labelText: app['title'] as String? ?? context.tr('陪玩角色'),
@@ -734,7 +800,12 @@ class _SettingsState extends State<_SettingsPage> {
                 helperMaxLines: 3,
               ),
               items: [
-                for (final role in b.roles)
+                if (defaults && app['entryId'] != null)
+                  DropdownMenuItem(
+                    value: '',
+                    child: Text(context.tr('跟随默认角色')),
+                  ),
+                for (final role in roles)
                   DropdownMenuItem(
                     value: role.id,
                     child: Text(role.name, overflow: TextOverflow.ellipsis),
@@ -743,7 +814,7 @@ class _SettingsState extends State<_SettingsPage> {
               onChanged: busy
                   ? null
                   : (id) {
-                      if (id != null) {
+                      if (id != null && id != app['roleId']) {
                         run(
                           'selectCompanion',
                           args: {'id': id, 'entryId': ?app['entryId']},
@@ -752,7 +823,11 @@ class _SettingsState extends State<_SettingsPage> {
                     },
             ),
           ),
-      ]),
+    ]);
+  }
+
+  List<Widget> lexicon() => [
+    if (b.supports('gameCompanion')) companionSettings(),
     group(context.tr('词典设置'), [
       SwitchListTile(
         title: Text(context.tr('启用陪玩词典')),
@@ -790,8 +865,7 @@ class _SettingsState extends State<_SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final contents =
-        data.isEmpty || (page == 'profile.videos' && scope != b.scope)
+    final contents = data.isEmpty || scope != b.scope
         ? <Widget>[]
         : switch (page) {
             'profile.appearance' || 'profile.language' => preferences(),

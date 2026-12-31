@@ -1,7 +1,7 @@
 // Included by account.cpp in namespace phub::local. Use the host network
 // route, but never its API credentials, cookies or automatic authentication.
 namespace {
-std::wstring SearchPath(const std::string& url) {
+void ValidateSearchAddress(const std::string& url) {
   if (url.size() > 512 || url.compare(0,8,"https://") != 0 ||
       url.find_first_of("\\?#@") != url.npos ||
       std::any_of(url.begin(),url.end(),[](unsigned char c) { return c <= 32 || c == 127; }))
@@ -12,11 +12,6 @@ std::wstring SearchPath(const std::string& url) {
   parts.dwHostNameLength = parts.dwUrlPathLength = static_cast<DWORD>(-1);
   if (!WinHttpCrackUrl(wide.c_str(),0,0,&parts) || parts.nScheme != INTERNET_SCHEME_HTTPS ||
       !parts.dwHostNameLength || !parts.nPort) throw Failure{"invalid"};
-  std::wstring path;
-  if (parts.dwUrlPathLength) path.assign(parts.lpszUrlPath,parts.dwUrlPathLength);
-  while (!path.empty() && path.back() == L'/') path.pop_back();
-  if (path.size()<7 || path.compare(path.size()-7,7,L"/search")) path += L"/search";
-  return path;
 }
 
 struct SearchTurn {
@@ -38,7 +33,8 @@ struct SearchTurn {
       self.sent = true;
       auto query = message.at("query").get<std::string>();
       if (query.empty() || query.size()>480) return -1;
-      const auto path = SearchPath(self.config.address) + L"?q=" + Wide(EscapeCursor(query)) + L"&format=json";
+      const auto endpoint = self.config.Endpoint();
+      const auto path = Wide(endpoint.substr(endpoint.find('/', 8))) + L"?q=" + Wide(EscapeCursor(query)) + L"&format=json";
       Connection server(Wide(self.config.address),nullptr,3000);
       Internet request(WinHttpOpenRequest(server.connection.get(),L"GET",path.c_str(),nullptr,nullptr,
           nullptr,WINHTTP_FLAG_SECURE),WinHttpCloseHandle);
@@ -73,13 +69,21 @@ SearchConfig SearchConfig::Load(const std::string& owner) {
   auto doc = Json::parse(data);
   SearchConfig config{doc.at("address").get<std::string>(),doc.at("revision").get<std::string>(),
                       doc.at("enabled").get<bool>()};
-  if (config.enabled || !config.address.empty()) SearchPath(config.address);
+  if (config.enabled || !config.address.empty()) ValidateSearchAddress(config.address);
   if (config.revision.empty()) throw Failure{"invalid"};
   return config;
 }
 
+std::string SearchConfig::Endpoint() const {
+  if (!enabled) return {};
+  auto url = address;
+  while (!url.empty() && url.back() == '/') url.pop_back();
+  if (url.find('/', 8) == url.npos || url.compare(url.size() - 7, 7, "/search")) url += "/search";
+  return url;
+}
+
 bool SearchConfig::Save(const std::string& owner,const std::string& url,bool on) {
-  try { if (on || !url.empty()) SearchPath(url); }
+  try { if (on || !url.empty()) ValidateSearchAddress(url); }
   catch (Failure) { return false; }
   SearchConfig next{url,Scope(),on};
   const auto data=Json{{"address",url},{"revision",next.revision},{"enabled",on}}.dump();

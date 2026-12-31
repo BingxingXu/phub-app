@@ -11,9 +11,6 @@ internal enum class LocalReplyPolicy(val limit: Int, val precise: Boolean, val i
         private val exact = Regex("选项[：:]|只(?:说|输出|回答|返回|照抄)|选择题|计算|JSON", RegexOption.IGNORE_CASE)
         private val state = Regex("游戏状态[：: ]|当前状态[：: ]|玩家.{0,48}(?:血量|生命|陷阱|追兵|能量|安全区)")
         fun forRequest(r: ChatRequest): LocalReplyPolicy {
-            // A native game turn already carries an explicit task. Application text
-            // cannot select another instruction or replace its output contract.
-            r.gameTask?.let { return if (it == PromptTask.DECISION) PRECISE else GENERAL }
             val user = r.messages.last().content
             return when {
                 r.image != null || exact.containsMatchIn(user) || exact.containsMatchIn(r.prompt) -> PRECISE

@@ -99,8 +99,11 @@ final class MacMarket {
   // Optional demos are available only if their native runner and corresponding
   // resources were bundled together. They cannot use the market install path.
   func included(_ role: ReviewedApp.Role) -> [ReviewedApp] {
-    ReviewedApp.templates.filter { app in
-      app.role == role && files.isReadableFile(atPath: helpers
+    ReviewedApp.all.filter { app in
+      if app.engine == .Godot {
+        return role == .companion && (try? validateBundled(app.rawValue)) != nil
+      }
+      return app.marketTemplate && app.role == role && files.isReadableFile(atPath: helpers
         .appendingPathComponent("PHub Lynx.app/Contents/Resources/\(app.rawValue)/main.lynx.bundle").path)
     }
   }

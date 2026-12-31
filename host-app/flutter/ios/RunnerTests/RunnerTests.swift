@@ -109,35 +109,31 @@ final class RunnerTests: XCTestCase {
     XCTAssertTrue(try first.bindings().isEmpty)
   }
 
-  func testOnlyCurrentTurnCarriesPhoto() throws {
-    let endpoint = try HostCustomModel(address: "https://example.org/v1", model: "vision", secret: "test")
-    let photo = Data([1,2,3])
-    let history = [["role":"user","text":"old"]]
-    for request in [
-      try endpoint.request(persona:"", history:history, prompt:"看图", scene:"", image:photo),
-      try RigCloud.request(origin:URL(string:"https://example.org"), token:"test", model:"vision", role:"guide",
-                           persona:"", history:history, prompt:"看图", scene:"", image:photo)
-    ] {
-      let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String:Any])
-      let messages = try XCTUnwrap(body["messages"] as? [[String:Any]])
-      XCTAssertEqual(messages.first?["content"] as? String, "old")
-      let parts = try XCTUnwrap(messages.last?["content"] as? [[String:Any]])
-      XCTAssertEqual(parts.first?["text"] as? String, "看图")
-      XCTAssertEqual((parts.last?["image_url"] as? [String:String])?["url"], "data:image/jpeg;base64,AQID")
+  func testCompanionReplyRequiresCompleteTransportAndStream() throws {
+    let delta = #"data: {"choices":[{"delta":{"content":"第一步"}}]}"# + "\n\n"
+    func parse(_ data: String, status: Int = 200) throws -> String {
+      try BundledRig.gameReply(status: status, data: Data(data.utf8))
     }
+    XCTAssertEqual(try parse(delta + "data: [DONE]\n\n"), "第一步")
+    XCTAssertThrowsError(try parse(delta))
+    let json = #"{"choices":[{"message":{"content":"最终结果"}}]}"#
+    XCTAssertEqual(try parse(json), "最终结果")
+    XCTAssertThrowsError(try parse(json, status: 401))
+    XCTAssertThrowsError(try parse(json, status: 429))
+    XCTAssertThrowsError(try BundledRig.gameReply(status: 200, data: Data([0xFF])))
   }
 
-  func testCustomChatIsolatesEndpointAndSecret() throws {
+  func testCustomCompanionIsolatesEndpointAndSecret() throws {
     let endpoint = try HostCustomModel(address: "https://example.org/v1/", model: "example", secret: "private-key")
     XCTAssertEqual(endpoint.address, "https://example.org/v1/chat/completions")
-    let request = try endpoint.request(persona: "角色", history: [], prompt: "开始", scene: "测试")
+    let request = try endpoint.request(persona: "角色", prompt: "开始")
     XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer private-key")
     let body = try XCTUnwrap(request.httpBody)
     XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("private-key"))
     let data = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
     XCTAssertNil(data["characterId"])
-    XCTAssertEqual((data["messages"] as? [[String: String]])?.compactMap { $0["role"] }, ["system","system","user"])
-    XCTAssertThrowsError(try endpoint.request(persona: "", history: [], prompt: "/score", scene: ""))
+    XCTAssertEqual((data["messages"] as? [[String: String]])?.compactMap { $0["role"] }, ["system","user"])
+    XCTAssertThrowsError(try endpoint.request(persona: "", prompt: "/score"))
     for bad in ["http://example.org", "https://usr@example.org", "https://example.org?key", "https://example.org/#a"] {
       XCTAssertThrowsError(try HostCustomModel(address: bad, model: "model", secret: "key"))
     }
@@ -153,19 +149,17 @@ final class RunnerTests: XCTestCase {
     ])
     XCTAssertEqual(models, [["id":"three", "label":"three"]])
     let request = try RigCloud.request(origin: URL(string:"https://example.org"), token:"token",
-      model:"three", role:"role", persona:"", history:[], prompt:"hello", scene:"")
+      model:"three", role:"role", persona:"", prompt:"hello")
     let data = try XCTUnwrap(request.httpBody)
     let body = try XCTUnwrap(JSONSerialization.jsonObject(with:data) as? [String:Any])
     XCTAssertEqual(body["model"] as? String, "three")
   }
 
-  func testCloudChatBoundsHistoryAndRejectsLocalInputs() throws {
+  func testCloudCompanionOnlySendsCurrentPromptAndRejectsLocalInputs() throws {
     let origin = URL(string: "https://workbench.example")!
     func request(_ role: String, _ prompt: String, _ endpoint: URL?) throws -> URLRequest {
       try RigCloud.request(origin: endpoint, token: "test-token", model: "chat", role: role, persona: "测试",
-        history: [["role": "assistant", "text": "orphan"],
-                  ["role": "user", "text": "hello", "image": "private"],
-                  ["role": "assistant", "text": "world"]], prompt: prompt, scene: "scene")
+        prompt: prompt)
     }
     XCTAssertThrowsError(try request("local:123", "hello", origin))
     XCTAssertThrowsError(try request("role", "/score", origin))
@@ -176,7 +170,7 @@ final class RunnerTests: XCTestCase {
     let body = try XCTUnwrap(api.httpBody)
     let row = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
     let messages = try XCTUnwrap(row["messages"] as? [[String: String]])
-    XCTAssertEqual(messages.compactMap { $0["content"] }, ["测试", "本轮场景：scene", "hello", "world", "next"])
+    XCTAssertEqual(messages.compactMap { $0["content"] }, ["测试", "next"])
     XCTAssertTrue(messages.allSatisfy { $0["image"] == nil })
   }
 
@@ -297,7 +291,6 @@ final class RunnerTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: base) }
     let store = MacConversations(account: "guest", base: base)
     let local = try store.saveGuestRole(nil, name: "本地", persona: "简洁")
-    try store.append(local.id, question: "你好", answer: "角色回复")
     let business = DeviceBusiness(store: store)
     func call(_ method: String, arguments: [String: Any] = [:]) -> Any? {
       let request = FlutterMethodCall(methodName: method, arguments: arguments)
@@ -312,13 +305,12 @@ final class RunnerTests: XCTestCase {
     let chats = ["conversations", "allConversations", "chatScene", "threads", "newThread", "replayVoice"]
     var services = ["services", "serviceList", "builtInServices"]
     if ReviewedCounter.all.contains(where: { MacServiceInstallation(owner: "guest", counter: $0).available }) { services.append("scoreSession") }
-    let usingApple = initial["model"] as? String == "Apple · Rig"
-    if DeviceBusiness.supportsQwen || usingApple { services.append("profile.model") }
+    if DeviceBusiness.supportsQwen { services.append("profile.model") }
     let custom = DeviceBusiness.supportsRemote ? ["profile.api"] : []
     XCTAssertEqual(initial["capabilities"] as? [String], ["voice"] + chats + services + custom + HostPreferences.capabilities)
     XCTAssertEqual(initial["cloudReady"] as? Bool, false)
     XCTAssertEqual(initial["engine"] as? String, "local")
-    let pages = ["voice", "profile.voice", "profile.lexicon", "roles", "localRoles", "rolePhotoEdit", "rolePortrait", "role.create", "role.edit", "shareText", "devices", "bleSession", "bleProbe", "deviceList"]
+    let pages = ["voice", "profile.voice", "profile.lexicon", "roles", "localRoles", "rolePhotoEdit", "roleVoice", "rolePortrait", "role.create", "role.edit", "shareText", "devices", "sharedBle", "bleSession", "bleProbe", "deviceList"]
     let presenter = UIViewController()
     business.presenter = presenter
     let state = try XCTUnwrap(call("state") as? [String: Any])
@@ -326,7 +318,7 @@ final class RunnerTests: XCTestCase {
     if DeviceBusiness.supportsQwen || DeviceBusiness.supportsRemote { expected.append("pickChatImage") }
     if DeviceBusiness.supportsQwen {
       if HostWeight.model.file == nil { expected.append("qwenInstall") }
-      let selected = usingApple ? (HostWeight.model.file != nil ? HostWeight.model : nil) : HostWeight.selected(nil)
+      let selected = HostWeight.selected(nil)
       if let projector = selected?.vision {
         if projector.file == nil { expected.append("visionInstall") }
       }
@@ -342,33 +334,45 @@ final class RunnerTests: XCTestCase {
     XCTAssertTrue(store.preferences.voice)
     let unsupported = call("settings", arguments: ["scope": scope, "engine": "cloud"])
     XCTAssertEqual((unsupported as? FlutterError)?.code, "unauthorized")
-    let oldHistory = call("history", arguments: ["scope": "old", "role": local.id])
-    XCTAssertEqual((oldHistory as? FlutterError)?.code, "account_changed")
-    let builtin = call("history", arguments: ["scope": scope, "role": MacRole.xiaopi.id])
-    XCTAssertEqual((builtin as? [[String: String]])?.count, 0)
-    let history = call("history", arguments: ["scope": scope, "role": local.id])
-    XCTAssertEqual((history as? [[String: String]])?.last?["text"], "角色回复")
-    let replay = ["scope": scope, "role": local.id, "text": "角色回复"]
-    let detachedReplay = call("replayVoice", arguments: replay)
-    XCTAssertEqual((detachedReplay as? FlutterError)?.code, "foreground_required")
-    let wrongOrigin = call("replayVoice", arguments: ["scope": scope, "role": local.id, "text": "你好"])
-    XCTAssertEqual((wrongOrigin as? FlutterError)?.code, "invalid")
-    let staleReplay = call("replayVoice", arguments: ["scope": "old", "role": local.id, "text": "角色回复"])
-    XCTAssertEqual((staleReplay as? FlutterError)?.code, "account_changed")
+    let staleVoice = call("speakText", arguments: ["scope": "old", "role": local.id, "text": "角色回复"])
+    XCTAssertEqual((staleVoice as? FlutterError)?.code, "account_changed")
+    for method in ["history", "conversations", "allConversations", "newThread", "clear",
+                   "restoreConversation", "discardConversation", "chatImage", "replayVoice", "localInference"] {
+      let result = call(method, arguments: ["scope":scope, "role":local.id])
+      XCTAssertEqual((result as? FlutterError)?.code, "unavailable")
+    }
     XCTAssertEqual(call("stopVoice", arguments: ["scope": scope]) as? Bool, true)
-    let draft = try XCTUnwrap(call("newThread", arguments: ["scope": scope, "role": local.id]) as? String)
-    let target = ["scope": scope, "role": local.id, "thread": draft]
-    try store.append(local.id, thread: draft, question: "分支", answer: "第二条")
-    let mismatched = call("replayVoice", arguments: target.merging(["text":"角色回复"]) { _, new in new })
-    XCTAssertEqual((mismatched as? FlutterError)?.code, "invalid")
-    XCTAssertEqual((call("history", arguments: target) as? [[String: String]])?.last?["text"], "第二条")
-    let wrong = call("clear", arguments: ["scope": scope, "role": MacRole.xiaopi.id, "thread": draft])
-    XCTAssertEqual((wrong as? FlutterError)?.code, "invalid")
-    XCTAssertEqual(call("clear", arguments: target) as? Bool, true)
-    XCTAssertEqual((call("history", arguments: target) as? FlutterError)?.code, "invalid")
-    XCTAssertEqual(try store.history(local.id, limit: 2).last?["text"], "角色回复")
+    let data = try XCTUnwrap(call("roleData", arguments: [
+      "scope":scope, "role":local.id, "engine":"local", "text":"你好", "hasImage":false
+    ]) as? [String:Any])
+    XCTAssertEqual(data["prompt"] as? String, "简洁")
+    XCTAssertNil(data["history"])
+    XCTAssertNil(data["key"])
+    let command = call("roleData", arguments: [
+      "scope":scope, "role":local.id, "engine":"local", "text":" /SCORE ", "hasImage":false
+    ]) as? [String:Bool]
+    XCTAssertEqual(command, ["private":true])
+    let photo = Data([1,2,3])
+    let token = try store.selectChatImage(local.id, jpeg: photo)
+    var imageArgs: [String:Any] = ["scope":scope, "role":local.id, "engine":"local", "text":"看图",
+                                   "hasImage":true, "attachment":token]
+    let image = call("roleData", arguments: imageArgs) as? [String:Any]
+    XCTAssertEqual((image?["jpeg"] as? FlutterStandardTypedData)?.data, photo)
+    XCTAssertNil(image?["history"])
+    imageArgs["role"] = MacRole.xiaopi.id
+    XCTAssertEqual((call("roleData", arguments: imageArgs) as? FlutterError)?.code, "invalid")
+    imageArgs["scope"] = "old"
+    XCTAssertEqual((call("modelAccess", arguments: imageArgs) as? FlutterError)?.code, "account_changed")
+    let mismatchedModel = call("modelAccess", arguments: [
+      "scope":scope, "role":local.id, "engine":"cloud", "requestId":"one", "hasImage":false
+    ])
+    XCTAssertEqual((mismatchedModel as? FlutterError)?.code, "invalid")
+    let replayNew = call("speakText", arguments: [
+      "scope":scope, "role":local.id, "text":"新消息", "replay":true
+    ])
+    XCTAssertEqual((replayNew as? FlutterError)?.code, "foreground_required")
     try store.removeGuestRole(local.id)
-    let deleted = call("history", arguments: ["scope": scope, "role": local.id])
+    let deleted = call("roleData", arguments: ["scope": scope, "role": local.id])
     XCTAssertEqual((deleted as? FlutterError)?.code, "invalid")
     let detached = call("hostRoles", arguments: ["scope": scope, "page": "roles", "action": "list"])
     XCTAssertEqual((detached as? FlutterError)?.code, "foreground_required")

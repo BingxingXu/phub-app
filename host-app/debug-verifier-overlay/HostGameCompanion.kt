@@ -1,5 +1,6 @@
 package __PACKAGE__
 
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -30,16 +31,32 @@ internal class HostGameCompanion(
     var pageTools: (() -> PageToolTurn?)? = null
     var avatar: () -> AvatarMount? = { null }
     var avatarRelease = ""
-    private val choices = activity.getSharedPreferences("game_companion", 0)
-    private val key = "$account/$appId"
+    // Godot runs outside the MiniApp slots. Route settings through the same main-process writer.
+    private val choices = if (activity is GodotGameActivity)
+        SlotPreferences(activity.applicationContext, COMPANION_PREFS)
+    else activity.getSharedPreferences(COMPANION_PREFS, 0)
+    private val access = CompanionAccess(account)
+    private val key = access.key(appId)
+    @Volatile private var revision = access.revision(choices)
+    private fun permitted() = access.current(revision, access.revision(choices))
+    private fun preferred(cards: List<HostCharacter>): HostCharacter {
+        val id = access.preferred(choices.getString(key, null), choices.getString(access.defaultRole, null),
+            cards.map { it.id })
+        return cards.first { it.id == id }
+    }
+    private val policyChange = SharedPreferences.OnSharedPreferenceChangeListener { _, name ->
+        if (name == null || name == access.policy) refreshPolicy()
+    }
+    private fun refreshPolicy() {
+        val next = access.revision(choices)
+        if (revision == next) return
+        revision = next
+        if (role != null || waiting != null || grants.isNotEmpty() || current != null) stop()
+    }
     private fun disable() { choices.edit().putBoolean("$key/enabled", false).apply() }
     private val main = Handler(Looper.getMainLooper())
     private val api by lazy { HostApiClient(requireNotNull(hostClientConfig.releaseOrigin)) }
     private val remote by lazy { GameRemote(activity, account, route.selection) }
-    private fun sendRemote(message: GameMessage, call: HostChatCall): String =
-        if (activity is GodotGameActivity) activity.inference.remote(message, call)
-        else remote.send(message, call)
-
     private val destination = if (route.selection.engine == "custom") "自定义 API" else "PHub 云端"
     private val voice = HostVoicePlayer(activity)
     // An urgent local cue takes precedence. Keep AI replies visible without talking over it.
@@ -92,10 +109,14 @@ internal class HostGameCompanion(
     private val hide = Runnable { showReply("") }
     private fun dp(n: Int) = (activity.resources.displayMetrics.density*n).toInt()
     private fun visible() = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-        !activity.isFinishing && !activity.isDestroyed && agentContext.isCurrentPage()
+        !activity.isFinishing && !activity.isDestroyed && permitted() && agentContext.isCurrentPage()
 
     init {
-        agentContext.bind(::send, ::cancelCurrent, ::stop)
+        if (agentContext.isCurrentPage()) choices.registerOnSharedPreferenceChangeListener(policyChange)
+        agentContext.bind(::send, ::cancelCurrent, onDestroy = {
+            choices.unregisterOnSharedPreferenceChangeListener(policyChange)
+            stop()
+        }, allowed = ::permitted)
         agentContext.onGameEvent = { event ->
             if (choices.getBoolean("$key/avatar",true)) avatar()?.reaction(event)
         }
@@ -107,6 +128,11 @@ internal class HostGameCompanion(
             HostCapabilityJson.error(cb, code, "陪玩请求未执行")
         }
         if (!agentContext.isCurrentPage()) return reject("inactive")
+        refreshPolicy()
+        if (!permitted() && op !in setOf("stop", "suspend", "status", "invalidate", "releaseSeat")) {
+            if (op == "start") Toast.makeText(activity, "请先在个人设置中允许游戏陪玩", Toast.LENGTH_SHORT).show()
+            return reject("inactive")
+        }
         when (op) {
             "stop" -> { disable(); stop() }
             "suspend" -> stop()
@@ -134,17 +160,16 @@ internal class HostGameCompanion(
                 val decision = runCatching { Decision.parse(packet.getJSONObject("decision").toString()) }
                     .getOrNull() ?: return reject("invalid_actions")
                 if (local == null && !cloudDecisionFits(decision.input)) return reject("budget_exceeded")
-                grant.remaining--
                 acting = handle
                 waiting = cb
-                updateControls()
                 decide(grant.character,decision,cb)
                 return
             }
             "start", "restore", "act", "authorizeSeat" -> {
                 val restoring = op == "restore"
                 val remembered = choices.getString(key, null)
-                val enabled = if (choices.contains("$key/enabled")) choices.getBoolean("$key/enabled", false) else null
+                val enabled = choices.getBoolean("$key/enabled", false) &&
+                    access.current(choices.getLong("$key/grant", 0L), revision)
                 val needsConsent = local == null && choices.getString("$key/engine", null) != route.selection.engine
                 if (restoring && (needsConsent || !route.restoreAllowed(enabled, role != null, grants.isNotEmpty()))) {
                     HostCapabilityJson.success(cb, JSONObject().put("active", role != null))
@@ -172,7 +197,7 @@ internal class HostGameCompanion(
                         if (waiting !== cb) return@post // Account invalidation may already have cancelled the prompt.
                         val cards = result.getOrNull()
                         if (visible && openingMenu && role != null && !cards.isNullOrEmpty() &&
-                            cards.none { it.id == role?.id }) activate(cards.first(), choices.getBoolean("$key/audio",false))
+                            cards.none { it.id == role?.id }) activate(preferred(cards), choices.getBoolean("$key/audio",false))
                         val failure = result.exceptionOrNull() as? HostAgentTurnException
                         if (visible && failure != null) {
                             waiting = null
@@ -186,7 +211,7 @@ internal class HostGameCompanion(
                             reject("character_unavailable")
                         } else if (restoring) {
                             waiting = null
-                            val selected = cards.firstOrNull { it.id == remembered } ?: cards.first()
+                            val selected = preferred(cards)
                             activate(selected, choices.getBoolean("$key/audio", false))
                             if (remembered == null) display(if (local != null) "已开启本地陪玩 · 可在角色陪伴中关闭"
                                 else "已开启${destination}陪玩 · 点左上角图标可关闭")
@@ -197,7 +222,7 @@ internal class HostGameCompanion(
                 return
             }
             "event" -> {
-                if (role == null || !visible()) return reject("inactive")
+                if (activity is GodotGameActivity || role == null || !visible()) return reject("inactive")
                 if (text.isBlank() || text.length > 1800) return reject("invalid_event")
                 val packet = if (text.startsWith("{")) runCatching { JSONObject(text) }.getOrNull() else null
                 val receipt = if (packet?.optString("protocol") == "game.feedback.v1") {
@@ -246,6 +271,7 @@ internal class HostGameCompanion(
     }
 
     private fun activate(selected: HostCharacter, audio: Boolean) {
+        if (!permitted()) return
         clearTools()
         if (role?.id == selected.id) agentContext.clearDynamic()
         recentLines.clear()
@@ -263,14 +289,13 @@ internal class HostGameCompanion(
         avatar()?.activate(true)
         if (choices.getBoolean("$key/avatar",true)) avatar()?.reaction("companion.start")
         speech = if (audio) speechChoice() else null
-        choices.edit().putString(key, selected.id).putBoolean("$key/audio", audio)
+        choices.edit().putBoolean("$key/audio", audio).putLong("$key/grant", revision)
             .putBoolean("$key/enabled", true).putString("$key/engine", route.selection.engine).apply()
         attach()
     }
 
     private fun settings(cards: List<HostCharacter>, cb: LynxCallback) {
-        val saved = choices.getString(key, null)
-        val initial = role ?: cards.firstOrNull { it.id == saved } ?: cards.first()
+        val initial = role ?: preferred(cards)
         fun audio() = choices.getBoolean("$key/audio", false)
         val menu = CompanionMenu(activity, cards, initial, { role != null },
             enable = { enabled, card ->
@@ -286,8 +311,9 @@ internal class HostGameCompanion(
             },
             select = { card ->
                 if (visible()) {
+                    choices.edit().putString(key, card.id).apply()
                     if (role != null) activate(card, audio())
-                    else choices.edit().putString(key, card.id).putBoolean("$key/enabled", false).apply()
+                    else disable()
                 }
             },
             voiceAvailable = speechChoice() != null,
@@ -361,7 +387,7 @@ internal class HostGameCompanion(
         val sheet = HostSheet(activity, HostTheme(activity),
             if (seat != null) "授权角色操作席位" else "让角色选择一步", title)
         prompt = sheet
-        val saved = role?.id ?: choices.getString(key, null)
+        val saved = role?.id ?: preferred(cards).id
         val selected = sheet.choice("角色", cards.map { it.name }, cards.indexOfFirst { it.id == saved }.coerceAtLeast(0))
         when {
             seat != null && local != null -> sheet.note("由本机模型选择席位 $seat 的操作。最多 5 次，3 分钟内有效。点击收回或离开页面即停止。")
@@ -431,7 +457,6 @@ internal class HostGameCompanion(
     }
 
     private fun attach() {
-        local?.prewarm()
         speech?.let(voice::prewarm)
         voice.problemListener = { if (role != null) display("语音暂不可用，继续文字陪玩") }
     }
@@ -486,33 +511,50 @@ internal class HostGameCompanion(
     }
 
     private fun decide(selected: HostCharacter, decision: Decision, cb: LynxCallback) {
+        val game = activity as? GodotGameActivity
+        val handle = acting
+        val grant = grants[handle]
+        fun authorized() = visible() &&
+            (game == null || (game.canHelp() && role === selected)) &&
+            (handle == null || (grant != null && grants[handle] === grant &&
+                SystemClock.elapsedRealtime() < grant.until))
+        val policy = agentContext.beginDecision(if (game == null) 60_000L else 30_000L, authorized())
+        if (waiting !== cb) return
+        if (policy.status != "accepted") {
+            acting = null
+            waiting = null
+            HostCapabilityJson.error(cb, policy.status, "当前无法操作")
+            return
+        }
+        if (grant != null) {
+            grant.remaining--
+            updateControls()
+        }
         val call = HostChatCall()
         actionCall = call
-        val ballot = if (local is GameInference) GodotBallot(JSONObject(decision.input)) else null
-        val frame = AgentFrame(agentContext.freeze().config, emptyMap(), emptyList(), ballot?.input ?: decision.input)
+        val config = agentContext.freeze().config
         Thread({
             val result = runCatching {
                 val profile = PromptRole.load(activity, account, selected)
-                val prompt = compose(profile, PromptTask.DECISION, frame.copy(config = search.game(frame.config, title, call)))
-                generate(prompt.copy(choiceCount = ballot?.count ?: 0), call) {
-                    sendRemote(GameMessage(prompt.system, decision.input, context = prompt.context), call)
-                }
+                val input = JSONObject(decision.input)
+                val frame = AgentFrame(search.game(config, title, call), emptyMap(), emptyList())
+                generate(gameRequest(profile, input.getString("observation"), frame.gameContext(),
+                    input.getJSONArray("actions")), call)
             }
-            val id = result.getOrNull()?.let { if (ballot == null) it else ballot.resolve(it.trim()) }
+            val id = result.getOrNull()
             main.post {
                 if (actionCall !== call || waiting !== cb) return@post
                 actionCall = null
                 waiting = null
-                val handle = acting
                 acting = null
-                val grant = grants[handle]
-                val valid = handle == null || (grant != null && SystemClock.elapsedRealtime() < grant.until)
+                val valid = agentContext.finishDecision(policy.ticket, authorized() && !call.isCancelled)
                 if (handle != null && (grant?.remaining == 0 || !valid)) revoke(handle)
-                if (valid && visible() && id != null && id in decision.ids)
+                if (valid && id != null && id in decision.ids)
                     HostCapabilityJson.success(cb, JSONObject().put("actionId",id))
                 else {
                     val reason = when (val failure = result.exceptionOrNull()) {
                         is HostApiException -> "HTTP ${failure.status}"
+                        is HostAgentTurnException -> failure.code
                         null -> if (valid) "invalid choice" else "expired"
                         else -> failure.javaClass.simpleName
                     }
@@ -525,22 +567,28 @@ internal class HostGameCompanion(
     }
 
     fun cancelLocalPrompt() {
-        if ((local != null || activity is GodotGameActivity) && waiting != null) cancelPrompt()
+        if ((local != null || activity is GodotGameActivity || actionCall != null) && waiting != null) cancelPrompt()
     }
 
     private fun cancelPrompt() {
         acting = null
-        actionCall?.cancel()
+        actionCall?.let {
+            agentContext.cancelDecision()
+            it.cancel()
+        }
         actionCall = null
-        waiting?.let { HostCapabilityJson.error(it,"cancelled","已取消") }
+        val callback = waiting
         waiting = null
-        prompt?.dismiss()
+        val sheet = prompt
         prompt = null
+        sheet?.dismiss()
+        callback?.let { HostCapabilityJson.error(it,"cancelled","已取消") }
     }
 
     private fun invalidate() = agentContext.clearDynamic()
 
     private fun cancelCurrent() {
+        if (actionCall != null) cancelPrompt()
         lastReply = ""
         current?.cancel()
         current = null
@@ -551,15 +599,14 @@ internal class HostGameCompanion(
         voice.stop()
     }
 
-    private fun generate(prompt: HostPromptInput, call: HostChatCall, cloud: () -> String): String {
-        return RigGameExchange(prompt, call) { route.generate(it, call, cloud) }.run()
-    }
-
-    private fun compose(role: PromptRole, task: PromptTask, frame: AgentFrame): HostPromptInput {
-        val budget = if (local == null) HostPromptComposer.CLOUD else HostPromptComposer.LOCAL_BUDGET
-        return HostPromptComposer.compose(role, task, frame, budget).also {
-            if (BuildConfig.DEBUG && it.omitted.isNotEmpty()) android.util.Log.d("GameCompanion", "omitted=${it.omitted}")
+    private fun generate(request: JSONObject, call: HostChatCall): String {
+        if (!permitted() || call.isCancelled) throw HostChatCancelledException()
+        val reply = route.generate(request, call) {
+            if (activity is GodotGameActivity) activity.inference.generate(request, call)
+            else remote.turn(request, call)
         }
+        if (!permitted() || call.isCancelled) throw HostChatCancelledException()
+        return reply
     }
 
     private fun send(turn: AgentContextTurn) {
@@ -588,7 +635,7 @@ internal class HostGameCompanion(
         val reaction = if (local == null && choices.getBoolean("$key/avatar",true) &&
             RoleLibrary(activity, account).liveEnabled(selected.id))
             avatar()?.agentTurn(account,avatarRelease,version,deadline) else null
-        fun live() = current === call && !call.isCancelled && SystemClock.elapsedRealtime() < deadline
+        fun live() = current === call && !call.isCancelled && permitted() && SystemClock.elapsedRealtime() < deadline
         Thread({
             var silent = false
             var fallback: ((String) -> String)? = null
@@ -597,12 +644,11 @@ internal class HostGameCompanion(
                 check(live())
                 val profile = PromptRole.load(activity, account, selected)
                 if (tips != null) {
-                    val choice = generate(tips.prompt(profile), call) { error("Local game tips cannot leave the device") }
+                    val choice = generate(tips.request(profile), call)
                     return@runCatching tips.resolve(choice)
                 }
-                val prompt = compose(profile, if (session == null) PromptTask.COMPANION else PromptTask.TOOL,
-                    frame.copy(config = search.game(frame.config, title, call)))
-                val context = prompt.context ?: if (contextEvent) JSONObject() else null
+                val context = frame.copy(config = search.game(frame.config, title, call)).gameContext()
+                    ?: if (contextEvent || pageTurn != null) JSONObject() else null
                 val answer = session?.let {
                     HostAgentToolTurn(it, { body ->
                         rigStructuredTurn(body.optString("event", event), call) {
@@ -622,7 +668,7 @@ internal class HostGameCompanion(
                 // after tools have declined the event, on either text transport.
                 if (answer != null) return@runCatching answer.take(80)
                 val dictionary = if (advice) null else dictionaries.active()
-                val plan = dictionary?.plan(event, profile.override ?: profile.persona, recent)
+                val plan = dictionary?.plan(event, profile.effective, recent)
                 if (plan?.immediate != null) {
                     silent = plan.immediate.isEmpty()
                     textOnly = false
@@ -631,28 +677,19 @@ internal class HostGameCompanion(
                 if (dictionary != null && plan != null) {
                     fallback = { line -> dictionary.finish(plan, line, recent) }
                 }
-                val enhanced = if (pageTurn!=null) prompt.copy(
-                    system=prompt.system+"\n"+pageTurn.instruction,
-                    user=prompt.user+"\n页面工具："+pageTurn.definitions
-                ) else if (plan == null) prompt else prompt.copy(system = prompt.system + "\n" + plan.hint)
-                val scene = listOfNotNull(PromptTask.COMPANION.instruction, plan?.hint, reaction?.prompt).joinToString("\n")
-                try {
-                    generate(enhanced, call) {
-                        check(live())
-                        sendRemote(GameMessage(prompt.system, event, scene, previous, context), call)
-                    }
-                } catch (e: HostAgentTurnException) {
-                    if (local == null || plan == null || e.code != "budget_exceeded" || !live()) throw e
-                    generate(prompt, call) { error("Expected local companion") }
-                }
+                check(live())
+                if (pageTurn != null) requireNotNull(context).put("tools", pageTurn.definitions)
+                val instruction = listOfNotNull(pageTurn?.instruction ?: plan?.hint, reaction?.prompt).joinToString("\n")
+                generate(gameRequest(profile, event, context, previous = previous.takeIf { local == null },
+                    instruction = instruction), call)
             }
             val raw = result.getOrNull()
             main.post {
-                if (current !== call || !agentContext.complete(turn)) return@post
+                if (current !== call) return@post
                 current = null
                 toolFuture = null
-                if (!textOnly && session?.revoked == true) return@post
-                if (!visible() || role !== selected || SystemClock.elapsedRealtime() >= deadline) return@post
+                val active = visible() && role === selected && !call.isCancelled && (textOnly || session?.revoked != true)
+                if (!agentContext.complete(turn, active)) return@post
                 if (silent) return@post
                 if(raw!=null && pageTurn?.consume(raw) { value ->
                     if(visible() && role===selected && eventVersion==version)
@@ -772,15 +809,6 @@ internal class CompanionNotice(context: android.content.Context) : TextView(cont
         text = reply
         visibility = if (reply.isEmpty()) INVISIBLE else VISIBLE
         isSelected = reply.isNotEmpty()
-    }
-}
-
-internal class CompanionBudget {
-    private var next = 0L
-    fun accept(now: Long): Boolean {
-        if (now < next) return false
-        next = now + 8_000
-        return true
     }
 }
 

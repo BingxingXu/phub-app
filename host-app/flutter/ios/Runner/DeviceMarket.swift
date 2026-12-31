@@ -74,15 +74,33 @@ final class DeviceMarket: Sendable {
   private func checkOrbit(_ pack: URL, digest: String) throws {
     if #unavailable(iOS 15.0) { throw Failure.unavailable }
     try directory(orbitEngine)
-    for name in ["version", "godot.js", "godot.wasm", "launch.js", "index.html", "Orbit.gd"] {
-      let file = orbitEngine.appendingPathComponent(name)
-      guard let bytes = try regularSize(file), (1...67108864).contains(bytes),
-            files.isReadableFile(atPath: file.path) else { throw Failure.invalid }
+    let frameworks = orbitEngine.deletingLastPathComponent().appendingPathComponent("Frameworks")
+    let runtime = frameworks.appendingPathComponent("PHubGodot.framework")
+    try directory(frameworks)
+    try directory(runtime)
+    let binary = runtime.appendingPathComponent("PHubGodot")
+    guard let size = try regularSize(binary), size > 0, files.isExecutableFile(atPath: binary.path)
+    else { throw Failure.invalid }
+
+    func hash(_ data: Data) -> String {
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
-    guard try regularSize(orbitEngine.appendingPathComponent("version")) == 5,
-          try Data(contentsOf: orbitEngine.appendingPathComponent("version")) == Data("4.4.1".utf8),
-          SHA256.hash(data: try Data(contentsOf: pack)).map({ String(format: "%02x", $0) }).joined()
-            == digest
+    let marker = orbitEngine.appendingPathComponent("version")
+    let bootstrap = orbitEngine.appendingPathComponent("Orbit.gd")
+    // Pin the complete iOS review, including its association with the
+    // distribution entry. Never take a replacement digest from the package.
+    guard let length = try regularSize(marker), (1...1024).contains(length),
+          let scriptSize = try regularSize(bootstrap), (1...65536).contains(scriptSize)
+    else { throw Failure.invalid }
+    let review = try Data(contentsOf: marker)
+    let game = try Data(contentsOf: pack)
+    guard hash(review) == "a35796fcb67f9fd149b818ca7d2ce0c6f2a55fb67a95a1e12176e1df4fea7524",
+          let info = try JSONSerialization.jsonObject(with: review) as? [String:String],
+          info["catalog"] == digest,
+          info["engine"] == "4.7.3-rc-swiftgodotkit.1",
+          info["script"] == hash(try Data(contentsOf: bootstrap)),
+          info["pack"] == hash(game),
+          game.starts(with: [71,68,80,67, 2,0,0,0, 4,0,0,0, 4,0,0,0, 1,0,0,0, 0,0,0,0])
     else { throw Failure.invalid }
   }
 

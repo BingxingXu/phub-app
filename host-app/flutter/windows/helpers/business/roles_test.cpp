@@ -1,7 +1,7 @@
 #include "roles.h"
+#include "game_rig.h"
 #include "../packages.h"
 #include "../../../native/lynx/GameFeedback.h"
-#include "cloud_chat.h"
 #include "../lynx/pilot_decision.h"
 #include "scan_locator.h"
 #include "playback.h"
@@ -49,109 +49,43 @@ void CheckPlayback() {
   assert(done && *done == 2 && !playback.End(42) && !playback.Stop());
   playback.Begin(43, std::make_unique<int>(3));
   assert(playback.Stop() && !playback.End(43));
-  Transcript history;
-  for (int i = 0; i < 101; ++i) {
-    history.rows.push_back("user");
-    history.rows.push_back("answer" + std::to_string(i));
-  }
-  assert(history.Replay("answer1") == "answer1");
-  assert(history.Replay("answer100") == "answer100");
-  Reject([&] { history.Replay("answer0"); });
-  Reject([&] { history.Replay("user"); });
-  Reject([&] { history.Replay("answer1 "); });
-  Reject([&] { history.Replay(""); });
-  assert(history.StoredMessage("user", "user") == "user");
-  Reject([&] { history.StoredMessage("user", "answer1"); });
-  Reject([&] { history.StoredMessage("system", "user"); });
-  Reject([&] { history.StoredMessage("assistant", "answer0"); });
-  std::cout << "Replay eligibility, replacement, stop and late callback checks passed\n";
+  std::cout << "Playback replacement, stop and late callback checks passed\n";
 }
 
-void CheckThreads() {
-  const std::string role = "local:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-  const Target home{role, {}};
-  auto guest = Guest::Read(R"({"version":2,"roles":[
-    {"id":"phub.builtin.xiaopi","voice":false,"revision":1,"rows":["小皮","默认"]},
-    {"id":"local:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"春","persona":"安静",
-     "voice":true,"revision":4,"rows":["旧问题","旧回答"]}
-  ]})", false);
-  Drafts drafts;
-  assert(guest.Get(role).voice && guest.History(home, drafts).rows.back() == "旧回答");
-  const auto before = guest.Write();
-  const Target first{role, drafts.NewThread(guest, role, std::string(32, '1'))};
-  assert(drafts.NewThread(guest, role, std::string(32, '2')) == first.thread);
-  assert(guest.Conversations().size() == 2 && before == guest.Write());
-  assert(guest.History(first, drafts).Recent(18).empty());
-  Reject([&] { guest.History(first, Drafts{}); });
-  Reject([&] { guest.History({kBuiltin, first.thread}, drafts); });
-  Reject([&] { drafts.NewThread(guest, kBuiltin, first.thread); });
-  Reject([&] { drafts.NewThread(guest, "missing", std::string(32, '8')); });
-  Reject([&] { drafts.NewThread(guest, kBuiltin, "../other"); });
-  // An unsuccessful send keeps the ephemeral handle available for retry.
-  Reject([&] { guest.Append(first, drafts, 4, "失败", "", 10); });
-  assert(before == guest.Write() && drafts.Contains(first));
-  const std::string image(32, 'a');
-  guest.Append(first, drafts, 4, "会话一", "回答一", 10, image);
-  drafts.Forget(first);
-  const Target second{role, drafts.NewThread(guest, role, std::string(32, '2'))};
-  const auto parallel = guest.Get(role).revision;
-  guest.Append(second, drafts, parallel, "会话二", "回答二", 20);
-  drafts.Forget(second);
-  // An unrelated write must not invalidate the first conversation's context.
-  std::string prefix;
-  for (int i = 0; i < 160; ++i) prefix += "🌙";
-  guest.Append(first, drafts, parallel, "继续一", prefix + "后缀", 30);
-  Reject([&] { guest.Append(first, drafts, parallel, "迟到", "回写", 40); });
-  guest = Guest::Read(guest.Write(), false);
-  assert(guest.History(first, drafts).Recent(4).front().image == image);
-  assert(guest.History(first, drafts).Recent(3).front().image.empty());
-  assert(guest.History(second, drafts).Recent(2).front().image.empty());
-  auto cleared = guest;
-  cleared.Clear(first);
-  assert(cleared.Images().empty());
-  const auto previews = guest.Conversations();
-  assert(previews.size() == 4 && previews[0].target == first && previews[0].updated_at == 30);
-  assert(previews[0].text == prefix && previews[1].target == second && previews[1].text == "回答二");
-  assert(previews[2].target.thread.empty() && previews[3].target == home);
-  assert(guest.History(first, drafts).rows.size() == 4);
-  assert(guest.History(first, drafts).Replay("回答一") == "回答一");
-  Reject([&] { guest.History(first, drafts).Replay("会话一"); });
-  Reject([&] { guest.History(second, drafts).Replay("回答一"); });
-  Reject([&] { guest.History(home, drafts).Replay("回答一"); });
-  assert(guest.History(second, drafts).rows.size() == 2);
-  assert(guest.History(home, drafts).rows.back() == "旧回答");
-  Reject([&] { guest.History({role, "unknown"}, drafts); });
-  Reject([&] { guest.History({kBuiltin, first.thread}, drafts); });
-  Reject([&] { guest.Append({kBuiltin, first.thread}, drafts, 1, "x", "y", 50); });
-  Reject([&] { guest.Clear({kBuiltin, first.thread}); });
-  Reject([&] { drafts.NewThread(guest, kBuiltin, first.thread); });
-  const auto pending = guest.Get(role).revision;
-  guest.Clear(first);
-  Reject([&] { guest.Append(first, drafts, pending, "迟到", "回写", 60); });
-  Reject([&] { guest.History(first, drafts); });
-  Reject([&] { guest.Clear(first); });
-  guest.Clear(home);
-  Reject([&] { guest.Append(home, drafts, pending, "迟到", "回写", 60); });
-  assert(guest.History(home, drafts).rows.empty());
-  assert(guest.History(second, drafts).rows.back() == "回答二");
-  const auto editing = guest.Get(role).revision;
-  guest.Edit(role, editing, "夏", "开朗");
-  Reject([&] { guest.Append(second, drafts, editing, "迟到", "回写", 70); });
-  auto invalid = nlohmann::json::parse(guest.Write());
-  auto& threads = invalid["roles"][1]["threads"];
-  threads.push_back(threads.front());
-  Reject([&] { Guest::Read(invalid.dump(), false); });
-  threads.back()["id"] = "bad";
-  Reject([&] { Guest::Read(invalid.dump(), false); });
-  const Target cancelled{role, drafts.NewThread(guest, role, std::string(32, '3'))};
-  drafts.Forget(cancelled);
-  Reject([&] { guest.Append(cancelled, drafts, guest.Get(role).revision, "迟到", "回写", 80); });
-  const Target orphan{role, drafts.NewThread(guest, role, std::string(32, '4'))};
-  guest.Remove(role, guest.Get(role).revision);
-  drafts.Prune(guest);
-  assert(!drafts.Contains(orphan) && guest.Conversations().size() == 1);
-  assert(guest.Write().find("回答二") == std::string::npos);
-  std::cout << "Windows v2 migration, threads, drafts, previews, stale commits and isolation passed\n";
+void CheckProfileStorage() {
+  auto guest = Guest::Read("");
+  const auto id = "local:" + std::string(32, 'd');
+  guest.Create(id, "春", "安静");
+  guest.SetVoice(id, true);
+  const auto profile = nlohmann::json::parse(guest.Write());
+  assert(profile.at("version") == 1 && !profile.contains("removed"));
+  for (const auto& role : profile.at("roles")) {
+    assert(!role.contains("rows") && !role.contains("images") && !role.contains("threads"));
+  }
+  auto reopened = Guest::Read(profile.dump());
+  assert(reopened.Get(id).voice && reopened.Get(id).persona == "安静");
+  auto old = profile;
+  old["version"] = 5;
+  Reject([&] { Guest::Read(old.dump()); });
+  Reject([] { Guest::Read("[]"); });
+}
+
+void CheckCompanionAccess() {
+  const auto owner=std::string(64,'a');
+  const auto initial=CompanionAccess::Read(owner,{});
+  assert(initial.allowed && initial.Matches(CompanionAccess::Read(owner,{})));
+  assert(!initial.Matches(CompanionAccess::Read("",{})));
+  const CompanionAccess off{owner,std::string(32,'1'),false};
+  const auto disabled=CompanionAccess::Read(owner,off.Write());
+  assert(!disabled.allowed && !initial.Matches(disabled) && !disabled.Matches(disabled));
+  const CompanionAccess on{owner,std::string(32,'2'),true};
+  const auto enabled=CompanionAccess::Read(owner,on.Write());
+  // A worker may miss the disabled interval but its old approval is stale.
+  assert(enabled.allowed && on.Matches(enabled) && !initial.Matches(enabled));
+  assert(!on.Matches(CompanionAccess::Read(std::string(64,'b'),on.Write())));
+  Reject([&]{ CompanionAccess::Read(owner,"1"); });
+  Reject([&]{ CompanionAccess::Read(owner,"2"+std::string(32,'1')); });
+  Reject([&]{ CompanionAccess::Read(owner,"1"+std::string(32,'z')); });
 }
 
 void CheckLexicon() {
@@ -192,86 +126,107 @@ void CheckScan() {
 }
 
 void CheckCloud() {
-  auto guest = Guest::Read("[]", false);
+  auto guest = Guest::Read("");
   assert(guest.engine == "local");
   guest.engine = "cloud";
-  auto fresh = Guest::Read("", false);
-  assert(fresh.systemVoice == "LTVOX" && Guest::Read(fresh.Write(),false).systemVoice == "LTVOX");
-  assert(guest.systemVoice.empty());
+  auto fresh = Guest::Read("");
+  assert(fresh.systemVoice == "LTVOX" && Guest::Read(fresh.Write()).systemVoice == "LTVOX");
+  assert(guest.systemVoice == "LTVOX");
   fresh.systemVoice = "MALE";
   fresh.roleVoices[kBuiltin] = "MALE";
-  const auto migrated = Guest::Read(fresh.Write(), false);
+  const auto migrated = Guest::Read(fresh.Write());
   assert(migrated.systemVoice == "NEUTTS" && migrated.Narration(kBuiltin) == "NEUTTS");
   assert(!migrated.ValidNarration("MALE"));
   const std::string sampleKey(32,'a');
   guest.voiceSamples[sampleKey] = "录音";
   guest.systemVoice = "NEUTTS:" + sampleKey;
-  const auto savedVoice = Guest::Read(guest.Write(),false);
+  const auto savedVoice = Guest::Read(guest.Write());
   assert(savedVoice.systemVoice == guest.systemVoice && savedVoice.voiceSamples == guest.voiceSamples);
   guest.voiceSamples.clear();
   guest.systemVoice = std::string(64, 'c');
-  assert(Guest::Read(guest.Write(), false).systemVoice == guest.systemVoice);
+  assert(Guest::Read(guest.Write()).systemVoice == guest.systemVoice);
   guest.localModel = "phub-v4";
-  assert(Guest::Read(guest.Write(), false).localModel == "phub-v4");
+  assert(Guest::Read(guest.Write()).localModel == "phub-v4");
   guest.cloudModel = "id";
-  assert(Guest::Read(guest.Write(), false).cloudModel == "id");
-  assert(Guest::Read(guest.Write(), false).engine == "cloud");
+  assert(Guest::Read(guest.Write()).cloudModel == "id");
+  assert(Guest::Read(guest.Write()).engine == "cloud");
   guest.engine = "custom";
-  assert(Guest::Read(guest.Write(), false).engine == "custom");
-  for (const auto& model : {"", "custom-id"}) {
-    const auto media = ChatBody(kBuiltin, "", {{"user","prior"}}, "photo", "", model, "data:image/jpeg;base64,AQID");
-    const auto& messages = media.at("messages");
-    assert(messages.front().at("content") == "prior");
-    const auto& parts = messages.back().at("content");
-    assert(parts[0]["text"] == "photo");
-    assert(parts[1]["image_url"]["url"] == "data:image/jpeg;base64,AQID");
-  }
-  auto body = ChatBody(kBuiltin, "test", {{"assistant","orphan"},{"user","q","private"},{"assistant","a"}},
-                       "next", "scene");
-  assert(body.at("messages").size() == 3 && body.dump().find("private") == std::string::npos);
-  Reject([] { ChatBody("local:abc", "", {}, "a", ""); });
-  Reject([] { ChatBody(kBuiltin, "", {}, "/score", ""); });
-  std::atomic<bool> cancelled{false};
-  std::string text;
-  auto delta = [&](std::string value) { text += value; };
-  ChatStream stream(cancelled, delta);
-  stream.sse = true;
-  std::string data = "event: delta\r\ndata: {\"text\":\"测试\"}\r\n\r\nevent: done\n\n";
-  for (char c : data) stream.Feed(&c, 1);
-  assert(stream.Finish() == "测试" && text == "测试");
-  ChatStream partial(cancelled, delta);
-  partial.sse = true;
-  partial.Feed(data.data(), data.find("event: done"));
-  Reject([&] { partial.Finish(); });
-  ChatStream plain(cancelled, delta);
-  const std::string json = R"({"reply":"plain"})";
-  plain.Feed(json.data(), json.size());
-  assert(plain.Finish() == "plain");
-  const auto external = ChatBody("local:abc", "persona", {}, "next", "scene", "custom-id");
-  assert(!external.contains("characterId") && external.at("messages").size() == 3);
-  Reject([] { ChatBody("local:abc", "", {}, "/score", "", "model"); });
-  ChatStream custom(cancelled, delta, true);
-  custom.sse = true;
-  const std::string chunks = "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: [DONE]\n\n";
-  for (char c : chunks) custom.Feed(&c, 1);
-  assert(custom.Finish() == "你好");
-  ChatStream unfinished(cancelled, delta, true);
-  unfinished.sse = true;
-  unfinished.Feed(chunks.data(), chunks.find("data: [DONE]"));
-  Reject([&] { unfinished.Finish(); });
-  ChatStream message(cancelled, delta, true);
-  const std::string fallback = R"({"choices":[{"message":{"content":"answer"}}]})";
-  message.Feed(fallback.data(), fallback.size());
-  assert(message.Finish() == "answer");
-  cancelled = true;
-  Reject([&] { partial.Feed(data.data(), data.size()); });
+  assert(Guest::Read(guest.Write()).engine == "custom");
 }
 
 void CheckPilot() {
   using phub::lynx_host::PilotDecision;
+  using J = nlohmann::json;
+  auto guest = Guest::Read("");
+  const auto id = "local:" + std::string(32,'f');
+  guest.Create(id,"小冬","冷静");
+  guest.RolesFor("game").companion = id;
+  Card fallback;
+  fallback.id="description-only";
+  fallback.name="角色";
+  fallback.description="简介";
+  guest.InstallCard(fallback);
+  const auto& profile=guest.Get(fallback.id);
+  assert(profile.persona=="简介" && profile.Prompt().empty() && profile.original.empty());
+  for (const auto& engine : {"cloud","custom","local"}) {
+    guest.engine = engine;
+    GameGrant active{engine,"private-revision",id,"小冬","冷静","game"};
+    auto step = active.LocalStep(true);
+    assert(step.engine=="local" && step.revision.empty());
+    J request{{"task","decision"}};
+    step.Apply(guest,request);
+    assert(request.at("name")=="小冬" && request.at("persona")=="" && request.at("override")=="冷静");
+    assert(request.at("engine")=="local" && request.at("context").is_object());
+    assert(request.dump().find("private-revision")==std::string::npos);
+    if (guest.engine!="local") Reject([&]{ active.Apply(guest,request); });
+    J advice{{"task","companion"}};
+    step.Apply(guest,advice);
+    assert(advice.at("engine")=="local" && advice.at("name")=="小冬");
+    active.Apply(guest,advice);
+    assert(advice.at("engine")==engine);
+    J off{{"task","decision"}};
+    active.LocalStep(false).Apply(guest,off);
+    assert(off.at("engine")=="local" && !off.contains("persona") && !off.contains("name"));
+    guest.RolesFor("game").companion = kBuiltin;
+    Reject([&]{ step.Apply(guest,request); });
+    guest.RolesFor("game").companion = id;
+    request["context"] = J::array();
+    Reject([&]{ step.Apply(guest,request); });
+  }
+  Card card;
+  card.id="demo";
+  card.name="海";
+  card.persona="原始";
+  card.description="公开介绍";
+  card.scenario="私密场景";
+  guest.InstallCard(card);
+  assert(guest.Get(card.id).Prompt().empty());
+  guest.Edit(card.id,guest.Get(card.id).revision,"海风","编辑","私密问候");
+  guest.SetScenario(card.id,"私密改动");
+  guest.RolesFor("game").seats[card.id]={"A","v1"};
+  GameGrant seat;
+  seat.role=card.id;
+  seat.appId="game";
+  seat.seat="A";
+  seat.seatVersion="v1";
+  J sealed{{"task","decision"},{"context",{{"seatId","A"}}}};
+  seat.Apply(guest,sealed);
+  assert(sealed.at("persona")=="原始" && sealed.at("override")=="编辑" && sealed.at("name")=="海风");
+  assert(sealed.at("description")=="公开介绍" && sealed.dump().find("私密")==std::string::npos);
+  assert(!sealed.contains("role") && !sealed.contains("history") && !sealed.contains("scenario"));
+  guest.RolesFor("game").seats[card.id].second="v2";
+  Reject([&]{ seat.Apply(guest,sealed); });
+  guest.RolesFor("game").companion=card.id;
+  GameGrant active{"local","",card.id,"海风","编辑","game"};
+  J listening{{"task","companion"}};
+  active.Apply(guest,listening);
+  assert(listening.at("override")=="编辑" && listening.dump().find("私密")==std::string::npos);
+  guest.Edit(card.id,guest.Get(card.id).revision,"海风","","");
+  assert(guest.Get(card.id).Prompt().empty());
+  Reject([&]{ active.Apply(guest,listening); });
   const std::string decision = R"({"observation":"ice","actions":[{"id":"up","label":"上"}]})";
   auto frame = nlohmann::json{{"handle","seat"},{"decision", nlohmann::json::parse(decision)}}.dump();
-  assert(PilotDecision::Parse("act", decision, "").actions.front() == "up");
+  assert(PilotDecision::Parse("act", decision, "").actions.front().at("id") == "up");
   assert(PilotDecision::Parse("seatAction", frame, "seat").prompt.find("handle") == std::string::npos);
   Reject([&] { PilotDecision::Parse("seatAction", frame, "other"); });
   Reject([&] { PilotDecision::Parse("play", std::string(2001, 'a'), ""); });
@@ -283,14 +238,14 @@ int main() {
   CheckCloud();
   CheckScan();
   CheckLexicon();
-  CheckThreads();
+  CheckCompanionAccess();
+  CheckProfileStorage();
   CheckFeedback();
   CheckPlayback();
-  Drafts drafts;
   const auto a = "local:" + std::string(32, 'a');
   const auto b = "local:" + std::string(32, 'b');
-  auto guest = Guest::Read(R"(["你好","欢迎回来"])", true);
-  assert(guest.Get(kBuiltin).home.rows.size() == 2 && guest.Get(kBuiltin).voice);
+  auto guest = Guest::Read("");
+  guest.SetVoice(kBuiltin, true);
   Reject([&] { guest.Remove(kBuiltin, 0); });
   Reject([&] { guest.Edit(kBuiltin, 0, "x", "y"); });
   Reject([&] { guest.Create("local:../", "x", "y"); });
@@ -298,7 +253,7 @@ int main() {
   Reject([&] { guest.Create(a, "x", " \t "); });
   Reject([&] { guest.Create(a, std::string(65, 'x'), "y"); });
   Reject([&] { guest.Create(a, "x", std::string(2001, 'p')); });
-  Reject([&] { Guest::Read(R"(["orphan"])", false); });
+  Reject([&] { Guest::Read(R"(["orphan"])"); });
   guest.Create(a, "　太阳 ", " 慢慢说 ");
   assert(guest.Get(a).name == "太阳" && guest.Get(a).persona == "慢慢说");
   Reject([&] { guest.Create(a, "duplicate", "y"); });
@@ -308,11 +263,11 @@ int main() {
   assert(guest.Get(b).Description() == persona);
   guest.SetVoice(a, true);
   guest.models[a] = {std::string(32,'b'),.85,.65,true,{.93,.78,1,0}};
-  const auto loadedModel = Guest::Read(guest.Write(),false).models.at(a);
+  const auto loadedModel = Guest::Read(guest.Write()).models.at(a);
   assert(loadedModel.key == guest.models.at(a).key && loadedModel.scale == .85 &&
          loadedModel.motion == .65 && loadedModel.live && loadedModel.position == guest.models.at(a).position);
   guest.models[a].key = "../bad";
-  Reject([&] { Guest::Read(guest.Write(),false); });
+  Reject([&] { Guest::Read(guest.Write()); });
   guest.models.clear();
   {
     using namespace phub::packages;
@@ -325,7 +280,7 @@ int main() {
     auto encoded = nlohmann::json::parse(played.Write());
     assert(!encoded.contains("iceRole"));
     assert(encoded.at("appRoles").at("sample-companion").at("companion") == a);
-    auto selected = Guest::Read(played.Write(),false);
+    auto selected = Guest::Read(played.Write());
     assert(selected.RolesFor("sample-companion").companion == a);
     selected.Remove(a,selected.Get(a).revision);
     assert(selected.RolesFor("sample-companion").companion == kBuiltin);
@@ -335,7 +290,7 @@ int main() {
       played.AddExperience({std::string(32,i),game,a,std::string("line") + i,true});
     played.RolesFor("other").seats[b] = {"A",std::string(32,'b')};
     played.RolesFor("other").seats[a] = {"blue",std::string(32,'c')};
-    auto restored = Guest::Read(played.Write(),false);
+    auto restored = Guest::Read(played.Write());
     assert(restored.RolesFor("other").seats.at(a).first == "blue");
     assert(restored.RolesFor("other").companion == kBuiltin);
     auto legacy = nlohmann::json::parse(played.Write());
@@ -345,7 +300,7 @@ int main() {
       role["sevenSeat"] = seat;
       role["seatVersion"] = std::string(32,'a');
     }
-    const auto migrated = Guest::Read(legacy.dump(),false);
+    const auto migrated = Guest::Read(legacy.dump());
     const auto after = nlohmann::json::parse(migrated.Write());
     if (*legacyCompanionID) {
       assert(migrated.RolesFor(legacyCompanionID).companion == a);
@@ -357,66 +312,42 @@ int main() {
     } else assert(migrated.Write().find("sevenSeat") != std::string::npos);
     assert(migrated.RolesFor(unrelated).seats.empty());
     assert(restored.RolesFor("sample-table").seats == played.RolesFor("sample-table").seats);
-    assert(restored.ChatScene(b,"rain") == "rain");
-    assert(restored.ChatScene(a,"rain").find("line4\nline3\nline2") != std::string::npos);
-    assert(restored.ChatScene(a,"").find("line1") == std::string::npos);
+    assert(restored.ApprovedMemories(b).empty());
+    assert(restored.ApprovedMemories(a) == std::vector<std::string>({"line4", "line3", "line2"}));
     restored.experiences.front().approved = false;
-    assert(restored.ChatScene(a,"").find("line4") == std::string::npos);
+    assert(restored.ApprovedMemories(a) == std::vector<std::string>({"line3", "line2", "line1"}));
     Reject([&] { restored.AddExperience({std::string(32,'5'),game,a,std::string(121,'x'),true}); });
     const auto otherGame = "game:another:"+std::string(32,'c');
     restored.AddExperience({std::string(32,'6'),otherGame,a,"independent",true});
-    assert(Guest::Read(restored.Write(),false).experiences.front().game==otherGame);
+    assert(Guest::Read(restored.Write()).experiences.front().game==otherGame);
     Reject([&] { restored.AddExperience({std::string(32,'7'),"game:../app:"+std::string(32,'c'),a,"wrong",true}); });
     played.RolesFor("sample-table").seats[b] = {"A",std::string(32,'b')};
-    Reject([&] { Guest::Read(played.Write(),false); });
+    Reject([&] { Guest::Read(played.Write()); });
   }
   guest.roleVoices[a] = "TINY_MALE";
-  assert(Guest::Read(guest.Write(),false).Narration(a) == "TINY_MALE");
+  assert(Guest::Read(guest.Write()).Narration(a) == "TINY_MALE");
   assert(!guest.ValidNarration("NEUTTS:missing") && !guest.ValidNarration("CHAT:sample"));
   assert(guest.Narration(b).empty());
-  guest.Append({a, {}}, drafts, 0, "第一句", "答复甲", 100);
-  guest.Append({b, {}}, drafts, 0, "第二句", "答复乙", 100);
-  guest.Edit(a, 1, "新太阳", "快点说");
-  Reject([&] { guest.Append({a, {}}, drafts, 1, "stale", "answer", 100); });
-  Reject([&] { guest.Remove(a, 1); });
-  guest = Guest::Read(guest.Write(), false);
+  guest.Edit(a, 0, "新太阳", "快点说");
+  Reject([&] { guest.Remove(a, 0); });
+  guest = Guest::Read(guest.Write());
   assert(guest.Get(kBuiltin).voice && guest.Get(a).voice && !guest.Get(b).voice);
   assert(guest.Get(a).name == "新太阳" && guest.Get(a).persona == "快点说");
-  assert(guest.Get(a).home.Recent(1).front().role == "assistant");
-  assert(guest.Get(a).home.Recent(1).front().text == "答复甲");
-  assert(guest.Get(b).home.Recent(2).front().text == "第二句");
-  Reject([&] { guest.Get(a).home.Recent(201); });
-  guest.Clear({b, {}});
-  Reject([&] { guest.Append({b, {}}, drafts, 1, "stale", "answer", 100); });
-  assert(guest.Get(b).home.Recent(50).empty());
-  auto archived = guest;
-  archived.ArchiveRole(a, 2);
-  archived = Guest::Read(archived.Write(), false);
-  assert(archived.Write().find("快点说") == std::string::npos);
-  const auto source = archived.Archives().front().first;
-  assert(source.removed && source.name == "新太阳");
-  auto discarded = archived;
-  discarded.ChangeArchive(source, {});
-  assert(discarded.Write().find("答复甲") == std::string::npos);
-  const Target moved{b, std::string(32, 'd')};
-  archived.ChangeArchive(source, moved);
-  Reject([&] { archived.ChangeArchive(source, {}); });
-  assert(Guest::Read(archived.Write(), false).History(moved, drafts).rows.back() == "答复甲");
-  guest.Remove(a, 2);
-  assert(guest.Write().find("答复甲") == std::string::npos);
+  guest.ArchiveRole(a, 1);
+  guest = Guest::Read(guest.Write());
+  assert(guest.Write().find("快点说") == std::string::npos);
   Reject([&] { guest.Get(a); });
-  Reject([&] { guest.Append({a, {}}, drafts, 2, "stale", "answer", 100); });
-  assert(guest.Get(kBuiltin).home.rows.size() == 2);
   for (int i = 0; i < 31; ++i) {
     auto suffix = std::to_string(100 + i);
     guest.Create("local:" + std::string(29, '0') + suffix, "n", "p");
   }
   Reject([&] { guest.Create(a, "x", "y"); });
-  assert(Guest::Read(guest.Write(), false).Roles().size() == 33);
+  assert(Guest::Read(guest.Write()).Roles().size() == 33);
   Card card;
   card.id = "public.one";
   card.name = "海风";
   card.persona = "真诚";
+  card.scenario = "原场景";
   card.tags = {"海"};
   card.greeting = "欢迎";
   card.portrait = std::string(64, 'a');
@@ -426,22 +357,23 @@ int main() {
   guest.InstallCard(card);
   assert(guest.Roles().size() == 34);
   guest.Edit(card.id, guest.Get(card.id).revision, "个性化", "修改", "新的开场白");
+  guest.SetScenario(card.id,"编辑场景");
+  Reject([&] { guest.SetScenario(card.id,std::string(2001, 'a')); });
   Reject([&] { guest.SetPhoto(card.id, "file:///tmp/not-allowed"); });
   guest.SetPhoto(card.id, "data:image/jpeg;base64,AQID");
-  guest.Append({card.id, {}}, drafts, guest.Get(card.id).revision, "你好", "旧记录", 500);
   guest.ArchiveRole(card.id, guest.Get(card.id).revision, false);
-  guest = Guest::Read(guest.Write(), false);
+  guest = Guest::Read(guest.Write());
   Reject([&] { guest.Get(card.id); });
   guest.InstallCard(card);
-  guest = Guest::Read(guest.Write(), false);
-  assert(guest.Get(card.id).home.rows.back() == "旧记录");
+  guest = Guest::Read(guest.Write());
   assert(guest.Get(card.id).name == "个性化" && guest.Get(card.id).original == "真诚");
   assert(guest.Get(card.id).greeting == "新的开场白");
+  assert(guest.Get(card.id).scenario=="原场景" && guest.Get(card.id).scenarioEdit=="编辑场景");
   assert(guest.Get(card.id).voice_hash == card.voice_hash);
   assert(guest.Get(card.id).photo == "data:image/jpeg;base64,AQID");
   guest.ArchiveRole(card.id, guest.Get(card.id).revision, true);
   guest.InstallCard(card);
   assert(guest.Get(card.id).photo.empty() && guest.Get(card.id).name == card.name);
   assert(guest.Get(card.id).portrait == card.portrait && guest.Get(card.id).tags == card.tags);
-  std::cout << "Guest migration, limits, editing, isolation, stale turns, deletion and reopen passed\n";
+  std::cout << "Role storage, limits, editing, isolation, stale revisions, deletion and reopen passed\n";
 }

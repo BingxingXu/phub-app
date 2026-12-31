@@ -188,6 +188,59 @@ python3 tools/verify_apk.py --community \
 
 桌面图标进入 Flutter。仅调试版允许显式 ADB 预览。运行时测试使用无首页逻辑的 RuntimeFixtureActivity。请在独立访客包执行测试，禁止卸载清数据或覆盖正式包。
 
+### Flutter 角色聊天真机回归
+
+在上述调试构建中同时加上 `-PminiGameSandbox -PrigChatSandbox`，安装宿主与配套测试包。在独立访客包中安装并选用已校验的 Qwen 0.8B，模型路径为 `no_backup/llm/Q4_K_M.gguf`。使用中文界面并保持前台空闲。第一项会发送两轮消息，检查角色 Skill、时钟工具、设备时间、可见回复和 Rust SQLite 新增历史，并验证旧记录未被修改。第二项检查本地推理输入、图片隔离和旧存储写入边界。
+
+```sh
+runner=com.mydeepdesign.phub.community.rigchat.minigametest.test/androidx.test.runner.AndroidJUnitRunner
+adb -s "$SERIAL" shell am instrument -w -r -e shell rig -e pages yes -e class com.mydeepdesign.phub.FlutterRuntimeTest#directRigChat "$runner"
+adb -s "$SERIAL" shell am instrument -w -r -e class com.mydeepdesign.phub.RigChatProviderTest "$runner"
+```
+
+### 游戏 Rig 真机回归
+
+沿用上述隔离包和访客模型。第一条使用真实 GGUF 验证 Lynx 路由、Godot 消息两端、双席位、取消恢复与非法动作。签名服务和在线模型使用测试回执，不发起付费请求。Godot 两个消息端点在同一个测试进程中。后两条单独验证真实引擎的独立进程、Flutter 销毁重建、返回游戏和关闭，需要将指定的受信样例加入调试包。用 `-e lynxTitle` 指定清单中的显示名。
+
+```sh
+adb -s "$SERIAL" shell am instrument -w -r -e class com.mydeepdesign.phub.RigGameDeviceTest,com.mydeepdesign.phub.CompanionModelDeviceTest "$runner"
+adb -s "$SERIAL" shell am instrument -w -r -e runtime godot -e holdMs 0 -e class com.mydeepdesign.phub.FlutterRuntimeTest#sessionOutlivesFlutter "$runner"
+adb -s "$SERIAL" shell am instrument -w -r -e runtime lynx -e lynxTitle 静音七秒 -e holdMs 0 -e class com.mydeepdesign.phub.FlutterRuntimeTest#sessionOutlivesFlutter "$runner"
+```
+
+### Android GDExtension 双向验收
+
+游戏须使用当前 SDK 重新导出 PCK。公开状态、Agent 上下文、回执和 v3 任务统一走 Rust 的 PhubRig 扩展。Android 的 PhubGame 单例只提供窗口信息、角色避让区域和图像工作室等平台能力。旧包通过单例发布事件或请求任务的接口已移除。
+
+在本目录运行下列命令，使用 Godot 4.4.1 官方编辑器。将 `PHUB_GODOT_ASSETS` 指向本次独立调试资源目录，可同时包含已审核的游戏。测试包只用于这个沙盒，不能放入发行目录。
+
+```sh
+mkdir -p "$PHUB_GODOT_ASSETS/godot"
+"$GODOT" --headless --script "$PWD/../native/tests/rig-game/pack.gd" -- "$PHUB_GODOT_ASSETS/godot/rig-test.pck"
+```
+
+在上述隔离构建中添加 `-PphubAlignedGodot -PphubGodotAssets="$PHUB_GODOT_ASSETS"`。使用访客及已选的本地模型，在没有其他游戏任务时运行下列测试。测试检查引擎所在进程、Rust 扩展的版本和消息、角色授权、暂停帧及游戏真正消费的动作。调试标记只包含固定事件名，游戏退出时删除。不传 `-e rigPlay 1` 时仍检查扩展加载、公开状态、上下文和未授权任务的拒绝回执。
+
+```sh
+adb -s "$SERIAL" shell am instrument -w -r -e class com.mydeepdesign.phub.GodotTaskDeviceTest#pluginOnlyExportsPlatformControls "$runner"
+adb -s "$SERIAL" shell am instrument -w -r -e rigPlay 1 -e class com.mydeepdesign.phub.GodotTaskDeviceTest#rigExtensionLoads "$runner"
+```
+
+在 rigchat 隔离包里，动作验收从 Flutter 的「应用」页打开 Rig test，收到游戏回执后检查是否回到应用列表。关闭主页面的生命周期测试作为补充运行。角色设置从「我的 → 陪玩词典」进入。开启总开关只允许游戏请求陪玩，不替代游戏内确认。关闭后再打开不能恢复旧授权。测试会关闭再恢复访客开关，使用空闲的测试账号和设备。
+
+```sh
+adb -s "$SERIAL" shell am instrument -w -r -e companionSettings yes -e class com.mydeepdesign.phub.FlutterRuntimeTest#companionPermissionsFromProfile "$runner"
+adb -s "$SERIAL" shell am instrument -w -r -e roles yes -e class com.mydeepdesign.phub.FlutterRuntimeTest#guestRoleEditors "$runner"
+```
+
+真实 PHub 云端验证使用同一个测试包，构建时只需客户端公开配置。先确认独立包未登录、无最近账号且没有游戏任务。此测试会实际调用模型，可能消耗额度。仅显式指定 `-e liveRig 1` 时运行，默认使用服务端推荐列表第一项，可用 `-e liveModel` 指定列表内的模型。选定后不会自动切换到本地。
+
+```sh
+adb -s "$SERIAL" shell am instrument -w -r -e liveRig 1 -e class com.mydeepdesign.phub.GodotTaskDeviceTest#liveRigCloudMove "$runner"
+```
+
+测试进程只在等待登录时创建私有 FIFO。另一个终端在 90 秒内用 `run-as` 向该管道的标准输入写入两行，依次为邮箱和密码。使用不回显的输入或本机凭据管理器，不要把密码放进命令行、测试参数、文件或构建机。登录后检查模型列表和披露界面，要求实际动作回执。结束时退出本次会话并恢复原有引擎与模型选择。
+
 ### Pad 功能回归
 
 在已安装上述宿主、配套 androidTest APK、内置四类样例且没有活跃任务的隔离测试设备上执行。使用空访客环境以及已验证的 Qwen 0.8B Q4_K_M 文件。仅测试包识别 cache/rig-qw08.gguf。测试会在该访客下增加本地对话并切换任务。日志目录须是新目录。已有验收日志可离线重放。

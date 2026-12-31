@@ -18,8 +18,7 @@ class CompanionModelDeviceTest {
         val user = UUID.randomUUID().toString()
         val settings = app.getSharedPreferences("chat-settings", 0)
         val role = HostCharacter("fixture", "角色", "", "一起玩", "", "natural", false)
-        val prompt = HostPromptComposer.compose(PromptRole.from(role, null), PromptTask.COMPANION,
-            AgentFrame(AgentConfig(), emptyMap(), emptyList(), "破纪录了"))
+        val prompt = gameRequest(PromptRole.from(role, null), "破纪录了")
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val data = when (request.url.encodedPath) {
@@ -29,7 +28,7 @@ class CompanionModelDeviceTest {
                     requireNotNull(request.body).writeTo(buf)
                     val payload = JSONObject(buf.readUtf8())
                     assertEquals("dialogue-id", payload.getString("model"))
-                    assertEquals("破纪录了", payload.getJSONArray("messages").getJSONObject(1).getString("content"))
+                    assertTrue(payload.getJSONArray("messages").getJSONObject(1).getString("content").contains("破纪录了"))
                     """{"choices":[{"message":{"content":"新纪录！"}}]}"""
                 }
                 else -> error("Unexpected request")
@@ -47,9 +46,10 @@ class CompanionModelDeviceTest {
                 assertNull(route.local)
                 assertEquals(role, route.cards({ listOf(role) }).single())
                 val call = HostChatCall()
-                val answer = RigGameExchange(prompt, call) {
-                    route.generate(it, call) { selection.chat(api, "fixture", GameMessage(it.system, "破纪录了"), call) }
-                }.run()
+                val answer = route.generate(prompt, call) {
+                    RigGame(call) { selection.chat(api, "fixture", it, call) }
+                        .turn(JSONObject(prompt.toString()).put("engine", selection.engine))
+                }
                 assertEquals("新纪录！", answer)
             }
             settings.edit().remove("model-$user").apply()
@@ -59,5 +59,86 @@ class CompanionModelDeviceTest {
         } finally {
             settings.edit().remove("model-$user").remove("rig-engine-$user").commit()
         }
+    }
+
+    @Test fun gameProviderRefreshesOnlyRejectedCloudKeys() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        check(BuildConfig.DEBUG && app.packageName.endsWith(".minigametest"))
+        HostNetworkSettings.initialize(app)
+        var credentials = 0
+        var sends = 0
+        var status = 200
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val reply = when (request.url.encodedPath) {
+                "/functions/v1/newapi-credentials" -> {
+                    assertEquals("Bearer session", request.header("Authorization"))
+                    credentials++
+                    200 to """{"baseUrl":"https://model.invalid/v1","apiKey":"key-$credentials"}"""
+                }
+                "/v1/chat/completions" -> {
+                    sends++
+                    assertEquals("Bearer key-$credentials", request.header("Authorization"))
+                    if (sends == 1) 401 to "{}"
+                    else status to """{"choices":[{"message":{"content":"ok"}}]}"""
+                }
+                else -> error("unexpected request")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(reply.first)
+                .message("fixture").body(reply.second.toResponseBody()).build()
+        }.build()
+        val api = HostNewApi("https://auth.invalid".toHttpUrl(), "public", client)
+        fun play() = api.game("session", "fixture", GameMessage("角色", "游戏状态"), HostChatCall())
+        assertEquals("ok", play())
+        assertEquals(2, credentials)
+        assertEquals(2, sends)
+        for (failure in listOf(429, 503)) {
+            status = failure
+            val error = runCatching { play() }.exceptionOrNull()
+            assertEquals(failure, (error as HostApiException).status)
+        }
+        assertEquals(2, credentials)
+        assertEquals(4, sends)
+    }
+
+    @Test fun gameProviderCustomJsonSseCancellationAndRejection() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        check(BuildConfig.DEBUG && app.packageName.endsWith(".minigametest"))
+        val endpoint = requireNotNull(HostCustomModel.Endpoint.parse("https://custom.invalid/v1", "custom-id", "fixture-secret"))
+        val message = GameMessage("小雨", "第一颗星星！")
+        var status = 200
+        var sends = 0
+        var response = """{"choices":[{"message":{"content":"继续！"}}]}"""
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            sends++
+            val request = chain.request()
+            assertEquals("Bearer fixture-secret", request.header("Authorization"))
+            assertEquals("https://custom.invalid/v1/chat/completions", request.url.toString())
+            val bytes = Buffer()
+            requireNotNull(request.body).writeTo(bytes)
+            val raw = bytes.readUtf8()
+            assertFalse(raw.contains("fixture-secret"))
+            val body = JSONObject(raw)
+            assertEquals("custom-id", body.getString("model"))
+            assertFalse(body.getBoolean("stream"))
+            val messages = body.getJSONArray("messages")
+            assertEquals(2, messages.length())
+            assertEquals(message.system, messages.getJSONObject(0).getString("content"))
+            assertEquals(message.input, messages.getJSONObject(1).getString("content"))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("fixture")
+                .body(response.toResponseBody()).build()
+        }.build()
+        fun play(call: HostChatCall = HostChatCall()) =
+            RigGameProvider.send("custom", endpoint.model, message, call) { endpoint.chatCall(it, false, client) }
+        assertEquals("继续！", play())
+        val delta = """data: {"choices":[{"delta":{"content":"加油"}}]}"""
+        response = "$delta\n\ndata: [DONE]\n\n"
+        assertEquals("加油", play())
+        response = "$delta\n\n"
+        assertEquals("incomplete_stream", (runCatching { play() }.exceptionOrNull() as HostChatException).code)
+        status = 401
+        assertEquals("custom_http", (runCatching { play() }.exceptionOrNull() as HostChatException).code)
+        assertTrue(runCatching { play(HostChatCall().apply { cancel() }) }.exceptionOrNull() is HostChatCancelledException)
+        assertEquals(4, sends)
     }
 }

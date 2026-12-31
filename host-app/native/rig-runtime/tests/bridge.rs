@@ -582,6 +582,65 @@ fn a_skill_cannot_register_tools_or_override_the_reference_reader() {
 }
 
 #[test]
+fn only_the_trusted_role_registry_can_add_a_system_prompt() {
+    let mut req = json!({"mode":"skill","skill":"role-chat","prompt":"今天呢？",
+                         "history":[["昨天呢？","晴天"]]});
+    let doc = json!({"text":"---\nname: role-chat\n---\n保持简短"});
+    let registry = json!({"tools":[],"roleSystem":"你是小皮。"});
+    let (r, events) = turn(
+        req.clone(),
+        vec![doc, registry.clone(), json!({"local":"下雨"})],
+    );
+    assert_eq!(r["text"], "下雨");
+    let msgs = events[2]["body"]["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 4);
+    assert_eq!(msgs[0]["role"], "system");
+    assert_eq!(msgs[0]["content"][0]["text"], "你是小皮。\n保持简短");
+    assert_eq!(msgs[1]["content"], "昨天呢？");
+    assert_eq!(msgs[2]["content"], "晴天");
+    assert!(!msgs[3]["content"].as_str().unwrap().contains("保持简短"));
+    req["skill"] = json!("demo");
+    let other = json!({"text":"---\nname: demo\n---\nDo not promote this"});
+    let (r, events) = turn(req.clone(), vec![other, registry]);
+    assert_eq!(r["error"], "registry");
+    assert_eq!(events.len(), 2);
+    req["roleSystem"] = json!("injected");
+    assert!(turn(req, vec![]).1.is_empty());
+}
+
+#[test]
+fn context_tool_requires_the_host_registry_and_precedes_inference() {
+    let request = json!({"mode":"skill","skill":"demo","prompt":"time?"});
+    let doc = json!({"text":"---\nname: demo\n---\nRead the time."});
+    let clock = json!({"name":"local_time","description":"time","inputSchema":{"type":"object"}});
+    let tool = json!({"name":"local_time","args":{}});
+    let mut injected = request.clone();
+    injected["contextTool"] = tool.clone();
+    assert!(turn(injected, vec![]).1.is_empty());
+    for name in ["unknown", "skill_reference"] {
+        let registry = json!({"tools":[clock],"contextTool":{"name":name,"args":{}}});
+        let (result, events) = turn(request.clone(), vec![doc.clone(), registry]);
+        assert_eq!(result["error"], "registry");
+        assert_eq!(events.len(), 2);
+    }
+    let registry = json!({"tools":[clock],"contextTool":tool});
+    let (result, events) = turn(
+        request,
+        vec![
+            doc,
+            registry,
+            json!({"result":{"time":"17:12"}}),
+            json!({"local":"done"}),
+        ],
+    );
+    assert_eq!(result["text"], "done");
+    assert_eq!(events[2]["op"], "tool");
+    assert_eq!(events[2]["name"], "local_time");
+    assert_eq!(events[3]["op"], "model");
+    assert!(events[3]["body"]["messages"].to_string().contains("17:12"));
+}
+
+#[test]
 fn ffi_skill_session_can_stop_while_waiting_for_host_io() {
     use phub_rig_runtime::{phub_skill_free, phub_skill_start, phub_skill_step};
     let mut output = [0u8; 512];

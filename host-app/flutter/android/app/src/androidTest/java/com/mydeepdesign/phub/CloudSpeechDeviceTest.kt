@@ -88,22 +88,30 @@ class CloudSpeechDeviceTest {
             val call = HostChatCall()
             api.speech("user",session,"tts","preview",call,tmp)
             val image = chatImage(android.graphics.Bitmap.createBitmap(64, 48, android.graphics.Bitmap.Config.ARGB_8888))
-            val provider = RigChatProvider(ChatModelProvider {
-                api.chat(session, it.messages, it.scenario, it.call, "persona", onDelta = it.delta)
-            }) { true }
-            fun chat() = provider.generate(ChatRequest("", "", listOf(HostChatMessagePayload("user", "看图", image.jpeg)),
-                emptyList(), call, null, null))
-            assertEquals("看到了", chat())
+            fun access(refresh: Boolean = false) {
+                val endpoint = api.modelAccess(session, null, call, refresh)
+                assertEquals("https://model.invalid/v1/chat/completions", endpoint.url.toString())
+                assertEquals("vision", endpoint.model)
+                assertEquals("key-$credentials", endpoint.key)
+            }
+            access()
             assertEquals(1, credentials)
-            rejectKey = true
-            assertEquals("看到了", chat())
+            access(refresh = true)
             assertEquals(2, credentials)
             clock += 300_000
-            assertEquals("看到了", chat())
+            access()
             assertEquals(3, credentials)
             session = "account-b"
-            assertEquals("看到了", chat())
+            access()
             assertEquals(4, credentials)
+            // Standalone miniapp sheets retain their native cloud transport.
+            val parts = org.json.JSONArray().put(JSONObject().put("type","text").put("text","看图"))
+                .put(JSONObject().put("type","image_url").put("image_url", JSONObject().put("url",
+                    "data:image/jpeg;base64," + android.util.Base64.encodeToString(image.jpeg, android.util.Base64.NO_WRAP))))
+            rejectKey = true
+            assertEquals("看到了", api.chat(session, listOf(HostChatMessagePayload("user", "看图", rigParts = parts)),
+                null, call, "persona"))
+            assertEquals(5, credentials)
             val decoded = decodeCloudSpeech(tmp,call)
             assertEquals(24000,decoded.sampleRate)
             assertEquals(bytes/2,decoded.samples.size)

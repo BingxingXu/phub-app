@@ -25,9 +25,6 @@ internal data class ServicesState(
     val installFailed: Boolean,
 )
 internal data class ThreadKey(val account: String, val scope: String, val character: String)
-internal data class ConversationState(val messages: List<HostChatMessage>, val voice: Boolean?)
-internal data class InboxState(val cards: List<HostCharacter>, val previews: List<HostChatPreview>)
-
 /** Each query has one owner. Replacing the owner cancels delivery even for blocking SQLite calls. */
 internal class HomeQuery<K, T>(
     private val scope: CoroutineScope,
@@ -78,19 +75,9 @@ internal class HomeQuery<K, T>(
 }
 
 internal class HostHomeViewModel : ViewModel() {
-    val conversation = HomeQuery<ThreadKey, ConversationState>(viewModelScope)
-    val inbox = HomeQuery<String, InboxState>(viewModelScope)
     val downloads = HomeQuery<String, List<HostDownloadedEntry>>(viewModelScope)
     val services = HomeQuery<String, ServicesState>(viewModelScope)
     val cache = HomeQuery<Boolean, HostMediaCache.Usage>(viewModelScope)
-
-    fun openThread(key: ThreadKey, repository: ChatRepository) {
-        conversation.load(key) { repository.thread(key) }
-    }
-
-    fun refreshInbox(account: String, repository: ChatRepository) {
-        inbox.load(account) { repository.inbox(account) }
-    }
 
     fun refreshDownloads(account: String, store: HostDownloadStore, legacy: List<HostMarketApp>) {
         downloads.load(account) {
@@ -107,8 +94,6 @@ internal class HostHomeViewModel : ViewModel() {
     }
 
     fun clearAccount() {
-        conversation.clear()
-        inbox.clear()
         services.clear()
         downloads.clear()
     }

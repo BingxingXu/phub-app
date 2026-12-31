@@ -25,6 +25,7 @@ internal class AgentContextTurn internal constructor(
     val frame: AgentFrame,
     val deadlineMs: Long,
     val contextEvent: Boolean,
+    val ticket: Long,
 ) {
     fun localReply(text: String): String =
         (if (contextEvent) text else groundedGameReply(text)).take(80)
@@ -44,6 +45,7 @@ internal class HostAgentContext(
     private val account: String?,
     private val currentAccount: () -> String?,
     private val now: () -> Long,
+    admission: (JSONObject) -> JSONObject = RigGame.Companion::session,
 ) {
     internal var gameEventTimeoutMs = 20_000L
         private set
@@ -53,7 +55,7 @@ internal class HostAgentContext(
     private var snapshot: Map<String, Any> = emptyMap()
     private data class SilentEvent(val value: String, val at: Long)
     private val recent = ArrayDeque<SilentEvent>()
-    private val budget = CompanionBudget()
+    private val session = RigGameSession(admission)
     private var foreground = false
     private var destroyed = false
     private var role: String? = null
@@ -62,6 +64,7 @@ internal class HostAgentContext(
     private var pending: AgentContextTurn? = null
     private var infer: ((AgentContextTurn) -> Unit)? = null
     private var cancelInference: (() -> Unit)? = null
+    private var allowed: () -> Boolean = { true }
     var onRecentProgress: ((Map<String, Int>) -> Unit)? = null
     var onProgress: ((Map<String, Any>) -> Unit)? = null
     var onGameEvent: ((String) -> Unit)? = null
@@ -69,8 +72,10 @@ internal class HostAgentContext(
     var usesContextEvents = false
         private set
 
-    fun bind(inference: (AgentContextTurn) -> Unit, cancel: () -> Unit, onDestroy: () -> Unit = {}) {
+    fun bind(inference: (AgentContextTurn) -> Unit, cancel: () -> Unit, onDestroy: () -> Unit = {},
+             allowed: () -> Boolean = { true }) {
         if (!isOwned()) return
+        this.allowed = allowed
         infer = inference
         cancelInference = cancel
         cancelPage = onDestroy
@@ -81,9 +86,11 @@ internal class HostAgentContext(
         if (!isOwned()) return {}
         val previous = infer
         val previousCancel = cancelInference
+        val previousAllowed = allowed
         val previousGameEvent = onGameEvent
         if (role == null) clearDynamic() else setRole(null)
         onGameEvent = null
+        allowed = { true }
         infer = inference
         cancelInference = cancel
         return {
@@ -91,6 +98,7 @@ internal class HostAgentContext(
                 if (role == null) clearDynamic() else setRole(null)
                 infer = previous
                 cancelInference = previousCancel
+                allowed = previousAllowed
                 onGameEvent = previousGameEvent
             }
         }
@@ -175,22 +183,27 @@ internal class HostAgentContext(
         return admit(event, ttlMs, pull = true)
     }
 
-    private fun active() = foreground && account != null && role != null && infer != null
+    private fun active() = foreground && account != null && role != null && infer != null && allowed()
 
     private fun admit(event: String, ttlMs: Long, pull: Boolean): AgentEventStatus {
-        if (pending != null) return AgentEventStatus.BUSY
-        val admitted = now()
-        if (!budget.accept(admitted)) return AgentEventStatus.RATE_LIMITED
-        val turn = AgentContextTurn(frame(event), admitted + ttlMs, usesContextEvents)
+        val policy = session.begin("companion", now(), ttlMs, active())
+        when (policy.status) {
+            "accepted" -> Unit
+            "busy" -> return AgentEventStatus.BUSY
+            "rate_limited" -> return AgentEventStatus.RATE_LIMITED
+            else -> return AgentEventStatus.INACTIVE
+        }
+        if (pending != null) cancelInference?.invoke()
+        val turn = AgentContextTurn(frame(event), policy.deadlineMs, usesContextEvents, policy.ticket)
         pending = turn
         if (!pull || !registered) infer?.invoke(turn)
         else pullFrame { result ->
             if (result != null && pending === turn && active()) {
                 if (now() >= turn.deadlineMs) {
-                    pending = null
+                    complete(turn)
                     return@pullFrame
                 }
-                val ready = AgentContextTurn(result.copy(event = event), turn.deadlineMs, turn.contextEvent)
+                val ready = AgentContextTurn(result.copy(event = event), turn.deadlineMs, turn.contextEvent, turn.ticket)
                 pending = ready
                 infer?.invoke(ready)
             }
@@ -253,10 +266,29 @@ internal class HostAgentContext(
     }
 
     /** Only the exact pending turn may finish. Cancellation does not restore its budget. */
-    fun complete(turn: AgentContextTurn): Boolean {
-        if (!isOwned() || pending !== turn || !active()) return false
+    fun complete(turn: AgentContextTurn, authorized: Boolean = true): Boolean {
+        if (!isOwned() || pending !== turn) return false
         pending = null
-        return true
+        return session.finish(turn.ticket, now(), authorized && active())
+    }
+
+    // Godot pauses the game while the Activity stays foregrounded for a move.
+    // The host supplies the current UI authorization, never the game packet.
+    fun beginDecision(ttlMs: Long, authorized: Boolean): RigGameSession.Admission {
+        val grant = session.begin("decision", now(), ttlMs, authorized && isOwned() && allowed())
+        if (grant.status == "accepted" && pending != null) {
+            pending = null
+            cancelInference?.invoke()
+        }
+        return grant
+    }
+
+    fun finishDecision(ticket: Long, authorized: Boolean) =
+        session.finish(ticket, now(), authorized && isOwned() && allowed())
+
+    fun cancelDecision() {
+        // An expired action may still have an OS callback after a newer companion turn began.
+        if (pending == null) session.cancel()
     }
 
     private fun replaceValidated(parsed: Map<String, Any>) {
@@ -272,6 +304,7 @@ internal class HostAgentContext(
     fun clearDynamic() {
         snapshot = emptyMap()
         recent.clear()
+        session.cancel()
         pending = null
         val abandoned = pulls.values.toList()
         pulls.clear()
@@ -294,6 +327,7 @@ internal class HostAgentContext(
         clearDynamic()
         infer = null
         cancelInference = null
+        allowed = { false }
         val cancel = cancelPage
         onGameEvent = null
         onRecentProgress = null

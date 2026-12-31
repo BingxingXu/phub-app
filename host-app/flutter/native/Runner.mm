@@ -149,6 +149,10 @@
         continue;
       }
       if (strlen(line)>8200) break;
+      if (game && !strcmp(line, "companion-access\n")) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [macPage refreshCompanionAccess]; });
+        continue;
+      }
       if (game && !strncmp(line, "companion-engine ", 17)) {
         line[strcspn(line, "\n")] = 0;
         NSString *engine = [NSString stringWithUTF8String:line+17];

@@ -7,9 +7,9 @@ extension _ModelSettings on _SettingsState {
     final measuring = data['operation'] == 'benchmark';
     final host = b.supports('hostPreferences') && data['modelCatalog'] != true;
     final refreshing = data['operation'] == 'refresh';
-    final target = rows(
-      'models',
-    ).where((m) => m['name'] == data['workingOn']).firstOrNull;
+    final target = rows('models')
+        .where((m) => m['name'] == data['workingOn'])
+        .firstOrNull;
     return [
       group(context.tr('本地模型'), [
         if (working && (!host || measuring)) ...[
@@ -112,7 +112,8 @@ extension _ModelSettings on _SettingsState {
       cloudGroup(voice: false, working: working),
       group(context.tr('更多选项'), [
         for (final key in ['profile.api', 'profile.lexicon'])
-          if (!b.supports('hostPreferences') || b.supports(key))
+          if (key != widget.origin &&
+              (!b.supports('hostPreferences') || b.supports(key)))
             ListTile(
               title: Text(context.tr(_titles[key]!)),
               trailing: const Icon(CupertinoIcons.chevron_forward),

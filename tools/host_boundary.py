@@ -6,7 +6,7 @@ import zipfile
 
 HOST = Path(__file__).resolve().parents[1] / 'host-app'
 TARGETS = ('native/phaser-runtime/src','native/phaser-runtime/android','native/phaser-runtime/include',
-           'native/phaser-runtime/js','native/service-runtime','flutter/ios/GodotWeb','plugins','native/rig-runtime','debug-verifier-overlay','flutter/lib','flutter/ios/Runner','flutter/ios/LynxHost',
+           'native/phaser-runtime/js','native/service-runtime','flutter/ios/GodotNative','plugins','native/rig-runtime','debug-verifier-overlay','flutter/lib','flutter/ios/Runner','flutter/ios/LynxHost',
            'flutter/macos/Runner','flutter/windows/helpers','flutter/windows/runner','flutter/native',
            'flutter/android/app/src/main','flutter/android/app/src/community','flutter/android/app/src/flutterHost',
            'flutter/android/app/src/communityDebug','flutter/android/app/src/communityRelease',
@@ -19,8 +19,14 @@ LITERAL = re.compile(
     r'SKG_SERVICE_DIR|SKG-BLEK52|\bSkg(?:DeviceProfile|Frame(?:Stream)?)?\b|phubSnapshot\??\.phase|#tools button|dialog a\.button|成功解锁|损失一条生命|闯关成功|静音七秒|侦探席|剩余调档|初始调档|已公开证据|remainingInspections|黑猫换牌|接星星|点亮星环|aliyuncs\.com|cloudflarestorage\.com|'
     r'miniapps[/\\]service-demo[/\\]|src/(?:androidTest|test)/assets/|[/\\]minigames[/\\]',re.I)
 # Only pre-existing storage migrations, Bluetooth SIG identifiers and the
-# platform avatar service. Do not exempt the rest of a migration file.
+# platform avatar service and the exact R2 download validator. Never exempt a whole file.
 COMPAT = {
+    # Storage provider suffix only, never an application bucket or tenant.
+    'native/rig-runtime/src/tasks/media.rs': (
+        'host.strip_suffix(".r2.cloudflarestorage.com")',
+        'const LINK: &str = "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/file?X-Amz-Signature=a%2Bb";',
+    ),
+    'flutter/windows/helpers/business/task_download.h': ('host.substr(32)!=".r2.cloudflarestorage.com"',),
     # Sentinel for malformed worker requests, never an installed identity.
     'native/service-runtime/quickjs-jni.c': ('00000000-0000-0000-0000-000000000000',),
     # Old environment alias selects all reviewed media previews.
@@ -113,7 +119,7 @@ def sources():
             if path.stem.lower().endswith(('_test','tests')) or path.name.startswith('GeneratedPluginRegistrant'):
                 continue
             yield path
-    for entry in ('flutter/native/godot/PhubGame.gd','flutter/ios/GodotWeb/Orbit.gd',
+    for entry in ('flutter/native/godot/PhubGame.gd','flutter/ios/GodotNative/Orbit.gd',
                   'flutter/android/app/build.gradle.kts','flutter/native/tables.sh',
                   'flutter/native/seven.sh','flutter/native/services/device_package.py','flutter/demo.sh','flutter/native/compile.sh',
                   'flutter/native/distribution/review.py','flutter/windows/helpers/lynx/CMakeLists.txt'):

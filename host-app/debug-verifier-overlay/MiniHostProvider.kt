@@ -17,7 +17,15 @@ class MiniHostProvider : ContentProvider() {
         val app = requireNotNull(context)
         app.contentResolver.notifyChange(app.miniHostUri().buildUpon().appendPath("workbench_host_session").build(),null)
     }
+    private val companionChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key.startsWith(COMPANION_POLICY_PREFIX)) {
+            val app = requireNotNull(context)
+            app.contentResolver.notifyChange(app.miniHostUri().buildUpon().appendPath(COMPANION_PREFS).build(), null)
+        }
+    }
     override fun onCreate(): Boolean {
+        requireNotNull(context).getSharedPreferences(COMPANION_PREFS, 0)
+            .registerOnSharedPreferenceChangeListener(companionChanges)
         requireNotNull(context).getSharedPreferences("workbench_host_session",0)
             .registerOnSharedPreferenceChangeListener(sessionChanges)
         return true

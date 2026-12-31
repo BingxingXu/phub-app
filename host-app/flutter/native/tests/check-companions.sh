@@ -30,6 +30,13 @@ xcrun --sdk macosx swiftc -parse-as-library -warnings-as-errors -module-cache-pa
   ios/Runner/DeviceBusiness.swift native/tests/CompanionTests.swift -o "$out/check"
 "$out/check"
 
+# Test the actual game agent with an offline provider callback, no GGUF.
+rig=${PHUB_RIG_LIB:-../native/rig-runtime/target/debug/libphub_rig_runtime.a}
+if [[ -z ${PHUB_RIG_LIB:-} ]]; then
+  cargo build --locked --manifest-path ../native/rig-runtime/Cargo.toml --target-dir ../native/rig-runtime/target
+fi
+mkdir -p "$out/Frameworks"
+bash ../native/rig-runtime/agent-dylib.sh "$rig" "$out/Frameworks/libPHubRig.dylib"
 # Use the fixture review without replacing the developer's distribution.
 mkdir -p "$out"/native/{lynx,apple,distribution/generated}
 cp native/lynx/PHGameAgent.{mm,h} "$out/native/lynx/"
@@ -37,4 +44,11 @@ cp native/apple/PHReviewedApps.h "$out/native/apple/"
 cp "$out/profiles.inc" "$out/native/distribution/generated/"
 xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -Inative/lynx -framework Foundation \
   -framework AVFoundation "$out/native/lynx/PHGameAgent.mm" native/tests/CompanionModel.mm -o "$out/companion"
-"$out/companion"
+CFFIXED_USER_HOME="$out" HOME="$out" "$out/companion"
+xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -Inative/lynx -framework Foundation \
+  -framework AVFoundation "$out/native/lynx/PHGameAgent.mm" native/godot/ControlTests.mm \
+  -L"$out/Frameworks" -lPHubRig -Wl,-rpath,@executable_path/Frameworks -o "$out/controls"
+"$out/controls"
+xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -framework Foundation \
+  native/godot/PublicationTests.mm -L"$out/Frameworks" -lPHubRig -Wl,-rpath,@executable_path/Frameworks -o "$out/publications"
+"$out/publications"

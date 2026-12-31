@@ -5,11 +5,15 @@ import Darwin
 #if os(macOS)
 import Cocoa
 
-/// A model turn owns its child process, network session and callbacks. Neither
-/// credentials nor model locations ever cross the Flutter method channel.
+/// Isolated helper for games, score grants and benchmarks. Ordinary chat
+/// opens the bundled llama.cpp function table directly from Rust.
 final class MacRig {
     private let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHubRig")
     private let cloudHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHubRigCloud")
+    var chatAvailable: Bool {
+        guard let url = Bundle.main.privateFrameworksURL?.appendingPathComponent("libPHubLlama.dylib") else { return false }
+        return FileManager.default.isReadableFile(atPath: url.path)
+    }
     var remoteAvailable: Bool { available || FileManager.default.isExecutableFile(atPath: cloudHelper.path) }
     private var active: RigTurn?
     private(set) var installing = false
@@ -17,13 +21,13 @@ final class MacRig {
     var selectedWeight: () -> HostWeight? = { HostWeight.selected(nil) }
     private var model: URL? { selectedWeight()?.file }
     var supportsVision: Bool {
-        available && Bundle.main.url(forResource: "rig-vision-v1", withExtension: nil) != nil
+        chatAvailable && Bundle.main.url(forResource: "rig-vision-v1", withExtension: nil) != nil
     }
-    var visionReady: Bool { supportsVision && localReady && selectedWeight()?.vision?.file != nil }
+    var visionReady: Bool { supportsVision && model != nil && selectedWeight()?.vision?.file != nil }
     var localReady: Bool { available && model != nil }
 
     func install(_ weight: HostWeight = .model, completion: @escaping (Result<Bool,BusinessError>) -> Void) {
-        guard available, !weight.title.isEmpty || supportsVision else { return completion(.failure(BusinessError("unavailable"))) }
+        guard chatAvailable || available, !weight.title.isEmpty || supportsVision else { return completion(.failure(BusinessError("unavailable"))) }
         guard !installing, active == nil else { return completion(.failure(BusinessError("busy"))) }
         let panel = NSOpenPanel()
         panel.message = "选择 " + weight.name + ".gguf"
@@ -48,74 +52,27 @@ final class MacRig {
     func cancel() { active?.finish(.failure(BusinessError("cancelled"))) }
 
     func send(prompt: String, context: [[String:String]], role: String, persona: String,
-              scene: String = "", image: Data? = nil, token: String?, origin: URL?, cloudModel: String? = nil, custom: HostCustomModel? = nil,
+              token: String?, origin: URL?, cloudModel: String? = nil, custom: HostCustomModel? = nil,
               scoreRead: ((@escaping ([String:Int]?) -> Void) -> Void)? = nil,
               delta: @escaping (String) -> Void,
               completion: @escaping (Result<String,BusinessError>) -> Void) {
         guard active == nil, !installing else { return completion(.failure(BusinessError("busy"))) }
-        guard (token != nil || custom != nil) ? remoteAvailable : available else { return completion(.failure(BusinessError("unavailable"))) }
-        guard !prompt.isEmpty, prompt.unicodeScalars.count <= 2000, persona.unicodeScalars.count <= 16200,
-              scene.unicodeScalars.count <= 2000 else {
-            return completion(.failure(BusinessError("invalid")))
+        guard available else { return completion(.failure(BusinessError("unavailable"))) }
+        guard scoreRead != nil, ReviewedCounter.all.contains(where: { $0.command == prompt }),
+              context.isEmpty, custom == nil, token == nil, origin == nil, cloudModel == nil else {
+            return completion(.failure(BusinessError("unauthorized")))
         }
-        if scoreRead != nil || ReviewedCounter.isPrivate(prompt) {
-            guard scoreRead != nil, ReviewedCounter.all.contains(where: { $0.command == prompt }), context.isEmpty, custom == nil, token == nil, origin == nil else {
-                return completion(.failure(BusinessError("unauthorized")))
-            }
-        }
-        var history = [[String:String]]()
-        var budget = 24000 - prompt.utf8.count
-        for message in context.suffix(18).reversed() {
-            guard let content = message["text"], let speaker = message["role"],
-                  speaker == "assistant" || speaker == "user", content.utf8.count <= budget else { break }
-            history.insert(["role":speaker, "text":content], at:0)
-            budget -= content.utf8.count
-        }
-        if history.first?["role"] == "assistant" { history.removeFirst() }
-        var request: [String:Any] = ["prompt":prompt, "context":history, "persona":persona]
-        if let image, custom == nil, token == nil {
-            guard origin == nil, scoreRead == nil, !ReviewedCounter.isPrivate(prompt),
-                  visionReady, let projector = selectedWeight()?.vision?.file,
-                  !image.isEmpty, image.count <= 256 * 1024 else {
-                return completion(.failure(BusinessError("unavailable")))
-            }
-            request["projector"] = projector.path
-            request["image"] = image.base64EncodedString()
-        }
-        var cloud: URLRequest?
-        if let custom {
-            guard token == nil, origin == nil else { return completion(.failure(BusinessError("invalid"))) }
-            do { cloud = try custom.request(persona: persona, history: history, prompt: prompt, scene: scene, image: image) }
-            catch { return completion(.failure(BusinessError("invalid"))) }
-        } else if let token = token {
-            do {
-                cloud = try RigCloud.request(origin: origin, token: token, model: cloudModel, role: role, persona: persona,
-                                             history: history, prompt: prompt, scene: scene, image: image)
-            } catch let error as BusinessError { return completion(.failure(error)) }
-            catch { return completion(.failure(BusinessError("invalid"))) }
-        } else {
-            guard let file = model else { return completion(.failure(BusinessError("model_missing"))) }
-            request["file"] = file.path
-            if !scene.isEmpty { request["persona"] = persona + "\n当前场景：" + scene }
-        }
-        if cloud != nil, let image { request["imageBase64"] = image.base64EncodedString() }
-        if scoreRead != nil {
-            request["mode"] = "score"
-            request["persona"] = ""
-        }
+        guard let file = model else { return completion(.failure(BusinessError("model_missing"))) }
+        let request: [String:Any] = ["prompt":prompt,"context":[],"file":file.path,"mode":"score"]
         let turn = RigTurn()
-        turn.custom = custom != nil
         turn.scoreRead = scoreRead
         active = turn
-        turn.onDelta = { [weak self, weak turn] text in
-            if let turn = turn, self?.active === turn { delta(text) }
-        }
         turn.onFinish = { [weak self, weak turn] result in
             guard let turn = turn, self?.active === turn else { return }
             self?.active = nil
             completion(result)
         }
-        turn.run(helper: available ? helper : cloudHelper, request: request, cloud: cloud)
+        turn.run(helper: helper, request: request)
     }
 }
 
@@ -133,7 +90,6 @@ private func writeRigFrame(_ data: Data, to destination: FileHandle) -> Bool {
 }
 
 private final class RigTurn {
-    var onDelta: ((String) -> Void)?
     var onFinish: ((Result<String,BusinessError>) -> Void)?
     // A capability confined to this turn. Only the Rust tool event can
     // consume it, and no model token or history accompanies the request.
@@ -142,13 +98,10 @@ private final class RigTurn {
     private let child = Process()
     private let input = Pipe()
     private let output = Pipe()
-    private var session: URLSession?
-    private var text = ""
-    var custom = false
     private var completed = false
     private let writer = DispatchQueue(label:"phub.rig.input")
 
-    func run(helper: URL, request: [String:Any], cloud: URLRequest?) {
+    func run(helper: URL, request: [String:Any]) {
         child.executableURL = helper
         child.environment = [:]
         child.standardInput = input
@@ -174,7 +127,7 @@ private final class RigTurn {
                         DispatchQueue.main.async { [weak self] in self?.finish(.failure(BusinessError("failed"))) }
                         return
                     }
-                    DispatchQueue.main.async { [weak self] in self?.receive(event,request:request,cloud:cloud) }
+                    DispatchQueue.main.async { [weak self] in self?.receive(event) }
                 }
             }
             DispatchQueue.main.async { [weak self] in self?.finish(.failure(BusinessError("failed"))) }
@@ -191,12 +144,11 @@ private final class RigTurn {
         }
     }
 
-    private func receive(_ event: [String:Any], request:[String:Any], cloud: URLRequest?) {
+    private func receive(_ event: [String:Any]) {
         guard !completed else { return }
-        let scoring = request["mode"] as? String == "score"
         switch event["op"] as? String {
         case "tool":
-            guard scoring, cloud == nil, event.count == 3, event["name"] as? String == "score_get",
+            guard event.count == 3, event["name"] as? String == "score_get",
                   let args = event["args"] as? [String:Any], args.isEmpty, let read = scoreRead else {
                 return finish(.failure(BusinessError("unauthorized")))
             }
@@ -213,29 +165,9 @@ private final class RigTurn {
                     self.write(receipt)
                 }
             }
-        case "model":
-            guard !scoring, let cloud = cloud, session == nil, event["prompt"] as? String == request["prompt"] as? String else {
-                return finish(.failure(BusinessError("invalid")))
-            }
-            let delegate = RigCloud(custom: custom) { [weak self] frame in
-                guard let self = self, !self.completed else { return }
-                switch frame {
-                case .success(let dictionary): self.write(dictionary)
-                case .failure(let error): self.finish(.failure(error))
-                }
-            }
-            let session = delegate.session()
-            self.session = session
-            session.dataTask(with:cloud).resume()
-        case "delta":
-            guard !scoring, let piece = event["text"] as? String, text.utf8.count + piece.utf8.count <= 480000 else {
-                return finish(.failure(BusinessError("failed")))
-            }
-            text += piece
-            onDelta?(piece)
         case "done":
             guard let reply = event["text"] as? String,
-                  (scoring ? reply == scoreAnswer : reply == text),
+                  reply == scoreAnswer,
                   !reply.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
                 return finish(.failure(BusinessError("failed")))
             }
@@ -250,58 +182,115 @@ private final class RigTurn {
         completed = true
         scoreRead = nil
         scoreAnswer = nil
-        session?.invalidateAndCancel()
-        session = nil
         if child.isRunning { child.terminate() }
         let destination = input.fileHandleForWriting
         writer.async { destination.closeFile() }
         onFinish?(result)
         onFinish = nil
-        onDelta = nil
     }
 }
 
 #endif
 
-/// Convert OpenAI-compatible completions into the Rig helper stream.
+// The signed Rig library owns the wire format for both remote game routes.
+// The endpoint, bearer credential and URLSession never cross this boundary.
+extension BundledRig {
+    private static let provider: Step? = {
+        guard let library, let symbol = dlsym(library, "phub_provider") else { return nil }
+        return unsafeBitCast(symbol, to: Step.self)
+    }()
+
+    private static func exchange(_ value: [String:Any]) throws -> [String:Any] {
+        guard let provider else { throw BusinessError("unavailable") }
+        let data = try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes)
+        var output = Data(count: 4 * 1024 * 1024)
+        let size = data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
+            output.withUnsafeMutableBytes { (result: UnsafeMutableRawBufferPointer) in
+                provider(input.bindMemory(to: UInt8.self).baseAddress, input.count,
+                         result.bindMemory(to: UInt8.self).baseAddress, result.count)
+            }
+        }
+        guard size > 0, size <= output.count,
+              let result = try? JSONSerialization.jsonObject(with: output.prefix(size)) as? [String:Any]
+        else { throw BusinessError("model") }
+        if let error = result["error"] as? String { throw BusinessError(error) }
+        return result
+    }
+
+    static func gameBody(route: String, model: String, persona: String, prompt: String) throws -> Data {
+        let result = try exchange(["op":"request", "route":route, "model":model,
+                                   "system":persona, "input":prompt, "stream":true])
+        guard let body = result["body"] as? [String:Any] else { throw BusinessError("model") }
+        return try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes)
+    }
+
+    static func gameReply(status: Int, data: Data) throws -> String {
+        guard let body = String(data: data, encoding: .utf8) else { throw BusinessError("model") }
+        let result = try exchange(["op":"response", "status":status, "body":body])
+        guard let text = result["text"] as? String, (1...65536).contains(text.utf8.count)
+        else { throw BusinessError("model") }
+        return text
+    }
+}
+
+/// The Rust game turn already owns the prompt, admission and cancellation.
+/// Supply just one complete model response. Credentials stay in the host.
+final class CompanionProvider {
+    private var network: URLSession?
+    private var cancelled = false
+
+    static func start(_ request: CompanionChannel.Request, auth: MacAccount?, owner: String,
+                      selected: String?, current: @escaping () -> Bool,
+                      reply: @escaping (String?) -> Void) -> (() -> Void)? {
+        guard current() else { return nil }
+        let provider = CompanionProvider()
+        func send(_ url: URLRequest) {
+            guard !provider.cancelled, current() else { return reply(nil) }
+            let delegate = RigCloud { [weak provider] text in
+                guard let provider, !provider.cancelled else { return }
+                provider.cancel()
+                reply(current() ? text : nil)
+            }
+            let session = delegate.session()
+            provider.network = session
+            session.dataTask(with: url).resume()
+        }
+        if request.engine == "custom", let endpoint = HostCustomModel.read(owner),
+           let url = try? endpoint.request(persona:request.persona, prompt:request.prompt) {
+            send(url)
+        } else if request.engine == "cloud", let auth, auth.configured, auth.session != nil {
+            auth.chatAccess(model:selected) { result in
+                guard !provider.cancelled, current(), let access = try? result.get(),
+                      let url = try? RigCloud.request(origin:access.base, token:access.key, model:access.model,
+                          role:request.role, persona:request.persona, prompt:request.prompt) else { return reply(nil) }
+                send(url)
+            }
+        } else { return nil }
+        return { provider.cancel() }
+    }
+
+    private func cancel() {
+        cancelled = true
+        network?.invalidateAndCancel()
+        network = nil
+    }
+}
+
 /// An interrupted HTTP response must never be committed as a complete turn.
 final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     static func request(origin: URL?, token: String, model: String?, role: String, persona: String,
-                        history: [[String: String]], prompt: String, scene: String, image: Data? = nil) throws -> URLRequest {
+                        prompt: String) throws -> URLRequest {
         guard let origin, origin.scheme == "https", origin.host != nil, origin.user == nil,
               origin.password == nil, origin.query == nil, origin.fragment == nil,
               !token.isEmpty, !role.isEmpty, !role.hasPrefix("local:") else { throw BusinessError("unauthorized") }
         guard (1...2000).contains(prompt.unicodeScalars.count), !ReviewedCounter.isPrivate(prompt),
-              persona.unicodeScalars.count <= 16200, scene.unicodeScalars.count <= 2000 else {
+              persona.unicodeScalars.count <= 16200 else {
             throw BusinessError("invalid")
         }
         guard let model else { throw BusinessError("unavailable") }
         let base = origin.lastPathComponent == "v1" ? origin : origin.appendingPathComponent("v1")
         return try HostCustomModel(address: base.absoluteString, model: model, secret: token)
-            .request(persona: persona, history: history, prompt: prompt, scene: scene, image: image)
-    }
-
-    static func messages(_ history: [[String: String]], _ prompt: String, image: Data?) throws -> [[String: Any]] {
-        var messages = [[String: Any]]()
-        var budget = 24000 - prompt.utf8.count
-        for message in history.suffix(18).reversed() {
-            guard let content = message["text"], let speaker = message["role"],
-                  speaker == "assistant" || speaker == "user", content.utf8.count <= budget else { break }
-            messages.insert(["role":speaker, "content":content], at:0)
-            budget -= content.utf8.count
-        }
-        if messages.first?["role"] as? String == "assistant" { messages.removeFirst() }
-        if let image {
-            guard !image.isEmpty, image.count <= 256 * 1024 else { throw BusinessError("invalid") }
-            let parts: [[String: Any]] = [
-                ["type":"text", "text":prompt],
-                ["type":"image_url", "image_url":["url":"data:image/jpeg;base64," + image.base64EncodedString()]]
-            ]
-            messages.append(["role":"user", "content":parts])
-        } else {
-            messages.append(["role":"user", "content":prompt])
-        }
-        return messages
+            .request(persona: persona, prompt: prompt, route: "cloud")
     }
 
     func session() -> URLSession {
@@ -310,18 +299,16 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         config.urlCache = nil
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 90
-        return URLSession(configuration:config, delegate:self, delegateQueue:.main)
+        return URLSession(configuration:config, delegate:self, delegateQueue:nil)
     }
 
+    // URLSession serializes these callbacks. Keep the complete bounded
+    // body until transport success so an interrupted SSE cannot be committed.
     private var buffer = Data()
-    private var bodyBytes = 0
-    private var sse = false
-    private var event = ""
-    private var payload = [String]()
-    private var ended = false
-    private let emit: (Result<[String:Any], BusinessError>) -> Void
-    private let custom: Bool
-    init(custom: Bool = false, emit:@escaping (Result<[String:Any],BusinessError>)->Void) { self.custom = custom; self.emit = emit }
+    private var status = 0
+    private var exceeded = false
+    private let reply: (String?) -> Void
+    init(reply: @escaping (String?) -> Void) { self.reply = reply }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -330,73 +317,28 @@ final class RigCloud: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            completionHandler(.cancel)
-            let unauthorized = (response as? HTTPURLResponse)?.statusCode == 401
-            return fail(unauthorized && !custom ? "model_auth" : "failed")
-        }
-        sse = response.mimeType == "text/event-stream"
-        completionHandler(.allow)
-    }
-
-    private func fail(_ code: String = "failed") {
-        guard !ended else { return }
-        ended = true
-        emit(.failure(BusinessError(code)))
-    }
-
-    private func dispatch() {
-        defer { event = ""; payload.removeAll() }
-        guard event != "error" else { return fail() }
-        guard !payload.isEmpty else { return }
-        let raw = payload.joined(separator:"\n").trimmingCharacters(in:.whitespacesAndNewlines)
-        if raw == "[DONE]" {
-            ended = true
-            return emit(.success(["end":true]))
-        }
-        guard let row = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any],
-              row["error"] == nil, let choices = row["choices"] as? [[String:Any]] else { return fail() }
-        guard !choices.isEmpty else { return }
-        guard let delta = choices.first?["delta"] as? [String:Any] else { return fail() }
-        guard let content = delta["content"], !(content is NSNull) else { return }
-        guard let piece = content as? String else { return fail() }
-        if !piece.isEmpty { emit(.success(["text":piece])) }
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        completionHandler(status == 200 ? .allow : .cancel)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !ended else { return }
-        bodyBytes += data.count
-        if bodyBytes > 1_048_576 { return fail() }
-        buffer.append(data)
-        guard sse else { return }
-        while !ended, let index = buffer.firstIndex(of:10) {
-            guard var line = String(data:buffer[..<index],encoding:.utf8) else { return fail() }
-            buffer.removeSubrange(...index)
-            if line.hasSuffix("\r") { line.removeLast() }
-            if line.isEmpty { dispatch() }
-            else if line.hasPrefix("event:") { event = line.dropFirst(6).trimmingCharacters(in:.whitespaces) }
-            else if line.hasPrefix("data:") { payload.append(String(line.dropFirst(5))) }
+        guard !exceeded else { return }
+        guard data.count <= 1_048_576 - buffer.count else {
+            exceeded = true
+            return dataTask.cancel()
         }
+        buffer.append(data)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard !ended else { return }
-        guard error == nil else { return fail("offline") }
-        if sse {
-            if let task = task as? URLSessionDataTask { urlSession(session, dataTask:task, didReceive:Data([10,10])) }
-            if !ended { fail() }
-        } else {
-            guard let row = try? JSONSerialization.jsonObject(with:buffer) as? [String:Any], row["error"] == nil else { return fail() }
-            let message = (row["choices"] as? [[String:Any]])?.first?["message"] as? [String:Any]
-            guard let reply = message?["content"] as? String, !reply.isEmpty else { return fail() }
-            emit(.success(["text":reply]))
-            ended = true
-            emit(.success(["end":true]))
-        }
+        // Declining an HTTP error in didReceive also produces a cancellation.
+        let complete = status != 0 && !exceeded && (error == nil || status != 200)
+        let text = complete ? try? BundledRig.gameReply(status: status, data: buffer) : nil
+        DispatchQueue.main.async { [reply] in reply(text) }
     }
 }
 
-/// Only the normalized endpoint and model name cross back into Flutter.
+/// Settings never expose the secret. Only scoped modelAccess can retrieve it.
 struct HostCustomModel: Codable {
     let address: String
     let model: String
@@ -419,6 +361,31 @@ struct HostCustomModel: Codable {
         self.model = model
         self.secret = secret
     }
+
+    // Return credentials only to the scoped Flutter host, never to a game
+    // channel, a role card, settings, or a persisted conversation.
+    static func modelAccess(_ args: [String:Any], owner: String, engine: String, auth: MacAccount?,
+                            selected: String?, available: Bool, role: String,
+                            done: @escaping (Result<[String:String],BusinessError>) -> Void) throws {
+        guard available else { throw BusinessError("unavailable") }
+        if engine == "custom" {
+            guard let endpoint = read(owner) else { throw BusinessError("unavailable") }
+            return done(.success(endpoint.access))
+        }
+        guard engine == "cloud", let auth, auth.configured, auth.session != nil,
+              !role.hasPrefix("local:") else { throw BusinessError("unauthorized") }
+        if args["refresh"] as? Bool == true { auth.invalidateModelCredentials() }
+        auth.chatAccess(model: selected) { result in
+            done(result.flatMap { access in
+                let base = access.base.lastPathComponent == "v1" ? access.base : access.base.appendingPathComponent("v1")
+                guard let endpoint = try? Self(address: base.absoluteString, model: access.model, secret: access.key)
+                    else { return .failure(BusinessError("invalid")) }
+                return .success(endpoint.access)
+            })
+        }
+    }
+
+    private var access: [String:String] { ["url":address, "key":secret, "model":model] }
 
     private static func query(_ owner: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -487,20 +454,81 @@ struct HostCustomModel: Codable {
         return request
     }
 
-    func request(persona: String, history: [[String: String]], prompt: String, scene: String, image: Data? = nil) throws -> URLRequest {
+    func request(persona: String, prompt: String, route: String = "custom") throws -> URLRequest {
         guard let url = URL(string: address), !ReviewedCounter.isPrivate(prompt) else { throw BusinessError("invalid") }
-        var messages = [[String: Any]]()
-        if !persona.isEmpty { messages.append(["role":"system", "content":persona]) }
-        if !scene.isEmpty { messages.append(["role":"system", "content":"本轮场景：" + scene]) }
-        messages += try RigCloud.messages(history, prompt, image: image)
         var api = URLRequest(url: url)
         api.httpMethod = "POST"
         api.timeoutInterval = 90
         api.setValue("Bearer " + secret, forHTTPHeaderField:"Authorization")
         api.setValue("application/json", forHTTPHeaderField:"Content-Type")
         api.setValue("text/event-stream", forHTTPHeaderField:"Accept")
-        api.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "stream": true, "messages": messages])
+        api.httpBody = try BundledRig.gameBody(route: route, model: model, persona: persona, prompt: prompt)
         return api
+    }
+}
+
+extension HostWeight {
+    // File contents are checked off the UI thread. Only a catalog entry can
+    // select a file, and a changed inode or ctime invalidates the cached hash.
+    private static let verification = DispatchQueue(label: "phub.weights.verify", qos: .userInitiated)
+    private static var verified = [String:String]()
+
+    func verify(_ file: URL, cancelled: () -> Bool) -> Bool {
+        guard let stream = InputStream(url: file) else { return false }
+        stream.open()
+        defer { stream.close() }
+        var hash = SHA256(), bytes = 0
+        var block = [UInt8](repeating: 0, count: 1024 * 1024)
+        while !cancelled() {
+            let n = stream.read(&block, maxLength: 1024 * 1024)
+            guard n >= 0 else { return false }
+            if n == 0 { break }
+            bytes += n
+            guard bytes <= size else { return false }
+            hash.update(data: Data(block.prefix(n)))
+        }
+        return !cancelled() && bytes == size && hash.finalize().map { String(format: "%02x", $0) }.joined() == digest
+    }
+
+    private static func signature(_ file: URL, weight: HostWeight) -> String? {
+        var info = stat()
+        guard file.isFileURL, file.path.hasPrefix("/"), lstat(file.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG, info.st_size == weight.size else { return nil }
+        return "\(weight.digest):\(info.st_dev):\(info.st_ino):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
+    }
+
+    private func verifiedPath() -> String? {
+        dispatchPrecondition(condition: .onQueue(Self.verification))
+        guard let file, let before = Self.signature(file, weight: self) else { return nil }
+        if Self.verified[file.path] != before {
+            guard verify(file, cancelled: { false }), Self.signature(file, weight: self) == before else { return nil }
+            Self.verified[file.path] = before
+        }
+        return file.path
+    }
+
+    var profile: String {
+        if id == "miniCPM" { return "mini" }
+        return name.hasPrefix("phub-qwen35-08b-v") ? "companion" : "qwen"
+    }
+
+    func modelAccess(image: Bool, done: @escaping (Result<[String:String], BusinessError>) -> Void) {
+        let projector = image ? vision : nil
+        Self.verification.async {
+            let result: Result<[String:String],BusinessError>
+            if let path = verifiedPath() {
+                if !image {
+                    result = .success(["path":path, "profile":profile])
+                } else if let projection = projector?.verifiedPath() {
+                    result = .success(["path":path, "profile":profile, "projector":projection])
+                } else {
+                    result = .failure(BusinessError("vision_missing"))
+                }
+            } else {
+                result = .failure(BusinessError("model_missing"))
+            }
+            DispatchQueue.main.async { done(result) }
+        }
     }
 }
 
@@ -528,24 +556,7 @@ final class ModelBenchmark {
         }
 
         func run(_ file: URL, weight: HostWeight) throws -> [String: NSNumber]? {
-            guard let stream = InputStream(url: file) else { return nil }
-            stream.open()
-            defer { stream.close() }
-            var hash = SHA256()
-            var bytes = 0
-            let size = 1024 * 1024
-            var block = [UInt8](repeating: 0, count: size)
-            while !cancelled {
-                let n = stream.read(&block, maxLength: size)
-                guard n >= 0 else { return nil }
-                if n == 0 { break }
-                bytes += n
-                guard bytes <= weight.size else { return nil }
-                hash.update(data: Data(block.prefix(n)))
-            }
-            guard !cancelled, bytes == weight.size,
-                  hash.finalize().map({String(format: "%02x", $0)}).joined() == weight.digest
-            else { return nil }
+            guard weight.verify(file, cancelled: { self.cancelled }) else { return nil }
             #if os(macOS)
             let process = Process(), input = Pipe(), output = Pipe()
             process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PHubRig")

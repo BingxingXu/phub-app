@@ -24,19 +24,34 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 // The pause acknowledgement and revision stay in the original host state
 // for replay protection. The model receives only this turn's legal input.
-internal fun godotDecisionInput(state: JSONObject): String = JSONObject()
-    .put("observation", state.getString("observation"))
-    .put("actions", state.getJSONArray("actions")).toString()
+internal fun godotDecisionInput(state: JSONObject): String {
+    val actions = state.getJSONArray("actions")
+    val choices = JSONArray()
+    for (index in 0 until actions.length()) {
+        val action = actions.getJSONObject(index)
+        val id = action.getString("id")
+        // Older packages only provided ids. Never forward arbitrary action fields.
+        choices.put(JSONObject().put("id", id).put("label", action.optString("label", id)))
+    }
+    return JSONObject().put("observation", state.optString("observation").ifBlank { "请选择一个动作" })
+        .put("actions", choices).toString()
+}
 
 internal fun godotDecisionFailure(result: JSONObject?): String {
     val error = result?.optJSONObject("error")
     return when (error?.optString("code")) {
         "budget_exceeded" -> "角色设定或本轮输入超过模型预算"
         "invalid_actions" -> "本轮观察或操作选项无效"
+        "provider_unavailable" -> "模型服务暂时不可用，已停止帮玩"
+        "rate_limited" -> "模型请求过于频繁，请稍后再试"
+        "payment_required" -> "请检查模型账户额度"
+        "network_error" -> "无法连接模型服务，请检查网络"
+        "invalid_choice" -> "角色没有返回有效选项，已停止帮玩"
         "busy" -> "角色正忙，请稍后再试"
         else -> error?.optString("message")?.takeIf { it.isNotBlank() } ?: "本次未执行操作"
     }
@@ -99,10 +114,8 @@ open class MiniGameActivity : FragmentActivity() {
     private val feedback = MiniGameFeedback(
         local = { headline.text = it.ifEmpty { gameName } },
         cloud = { text ->
-            if (agentContext?.usesContextEvents == true) return@MiniGameFeedback
-            if (this is GodotGameActivity) {
-                publicState?.let(::godotComment)?.let { companion?.request("event", it) {} }
-            } else companion?.request("event", text) {}
+            if (this !is GodotGameActivity && agentContext?.usesContextEvents != true)
+                companion?.request("event", text) {}
         },
     )
     private var request: Launch? = null
@@ -305,8 +318,8 @@ open class MiniGameActivity : FragmentActivity() {
             updateBuddy()
             if (request?.game?.spec?.isNativePhaser == true) leave()
         }
-        if (native == null) unwatchAccount = store.watchLogin(signedIn, if (reviewed) current?.loginId else null, ::changed)
-        else native.inference.watchAccount(::changed)
+        if (native == null) unwatchAccount = store.watchLogin(signedIn, current?.loginId, ::changed)
+        else native.watchAccount(::changed)
     }
 
     internal fun gameCompanion(): HostGameCompanion {
@@ -316,6 +329,10 @@ open class MiniGameActivity : FragmentActivity() {
         return HostGameCompanion(this, companionRoute, id, gameName, scope).also {
             it.avatar = { avatar }
             it.avatarRelease = request?.game?.releaseId ?: scope
+            it.onActiveChanged = {
+                feedback.enabled = agentContext?.boundCharacter != null
+                updateBuddy()
+            }
             companion = it
         }
     }
@@ -346,7 +363,7 @@ open class MiniGameActivity : FragmentActivity() {
         }
     }
 
-    private fun canHelp() = autoPlay && foreground && !leaving && !isFinishing &&
+    internal fun canHelp() = autoPlay && foreground && !leaving && !isFinishing &&
         !configuring && menu == null && feedback.enabled && backend != null &&
         agentContext?.isCurrentPage() == true
 
@@ -397,7 +414,7 @@ open class MiniGameActivity : FragmentActivity() {
                 .firstOrNull { it.optString("id") == id }
             if (canHelp() && publicState === state && result?.optBoolean("ok") == true &&
                 chosen != null && game.applyAction(state.getLong("seq"), id)) {
-                val label = chosen.getString("label")
+                val label = chosen.optString("label", id)
                 headline.text = "帮玩中 · $label"
                 companion?.recordAction(label)
             } else {
@@ -522,15 +539,11 @@ open class MiniGameActivity : FragmentActivity() {
                         if (number == generation) {
                             publicState = it
                             onHelpSnapshot(it)
-                            // Custom public state has no score or menu semantics. Feedback
-                            // and progress come from explicit SDK events and context.
-                            if (it.has("publicStateVersion")) return@mount
-                            visit?.game(it)
-                            if (!it.optBoolean("paused") && foreground && !leaving && menu == null && !configuring) {
-                                if (it.optString("phase") == "menu" && agentContext?.usesContextEvents != true) {
-                                    companion?.request("invalidate", "") {}
-                                }
-                                feedback.accept(it)
+                            // The legacy packet still updates progress. Only SDK events can request a reply.
+                            if (!it.has("publicStateVersion")) {
+                                visit?.game(it)
+                                if (!it.optBoolean("paused") && foreground && !leaving && menu == null && !configuring)
+                                    feedback.showProgress(it)
                             }
                         }
                     })

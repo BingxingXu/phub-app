@@ -24,7 +24,7 @@ static BOOL denied(NSDictionary *r,NSString *code) {
 }
 static NSDictionary *decide(PHGameAgent *agent, NSString *seat, NSDictionary *input, NSString *persona) {
   __block NSDictionary *answer = nil;
-  [agent decideSeat:seat input:input persona:persona reply:^(NSDictionary *result) {
+  [agent decideSeat:seat input:input persona:@{@"name":seat,@"persona":persona} reply:^(NSDictionary *result) {
     assert(NSThread.isMainThread && !answer);
     answer = result;
   }];
@@ -156,7 +156,7 @@ int main() {
     multiSeat(game);
     assert(prompts == before);
     __block int callbacks = 0;
-    [game decideSeat:@"A" input:decision persona:@"甲" reply:^(NSDictionary *result) {
+    [game decideSeat:@"A" input:decision persona:@{@"name":@"甲",@"persona":@""} reply:^(NSDictionary *result) {
       assert(denied(result,@"cancelled"));
       ++callbacks;
     }];

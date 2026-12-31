@@ -41,20 +41,11 @@ func testFrames() throws {
     precondition((speed[0]["firstMs"] as? Int ?? -1) >= 0 && (speed[0]["rate"] as? Double ?? 0) > 0)
     _ = try exchange(["mode":"benchmark","file":file,"prompt":"not allowed"],success:false)
     try testRemoteFrames()
+    // Only the shared game agent may drive a ballot. The helper cannot
+    // execute model requests with caller-supplied files or grammar.
+    _ = try exchange(["file":file,"prompt":"play","actions":["a"]],success:false)
+    _ = try exchange(["file":file,"prompt":"play"],success:false)
 
-    var action: Frame = ["file":file, "persona":"只按要求输出动作。", "context":[], "prompt":"请选择 play4。"]
-    for choices in [["pass","play4","_x-7"], ["a","ab"], [String(repeating:"A",count:40)],
-                    (0..<12).map { "play" + String($0) }] {
-        action["actions"] = choices
-        stream(try exchange(action), choices:choices)
-    }
-    let invalid: [Any] = [NSNull(), [], ["a","a"], (0..<13).map(String.init), [String(repeating:"A",count:41)],
-                          ["a\nb"], ["a.b"], [""], [1], "a"]
-    for choices in invalid {
-        action["actions"] = choices
-        let events = try exchange(action, success:false)
-        precondition(events.isEmpty)
-    }
     let rejected = try exchange(["prompt":"hi","actions":["a"]], success:false)
     precondition(rejected.isEmpty)
     let score: Frame = ["mode":"score", "file":file, "prompt":"/score", "context":[]]
@@ -76,7 +67,7 @@ func testFrames() throws {
         let events = try exchange(score, frames:[receipt], success:false)
         precondition(events.count == 1 && tool.isEqual(events[0]))
     }
-    print("PASS PHubRig stream, action grammar, score tool and rejected replies")
+    print("PASS PHubRig stream, rejected local actions, score tool and rejected replies")
 }
 
 func testRemoteFrames(cloudOnly: Bool = false) throws {

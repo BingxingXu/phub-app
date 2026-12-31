@@ -1,9 +1,6 @@
 import 'dart:io';
 
 import 'host/services/rig_image.dart';
-import 'host/services/rig_bridge.dart';
-
-import 'package:flutter/services.dart';
 
 import 'host/pages/image_studio.dart';
 
@@ -31,15 +28,6 @@ void runtimeOverlayMain() => runApp(
     ),
   ),
 );
-
-@pragma('vm:entry-point')
-Future<void> rigServiceMain() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  const bridge = MethodChannel('phub/rig/v1');
-  final path = await bridge.invokeMethod<String>('root');
-  await installRigBridge(directory: path!);
-  await bridge.invokeMethod<void>('ready');
-}
 
 @pragma('vm:entry-point')
 Future<void> imageStudioMain() async {
@@ -75,10 +63,9 @@ wm.Window? _hostWindow() {
 Future<void> main() async {
   await initializeHost();
   if (Platform.isAndroid) {
-    runApp(const HostApp());
+    runApp(HostApp());
     return;
   }
-  await installRigBridge();
   installStudioHandler();
   if (Platform.isIOS || Platform.isMacOS) {
     final resources = Platform.isIOS

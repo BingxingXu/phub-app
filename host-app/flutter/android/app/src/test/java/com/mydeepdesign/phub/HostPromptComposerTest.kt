@@ -1,5 +1,6 @@
 package com.mydeepdesign.phub
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,9 +16,9 @@ class HostPromptComposerTest {
         val tips = requireNotNull(GameTips.from(data))
         assertEquals("Check the map", tips.resolve("2"))
         assertThrows(HostAgentTurnException::class.java) { tips.resolve("03") }
-        assertEquals(2, tips.prompt(role).choiceCount)
-        assertFalse(tips.prompt(role).system.contains("east door"))
-        assertTrue(tips.prompt(role).user.contains("east door"))
+        assertEquals(2, tips.request(role).getJSONArray("actions").length())
+        assertFalse(tips.request(role).getString("persona").contains("east door"))
+        assertTrue(tips.request(role).getJSONArray("actions").toString().contains("east door"))
         for (line in listOf(""," ","a\nb","a\u2028b","a\u202eb","x".repeat(81),"Check the map")) {
             assertNull(GameTips.from(data + ("phubTip1" to line)))
         }
@@ -27,8 +28,8 @@ class HostPromptComposerTest {
 
     @Test fun arbitraryApplicationFactsDoNotChangeTheHostInstruction() {
         val other = frame.copy(snapshot = mapOf("Goal" to "leave", "People" to 1))
-        val original = HostPromptComposer.compose(role, PromptTask.COMPANION, frame)
-        val changed = HostPromptComposer.compose(role, PromptTask.COMPANION, other)
+        val original = HostPromptComposer.compose(role, frame)
+        val changed = HostPromptComposer.compose(role, other)
         assertEquals(original.system, changed.system)
         assertTrue(changed.user.contains("leave"))
         assertNull(GameTips.from(other.snapshot))
@@ -73,119 +74,100 @@ class HostPromptComposerTest {
 
     @Test fun pausedGodotStateProjectsOnlyTheObservationAndLegalActions() {
         val state = JSONObject("""{"paused":true,"seq":8,"phase":"playing","score":2,"observation":"洞口在左","actions":[{"id":"left","label":"左"}]}""")
-        val turn = GodotTurn()
-        assertTrue(turn.accept(state))
         val projected = JSONObject(godotDecisionInput(state))
         assertEquals(setOf("observation", "actions"), projected.keys().asSequence().toSet())
         assertEquals("洞口在左", projected.getString("observation"))
         assertEquals("left", projected.getJSONArray("actions").getJSONObject(0).getString("id"))
-        assertTrue(turn.consume(state.getLong("seq"), "left"))
-        assertFalse(turn.consume(state.getLong("seq"), "left"))
+        val legacy = JSONObject(godotDecisionInput(state.put("actions", JSONArray("""[{"id":"left","state":"forged"}]"""))))
+        val action = legacy.getJSONArray("actions").getJSONObject(0)
+        assertEquals("left", action.getString("label"))
+        assertFalse(action.has("state"))
         val result = JSONObject(HostCapabilityJson.errorString("budget_exceeded", "超过模型预算"))
         assertTrue(godotDecisionFailure(result).contains("预算"))
     }
 
-    @Test fun exactTokenizerOverflowDropsOptionalDataAndKeepsTheEntireAction() {
-        val prompt = HostPromptComposer.compose(role, PromptTask.DECISION, frame.copy(event = "选项🚀"))
-        val seen = mutableListOf<HostPromptInput>()
-        val local = object : LocalGameInference {
-            override val model = "test"
-            override fun generate(prompt: HostPromptInput, call: HostChatCall, decision: Boolean): String {
-                seen += prompt
-                if (seen.size == 1) throw localPromptOverflow()
-                return "ok"
-            }
-        }
-        assertEquals("ok", local.generateWithBudget(prompt, HostChatCall()))
-        assertEquals(2, seen.size)
-        assertEquals("选项🚀", seen.last().user)
-        assertEquals(prompt.system, seen.last().system)
-        assertNull(seen.last().context)
-    }
-
     @Test fun homeAndApplicationKeepExactlyOnePersona() {
-        val home = HostPromptComposer.compose(role, PromptTask.CHAT, null)
+        val home = HostPromptComposer.compose(role, null)
         assertNull(home.context)
         assertEquals(1, home.system.split("先问证据🚀").size - 1)
         assertFalse(home.system.contains(card.persona))
         assertNull(PromptRole.from(card, card.persona).override)
-        for (task in listOf(PromptTask.COMPANION, PromptTask.TOOL, PromptTask.DECISION)) {
-            val prompt = HostPromptComposer.compose(role, task, frame)
-            assertEquals(1, prompt.system.split("先问证据🚀").size - 1)
-            assertFalse(prompt.system.contains("开三把锁"))
-            assertEquals(1, prompt.user.split("开三把锁").size - 1)
-            assertFalse(prompt.context!!.has("systemPrompt"))
-        }
-        val base = HostPromptComposer.compose(PromptRole.from(card, null), PromptTask.COMPANION, frame)
+        val prompt = gameRequest(role, requireNotNull(frame.event), frame.gameContext())
+        assertEquals("先问证据🚀", prompt.getString("override"))
+        assertFalse(prompt.has("system"))
+        assertEquals("开三把锁", prompt.getJSONObject("context").getJSONObject("config").getString("rules"))
+        assertFalse(prompt.getJSONObject("context").has("systemPrompt"))
+        val base = HostPromptComposer.compose(PromptRole.from(card, null), frame)
         assertTrue(base.system.contains(card.persona))
         assertTrue(base.user.contains("已用药"))
         assertTrue(base.user.contains("被追上"))
     }
 
-    @Test fun actionIsWholeOrRejectedAndDoesNotImportPublicHistory() {
-        val seat = """{"observation":"B","actions":[{"id":"向左🚀"}]}"""
-        val b = frame.copy(snapshot = mapOf("A" to "私牌"), event = seat)
-        val prompt = HostPromptComposer.compose(role, PromptTask.DECISION, b)
-        assertTrue(prompt.user.contains(seat))
-        assertFalse(prompt.user.contains("私牌"))
-        assertFalse(prompt.user.contains("已用药"))
-        val required = prompt.system + seat
-        val budget = required.codePointCount(0, required.length)
-        val exact = HostPromptComposer.compose(role, PromptTask.DECISION, b, budget)
-        assertEquals(seat, exact.user)
-        assertNull(exact.context)
-        assertThrows(HostAgentTurnException::class.java) {
-            HostPromptComposer.compose(role, PromptTask.DECISION, b, budget - 1)
-        }
-        assertThrows(HostAgentTurnException::class.java) {
-            HostPromptComposer.compose(role.copy(override = "中🚀".repeat(1500)), PromptTask.COMPANION, frame)
+    @Test fun homeAndGameUseSeparateProjectionsOfTheSameSavedCard() {
+        val saved = card.copy(name = "本机小桃", description = "公开描述", greeting = "私人问候",
+            scenario = "私人设定", scenarioEdit = "私人改写")
+        val home = saved.chatRoleData("玩家编辑")
+        assertEquals(saved.persona, home["original"])
+        assertEquals("玩家编辑", home["prompt"])
+        assertEquals(saved.description, home["description"])
+        assertEquals(saved.greeting, home["greeting"])
+        assertEquals(saved.scenario, home["scenario"])
+        assertEquals(saved.scenarioEdit, home["scenarioEdit"])
+        assertFalse(home.containsKey("history"))
+        val profile = PromptRole.from(saved, "玩家编辑")
+        for (request in listOf(gameRequest(profile, "开始"),
+            gameRequest(profile, "选择", actions = JSONArray("""[{"id":"a","label":"左"}]""")))) {
+            assertEquals(saved.name, request.getString("name"))
+            assertEquals(saved.persona, request.getString("persona"))
+            assertEquals(saved.description, request.getString("description"))
+            assertEquals("玩家编辑", request.getString("override"))
+            assertFalse(request.toString().contains("私人"))
+            for (field in listOf("role", "prompt", "scenario", "scenarioEdit", "greeting", "history", "memories"))
+                assertFalse(request.has(field))
         }
     }
 
-    @Test fun localGameAdviceKeepsInstructionsAndLeavesAppTextInUserData() {
+    @Test fun descriptionFallbackDoesNotReplaceTheRawPersonaOrAnEdit() {
+        val saved = card.copy(persona = "", description = "描述")
+        val profile = PromptRole.from(saved, null)
+        val request = gameRequest(profile, "开始")
+        assertEquals("", request.getString("persona"))
+        assertEquals("描述", request.getString("description"))
+        assertFalse(request.has("override"))
+        assertEquals("", saved.chatRoleData(null)["prompt"])
+        assertEquals("", saved.chatRoleData(null)["original"])
+        assertEquals("描述", profile.effective)
+        val edited = PromptRole.from(saved, "  修改  ")
+        assertEquals("修改", edited.effective)
+        assertEquals("修改", gameRequest(edited, "开始").getString("override"))
+    }
+
+    @Test fun gameRequestPassesAdviceAsPageDataOnly() {
         val guidance = "答复只给玩家一个能执行的步骤，不编造奖励。".repeat(5)
         val rules = "游戏说明".repeat(40)
         val turn = frame.copy(config = AgentConfig(rules = rules, instructions = guidance),
             snapshot = mapOf("phubAdviceV1" to "en", "phubTip1" to "Harvest a strawberry at row 1, column 6."),
             event = "What should I do?")
-        val result = HostPromptComposer.compose(role, PromptTask.COMPANION, turn)
-        assertTrue(result.user.contains(guidance))
-        assertTrue(result.omitted.contains("rules"))
-        assertTrue(result.user.contains("row 1, column 6"))
-        assertFalse(result.system.contains("Harvest"))
-        assertFalse(result.system.contains(guidance))
-        assertTrue(result.system.contains("English"))
-        assertTrue(result.system.contains("先问证据"))
-        val next = turn.copy(snapshot = mapOf("phubAdviceV1" to "zh", "状态" to "水厂超载"))
-        val city = HostPromptComposer.compose(role, PromptTask.COMPANION, next)
-        assertTrue(city.user.contains("水厂超载"))
-        assertTrue(city.system.contains("快照"))
-        assertFalse(city.system.contains("English"))
-        val chat = HostPromptComposer.compose(role, PromptTask.CHAT, turn)
-        assertTrue(chat.user.contains(rules))
-        assertFalse(chat.system.contains("English"))
-        val cloud = HostPromptComposer.compose(role, PromptTask.COMPANION, turn, HostPromptComposer.CLOUD)
-        assertTrue(cloud.user.contains(guidance) && cloud.user.contains(rules))
+        val request = gameRequest(role, requireNotNull(turn.event), turn.gameContext())
+        val context = request.getJSONObject("context")
+        assertEquals(guidance, context.getJSONObject("config").getString("instructions"))
+        assertEquals(rules, context.getJSONObject("config").getString("rules"))
+        assertEquals("en", context.getJSONObject("snapshot").getString("phubAdviceV1"))
+        assertFalse(request.has("instruction"))
+        assertFalse(request.has("system"))
+        assertTrue(context.getJSONObject("snapshot").getString("phubTip1").contains("row 1, column 6"))
     }
 
     @Test fun localBudgetOmitsOnlyWholeFields() {
         val config = AgentConfig(description = "长".repeat(198), rules = "开锁🚀", instructions = "共情")
-        val prompt = HostPromptComposer.compose(role, PromptTask.COMPANION, frame.copy(config = config))
+        val prompt = HostPromptComposer.compose(role, frame.copy(config = config))
         assertFalse(prompt.user.contains("长"))
         assertTrue(prompt.user.contains("开锁🚀"))
         assertTrue(prompt.omitted.contains("description"))
         assertTrue(prompt.user.contains("共情"))
         assertFalse(prompt.user.contains('�'))
-        assertTrue(HostPromptComposer.compose(role, PromptTask.COMPANION, frame.copy(config = config),
+        assertTrue(HostPromptComposer.compose(role, frame.copy(config = config),
             Int.MAX_VALUE).user.contains("长"))
-    }
-
-    @Test fun composedGameRequestDoesNotAddGenericChatInstructions() {
-        val prompt = HostPromptComposer.compose(role, PromptTask.COMPANION, frame.copy(config = AgentConfig(),
-            snapshot = emptyMap(), recentEvents = emptyList()))
-        val formatted = LocalEngine.format(prompt.localRequest(HostChatCall()))
-        assertTrue(formatted.contains(prompt.system + "<|im_end|>"))
-        assertFalse(formatted.contains(LocalReplyPolicy.CHAT.instruction))
     }
 
     @Test fun liveSeatIncludesProfileOnlyWhenBound() {

@@ -12,6 +12,16 @@ if [[ ${PHUB_MEDIA_CLEARKEY:-1} == 1 ]]; then
   if [[ -f "$root/FFmpeg-LGPL-2.1.txt" ]]; then cp "$root/FFmpeg-LGPL-2.1.txt" "$bundle/"; fi
 fi
 python3 -B ../native/distribution/review.py package-ios "$bundle"
+runtime="$bundle/Frameworks/PHubGodot.framework"
+if [[ ${PHUB_IOS_GODOT_NATIVE:-0} == 1 && -f "$bundle/PHubOrbit/version" ]]; then
+  bash build-godot.sh "$bundle/Frameworks"
+elif [[ -d "$runtime" ]]; then
+  # Remove only this build phase’s outputs from a previously enabled product.
+  [[ ! -L "$bundle/Frameworks" && ! -L "$runtime" && ! -L "$runtime/_CodeSignature" ]]
+  rm -f "$runtime/PHubGodot" "$runtime/Info.plist" "$runtime/_CodeSignature/CodeResources"
+  if [[ -d "$runtime/_CodeSignature" ]]; then rmdir "$runtime/_CodeSignature"; fi
+  rmdir "$runtime"
+fi
 # Remove legacy device files from reused build products.
 rm -f "$bundle/device-service.json" "$bundle/device-defines.json"
 if [[ -f .generated/Lynx.xcconfig ]]; then

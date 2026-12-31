@@ -30,11 +30,13 @@ class AgentContextBenchmarkTest {
     // Change only the system prompt. Both arms receive exactly the same user bytes,
     // output limit and greedy decoding. The old Godot system text is pinned at 22c5951.
     private fun request(input: HostPromptInput, variant: String): ChatRequest {
-        val current = input.localRequest(HostChatCall())
+        // Pinned, historical prompt comparison only. Use guestLocalRoutes for the current Rig path.
+        val current = ChatRequest(input.system + "\n用一句简短口语回应玩家当下的感受，不虚构操作。", "",
+            listOf(HostChatMessagePayload("user", input.user)), emptyList(), HostChatCall(), null)
         if (variant == "context") return current
         check(variant == "baseline")
         val old = "你是${role.name}。${role.persona}\n你在陪玩家玩游戏。只输出一句简短口语，回应玩家的感受，不评价胜负或成绩。"
-        return current.copy(prompt = old, gameTask = null)
+        return current.copy(prompt = old)
     }
 
     private fun measure(label: String, request: ChatRequest): Timing {
@@ -88,7 +90,7 @@ class AgentContextBenchmarkTest {
                 }
             }
             val frame = AgentFrame(config, validateAgentSnapshot(state), emptyList(), event)
-            val input = HostPromptComposer.compose(role, PromptTask.COMPANION, frame)
+            val input = HostPromptComposer.compose(role, frame)
             check(input.omitted.isEmpty())
             if (size == "short") {
                 val variant = coldOnly ?: "context"
@@ -112,7 +114,7 @@ class AgentContextBenchmarkTest {
                     }
                     val accepted = checkNotNull(turn)
                     val actual = if (variant == "baseline") input.copy(user = checkNotNull(accepted.frame.event))
-                        else HostPromptComposer.compose(role, PromptTask.COMPANION, accepted.frame)
+                        else HostPromptComposer.compose(role, accepted.frame)
                     check(actual.user == input.user)
                     timings.getValue(variant) += measure("sample $size $variant index=$index", request(actual, variant))
                     check(page.complete(accepted))
@@ -147,7 +149,8 @@ class AgentContextBenchmarkTest {
             page.bind({ turn = it }, {})
             check(page.emit("过关了", snapshot = JSONObject().put("生命", 1)) == AgentEventStatus.ACCEPTED)
             val accepted = checkNotNull(turn)
-            val prompt = HostPromptComposer.compose(PromptRole.from(chosen, null), PromptTask.COMPANION, accepted.frame)
+            val prompt = gameRequest(PromptRole.from(chosen, null), requireNotNull(accepted.frame.event),
+                accepted.frame.gameContext())
             val text = route.generate(prompt, HostChatCall()) { error("Guest attempted cloud inference") }
             check(text.isNotBlank() && page.complete(accepted))
             check(inference.model == model.name)

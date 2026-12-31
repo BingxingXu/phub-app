@@ -43,7 +43,7 @@ bash ios/check-market.sh
 ## 多包输入
 
 - `PHUB_WEB_PROJECTS/<id>/index.html` 与共用 SDK 同时打包。旧的 `PHUB_MEOW_HTML` 仅限单包。
-- `PHUB_GODOT_PACKS/<id>.pck` 必须符合审核摘要和 Godot 4.4.1 格式。单包可使用 `PHUB_GODOT_PACK`。macOS 在每个游戏的独立子应用中设置用户目录，iOS 复用 Web 模板。设置 `PHUB_GODOT_MAC_ZIP` 后上述多包测试额外检查真实模板的路径、可执行文件和包内容。
+- `PHUB_GODOT_PACKS/<id>.pck` 必须符合审核摘要和 Godot 4.4.1 格式。单包可使用 `PHUB_GODOT_PACK`。macOS 在每个游戏的独立子应用中设置用户目录，iOS 原生 libgodot 仅加载经审核的单个同源文本脚本 PCK，摘要与 4.4.1 桌面版分别核验。设置 `PHUB_GODOT_MAC_ZIP` 后上述多包测试额外检查真实模板的路径、可执行文件和包内容。
 - `PHUB_PHASER_PACKAGES/<id>/` 的同级必须有 `<id>.index.json` 和 `<id>.sha256`。旧的 `PHUB_STARS_DIR` 仅限单包。macOS 读取签名目录下的 games 子目录。iOS 编译资源表，并按审核摘要选择同名文件。更换审核输入后重新生成资源表并重新编译。只有测试构建设置 `PHUB_ROUND_PROBE=1` 才会编译回合验收逻辑。
 
 - 媒体包各自校验清单、脚本及要求的能力。下载页可汇总任务，优先展示最近选中的页面候选。多个页面同时运行时，宿主先向各页面读取其原生句柄列表，只有唯一匹配的页面才接收修改命令。账号变化、页面关闭或重复句柄会使请求失败。

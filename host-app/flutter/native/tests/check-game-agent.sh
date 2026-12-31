@@ -1,5 +1,5 @@
 #!/bin/bash
-# Exercise the same nested signed Rig process as a Lynx helper. No live UI,
+# Exercise the same signed Rust and llama.cpp libraries as a Lynx helper. No live UI,
 # credentials, external endpoints or changes to the standalone application.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -10,9 +10,12 @@ trap 'rm -rf "$root"' EXIT
 app="$root/GameAgent.app"
 base="$app/Contents"
 mkdir -p "$base/MacOS" "$base/Helpers" "$base/Resources"
-cp "$host/Helpers/PHubRig" "$base/Helpers/"
 mkdir -p "$base/Frameworks"
-cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib "$base/Frameworks/"
+cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib \
+  "$host/Frameworks/"{libPHubRig,libPHubLlama}.dylib "$base/Frameworks/"
+for library in "$host/Frameworks/"libmtmd*.dylib; do
+  if [[ -f "$library" ]]; then cp "$library" "$base/Frameworks/"; fi
+done
 cp -c "$host/Resources/rig-qw08.gguf" "$base/Resources/" ||
   cp "$host/Resources/rig-qw08.gguf" "$base/Resources/"
 # Derive the offline test cases from the real game's rules. Advance its

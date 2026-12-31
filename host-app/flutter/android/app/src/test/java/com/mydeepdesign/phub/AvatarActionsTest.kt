@@ -36,7 +36,7 @@ class AvatarActionsTest {
 
     @Test fun onlyExplicitForegroundGameSignalsReachThePlayer() {
         val events = mutableListOf<String>()
-        val page = HostAgentContext(AgentConfig(description = "test"),"guest",{ "guest" },{ 0L })
+        val page = fixturePage(AgentConfig(description = "test"),"guest",{ "guest" },{ 0L })
         page.bind({}, {})
         page.onGameEvent = { events.add(it) }
         page.setRole("buddy")

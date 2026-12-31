@@ -29,7 +29,7 @@ class VisitProgressTest {
     }
 
     @Test fun onlyValidForegroundUpdatesCountEvenWithCompanionOff() {
-        val page = HostAgentContext(AgentConfig(), "owner", { "owner" }, { 0L })
+        val page = fixturePage(AgentConfig(), "owner", { "owner" }, { 0L })
         val updates = mutableListOf<Map<String, Int>>()
         page.onProgress = { updates += VisitProgress.context(it) }
         page.setForeground(true)
@@ -43,7 +43,7 @@ class VisitProgressTest {
 
     @Test fun explicitProgressIsIndependentOfGamePhasesAndAgentSnapshots() {
         var owner = "owner"
-        val page = HostAgentContext(AgentConfig(), owner, { owner }, { 0L })
+        val page = fixturePage(AgentConfig(), owner, { owner }, { 0L })
         val bridge = AgentContextBridge(page)
         val visit = GameVisit()
         page.onRecentProgress = visit::report

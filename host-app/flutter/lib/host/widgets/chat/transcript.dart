@@ -8,6 +8,118 @@ import 'package:flutter_chat_ui/flutter_chat_ui.dart';
 
 import '../../services/business.dart';
 
+/// A receipt belongs to the same row as the reply. It never becomes a
+/// history message, gets read aloud or changes the indices used for replay.
+class ChatActivity extends StatelessWidget {
+  const ChatActivity({super.key, required this.steps});
+  final List<ChatStep> steps;
+
+  @override
+  Widget build(BuildContext context) {
+    if (steps.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 40, top: 6, end: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (index, step) in steps.indexed)
+            _StepRow(key: ValueKey((index, step.name)), step: step),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepRow extends StatefulWidget {
+  const _StepRow({super.key, required this.step});
+  final ChatStep step;
+  @override
+  State<_StepRow> createState() => _StepRowState();
+}
+
+class _StepRowState extends State<_StepRow> {
+  bool expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final step = widget.step;
+    final label = step.tool ? 'MCP · ${step.name}' : 'Skill · ${step.name}';
+    final suffix = switch (step.phase) {
+      StepPhase.running => ' …',
+      StepPhase.done => ' ✓',
+      StepPhase.failed => ' · ${context.tr('失败')}',
+    };
+    final color = step.phase == StepPhase.failed
+        ? colors.error
+        : step.tool
+        ? colors.primary
+        : colors.onSurfaceVariant;
+    final text = Text(
+      '$label$suffix',
+      style: theme.textTheme.labelMedium?.copyWith(color: color),
+    );
+    // Android merges a label with the following selectable reply as hintText
+    // unless the activity has a distinct accessibility node.
+    if (!step.tool) {
+      return Semantics(container: true, liveRegion: true, child: text);
+    }
+    final canExpand = step.result != null;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      expanded: canExpand ? expanded : null,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Material(
+          color: colors.primaryContainer.withValues(alpha: .45),
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: canExpand
+                ? () => setState(() => expanded = !expanded)
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: text),
+                      if (canExpand) ...[
+                        const SizedBox(width: 10),
+                        Icon(
+                          expanded
+                              ? CupertinoIcons.chevron_up
+                              : CupertinoIcons.chevron_down,
+                          size: 14,
+                          color: color,
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (canExpand && expanded)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        step.result!,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// One controller per account and role. Business owns persistence and generation.
 class ChatTranscript extends StatefulWidget {
   const ChatTranscript({
@@ -57,7 +169,6 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     _chat = InMemoryChatController();
     _sync();
     b.addListener(_sync);
-    b.streaming.addListener(_sync);
     widget.focus.addListener(_onFocus);
   }
 
@@ -66,10 +177,8 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.business != b) {
       oldWidget.business.removeListener(_sync);
-      oldWidget.business.streaming.removeListener(_sync);
       _sync();
       b.addListener(_sync);
-      b.streaming.addListener(_sync);
     }
     if (oldWidget.focus != widget.focus) {
       oldWidget.focus.removeListener(_onFocus);
@@ -80,7 +189,6 @@ class _ChatTranscriptState extends State<ChatTranscript> {
   @override
   void dispose() {
     b.removeListener(_sync);
-    b.streaming.removeListener(_sync);
     widget.focus.removeListener(_onFocus);
     _chat.dispose();
     _gap.dispose();
@@ -99,7 +207,6 @@ class _ChatTranscriptState extends State<ChatTranscript> {
     // Token deltas only touch the single pending reply, preserving selection
     // and the reader's position in older messages.
     if (identical(lines, _source) && _streaming == b.busy) {
-      if (_streaming) _updateReply(b.partial);
       return;
     }
     _source = lines;
@@ -108,7 +215,8 @@ class _ChatTranscriptState extends State<ChatTranscript> {
         lines.length == previous.length &&
         lines.last.role == 'assistant') {
       _streaming = false;
-      _updateReply(lines.last.text);
+      final pending = previous.last;
+      _chat.updateMessage(pending, _message(pending.id, lines.last));
       return;
     }
 
@@ -124,27 +232,31 @@ class _ChatTranscriptState extends State<ChatTranscript> {
       final old = index >= 0 && index < previous.length
           ? previous[index]
           : null;
-      messages.add(
-        old is TextMessage && old.authorId == line.role && old.text == line.text
-            ? old
-            : TextMessage(
-                id: '${_nextId++}',
-                authorId: line.role,
-                text: line.text,
-              ),
-      );
+      final same =
+          old != null &&
+          old.authorId == line.role &&
+          (old is TextMessage && old.text == line.text && line.steps.isEmpty ||
+              old is CustomMessage && identical(old.metadata?['line'], line));
+      messages.add(same ? old : _message('${_nextId++}', line));
     }
     if (_streaming) {
+      final id = '${_nextId++}';
       messages.add(
-        TextMessage(id: '${_nextId++}', authorId: 'assistant', text: b.partial),
+        TextStreamMessage(id: id, authorId: 'assistant', streamId: id),
       );
     }
     _chat.setMessages(messages, animated: false);
   }
 
-  void _updateReply(String text) {
-    final last = _chat.messages.last as TextMessage;
-    if (last.text != text) _chat.updateMessage(last, last.copyWith(text: text));
+  Message _message(String id, ChatLine line) {
+    if (line.steps.isNotEmpty) {
+      return CustomMessage(
+        id: id,
+        authorId: line.role,
+        metadata: {'line': line},
+      );
+    }
+    return TextMessage(id: id, authorId: line.role, text: line.text);
   }
 
   @override
@@ -165,6 +277,39 @@ class _ChatTranscriptState extends State<ChatTranscript> {
         // state, drafts, model availability notices and the stop action.
         composerBuilder: (_) => const SizedBox.shrink(),
         emptyChatListBuilder: (_) => widget.empty,
+        textStreamMessageBuilder:
+            (_, message, index, {required isSentByMe, groupStatus}) {
+              // Only the pending bubble subscribes to text deltas. Skill and
+              // tool activity has an independent update stream.
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ValueListenableBuilder<List<ChatStep>>(
+                    valueListenable: b.chatStatus,
+                    builder: (_, steps, _) => ChatActivity(steps: steps),
+                  ),
+                  ListenableBuilder(
+                    listenable: b.streaming,
+                    builder: (_, _) => widget.bubble(false, b.partial, null),
+                  ),
+                ],
+              );
+            },
+        customMessageBuilder:
+            (_, message, index, {required isSentByMe, groupStatus}) {
+              final line = message.metadata?['line'];
+              if (line is! ChatLine ||
+                  _chat.messages.elementAtOrNull(index)?.id != message.id) {
+                return const SizedBox.shrink();
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ChatActivity(steps: line.steps),
+                  widget.bubble(false, line.text, line),
+                ],
+              );
+            },
         textMessageBuilder:
             (_, message, index, {required isSentByMe, groupStatus}) {
               // Flyer may still be animating a removed row. Only bind actions
@@ -181,17 +326,16 @@ class _ChatTranscriptState extends State<ChatTranscript> {
                     : null,
               );
             },
-        chatMessageBuilder:
-            (
-              _,
-              _,
-              _,
-              _,
-              child, {
-              required isSentByMe,
-              isRemoved,
-              groupStatus,
-            }) => isRemoved == true ? const SizedBox.shrink() : child,
+        chatMessageBuilder: (
+          _,
+          _,
+          _,
+          _,
+          child, {
+          required isSentByMe,
+          isRemoved,
+          groupStatus,
+        }) => isRemoved == true ? const SizedBox.shrink() : child,
         chatAnimatedListBuilder: (_, itemBuilder) => Flow(
           delegate: _TopAlign(_gap, b.messages.isNotEmpty && !b.hasMore),
           children: [

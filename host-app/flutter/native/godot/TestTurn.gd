@@ -12,11 +12,11 @@ func tap(point: Vector2) -> void:
 
 func start():
     super.start()
-    bridge.published.connect(func(state): reports.append(state))
+    sdk.published.connect(func(state): reports.append(state))
     sdk.agent_result.connect(func(id, status): receipts.append([id,status]))
     await process_frame
     await process_frame
-    if not sdk.agent_supports_context() or not Engine.has_singleton("PhubGame"):
+    if not sdk.agent_supports_context() or Engine.has_singleton("PhubGame") or not ClassDB.class_exists("PhubRig"):
         quit(13)
         return
     while receipts.size() < 2:

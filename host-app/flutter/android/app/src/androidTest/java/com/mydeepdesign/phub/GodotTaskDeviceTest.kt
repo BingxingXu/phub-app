@@ -3,6 +3,9 @@ package com.mydeepdesign.phub
 import android.app.ActivityManager
 import android.content.Intent
 import android.os.Process
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,6 +42,129 @@ class GodotTaskDeviceTest {
             val label = dialogNodes().firstOrNull { it.isVisibleToUser && it.text?.toString() == text }
             generateSequence(label) { it.parent }.firstOrNull { it.isEnabled && it.isClickable }
                 ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+    }
+
+    /** Reflect the same annotation Godot uses when it registers the installed Android plugin. */
+    @Test fun pluginOnlyExportsPlatformControls() {
+        val exported = GodotGameActivity.GamePlugin::class.java.declaredMethods
+            .filter { it.isAnnotationPresent(org.godotengine.godot.plugin.UsedByGodot::class.java) }
+            .map { it.name }.toSet()
+        assertEquals(setOf("set_companion_areas", "observe_window", "rig", "open_image_studio"), exported)
+    }
+
+    /** The PCK acknowledges a move only after its own game code consumed it. */
+    @Test fun rigExtensionLoads() {
+        check(BuildConfig.DEBUG && BuildConfig.PHUB_RIG && app.packageName.endsWith(".minigametest"))
+        check(pid("godot") == null && tasks(GodotSessionActivity::class.java).isEmpty())
+        check(HostSessionStore(app).load() == null && app.gameSelection(null).engine == "local")
+        val play = InstrumentationRegistry.getArguments().getString("rigPlay") == "1"
+        extensionRound(HOST_GUEST, play)
+    }
+
+    // Explicitly opt in to a billable cloud test in an empty, isolated debug app.
+    // Accept two lines only from the app UID via a short-lived FIFO. Neither
+    // arguments, logs, preferences nor the build machine receive a password.
+    @Test fun liveRigCloudMove() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("liveRig") == "1")
+        check(BuildConfig.DEBUG && BuildConfig.PHUB_RIG && app.packageName.endsWith(".minigametest"))
+        check(pid("godot") == null && tasks(GodotSessionActivity::class.java).isEmpty())
+        val sessions = HostSessionStore(app)
+        check(sessions.load() == null && sessions.lastLocalAccountId() == null)
+        val settings = app.getSharedPreferences("chat-settings", 0)
+        val auth = HostAuthClient(requireNotNull(hostClientConfig.authOrigin), hostClientConfig.authKey, sessions)
+        val fifo = File(app.cacheDir, "rig-cloud-login")
+        check(ProcessBuilder("/system/bin/mkfifo", "-m", "600", fifo.path).start().waitFor() == 0)
+        val session = try {
+            val fd = Os.open(fifo.path, OsConstants.O_RDWR or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW, 0)
+            try {
+                check(OsConstants.S_ISFIFO(Os.fstat(fd).st_mode))
+                val poll = StructPollfd().apply { this.fd = fd; events = OsConstants.POLLIN.toShort() }
+                check(Os.poll(arrayOf(poll), 90000) == 1)
+                val input = java.io.FileInputStream(fd).bufferedReader()
+                auth.signIn(requireNotNull(input.readLine()), requireNotNull(input.readLine()))
+            } finally { Os.close(fd) }
+        } finally { fifo.delete() }
+        val owner = session.userId
+        val engineKey = "rig-engine-$owner"
+        val modelKey = "model-$owner"
+        val previousEngine = settings.getString(engineKey, null)
+        val previousModel = settings.getString(modelKey, null)
+        try {
+            val models = HostNewApi.shared.cloudModels(session.accessToken, false).map { it.first }
+            val requested = InstrumentationRegistry.getArguments().getString("liveModel")
+            val model = if (requested == null) models.first() else models.single { it == requested }
+            inst.sendStatus(0, android.os.Bundle().apply { putString("stream", "Available " + models.take(8).joinToString()) })
+            check(settings.edit().putString(engineKey, "cloud").putString(modelKey, model).commit())
+            check(app.gameSelection(owner) == GameModelSelection("cloud", model))
+            inst.sendStatus(0, android.os.Bundle().apply { putString("stream", "LIVE Rig cloud model=$model") })
+            extensionRound(owner, true)
+        } finally {
+            settings.edit().putString(engineKey, previousEngine).putString(modelKey, previousModel).commit()
+            if (sessions.load()?.loginId == session.loginId) auth.signOut()
+            if (sessions.lastLocalAccountId() == owner && sessions.load() == null) {
+                app.getSharedPreferences("workbench_host_local_account", 0).edit().remove("last_account_id").commit()
+            }
+            check(sessions.load() == null && sessions.lastLocalAccountId() == null)
+        }
+    }
+
+    private fun extensionRound(owner: String, play: Boolean) {
+        fun AccessibilityNodeInfo.matchesLabel(value: String) =
+            text?.contains(value) == true || contentDescription?.contains(value) == true
+        fun shown(label: String) = dialogNodes().any { it.isVisibleToUser && it.matchesLabel(label) }
+        fun click(label: String, scroll: Boolean = false) {
+            var lastScroll = 0L
+            await("control $label") {
+                val item = dialogNodes().firstOrNull { it.isVisibleToUser && it.matchesLabel(label) }
+                if (item == null && scroll && SystemClock.elapsedRealtime() - lastScroll > 500L) {
+                    lastScroll = SystemClock.elapsedRealtime()
+                    dialogNodes().firstOrNull { it.isScrollable }
+                        ?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                }
+                generateSequence(item) { it.parent }.firstOrNull { it.isEnabled && it.isClickable }
+                    ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+        }
+
+        inst.uiAutomation.serviceInfo
+        fun exercise() {
+            try {
+                await("Godot runtime ready") {
+                    val process = pid("godot") ?: return@await false
+                    app.getSharedPreferences("mini-runtime-errors", 0).getString("godot-ready", "") == process.toString()
+                }
+                val child = requireNotNull(pid("godot"))
+                assertNotEquals(Process.myPid(), child)
+                val signal = File(app.cacheDir, "rig-engine-" + child)
+                fun observed(event: String) = signal.isFile && event in signal.readLines()
+                for (event in listOf("4.4.1", "publish", "agent", "task_denied")) {
+                    await("GDExtension $event") { observed(event) }
+                }
+                assertFalse(observed("move_left"))
+                if (play) {
+                    click(if (BuildConfig.RUNTIME_OVERLAY) "陪玩" else "角色陪伴")
+                    await("companion sheet") { shown("开启陪伴") }
+                    if (owner != HOST_GUEST) await("PHub cloud selected") { shown("PHub 云端") }
+                    if (!shown("语音播报")) click("开启陪伴")
+                    click("让角色操作", scroll = true)
+                    if (BuildConfig.RUNTIME_OVERLAY) click("关闭菜单")
+                    else inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    await("GDExtension action receipt") { observed("move_left") }
+                }
+                assertEquals(child, pid("godot"))
+            } finally {
+                tasks(GodotSessionActivity::class.java).forEach { it.finishAndRemoveTask() }
+                await("Godot shutdown") { pid("godot") == null && tasks(GodotSessionActivity::class.java).isEmpty() }
+            }
+        }
+        if (play && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest") {
+            FlutterRuntimeTest().withGameFromHome("Rig test", owner == HOST_GUEST, ::exercise)
+        } else {
+            launchRuntimeFixture().use { scenario ->
+                scenario.onActivity { host -> check(GodotTasks.openBundled(host, "rig-test", owner)) }
+                exercise()
+            }
         }
     }
 

@@ -51,10 +51,21 @@ func _ready():
 	var pending = await Phub.rig_request({"op":"run","skill":SKILL,"prompt":"test","mcp":true,"tools":["probe"]})
 	if not pending.ok:
 		return report("Start: "+pending.error)
-	var batch = await Phub.rig_request({"op":"poll","task":pending.task})
-	if not batch.ok or not batch.events.any(func(e):return e.type=="call" and e.name=="mcp"):
-		return report("MCP failed")
+	var callback := false
+	var deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < deadline:
+		var batch = await Phub.rig_request({"op":"poll","task":pending.task})
+		if not batch.ok:
+			break
+		if batch.events.any(func(e):return e.type=="call" and e.name=="mcp"):
+			callback = true
+			break
+		if batch.events.any(func(e):return e.type in ["error","done"]):
+			break
+		await get_tree().create_timer(0.05).timeout
 	await Phub.rig_request({"op":"cancel","task":pending.task})
+	if not callback:
+		return report("MCP failed")
 	var cancelled = await Phub.rig_wait(pending.task)
 	if cancelled.get("error") != "cancelled":
 		return report("Cancel failed")

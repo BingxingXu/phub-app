@@ -22,7 +22,7 @@
 namespace phub::local {
 namespace {
 constexpr wchar_t kPreferences[] = L"Software\\PHub\\Business\\Guest";
-constexpr DWORD kHistoryLimit = 16 * 1024 * 1024;
+constexpr DWORD kDocumentLimit = 16 * 1024 * 1024;
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 using Bytes = std::vector<unsigned char>;
 
@@ -116,7 +116,7 @@ struct Staging {
 
 static DWORD FileLimit(const std::string& purpose) {
   if (purpose.rfind("video-notes:",0)==0) return 17*1024*1024;
-  return purpose.rfind("avatar-zip:",0) == 0 ? 65*1024*1024 : kHistoryLimit;
+  return purpose.rfind("avatar-zip:",0) == 0 ? 65*1024*1024 : kDocumentLimit;
 }
 Bytes Protect(Bytes& input, bool encrypt, const std::string& purpose) {
   Require(!input.empty() && input.size() <= FileLimit(purpose));
@@ -133,7 +133,7 @@ Bytes Protect(Bytes& input, bool encrypt, const std::string& purpose) {
   return data;
 }
 
-// Avoid replacing a second window's committed message pair with an old snapshot.
+// Serialize protected document changes across host windows.
 struct StoreLock {
   Handle lock{CreateMutexW(nullptr, FALSE, L"Local\\PHub-Business-Guest-Chat"), CloseHandle};
   StoreLock() {
@@ -144,16 +144,15 @@ struct StoreLock {
   ~StoreLock() { ReleaseMutex(lock.get()); }
 };
 
-Path ChatArchivePath(const std::string& owner) {
+// Other host features append their own suffix to this stable owner prefix.
+Path OwnerPrefix(const std::string& owner) {
   if (owner.empty()) return Directory() / L"guest-xiaopi.dat";
   Require(owner.size() == 64 && owner.find_first_not_of("0123456789abcdef") == std::string::npos);
   return Directory() / ("chat-" + owner + ".dat");
 }
 
-bool LegacyVoice() {
-  DWORD value = 0, n = sizeof(value);
-  return RegGetValueW(HKEY_CURRENT_USER, kPreferences, L"voice", RRF_RT_REG_DWORD,
-                      nullptr, &value, &n) == ERROR_SUCCESS && value == 1;
+Path ProfilePath(const std::string& owner) {
+  return Path(OwnerPrefix(owner).wstring() + L".roles-v1");
 }
 
 std::string ReadProtected(const Path& path, const std::string& purpose) {
@@ -172,7 +171,7 @@ std::string ReadProtected(const Path& path, const std::string& purpose) {
 }
 
 Guest ReadGuest(const std::string& owner) {
-  return Guest::Read(ReadProtected(ChatArchivePath(owner), owner), owner.empty() && LegacyVoice());
+  return Guest::Read(ReadProtected(ProfilePath(owner), "roles-v1:" + owner));
 }
 }  // namespace
 
@@ -273,29 +272,30 @@ ModelSpeed BenchmarkVerified(const std::atomic<bool>& cancelled, int index) {
   return benchmark(path.u8string(), [&] { return cancelled || std::chrono::steady_clock::now() >= deadline; });
 }
 
-std::string RunGame(const std::string& prompt, const std::vector<std::string>& actions,
-                    const std::atomic<bool>& cancelled, const std::string& companionStyle, int index) {
+VerifiedModel VerifyModel(int index, bool vision, const std::atomic<bool>& cancelled) {
   Require(index >= 0, "model_missing");
   const auto path = Model(index);
-  Require(Candidate(path, index), "model_missing");
-  const auto lock = Verify(path, cancelled, index);
-  return GameInference(path.u8string(), prompt, actions, cancelled,companionStyle);
+  Require(path.is_absolute() && Candidate(path, index), "model_missing");
+  VerifiedModel files;
+  files.modelHandle = Verify(path, cancelled, index);
+  files.path = path.u8string();
+  const auto profile = weightProfile(files.path);
+  files.profile = profile == Profile::MiniCPM ? "mini" : profile == Profile::Companion ? "companion" : "qwen";
+  if (vision) {
+    const int extra = phub_weight_info(index).projector;
+    Require(extra >= 0, "vision_missing");
+    const auto projector = Model(extra);
+    Require(projector.is_absolute() && Candidate(projector, extra), "vision_missing");
+    files.projectorHandle = Verify(projector, cancelled, extra);
+    files.projector = projector.u8string();
+  }
+  return files;
 }
 
-std::string RunVerified(const std::vector<Message>& history, const std::string& prompt,
-                        const std::atomic<bool>& cancelled,
-                        const std::function<void(std::string)>& delta,
-                        const std::string& persona, const std::string& scene, const Photo* image, const ScoreRead& read, int index) {
-  Require(index >= 0, "model_missing");
-  const auto path = Model(index);
-  Require(Candidate(path, index), "model_missing");
-  const auto lock = Verify(path, cancelled, index);
-  const int extra = phub_weight_info(index).projector;
-  Require(!image || extra >= 0, "model_missing");
-  const auto projector = image ? Model(extra) : Path{};
-  Handle pinned(nullptr, CloseHandle);
-  if (image) pinned = Verify(projector, cancelled, extra);
-  return Generate(path.u8string(), history, prompt, cancelled, delta, persona, scene, image, projector.u8string(), read);
+std::string ReadVerifiedScore(int index, const std::string& prompt, const std::atomic<bool>& cancelled,
+                              const ScoreRead& read) {
+  const auto model = VerifyModel(index, false, cancelled);
+  return ReadScore(model.path, prompt, cancelled, read);
 }
 
 static void WriteProtected(const Path& path, const std::string& purpose, std::string text) {
@@ -316,18 +316,16 @@ std::map<std::string,SeatRole> GameCast(const std::string& owner, const std::str
   std::map<std::string,SeatRole> cast;
   for (const auto& [id,binding] : guest.RolesFor(app).seats) {
     const auto& role = guest.Get(id);
-    size_t length = std::min<size_t>(role.persona.size(),1440);
-    while (length && length < role.persona.size() && (role.persona[length] & 0xc0) == 0x80) --length;
     auto name = Wide(role.name);
     for (auto& c : name) if (c < 32 || c == 127) c = L' ';
-    cast[binding.first] = {binding.second,name,role.name + " " + role.persona.substr(0,length)};
+    cast[binding.first] = {binding.second,name,role.id};
   }
   return cast;
 }
 
 void ServiceArchive(const std::string& owner, const std::function<bool(std::string&)>& update) {
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring() + L".services");
+  const Path path(OwnerPrefix(owner).wstring() + L".services");
   const auto purpose = "services:v1:" + owner;
   auto rows = ReadProtected(path, purpose);
   if (!update(rows)) return;
@@ -341,7 +339,7 @@ void BackupGameSave(const std::string& owner, const std::string& app,
           version.find_first_not_of("0123456789abcdef")==std::string::npos &&
           !image.empty() && image.size()<=1024*1024, "storage_error");
   const auto suffix = ".game-v1-" + app + "." + version + ".previous";
-  const Path path(ChatArchivePath(owner).wstring() + std::wstring(suffix.begin(),suffix.end()));
+  const Path path(OwnerPrefix(owner).wstring() + std::wstring(suffix.begin(),suffix.end()));
   const auto purpose = app + ":previous:" + owner + ":" + version;
   // A retry after a failed commit can reuse only the identical protected snapshot.
   if (std::filesystem::exists(path)) {
@@ -354,7 +352,7 @@ void BackupGameSave(const std::string& owner, const std::string& app,
 void GameArchive(const std::string& owner, const std::string& app, const std::function<bool(std::string&)>& update) {
   StoreLock guard;
   Require(packages::Table(app)!=nullptr, "unavailable");
-  const auto base = ChatArchivePath(owner).wstring();
+  const auto base = OwnerPrefix(owner).wstring();
   const Path path(base + L".game-v1-" + std::wstring(app.begin(),app.end()));
   const auto purpose = app + ":v1:" + owner;
   // First write checkpoints to the new file, preserving the original for rollback.
@@ -387,7 +385,7 @@ std::string ProxySetting(const std::string* update) {
 SavedDevices DeviceBookmarks(const std::string& owner, const std::string& address,
                              const std::string& name, const std::string& binding, SavedDevices* links) {
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring() + L".devices");
+  const Path path(OwnerPrefix(owner).wstring() + L".devices");
   const auto purpose = "devices:" + owner;
   const auto raw = ReadProtected(path, purpose);
   auto rows = raw.empty() ? SavedDevices{} : nlohmann::json::parse(raw).get<SavedDevices>();
@@ -422,7 +420,7 @@ SavedDevices DeviceBookmarks(const std::string& owner, const std::string& addres
 HookSources VideoHooks(const std::string& owner, const std::string& id, const std::string& source,
                        const std::vector<std::string>& replace) {
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring()+L".hooks");
+  const Path path(OwnerPrefix(owner).wstring()+L".hooks");
   const auto purpose="video-hooks:"+owner;
   auto raw=ReadProtected(path,purpose);
   auto rows=raw.empty() ? HookSources{} : nlohmann::json::parse(raw).get<HookSources>();
@@ -442,7 +440,7 @@ HookSources VideoHooks(const std::string& owner, const std::string& id, const st
 std::string VideoNotes(const std::string& owner,const std::string& id,const std::string* update) {
   Require(id.size()==16 && id.find_first_not_of("0123456789abcdef")==id.npos);
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring()+L".video-"+Wide(id));
+  const Path path(OwnerPrefix(owner).wstring()+L".video-"+Wide(id));
   const auto purpose="video-notes:"+owner+":"+id;
   if (!update) return ReadProtected(path,purpose);
   if (update->empty()) {
@@ -456,7 +454,7 @@ std::string VideoNotes(const std::string& owner,const std::string& id,const std:
 
 std::string SearchSettings(const std::string& owner, const std::string* update) {
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring() + L".rig-search");
+  const Path path(OwnerPrefix(owner).wstring() + L".rig-search");
   const auto purpose = "rig-search:" + owner;
   if (!update) return ReadProtected(path, purpose);
   WriteProtected(path, purpose, *update);
@@ -465,7 +463,7 @@ std::string SearchSettings(const std::string& owner, const std::string* update) 
 
 std::string CustomSettings(const std::string& owner, const std::string* update) {
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring() + L".custom");
+  const Path path(OwnerPrefix(owner).wstring() + L".custom");
   const auto purpose = "custom:" + owner;
   if (!update) return ReadProtected(path, purpose);
   if (update->empty()) {
@@ -478,7 +476,7 @@ std::string CustomSettings(const std::string& owner, const std::string* update) 
 ScoreInstall ScorePackage(const std::string& owner, const std::string& slug, const ScoreInstall* expected, int next) {
   StoreLock guard;
   const auto key = slug + "-v1";
-  const Path path(ChatArchivePath(owner).wstring() + L"." + Wide(key));
+  const Path path(OwnerPrefix(owner).wstring() + L"." + Wide(key));
   const auto purpose = key + ":" + owner;
   const auto raw = ReadProtected(path, purpose);
   ScoreInstall current;
@@ -502,7 +500,7 @@ ScoreInstall ScorePackage(const std::string& owner, const std::string& slug, con
 
 static Path Package(const std::string& owner, const std::string& id) {
   Require(packages::Market(id)!=nullptr, "invalid");
-  return Path(ChatArchivePath(owner).wstring() + L"." + Wide(id) + L".package");
+  return Path(OwnerPrefix(owner).wstring() + L"." + Wide(id) + L".package");
 }
 
 // A second process can atomically replace an installation while a list or
@@ -629,7 +627,7 @@ std::vector<uint8_t> PickModelZip(HWND window) {
 
 static Path AvatarPath(const std::string& owner,const std::string& key) {
   Require(key.size() == 32 && key.find_first_not_of("0123456789abcdef") == std::string::npos,"invalid");
-  return Path(ChatArchivePath(owner).wstring() + L".avatar-" + Wide(key));
+  return Path(OwnerPrefix(owner).wstring() + L".avatar-" + Wide(key));
 }
 
 std::vector<uint8_t> ReadModelZip(const std::string& owner,const std::string& key) {
@@ -657,12 +655,19 @@ void WriteModelZip(const std::string& owner,const std::string& key,const std::ve
   WriteProtected(path,"avatar-zip:"+owner+":"+key,std::string(data.begin(),data.end()));
 }
 
+// Matches path_provider_windows and the company/product in Runner.rc.
+std::string TaskDirectory() {
+  PWSTR path=nullptr;
+  Require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData,0,nullptr,&path)));
+  std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> guard(path,CoTaskMemFree);
+  return (Path(path) / L"com.mydeepdesign" / L"PHub").u8string();
+}
 std::string ModelDirectory() { return Directory().u8string(); }
 std::string VoiceDirectory() { return (Directory() / L"voices-v1").u8string(); }
 
 static Path SampleFile(const std::string& owner, const std::string& id) {
   Require(id.size() == 32 && id.find_first_not_of("0123456789abcdef") == std::string::npos,"invalid");
-  return Path(ChatArchivePath(owner).wstring() + L".sample-" + Wide(id));
+  return Path(OwnerPrefix(owner).wstring() + L".sample-" + Wide(id));
 }
 std::string ReadVoice(const std::string& owner, const std::string& id) {
   return ReadProtected(SampleFile(owner,id),"voice:"+owner+":"+id);
@@ -749,10 +754,35 @@ std::vector<uint8_t> PickVoice(HWND window) {
   return pcm;
 }
 
+// Both the runner and Lynx helpers read this single registry value. Keep
+// it separate from the potentially multi-megabyte protected CSV.
+CompanionAccess CompanionSettings(const std::string& owner,const bool* next) {
+  constexpr wchar_t key[]=L"Software\\PHub\\Business\\Companion";
+  Require(owner.empty() || (owner.size()==64 && owner.find_first_not_of("0123456789abcdef")==owner.npos),"invalid");
+  const auto name=owner.empty() ? L"windows-guest-v1" : std::wstring(owner.begin(),owner.end());
+  auto read=[&] {
+    char data[33]{};
+    DWORD size=sizeof(data);
+    const auto status=RegGetValueW(HKEY_CURRENT_USER,key,name.c_str(),RRF_RT_REG_BINARY,nullptr,data,&size);
+    if (status==ERROR_FILE_NOT_FOUND || status==ERROR_PATH_NOT_FOUND) return CompanionAccess::Read(owner,{});
+    Require(status==ERROR_SUCCESS && size==sizeof(data),"storage_error");
+    return CompanionAccess::Read(owner,std::string(data,size));
+  };
+  if (!next) return read();
+  StoreLock guard;
+  auto current=read();
+  if (current.allowed==*next) return current;
+  CompanionAccess updated{owner,Scope(),*next};
+  const auto data=updated.Write();
+  Require(RegSetKeyValueW(HKEY_CURRENT_USER,key,name.c_str(),REG_BINARY,data.data(),
+                          static_cast<DWORD>(data.size()))==ERROR_SUCCESS,"storage_error");
+  return updated;
+}
+
 Lexicon LexiconSettings(const std::string& owner, const std::string& action, bool enabled,
                         const std::vector<uint8_t>& csv) {
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring() + L".lexicon");
+  const Path path(OwnerPrefix(owner).wstring() + L".lexicon");
   const auto purpose = "lexicon:" + owner;
   auto state = Lexicon::Read(ReadProtected(path, purpose));
   if (action != "read") {
@@ -765,7 +795,7 @@ Lexicon LexiconSettings(const std::string& owner, const std::string& action, boo
 std::vector<Visit> Visits(const std::string& owner, const std::string& action, const std::string& target,
                           const std::string& progress) {
   StoreLock guard;
-  const Path path(ChatArchivePath(owner).wstring() + L".visits");
+  const Path path(OwnerPrefix(owner).wstring() + L".visits");
   const auto purpose = "visits:" + owner;
   const auto data = ReadProtected(path, purpose);
   std::vector<Visit> items;
@@ -841,48 +871,11 @@ Guest LoadGuest(const std::string& owner) {
   return ReadGuest(owner);
 }
 
-static Path ImageFile(const std::string& owner, const std::string& id) {
-  Require(id.size() == 32 && id.find_first_not_of("0123456789abcdef") == std::string::npos, "invalid");
-  return Path(ChatArchivePath(owner).wstring() + L"." + Wide(id) + L".jpg.dat");
-}
-
-std::vector<uint8_t> ChatImage(const std::string& owner, const Target& target, const std::string& id) {
-  StoreLock guard;
-  const auto guest = ReadGuest(owner);
-  for (const auto& line : guest.History(target, {}).Recent(200)) {
-    if (!id.empty() && line.image == id) {
-      const auto data = ReadProtected(ImageFile(owner, id), "chat:" + owner + ":" + id);
-      Require(!data.empty() && data.size() <= 256 * 1024);
-      return {data.begin(), data.end()};
-    }
-  }
-  throw Failure{"invalid"};
-}
-
-void UpdateGuest(const std::string& owner, const std::function<void(Guest&)>& change, const Photo* photo) {
+void UpdateGuest(const std::string& owner, const std::function<void(Guest&)>& change) {
   StoreLock guard;
   auto guest = ReadGuest(owner);
-  const auto before = guest.Images();
   change(guest);
-  const auto after = guest.Images();
-  Path created;
-  if (photo) {
-    Require(!photo->jpeg.empty() && photo->jpeg.size() <= 256 * 1024);
-    for (const auto& id : after) {
-      if (before.count(id)) continue;
-      created = ImageFile(owner, id);
-      WriteProtected(created, "chat:" + owner + ":" + id, std::string(photo->jpeg.begin(), photo->jpeg.end()));
-      break;
-    }
-    Require(!created.empty());
-  }
-  try { WriteProtected(ChatArchivePath(owner), owner, guest.Write()); }
-  catch (...) {
-    if (!created.empty()) DeleteFileW(created.c_str());
-    throw;
-  }
-  for (const auto& id : before)
-    if (!after.count(id)) DeleteFileW(ImageFile(owner, id).c_str());
+  WriteProtected(ProfilePath(owner), "roles-v1:" + owner, guest.Write());
 }
 
 }  // namespace phub::local

@@ -81,25 +81,56 @@ void main(List<String> args) => build(args, (input, output) async {
   // Build one ABI for Dart callers. The runtime does not need a JVM or a JS engine.
   final rig = input.packageRoot.resolve('../native/rig-runtime/');
   final cargoDir = input.outputDirectory.resolve('cargo/');
-  final rust = await Process.run('cargo', [
-    'rustc',
-    '--locked',
-    '--lib',
-    '--crate-type=cdylib',
-    '--target',
-    target,
-    '--target-dir',
-    cargoDir.toFilePath(),
-    '--release',
-    '--',
-    if (os == OS.android) ...[
-      '-Clinker=${androidCompiler()}',
-      '-Clink-arg=--target=${target.replaceFirst("armv7-", "armv7a-")}${c.android.targetNdkApi}',
-      '-Clink-arg=-Wl,-z,max-page-size=16384',
+  // Cargo dependencies can retain absolute registry paths in panic strings
+  // even after stripping symbols. Remap dependencies as well as the final crate.
+  final env = Platform.environment;
+  final cargoHome = env['CARGO_HOME'] ?? '${env['HOME']}/.cargo';
+  final flags =
+      env['CARGO_ENCODED_RUSTFLAGS']?.split('\x1f') ??
+      env['RUSTFLAGS']?.split(RegExp(r'\s+')) ??
+      const <String>[];
+  final rust = await Process.run(
+    'cargo',
+    [
+      'rustc',
+      '--locked',
+      '--lib',
+      '--crate-type=cdylib',
+      '--target',
+      target,
+      '--target-dir',
+      cargoDir.toFilePath(),
+      '--release',
+      '--',
+      if (os == OS.android) ...[
+        '-Clinker=${androidCompiler()}',
+        '-Clink-arg=--target=${target.replaceFirst("armv7-", "armv7a-")}${c.android.targetNdkApi}',
+        '-Clink-arg=-Wl,-z,max-page-size=16384',
+      ],
+      '-Cstrip=debuginfo',
+      if (os == OS.iOS) '-Clink-arg=-Wl,-install_name,@rpath/phub_rig_runtime.framework/phub_rig_runtime',
     ],
-    '-Cstrip=debuginfo',
-    if (os == OS.iOS) '-Clink-arg=-Wl,-install_name,@rpath/phub_rig_runtime.framework/phub_rig_runtime',
-  ], workingDirectory: rig.toFilePath());
+    workingDirectory: rig.toFilePath(),
+    environment: {
+      if (os == OS.android)
+        'CARGO_ENCODED_RUSTFLAGS': [
+          ...flags.where((flag) => flag.isNotEmpty),
+          '--remap-path-prefix=$cargoHome=cargo',
+          // godot-rust includes bindings generated under Cargo OUT_DIR.
+          '--remap-path-prefix=${cargoDir.toFilePath()}=target/',
+          '--remap-path-prefix=${rig.toFilePath()}=rig/',
+        ].join('\x1f'),
+      // rusqlite builds its private SQLite with the same target NDK as Rig.
+      if (os == OS.android) ...{
+        'CC_${target.replaceAll("-", "_")}': androidCompiler(),
+        'AR_${target.replaceAll("-", "_")}': File(androidCompiler()).parent.uri
+            .resolve(Platform.isWindows ? 'llvm-ar.exe' : 'llvm-ar')
+            .toFilePath(),
+        'CFLAGS_${target.replaceAll("-", "_")}':
+            '--target=${target.replaceFirst("armv7-", "armv7a-")}${c.android.targetNdkApi}',
+      },
+    },
+  );
   if (rust.exitCode != 0) throw StateError('Rig for $target. ${rust.stderr}');
   output.dependencies.addAll([
     rig.resolve('Cargo.lock'),

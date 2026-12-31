@@ -1,0 +1,12 @@
+config_version=5
+
+[application]
+config/name="Rig test"
+run/main_scene="res://main.tscn"
+
+[autoload]
+Phub="*res://phub.gd"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

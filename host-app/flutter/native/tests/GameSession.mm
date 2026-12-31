@@ -32,7 +32,7 @@ static PHGameSession *page(NSString *app = @"silent-seven", NSString *owner = @"
       CHECK(seat.length && !input[@"choices"] && !input[@"inputs"] && !input[@"humanChoice"]);
       if (sdkMode) {
         if (human) CHECK([PHGameSession actionLabels:input].count == [input[@"actions"] count]);
-        else CHECK([PHGameSession personaForSeat:seat input:input].length);
+        else CHECK([PHGameSession personaForSeat:seat input:input].count);
       }
       if (human) { ++ballots; done(first(input)); return; }
       ++calls;
@@ -204,7 +204,7 @@ static void roleBinding() {
   NSURL *file = [dir URLByAppendingPathComponent:@"preferences.json"];
   NSString *version = NSUUID.UUID.UUIDString;
   NSDictionary *prefs = @{@"roles":@[
-    @{@"name":@"小雨",@"persona":@"private-style",@"seatBindings":@{@"silent-seven":@{@"seat":@"A",@"version":version}}},
+    @{@"name":@"小雨",@"persona":@"private-style",@"original":@"base-style",@"scenario":@"secret",@"greeting":@"private",@"seatBindings":@{@"silent-seven":@{@"seat":@"A",@"version":version}}},
     @{@"name":@"旁观",@"persona":@"unused",@"seatBindings":@{@"other":@{@"seat":@"A",@"version":NSUUID.UUID.UUIDString}}}]};
   CHECK([[NSJSONSerialization dataWithJSONObject:prefs options:0 error:nil] writeToURL:file atomically:YES]);
   PHGameSession *p = page(@"silent-seven",@"d");
@@ -214,7 +214,8 @@ static void roleBinding() {
   [p invoke:@"collect" request:raw(turn(v[@"handle"],@[@"A"])) reply:^(NSDictionary *reply) {
     CHECK([reply[@"ok"] isEqual:@YES]);
   }];
-  CHECK([p.seatStyle containsString:@"private-style"] && ![p.seatStyle containsString:@"unused"]);
+  CHECK(p.seatStyle.count == 3 && [p.seatStyle[@"name"] isEqual:@"小雨"] &&
+        [p.seatStyle[@"persona"] isEqual:@"base-style"] && [p.seatStyle[@"override"] isEqual:@"private-style"]);
   hold = NO;
   delayed(@{@"ok":@YES,@"choice":@{@"actionId":@"x"}});
   delayed = nil;

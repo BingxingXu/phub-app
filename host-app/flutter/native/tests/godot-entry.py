@@ -10,11 +10,14 @@ from tempfile import TemporaryDirectory
 flutter = Path(__file__).resolve().parents[2]
 sdk = flutter.parents[1] / "sdk/godot"
 desktop = flutter / "native/godot/PhubGame.gd"
-ios = flutter / "ios/GodotWeb/Orbit.gd"
+ios = flutter / "ios/GodotNative/Orbit.gd"
 editor = Path(sys.argv[1]).resolve()
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
+    sys.path.insert(0, str(desktop.parent))
+    from fixture import stage_editor
+    editor = stage_editor(editor, root)
     def run(*args, expected=0):
         result = subprocess.run([editor,"--headless","--quit-after","1200",*args],
             cwd=root, env={**os.environ,"HOME":tmp}, stdin=subprocess.DEVNULL,

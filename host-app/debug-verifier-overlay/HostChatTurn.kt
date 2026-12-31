@@ -626,11 +626,10 @@ private class HostChatTurnSheet(
             Thread({
                 val result = runCatching {
                     service.selectCharacter(userId, scope, character.id)
-                    service.send(
+                    service.sendMiniapp(
                         account = userId,
                         scope = scope,
                         character = character,
-                        scenario = "",
                         userText = scenarioText,
                         frame = frame,
                         call = call,

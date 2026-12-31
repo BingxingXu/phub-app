@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 project(phub_ltvox LANGUAGES CXX ASM)
+if(PHUB_BUILD_RIG_JNI)
+    add_library(phub_rig SHARED ../../../../../../native/rig-runtime/jni.cpp)
+    target_compile_features(phub_rig PRIVATE cxx_std_17)
+    target_link_libraries(phub_rig PRIVATE dl)
+    target_link_options(phub_rig PRIVATE -Wl,-z,max-page-size=16384)
+endif()
+
 add_library(phub_lan SHARED lan-jni.cpp)
 target_compile_features(phub_lan PRIVATE cxx_std_17)
 target_include_directories(phub_lan PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native/shared")

@@ -185,7 +185,7 @@ void main() {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(400, 820);
     addTearDown(t.view.reset);
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(HostApp());
     await t.pumpAndSettle();
   }
 
@@ -413,11 +413,9 @@ void main() {
     await tap(t, find.byTooltip('应用市场'));
     await tap(t, find.widgetWithText(FilledButton, '新建独立对话'));
     expect(arguments('hostRoles').map((a) => a['action']), ['select']);
-    expect(arguments('newThread'), [
-      {'scope': owner, 'role': 'author-only'},
-    ]);
+    expect(arguments('newThread'), isEmpty);
     expect(find.byKey(const ValueKey('chat-input')), findsOneWidget);
-    expect(arguments('history').last['thread'], 'thread-handle');
+    expect(arguments('history').where((a) => a['thread'] != null), isEmpty);
   });
 
   testWidgets(

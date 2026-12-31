@@ -77,7 +77,8 @@ std::vector<uint8_t> Resize(const wchar_t* file, Photo* photo) {
   Check(output->Initialize(nullptr));
   Check(pixels->GetSize(&w, &h));
   Check(output->SetSize(w, h));
-  if (photo) {
+  // Only QR scanning needs raw pixels here. Flutter decodes the chat JPEG.
+  if (photo && photo->forScan) {
     photo->width = static_cast<int>(w);
     photo->height = static_cast<int>(h);
     photo->rgb.resize(w * h * 3);
@@ -122,8 +123,8 @@ std::vector<uint8_t> PickAvatar(HWND owner, Photo* photo) {
   return Resize(path.c_str(), photo);
 }
 
-std::string JpegURL(const std::vector<uint8_t>& bytes, bool chat) {
-  if (bytes.empty() || bytes.size() > (chat ? 256u : 192u) * 1024) throw Failure{"invalid_image"};
+std::string JpegURL(const std::vector<uint8_t>& bytes) {
+  if (bytes.empty() || bytes.size() > 192u * 1024) throw Failure{"invalid_image"};
   DWORD length = 0;
   const auto n = static_cast<DWORD>(bytes.size());
   constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;

@@ -113,3 +113,5 @@
 
 # Rust JNI looks up both names at runtime.
 -keep class com.mydeepdesign.phub.RigTurn { *; }
+-keep class com.mydeepdesign.phub.RigGame { *; }
+-keep class com.mydeepdesign.phub.RigGamePipe { *; }

@@ -90,38 +90,15 @@ private struct MacBusinessTests {
 
   static func testReplay(_ base: URL) throws {
     let app = MacConversations(account: "voice-owner", base: base)
-    let other = MacConversations(account: "voice-other", base: base)
     let role = MacRole.xiaopi.id
-    let card = MacRole(id: "local:" + UUID().uuidString, name: "本地", description: "", persona: "本地")
-    try app.update { $0.roles.append(card) }
-    let thread = try app.newThread(role)
     let original = "完整回复 café  "
-    try app.append(role, question: "用户消息", answer: original)
-    try app.append(role, thread: thread, question: "询问", answer: "独立会话")
-    let home = ["role": role, "text": original]
-    let branch = ["role": role, "thread": thread, "text": "独立会话"]
-    let user = ["role": role, "text": "询问", "thread": thread]
-    let shared = try app.storedMessage(user, author: "user")
-    precondition(shared == "询问")
-    for (store, author) in [(app,"assistant"), (app,"system"), (other,"user")] {
-      do { _ = try store.storedMessage(user, author: author); preconditionFailure("unexpected share") }
-      catch ChatVoiceError.invalid {}
+    let home: [String:Any] = ["role":role, "text":original, "replay":true]
+    let branch: [String:Any] = ["role":role, "text":"独立会话", "replay":true]
+    for args in [["role":"other", "text":original], ["role":role,"text":"  "],
+                 ["role":role,"text":String(repeating:"x",count:65537)]] {
+      do { _ = try app.outputText(args); preconditionFailure("unexpected voice input") }
+      catch GuestInputError.invalid {}
     }
-    let heard = try app.replayMessage(branch)
-    precondition(heard == "独立会话")
-    func denied(_ store: MacConversations, _ args: [String: Any]) throws {
-      do { _ = try store.replayMessage(args); preconditionFailure("untrusted voice input") }
-      catch ChatVoiceError.invalid {}
-    }
-    for text in ["用户消息", "", "完整回复", "完整回复 café", "完整回复 cafe\u{301}  ", "独立会话", "当前分数是 7 分。"] {
-      try denied(app, ["role":role, "text":text])
-    }
-    for bad in ["", NSNull(), 1, UUID().uuidString, thread] as [Any] {
-      try denied(app, ["role":role, "text":original, "thread":bad])
-    }
-    try denied(app, ["role":card.id, "text":original])
-    try denied(other, home)
-
     let events = NotificationCenter()
     let resign = Notification.Name("resign")
     var outputs = [FakeVoice]()
@@ -147,7 +124,7 @@ private struct MacBusinessTests {
     }
     speech!.stopOn([resign], center: events)
     func request(_ args: [String: Any], foreground: Bool = true, busy: Bool = false) throws {
-      try speech!.replay(args, store: app, foreground: foreground, busy: busy) { results.append($0) }
+      try speech!.speakText(args, store: app, foreground: foreground, busy: busy) { results.append($0) }
     }
     do { try request(home, foreground: false); preconditionFailure("background replay") }
     catch ChatVoiceError.foregroundRequired {}
@@ -190,20 +167,16 @@ private struct MacBusinessTests {
     precondition(app.preferences.voice)
     let replacing = ChatVoice { FakeVoice() }
     var cancelled = 0
-    try replacing.replay(home, store: app, foreground: true, busy: false) { [weak replacing] result in
+    try replacing.speakText(home, store: app, foreground: true, busy: false) { [weak replacing] result in
       precondition(result == .success(false))
       cancelled += 1
       replacing?.stop()
     }
-    try replacing.replay(branch, store: app, foreground: true, busy: false) { result in
+    try replacing.speakText(branch, store: app, foreground: true, busy: false) { result in
       precondition(result == .success(false))
       cancelled += 1
     }
     precondition(cancelled == 2)
-    try app.clear(role, thread: thread)
-    try denied(app, branch)
-    for i in 0..<100 { try app.append(role, question: "新消息", answer: String(i)) }
-    try denied(app, home)
     let clips = ChatVoice()
     var download: ((Data?) -> Void)?
     var finishes = 0
@@ -221,84 +194,28 @@ private struct MacBusinessTests {
       let result = MacAccount.referencePCM(try reference(size))
       precondition((result != nil) == (size == 48000 || size == 720000))
     }
-    print("Voice replay: stored assistant only, scope, exact bytes, 200-row bound, replacement, cancel, late callbacks and disposal passed")
+    print("Voice replay: role scope, bounded output, replacement, cancel, late callbacks and disposal passed")
   }
 
-  static func rejected(_ attempt: () throws -> Void) throws {
-    do { try attempt(); preconditionFailure("unexpected thread access") }
-    catch is MacConversations.InvalidThread {}
-  }
-
-  static func testThreads(_ base: URL) throws {
-    let app = MacConversations(account: "thread-owner", base: base)
-    let other = MacConversations(account: "thread-other", base: base)
-    let role = MacRole.xiaopi.id
-    let card = MacRole(id: "local:" + UUID().uuidString, name: "新角色", description: "", persona: "本地")
-    try app.update { $0.roles.append(card) }
-    // A real v1 home file must remain byte-for-byte unchanged on thread writes.
-    let original = base.appendingPathComponent("PHub/Chat-v1")
-      .appendingPathComponent(MacConversations.hash("thread-owner"))
-      .appendingPathComponent(MacConversations.hash(role) + ".json")
-    let old = Data(#"[{"role":"user","text":"原消息"},{"role":"assistant","text":"旧回复"}]"#.utf8)
-    try old.write(to: original)
-    let first = try app.newThread(role)
-    let same = try app.newThread(role)
-    let independent = try app.newThread(card.id)
-    let blank = try app.history(role, thread: first, limit: 2)
-    precondition(UUID(uuidString: first) != nil && same == first && independent != first && blank.isEmpty)
-    let homeOnly = app.summaries(app.roles)
-    precondition(homeOnly.count == 1 && homeOnly.first?["thread"] == nil)
-    let cold = MacConversations(account: "thread-owner", base: base)
-    try rejected { _ = try cold.history(role, thread: first, limit: 2) }
-    try rejected { _ = try app.newThread("unknown") }
-    for raw in ["", " ", 1, NSNull(), "../" + first, UUID().uuidString] as [Any] {
-      try rejected { _ = try app.resolveThread(role, raw) }
+  static func testRoleIsolation(_ base: URL) throws {
+    let owner = "role-owner"
+    let app = MacConversations(account: owner, base: base)
+    let role = try app.saveGuestRole(nil, name: "本地", persona: "帮助")
+    let root = base.appendingPathComponent("PHub/Chat-v1/" + MacConversations.hash(owner))
+    let name = MacConversations.hash(role.id)
+    let folder = root.appendingPathComponent(name + ".threads")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let files = [root.appendingPathComponent(name + ".json"), folder.appendingPathComponent(UUID().uuidString + ".json")]
+    let sentinel = Data("leave native chat files untouched".utf8)
+    for file in files { try sentinel.write(to: file) }
+    let data = app.roleData(role: role, engine: "local", includeMemories: true)
+    precondition(data["history"] == nil && data["prompt"] as? String == "帮助")
+    try app.removeGuestRole(role.id)
+    for file in files {
+      let contents = try Data(contentsOf: file)
+      precondition(contents == sentinel)
     }
-    try rejected { try app.clear(role, thread: independent) }
-    try app.append(role, thread: first, question: "问一", answer: "答一")
-    let second = try app.newThread(role)
-    precondition(first != second)
-    try app.append(role, thread: second, question: "问二", answer: "答二")
-    try app.append(role, thread: first, question: "追问", answer: "补充")
-    try app.append(card.id, thread: independent, question: "本地问", answer: "本地答")
-    let bytes = try Data(contentsOf: original)
-    precondition(bytes == old)
-    let restored = MacConversations(account: "thread-owner", base: base)
-    let rows = restored.summaries(restored.roles)
-    precondition(rows.count == 4 && rows.filter { $0["thread"] == nil }.count == 1)
-    precondition(rows.first { $0["thread"] as? String == first }?["text"] as? String == "补充")
-    let firstChat = try restored.history(role, thread: first, limit: 12)
-    let secondChat = try restored.history(role, thread: second, limit: 12)
-    let home = try restored.history(role, limit: 12)
-    precondition(firstChat.map { $0["text"] } == ["问一","答一","追问","补充"])
-    precondition(secondChat.map { $0["text"] } == ["问二","答二"] && home.last?["text"] == "旧回复")
-    for (store, target) in [(other, role), (restored, card.id)] {
-      try rejected { _ = try store.history(target, thread: first, limit: 12) }
-      try rejected { try store.append(target, thread: first, question: "x", answer: "y") }
-      try rejected { try store.clear(target, thread: first) }
-    }
-    let unused = try restored.newThread(role)
-    try restored.clear(role, thread: unused)
-    try rejected { try restored.append(role, thread: unused, question: "late", answer: "late") }
-    try restored.clear(role, thread: first)
-    try rejected { _ = try restored.history(role, thread: first, limit: 12) }
-    try rejected { try restored.clear(role, thread: first) }
-    try rejected { try restored.append(role, thread: first, question: "late", answer: "late") }
-    let kept = try restored.history(role, limit: 12)
-    precondition(kept == home)
-    try restored.clear(role)
-    let survivor = try restored.history(role, thread: second, limit: 12)
-    precondition(survivor == secondChat)
-    let pending = try restored.newThread(card.id)
-    try restored.update { $0.roles.removeAll() }
-    try rejected { _ = try restored.newThread(card.id) }
-    // Even if a role ID is later restored, its deleted handles stay invalid.
-    try restored.update { $0.roles.append(card) }
-    for expired in [independent, pending] {
-      try rejected { _ = try restored.history(card.id, thread: expired, limit: 12) }
-    }
-    precondition(restored.summaries(restored.roles).count == 1)
-    print("Mac threads: unchanged home, shared draft, isolated turns, restore, invalid handles, clear and role removal passed")
+    print("Apple role operations leave previous conversation files untouched")
   }
 
   static func gameMemories(_ base: URL) throws {
@@ -354,16 +271,20 @@ private struct MacBusinessTests {
       _ = try store.replayResult(raw,args:request)
     }
     let reopened = MacConversations(account:"seat-owner",base:base)
-    let context = try reopened.chatScene(["scene":"下雨"],role:role.id)
-    precondition(context.hasPrefix("下雨") && context.hasSuffix("经历4\n经历3\n经历2"))
-    let unrelated = try reopened.chatScene([:],role:MacRole.xiaopi.id)
-    precondition(unrelated.isEmpty)
+    func memories(_ role: MacRole, include: Bool = true) throws -> [String] {
+      reopened.roleData(role:role, engine:"local", includeMemories:include)["memories"] as! [String]
+    }
+    let context = try memories(role)
+    precondition(context == ["经历4", "经历3", "经历2"])
+    let unrelated = try memories(MacRole.xiaopi)
+    let restricted = try memories(role, include:false)
+    precondition(unrelated.isEmpty && restricted.isEmpty)
     var edit = ["page":"role.edit","action":"memories","id":role.id]
     let items = try reopened.localRoles(edit)["rows"] as! [[String:Any]]
     edit["memory"] = items[0]["id"] as? String
     edit["action"] = "revokeMemory"
     _ = try reopened.localRoles(edit)
-    let changed = try reopened.chatScene([:],role:role.id)
+    let changed = try memories(role)
     precondition(!changed.contains("经历4") && changed.contains("经历1"))
     edit["action"] = "approveMemory"
     edit["text"] = String(repeating:"字",count:121)
@@ -411,43 +332,19 @@ private struct MacBusinessTests {
     try modelStorage(directory)
     try testPublicGame(directory)
     try testReplay(directory)
-    try testThreads(directory)
+    try testRoleIsolation(directory)
     let one = MacConversations(account: "guest", base: directory)
     let other = MacConversations(account: "member", base: directory)
-    let first = one.roles[0].id
     let second = MacRole(id: "local:" + UUID().uuidString, name: "本地", description: "本地", persona: "帮助")
     try one.update {
       $0.roles.append(second)
       $0.voice = true
       $0.engine = "local"
     }
-    try one.append(first, question: "我叫小明", answer: "你好")
-    try one.append(second.id, question: "hi", answer: "你好")
     let restored = MacConversations(account: "guest", base: directory)
     precondition(restored.preferences.voice && restored.preferences.engine == "local")
     precondition(restored.roles.count == 2 && other.roles.count == 1 && !other.preferences.voice)
-    let isolated = try other.history(first, limit: 20)
-    precondition(isolated.isEmpty)
-    let history = try restored.history(first, limit: 20)
-    precondition(history == [["role":"user","text":"我叫小明"],["role":"assistant","text":"你好"]])
-    precondition(other.summaries(other.roles).isEmpty && restored.summaries(restored.roles).count == 2)
-    try restored.append(first, question: "hi", answer: String(repeating: "💬", count: 205))
-    let entries = restored.summaries(restored.roles)
-    precondition(entries.compactMap { $0["updatedAt"] as? Int }.allSatisfy { $0 > 0 })
-    precondition(entries.first { $0["role"] as? String == first }?["text"] as? String == String(repeating: "💬", count: 160))
-    try restored.clear(first)
-    precondition(restored.summaries(restored.roles).compactMap { $0["role"] as? String } == [second.id])
-    let cleared = try one.history(first, limit: 2)
-    let otherThread = try one.history(second.id, limit: 2)
-    precondition(cleared.isEmpty && otherThread.count == 2)
-    for index in 0...102 {
-      try one.append(first, question: "\(index)", answer: "ok")
-    }
-    let bounded = try one.history(first, limit: 500)
-    let last = try one.history(first, limit: 2)
-    let empty = try one.history(first, limit: -1)
-    precondition(bounded.count == 200 && bounded.first?["text"] == "3" && last.first?["text"] == "102" && empty.isEmpty)
-    print("Mac chats: owner isolation, role isolation, local settings, restore, bounded pagination, clear passed")
+    print("Mac role preferences and owner isolation passed")
 
     for invalid in ["http://example.org", "https://example.org?token=x", "https://invalid@example.org", "https://example.org/path"] {
       precondition(MacAccount.origin(invalid) == nil)

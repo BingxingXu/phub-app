@@ -27,13 +27,20 @@ if [[ -n "${PHUB_WEBVIEW2_SDK:-}" ]]; then
   extra+=(-isystem "$PHUB_WEBVIEW2_SDK/build/native/include")
   sources+=(helpers/web_main.cpp helpers/web_session.cpp tests/web_store_smoke.cpp)
 fi
-if [[ -n "${PHUB_GODOT_TEMPLATE:-}" ]]; then extra+=(-DPHUB_GODOT_BRIDGE=1); fi
 json_include="${JSON_INCLUDE:-${LLAMA_SRC:-$PWD/.cache}/vendor}"
 if [[ ! -f "$json_include/nlohmann/json.hpp" ]]; then json_include="$PWD/.cache/deps"; fi
 [[ -f "$json_include/nlohmann/json.hpp" ]] || { echo "Set JSON_INCLUDE to nlohmann's parent" >&2; exit 1; }
 extra+=(-isystem "$json_include")
 for source in "${sources[@]}"; do
   echo "Compiling $source"
+  if [[ "$source" == runner/runtime_manager.cpp ]]; then
+    # Always compile the integrated adapter. Only native MSVC builds link
+    # the actual Rust transport into the Godot-enabled smoke executable.
+    "${ZIG:-zig}" c++ -target x86_64-windows-gnu -std=c++17 -Wall -Wextra -Werror \
+      -Wno-unused-parameter -U_WIN32_WINNT -D_WIN32_WINNT=0x0A00 -DNOMINMAX -DUNICODE -D_UNICODE \
+      -I. -I"$out" -I"$out/reviewed" "${extra[@]}" -I../native/shared -DPHUB_GODOT_BRIDGE=1 -DPHUB_GODOT_PILOT=1 \
+      -c "$source" -o "$out/godot_pilot.obj"
+  fi
   "${ZIG:-zig}" c++ -target x86_64-windows-gnu -std=c++17 \
     -Wall -Wextra -Werror -Wno-unused-parameter \
     -U_WIN32_WINNT -D_WIN32_WINNT=0x0A00 -DNOMINMAX -DUNICODE -D_UNICODE \

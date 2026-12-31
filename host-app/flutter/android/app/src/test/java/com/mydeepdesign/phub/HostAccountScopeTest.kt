@@ -16,6 +16,17 @@ class HostAccountScopeTest {
         assertFalse(loggedIn.accepts(null, "send", loggedIn.id))
     }
 
+    @Test fun repeatedLoginAsTheSameUserRevokesAccessEvenBeforeWatcherDispatch() {
+        val page = HostAccountScope("alice", "login-1")
+        assertTrue(page.accepts("alice", "roleData", page.id, "login-1"))
+        assertFalse(page.accepts("alice", "roleData", page.id, "login-2"))
+        assertFalse(page.accepts("alice", "modelAccess", page.id, "login-2"))
+        assertFalse(page.accepts("alice", "state", null, "login-2"))
+        assertFalse(page.matches("alice", null))
+        assertFalse(page.matches("bob", "login-1"))
+        assertFalse(page.matches(null, null))
+    }
+
     @Test fun closeDropsLateCallbacksAndRequiresNewScopeEvenForSameOwner() {
         val first = HostAccountScope("alice")
         first.close()

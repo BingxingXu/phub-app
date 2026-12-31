@@ -108,6 +108,7 @@ struct MacRole: Codable {
   var tags: [String]?
   var portraitHash: String?
   var original: String?
+  var scenario, scenarioEdit: String?
   var photo: Data?
   var voiceHash: String?
   var narration: String?
@@ -126,6 +127,7 @@ struct MacRole: Codable {
     persona: "你是小皮，戴着企鹅帽，活泼、体贴，偶尔调皮。像朋友一样接住对方的感受，用简短自然的中文聊天。看电影时不剧透，玩游戏时不指挥、不责怪。只谈你实际知道的内容，不编造画面或操作。"
   )
 
+  // Used only by the existing media player to bind consent to its persona.
   func instructions(firstTurn: Bool) -> String {
     if id == Self.xiaopi.id { return persona }
     var value = "你是\(name)。\n" + persona
@@ -133,24 +135,18 @@ struct MacRole: Codable {
     return value
   }
 
+  var promptEdit: String {
+    if id == Self.xiaopi.id || original == persona { return "" }
+    return persona
+  }
+
   var summary: [String: String] {
     ["id": id, "name": name, "description": description]
   }
 }
 
-// Separate, bounded files per role. No credentials are stored here and a failed
-// turn cannot leave an unmatched user message or overwrite a working history.
+// Apple preferences and transient attachments. Rust owns all conversations.
 final class MacConversations {
-  struct InvalidThread: Error {}
-  struct Message: Codable {
-    let role, text: String
-    var image: String?
-    var payload: [String: String] {
-      var row = ["role": role, "text": text]
-      if role == "user" { row["image"] = image }
-      return row
-    }
-  }
   struct Experience: Codable {
     let id, game, role: String
     var text: String
@@ -213,20 +209,41 @@ final class MacConversations {
     var voiceSamples: [String:String]?
     var voice = false
     var roles: [MacRole] = []
-    var removed: [String: String]?
     var retained: [String: MacRole]?
   }
 
   var voiceDirectory: URL { directory.appendingPathComponent("voice-samples") }
   private let directory: URL
-  // Drafts belong only to this in-memory account session. They do not appear
-  // in the conversation list until the first complete turn has been written.
+  func owns(_ account: String) -> Bool { directory.lastPathComponent == Self.hash(account) }
   private var selectedModel: (key:String, role:String?, bytes:Data)?
   private var selectedImage: (key: String, role: String?, image: Data)?
-  private var archives: [String: Archive] = [:]
-  private var drafts: [String: String] = [:]
   private(set) var preferences: Preferences
   var roles: [MacRole] { [.xiaopi] + preferences.roles }
+
+  // The signed macOS helpers also read this small marker before delivery.
+  // Re-enabling rotates the token, so a late reply cannot revive a prior grant.
+  private var companionFile: URL { directory.appendingPathComponent("companion-access-v1") }
+  var companionPermit: String? {
+    do {
+      let value = try String(contentsOf:companionFile, encoding:.utf8)
+      return UUID(uuidString:value)?.uuidString == value ? value : nil
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return "default" }
+    catch { return nil }
+  }
+  var companionAllowed: Bool { companionPermit != nil }
+  func setCompanionAllowed(_ args: [String:Any], changed: () -> Void) throws -> [String:Bool] {
+    guard let raw = args["allowed"] as? NSNumber, CFGetTypeID(raw) == CFBooleanGetTypeID()
+    else { throw GuestInputError.invalid }
+    let allowed = raw.boolValue
+    if companionAllowed != allowed {
+      try FileManager.default.createDirectory(at:directory, withIntermediateDirectories:true,
+                                              attributes:[.posixPermissions:0o700])
+      let value = allowed ? UUID().uuidString : "off"
+      try Data(value.utf8).write(to:companionFile, options:.atomic)
+      changed()
+    }
+    return ["companionAllowed":allowed]
+  }
 
   private func companionRole(_ app: String) -> String {
     preferences.companionRoles?[app] ?? MacRole.xiaopi.id
@@ -235,7 +252,7 @@ final class MacConversations {
     ReviewedApp.companions.count == 1 ? companionRole(ReviewedApp.companions[0].rawValue) : MacRole.xiaopi.id
   }
   func companionApps(_ apps: [ReviewedApp]) -> [[String:String]] {
-    apps.filter { $0.role == .companion }.map {
+    apps.filter { $0.role == .companion || $0.engine == .Godot }.map {
       ["entryId":$0.rawValue, "title":$0.title, "roleId":companionRole($0.rawValue)]
     }
   }
@@ -244,7 +261,7 @@ final class MacConversations {
     guard !apps.isEmpty else { throw GuestInputError.unavailable }
     let legacy = args["entryId"] == nil && apps.count == 1
     guard let app = legacy ? apps.first?.rawValue : args["entryId"] as? String,
-          apps.contains(where: { $0.rawValue == app && $0.role == .companion }) else { throw GuestInputError.invalid }
+          apps.contains(where: { $0.rawValue == app && ($0.role == .companion || $0.engine == .Godot) }) else { throw GuestInputError.invalid }
     try update {
       if $0.companionRoles == nil { $0.companionRoles = [:] }
       $0.companionRoles?[app] = id == MacRole.xiaopi.id ? nil : id
@@ -258,17 +275,21 @@ final class MacConversations {
     return text
   }
 
-  func chatScene(_ args: [String:Any], role: String) throws -> String {
-    let scene = try Self.scene(args)
-    var lines = [String]()
-    for item in preferences.experiences ?? [] where item.approved && item.role == role {
-      let next = lines + [item.text]
-      let candidate = scene + "\n已确认的游戏经历（仅供回忆）：\n" + next.joined(separator:"\n")
-      if candidate.unicodeScalars.count > 2000 { break }
-      lines = next
-      if lines.count == 3 { break }
-    }
-    return lines.isEmpty ? scene : scene + "\n已确认的游戏经历（仅供回忆）：\n" + lines.joined(separator:"\n")
+  // Only the current role and approved memories cross the channel.
+  func roleData(role: MacRole, engine: String, includeMemories: Bool) -> [String:Any] {
+    let memories = (preferences.experiences ?? []).filter { $0.approved && $0.role == role.id }
+    return ["role":role.id, "name":role.name, "engine":engine, "description":role.description,
+            "original":role.original ?? (role.id == MacRole.xiaopi.id ? role.persona : ""),
+            "prompt":role.promptEdit, "greeting":role.greeting ?? "",
+            "scenario":role.scenario ?? "", "scenarioEdit":role.scenarioEdit ?? "",
+            "memories":includeMemories ? memories.prefix(3).map { $0.text } : []]
+  }
+
+  func outputText(_ args: [String:Any]) throws -> String {
+    guard let role = args["role"] as? String, roles.contains(where: { $0.id == role }),
+          let text = args["text"] as? String, text.utf8.count <= 65536,
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GuestInputError.invalid }
+    return text
   }
 
   // Called on the main queue after the replay reader has revalidated its handle.
@@ -313,14 +334,6 @@ final class MacConversations {
     return result
   }
 
-  static func scene(_ args: [String: Any]) throws -> String {
-    guard let raw = args["scene"] else { return "" }
-    guard let text = raw as? String else { throw GuestInputError.invalid }
-    let scene = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard scene.unicodeScalars.count <= 2000 else { throw GuestInputError.invalid }
-    return scene
-  }
-
   static func hash(_ id: String) -> String {
     SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
   }
@@ -340,15 +353,7 @@ final class MacConversations {
     var next = preferences
     change(&next)
     for role in preferences.roles where !next.roles.contains(where: { $0.id == role.id }) {
-      let folder = threads(role.id)
-      if next.removed?[role.id] == nil, FileManager.default.fileExists(atPath: folder.path) {
-        let children = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        let rows = children.flatMap { (try? Self.messages(at: $0)) ?? [] }
-        try FileManager.default.removeItem(at: folder)
-        removeImages(rows)
-      }
       if photo?.role == role.id { photo = nil }
-      drafts.removeValue(forKey: role.id)
     }
     let installed = Set(next.roles.map { $0.id })
     // An empty or partial catalog must not discard unmigrated bindings on edit.
@@ -372,47 +377,7 @@ final class MacConversations {
     try JSONEncoder().encode(value).write(to: url, options: .atomic)
   }
 
-  private func threads(_ role: String) -> URL {
-    directory.appendingPathComponent(Self.hash(role) + ".threads", isDirectory: true)
-  }
-
-  private func file(_ role: String, _ thread: String?) -> URL {
-    if let thread = thread { return threads(role).appendingPathComponent(thread + ".json") }
-    return directory.appendingPathComponent(Self.hash(role)).appendingPathExtension("json")
-  }
-
-  func newThread(_ role: String) throws -> String {
-    guard roles.contains(where: { $0.id == role }) else { throw InvalidThread() }
-    if let draft = drafts[role] { return draft }
-    let id = UUID().uuidString
-    drafts[role] = id
-    return id
-  }
-
-  // A missing field is the legacy home chat. A present null, wrong type or
-  // unknown handle must never silently switch context to that conversation.
-  func resolveThread(_ role: String, _ raw: Any?) throws -> String? {
-    guard let raw = raw else { return nil }
-    guard let id = raw as? String, id.utf8.count == 36, UUID(uuidString: id)?.uuidString == id,
-          roles.contains(where: { $0.id == role }) else { throw InvalidThread() }
-    if drafts[role] == id { return id }
-    guard let info = try? file(role, id).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-          info.isRegularFile == true, info.isSymbolicLink == false else { throw InvalidThread() }
-    return id
-  }
-
-  private static func messages(at url: URL) throws -> [Message] {
-    guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-    return try JSONDecoder().decode([Message].self, from: Data(contentsOf: url))
-  }
-
-  func history(_ role: String, thread: String? = nil, limit: Int) throws -> [[String: String]] {
-    let url = try file(role, resolveThread(role, thread))
-    return try Self.messages(at: url).suffix(max(0, min(200, limit))).map { $0.payload }
-  }
-
-  // Replay can only speak persisted assistant output. Compare the exact UTF-8
-  // bytes and return the stored value, never arbitrary channel input.
+  // Validate an installed voice identifier before using it.
   func narration(_ key: String?) throws -> String? {
     guard let key, !key.isEmpty else { return nil }
 #if canImport(PHubSpeech)
@@ -427,65 +392,13 @@ final class MacConversations {
     throw ChatVoiceError.invalid
   }
 
-  func replayMessage(_ args: [String: Any]) throws -> String {
-    try storedMessage(args, author: "assistant")
-  }
+  private var photo: (role: String, token: String, jpeg: Data, engine: String)?
 
-  func storedMessage(_ args: [String: Any], author: String) throws -> String {
-    guard ["user", "assistant"].contains(author),
-          let role = args["role"] as? String, roles.contains(where: { $0.id == role }),
-          let text = args["text"] as? String,
-          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ChatVoiceError.invalid }
-    do {
-      let url = try file(role, resolveThread(role, args["thread"]))
-      let recent = try Self.messages(at: url).suffix(200)
-      if let match = recent.last(where: { $0.role == author && $0.text.utf8.elementsEqual(text.utf8) }) {
-        return match.text
-      }
-    } catch is InvalidThread { throw ChatVoiceError.invalid }
-      catch { throw ChatVoiceError.unavailable }
-    throw ChatVoiceError.invalid
-  }
-
-  // Use the per-role file date so existing histories need no migration.
-  // Only immutable paths and the captured role list are used off the UI queue.
-  func summaries(_ cards: [MacRole]) -> [[String: Any]] {
-    summaryReader(cards)()
-  }
-
-  func summaryReader(_ cards: [MacRole]) -> @Sendable () -> [[String: Any]] {
-    let sources = cards.map { ($0.id, file($0.id, nil), threads($0.id)) }
-    return { Self.readSummaries(sources) }
-  }
-
-  private static func readSummaries(_ sources: [(String, URL, URL)]) -> [[String: Any]] {
-    var rows = [[String: Any]]()
-    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
-    for (role, home, directory) in sources {
-      let children = (try? FileManager.default.contentsOfDirectory(at: directory,
-        includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)) ?? []
-      for url in [home] + children {
-        let id = url.deletingPathExtension().lastPathComponent
-        guard url == home || (url.pathExtension == "json" && UUID(uuidString: id)?.uuidString == id),
-              let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
-              info.isSymbolicLink == false, let time = info.contentModificationDate,
-              let message = try? Self.messages(at: url).last else { continue }
-        var row: [String: Any] = ["role": role, "text": String(message.text.prefix(160)),
-                                  "updatedAt": Int(time.timeIntervalSince1970 * 1000)]
-        if url != home { row["thread"] = id }
-        rows.append(row)
-      }
-    }
-    return rows.sorted { ($0["updatedAt"] as? Int ?? 0) > ($1["updatedAt"] as? Int ?? 0) }
-  }
-
-  private var photo: (role: String, thread: String?, token: String, jpeg: Data, engine: String)?
-
-  func selectChatImage(_ role: String, thread: String?, jpeg: Data) throws -> String {
+  func selectChatImage(_ role: String, jpeg: Data) throws -> String {
     guard roles.contains(where: { $0.id == role }), !jpeg.isEmpty, jpeg.count <= 256 * 1024
       else { throw GuestInputError.invalid }
     let token = UUID().uuidString
-    photo = (role, try resolveThread(role, thread), token, jpeg, preferences.engine ?? "local")
+    photo = (role, token, jpeg, preferences.engine ?? "local")
     return token
   }
 
@@ -493,64 +406,14 @@ final class MacConversations {
     if photo?.token == token { photo = nil }
   }
 
-  func attachment(_ args: [String: Any], role: String, thread: String?) throws -> Data? {
+  func attachment(_ args: [String: Any], role: String) throws -> Data? {
     guard let raw = args["attachment"] else { return nil }
-    guard let photo, raw as? String == photo.token, photo.engine == (preferences.engine ?? "local"), photo.role == role, photo.thread == thread
+    guard let photo, raw as? String == photo.token, photo.engine == (preferences.engine ?? "local"), photo.role == role
       else { throw GuestInputError.invalid }
     return photo.jpeg
   }
 
-  private func imageURL(_ id: String) throws -> URL {
-    guard UUID(uuidString: id)?.uuidString == id else { throw GuestInputError.invalid }
-    return directory.appendingPathComponent(id + ".jpg")
-  }
 
-  func storedChatImage(_ args: [String: Any], role: String, thread: String?) throws -> Data {
-    guard let id = args["image"] as? String,
-          try history(role, thread: thread, limit: 200).contains(where: { $0["image"] == id })
-      else { throw GuestInputError.invalid }
-    let url = try imageURL(id)
-    let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-    guard info.isRegularFile == true, info.isSymbolicLink == false,
-          (1...256 * 1024).contains(info.fileSize ?? 0) else { throw GuestInputError.invalid }
-    return try Data(contentsOf: url)
-  }
-
-  private func removeImages(_ rows: [Message]) {
-    for id in rows.compactMap(\.image) { try? FileManager.default.removeItem(at: imageURL(id)) }
-  }
-
-  func append(_ role: String, thread: String? = nil, question: String, answer: String, image: Data? = nil) throws {
-    let url = try file(role, resolveThread(role, thread))
-    var next = try Self.messages(at: url)
-    let id = image.map { _ in UUID().uuidString }
-    if let id, let image {
-      guard !image.isEmpty, image.count <= 256 * 1024 else { throw GuestInputError.invalid }
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                              attributes: [.posixPermissions: 0o700])
-      try image.write(to: imageURL(id), options: .atomic)
-    }
-    next.append(Message(role: "user", text: question, image: id))
-    next.append(Message(role: "assistant", text: answer))
-    do { try write(Array(next.suffix(200)), to: url) }
-    catch {
-      if let id { try? FileManager.default.removeItem(at: imageURL(id)) }
-      throw error
-    }
-    removeImages(Array(next.dropLast(200)))
-    if let thread = thread, drafts[role] == thread { drafts.removeValue(forKey: role) }
-  }
-
-  func clear(_ role: String, thread: String? = nil) throws {
-    let url = try file(role, resolveThread(role, thread))
-    if photo?.role == role && photo?.thread == thread { photo = nil }
-    if FileManager.default.fileExists(atPath: url.path) {
-      let rows = try? Self.messages(at: url)
-      try FileManager.default.removeItem(at: url)
-      removeImages(rows ?? [])
-    }
-    if let thread = thread, drafts[role] == thread { drafts.removeValue(forKey: role) }
-  }
 }
 
 enum ChatVoiceError: String, Error {
@@ -786,16 +649,28 @@ final class ChatVoice {
     }
   }
 
-  func replay(_ args: [String: Any], store: MacConversations, foreground: Bool, busy: Bool,
-              reply: @escaping Completion) throws {
-    guard !busy else { throw ChatVoiceError.busy }
-    let message = try store.replayMessage(args)
+  func speakText(_ args: [String:Any], store: MacConversations, foreground: Bool,
+                 busy: Bool, reply: @escaping Completion) throws {
+    let text = try store.outputText(args)
+    let role = args["role"] as? String
+    if args["replay"] as? Bool == true {
+      guard !busy else { throw ChatVoiceError.busy }
+      return try speak(text, role: role, store: store, foreground: foreground, reply: reply)
+    }
+    let narration = store.roles.first { $0.id == role }?.narration
+    automatic(text, since: generation, enabled: store.preferences.voice, foreground: foreground && !busy,
+              identifier: narration ?? store.preferences.systemVoice, store: store)
+    reply(.success(true))
+  }
+
+  private func speak(_ message: String, role id: String?, store: MacConversations,
+                     foreground: Bool, reply: @escaping Completion) throws {
     guard foreground else { throw ChatVoiceError.foregroundRequired }
     let next = generation &+ 1
     stop()
     // Completing the previous request may itself trigger a stop or replay.
     guard generation == next else { return reply(.success(false)) }
-    let role = store.roles.first { $0.id == args["role"] as? String }
+    let role = store.roles.first { $0.id == id }
     begin(message, identifier: role?.narration ?? store.preferences.systemVoice, store: store, reply: reply)
   }
 
@@ -945,16 +820,17 @@ extension MacConversations {
   }
 
   @discardableResult
-  func saveGuestRole(_ id: String?, name: String, persona: String, greeting: String = "", photo: Data? = nil, narration: String? = nil, model: RoleModel? = nil, bindings: [String:MacRole.Binding]? = nil) throws -> MacRole {
+  func saveGuestRole(_ id: String?, name: String, persona: String, greeting: String = "", scenario: String? = nil, photo: Data? = nil, narration: String? = nil, model: RoleModel? = nil, bindings: [String:MacRole.Binding]? = nil) throws -> MacRole {
     guard Self.validGuestRole(name, persona: persona), greeting.unicodeScalars.count <= 8000 else { throw GuestInputError.invalid }
     let details = persona.trimmingCharacters(in: .whitespacesAndNewlines)
     var role = MacRole(id: id ?? "local:" + UUID().uuidString,
                        name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                       description: String(details.prefix(60)), persona: details, greeting: greeting, photo: photo, narration: narration, model: model)
+                       description: String(details.prefix(60)), persona: details, greeting: greeting, scenarioEdit: scenario, photo: photo, narration: narration, model: model)
     role.seatBindings = bindings
     if let id {
       guard id.hasPrefix("local:"), let index = preferences.roles.firstIndex(where: { $0.id == id })
       else { throw GuestInputError.invalid }
+      if scenario == nil { role.scenarioEdit = preferences.roles[index].scenarioEdit }
       if bindings == nil {
         // An editor without a seat picker must preserve all app assignments.
         let prior = preferences.roles[index]
@@ -973,84 +849,13 @@ extension MacConversations {
     return role
   }
 
-  private struct Archive {
-    let role: String
-    let thread: String?
-    let removed: Bool
-    let digest: SHA256.Digest
-  }
-
-  private func fingerprint(_ url: URL) throws -> SHA256.Digest {
-    let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-    guard info.isRegularFile == true, info.isSymbolicLink == false,
-          try url.deletingLastPathComponent().resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
-          else { throw GuestInputError.invalid }
-    return SHA256.hash(data: try Data(contentsOf: url))
-  }
-
-  func allConversations() -> [[String: Any]] {
-    var names = preferences.removed ?? [:]
-    for role in roles { names[role.id] = role.name }
-    let sources = names.keys.map { ($0, file($0, nil), threads($0)) }
-    archives.removeAll()
-    return Self.readSummaries(sources).compactMap { summary in
-      guard let role = summary["role"] as? String else { return nil }
-      let thread = summary["thread"] as? String
-      guard let digest = try? fingerprint(file(role, thread)) else { return nil }
-      let key = UUID().uuidString
-      let removed = preferences.removed?[role] != nil
-      archives[key] = Archive(role: role, thread: thread, removed: removed, digest: digest)
-      var row = summary
-      row["archive"] = key
-      row["name"] = names[role]
-      if removed { row["role"] = nil; row["thread"] = nil }
-      return row
-    }
-  }
-
-  func changeArchive(_ args: [String: Any], restore: Bool) throws -> String {
-    guard let key = args["archive"] as? String, let item = archives[key],
-          item.removed == (preferences.removed?[item.role] != nil) else { throw GuestInputError.invalid }
-    let source = file(item.role, item.thread)
-    guard try fingerprint(source) == item.digest else { throw GuestInputError.invalid }
-    let manager = FileManager.default
-    var id = ""
-    if restore {
-      guard let role = args["role"] as? String, role != item.role,
-            roles.contains(where: { $0.id == role }) else { throw GuestInputError.invalid }
-      id = UUID().uuidString
-      try manager.createDirectory(at: threads(role), withIntermediateDirectories: true,
-                                  attributes: [.posixPermissions: 0o700])
-      guard try threads(role).resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
-        else { throw GuestInputError.invalid }
-      try manager.moveItem(at: source, to: file(role, id))
-    } else {
-      guard item.removed else { throw GuestInputError.invalid }
-      let rows = try Self.messages(at: source)
-      try manager.removeItem(at: source)
-      removeImages(rows)
-    }
-    archives[key] = nil
-    if item.removed, Self.readSummaries([(item.role, file(item.role, nil), threads(item.role))]).isEmpty {
-      try? update { $0.removed?[item.role] = nil }
-    }
-    return id
-  }
-
   func removeGuestRole(_ id: String) throws {
-    let original = preferences.roles
-    guard id.hasPrefix("local:"), let role = original.first(where: { $0.id == id }) else {
+    guard id.hasPrefix("local:"), let role = preferences.roles.first(where: { $0.id == id }) else {
       throw GuestInputError.invalid
     }
-    let positions = preferences.positions
     try update {
       $0.roles.removeAll { $0.id == id }
       if let model = role.model { $0.positions?[Self.hash(id + ":" + model.key)] = nil }
-    }
-    do { try clear(id) }
-    catch {
-      try update { $0.roles = original; $0.positions = positions }
-      throw error
     }
     removeModel(role.model)
   }
@@ -1077,7 +882,7 @@ extension MacConversations {
     let description = card["description"] as? String ?? ""
     let prompt = card["prompt"] as? String ?? ""
     let retained = preferences.retained?[id]
-    let original = prompt.isEmpty ? description : prompt
+    let original = prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? description : prompt
     var model = retained?.model
     var position: [Double]?
     if retained == nil, let token = card["modelToken"] as? String {
@@ -1092,11 +897,11 @@ extension MacConversations {
     var committed = false
     defer { if !committed, retained == nil { removeModel(model) } }
     let role = MacRole(id: id, name: retained?.name ?? name, description: description,
-      persona: retained?.persona ?? original, greeting: retained?.greeting ?? card["greeting"] as? String,
-      tags: card["tags"] as? [String], portraitHash: card["portraitHash"] as? String, original: original, photo: retained?.photo,
+      persona: retained.flatMap { $0.promptEdit.isEmpty ? nil : $0.promptEdit } ?? original, greeting: retained?.greeting ?? card["greeting"] as? String,
+      tags: card["tags"] as? [String], portraitHash: card["portraitHash"] as? String, original: original,
+      scenario: card["scenario"] as? String, scenarioEdit: retained?.scenarioEdit, photo: retained?.photo,
       voiceHash: card["voiceHash"] as? String, narration: retained?.narration, model: model)
     try update {
-      $0.removed?[id] = nil
       $0.retained?[id] = nil
       $0.roles.append(role)
       if let model, let position {
@@ -1106,7 +911,6 @@ extension MacConversations {
     }
     committed = true
     if position != nil { selectedModel = nil }
-    archives = archives.filter { $0.value.role != id }
   }
 
   func selectRolePhoto(_ image: Data, role: String?) -> String {
@@ -1130,7 +934,9 @@ extension MacConversations {
       let model = role.model.map { "\($0.key)|\($0.scale)|\($0.motion)|\($0.live)" } ?? ""
       let bindings = (role.seatBindings ?? [:]).map { $0.key + ":" + $0.value.version }.sorted().joined(separator:"|")
       let prefix = photo + (role.narration ?? "") + model + bindings
-      return Self.hash(prefix + role.id + "\0" + role.name + "\0" + role.persona + "\0" + (role.greeting ?? ""))
+      let fields = [prefix, role.id, role.name, role.persona, role.greeting ?? "",
+                    role.original ?? "", role.scenario ?? "", role.scenarioEdit ?? ""]
+      return Self.hash(directory.lastPathComponent + fields.joined(separator:"\0"))
     }
     func existing() throws -> MacRole {
       guard let id = args["id"] as? String, id != MacRole.xiaopi.id,
@@ -1150,7 +956,7 @@ extension MacConversations {
         return row
       }]
     case ("role.create", "begin") where args["id"] == nil:
-      return seatOptions(nil).merging(["name":"", "prompt":""]) { _, new in new }
+      return seatOptions(nil).merging(["name":"", "prompt":"", "scenario":"", "originalScenario":""]) { _, new in new }
     case ("role.edit", let action?) where ["memories","deleteMemory","approveMemory","revokeMemory"].contains(action):
       let role = try existing()
       var list = preferences.experiences ?? []
@@ -1173,6 +979,8 @@ extension MacConversations {
       let role = try existing()
       var result: [String: Any] = ["name": role.name, "prompt": role.persona, "revision": revision(role),
         "greeting": role.greeting ?? "", "original": role.original ?? ""]
+      result["originalScenario"] = role.scenario ?? ""
+      result["scenario"] = role.scenarioEdit.flatMap { $0.isEmpty ? nil : $0 } ?? role.scenario ?? ""
       result["photo"] = role.photo
       result.merge(seatOptions(role)) { _, new in new }
       result["recording"] = role.voiceHash != nil
@@ -1181,15 +989,10 @@ extension MacConversations {
     case ("roles", "remove"):
       let role = try existing()
       guard args["revision"] as? String == revision(role) else { throw GuestInputError.invalid }
-      let hasHistory = !summaries([role]).isEmpty
       try update {
         if !role.id.hasPrefix("local:"), args["reset"] as? Bool == false {
           if $0.retained == nil { $0.retained = [:] }
           $0.retained?[role.id] = role
-        }
-        if hasHistory {
-          if $0.removed == nil { $0.removed = [:] }
-          $0.removed?[role.id] = role.name
         }
         $0.roles.removeAll { $0.id == role.id }
         if let key = role.model?.key, $0.retained?[role.id] == nil {
@@ -1198,7 +1001,7 @@ extension MacConversations {
       }
       if preferences.retained?[role.id] == nil { removeModel(role.model) }
     case ("role.create", "save"), ("role.edit", "save"):
-      guard let name = args["name"] as? String, let prompt = args["prompt"] as? String else { throw GuestInputError.invalid }
+      guard let name = args["name"] as? String, let prompt = (args["prompt"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines) else { throw GuestInputError.invalid }
       var id: String?
       if args["page"] as? String == "role.edit" {
         let role = try existing()
@@ -1207,6 +1010,12 @@ extension MacConversations {
       } else if args["id"] != nil { throw GuestInputError.invalid }
       let greeting = args["greeting"] as? String ?? ""
       let existingRole = roles.first(where: { $0.id == id })
+      var scenarioEdit = existingRole?.scenarioEdit
+      if let raw = args["scenario"] {
+        guard let scene = (raw as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),
+              scene.unicodeScalars.count <= 2000, !scene.contains("\0") else { throw GuestInputError.invalid }
+        scenarioEdit = scene == existingRole?.scenario ? "" : scene
+      }
       var voice = existingRole?.narration
       if let raw = args["voice"] {
         guard let key = raw as? String else { throw ChatVoiceError.invalid }
@@ -1259,10 +1068,10 @@ extension MacConversations {
         let original = old.original ?? old.persona
         let edited = MacRole(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
           description: old.description, persona: prompt.isEmpty ? original : prompt, greeting: greeting,
-          tags: old.tags, portraitHash: old.portraitHash, original: original, photo: image, voiceHash: old.voiceHash, narration: voice, model: model, seatBindings: bindings)
+          tags: old.tags, portraitHash: old.portraitHash, original: original, scenario: old.scenario, scenarioEdit: scenarioEdit, photo: image, voiceHash: old.voiceHash, narration: voice, model: model, seatBindings: bindings)
         try update { $0.roles[index] = edited }
       } else {
-        try saveGuestRole(id, name: name, persona: prompt, greeting: greeting, photo: image, narration: voice, model: model, bindings: bindings)
+        try saveGuestRole(id, name: name, persona: prompt, greeting: greeting, scenario: scenarioEdit, photo: image, narration: voice, model: model, bindings: bindings)
       }
       committed = true
       if let old = existingRole?.model, let id,
@@ -1451,3 +1260,59 @@ struct HostVisits {
     }
   }
 }
+
+#if canImport(FlutterMacOS) || canImport(Flutter)
+#if os(macOS)
+import FlutterMacOS
+#else
+import Flutter
+#endif
+
+// Shared Apple channel adapters. The platform-specific Runners supply the
+// current account and session check, and own the local model lifecycle.
+extension MacConversations {
+  func channelRoleData(_ args: [String:Any], role: MacRole, owner: String, signedIn: Bool) throws -> [String:Any] {
+    guard owns(owner) else { throw BusinessError("account_changed") }
+    let engine = preferences.engine ?? "local"
+    guard args["engine"] as? String == engine else { throw GuestInputError.invalid }
+    let image = try attachment(args, role: role.id)
+    guard (args["hasImage"] as? Bool ?? false) == (image != nil) else { throw GuestInputError.invalid }
+    if let text = args["text"] as? String, ReviewedCounter.isPrivate(text) {
+      guard image == nil else { throw GuestInputError.invalid }
+      return ["private": true]
+    }
+    var data = roleData(role: role, engine: engine, includeMemories: engine == "local" || signedIn)
+    data["searchUrl"] = RigSearch(Self.hash(owner)).searchURL
+    if let image { data["jpeg"] = FlutterStandardTypedData(bytes: image) }
+    return data
+  }
+
+  func channelModelAccess(_ args: [String:Any], role: String, owner: String, auth: MacAccount?,
+                          available: Bool, weight: HostWeight?, vision: Bool,
+                          current: @escaping () -> Bool, reply: @escaping FlutterResult) throws {
+    guard owns(owner) else { throw BusinessError("account_changed") }
+    let engine = preferences.engine ?? "local"
+    guard args["engine"] as? String == engine, let id = args["requestId"] as? String,
+          (1...128).contains(id.utf8.count) else { throw GuestInputError.invalid }
+    let cloud = preferences.cloudModel, local = preferences.localModel
+    let finish: (Result<[String:String],BusinessError>) -> Void = { [weak self] result in
+      guard let self, current(), (self.preferences.engine ?? "local") == engine,
+            self.preferences.cloudModel == cloud, self.preferences.localModel == local,
+            self.roles.contains(where: { $0.id == role })
+        else { return reply(FlutterError(code: "account_changed", message: nil, details: nil)) }
+      switch result {
+      case .success(let access): reply(access)
+      case .failure(let error): reply(FlutterError(code: error.code, message: nil, details: nil))
+      }
+    }
+    if engine == "local" {
+      guard let weight else { throw BusinessError("model_missing") }
+      let image = args["hasImage"] as? Bool == true
+      guard !image || vision else { throw BusinessError("vision_missing") }
+      return weight.modelAccess(image: image, done: finish)
+    }
+    try HostCustomModel.modelAccess(args, owner: owner, engine: engine, auth: auth,
+        selected: cloud, available: available, role: role, done: finish)
+  }
+}
+#endif

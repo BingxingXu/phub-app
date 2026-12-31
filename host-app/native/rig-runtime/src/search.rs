@@ -4,7 +4,7 @@ use super::exchange;
 use serde_json::{Value, json};
 use url::Url;
 
-fn query(input: &Value) -> Option<String> {
+pub(super) fn query(input: &Value) -> Option<String> {
     if input["enabled"] != true {
         return None;
     }
@@ -75,11 +75,16 @@ fn field(value: &Value, limit: usize) -> String {
 pub(super) fn run(input: &Value) -> Value {
     let empty = json!({"context":""});
     let Some(q) = query(input) else { return empty };
+    let reply = exchange(json!({"op":"web_search","query":q})).ok();
+    format_results(input, &q, reply.as_ref())
+}
+
+pub(super) fn format_results(input: &Value, q: &str, reply: Option<&Value>) -> Value {
     let user = input["kind"] == "chat";
     let video = input["kind"] == "video";
     let title_key = q.to_lowercase();
     let mut sources = Vec::new();
-    if let Ok(reply) = exchange(json!({"op":"web_search","query":q})) {
+    if let Some(reply) = reply {
         for row in reply["results"].as_array().into_iter().flatten().take(24) {
             let Ok(mut url) = Url::parse(row["url"].as_str().unwrap_or_default()) else {
                 continue;

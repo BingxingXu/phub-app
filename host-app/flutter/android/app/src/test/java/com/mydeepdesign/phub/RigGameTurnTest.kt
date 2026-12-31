@@ -9,20 +9,21 @@ class RigGameTurnTest {
     private val role = PromptRole("侦探", "找证据", null)
     private fun input() = JSONObject("""{"expression":"lines","observation":"private-A","actions":[
         {"id":"show","label":"展示","lineIds":["a","b"]},{"id":"hide","label":"保留","lineIds":["c"]}]}""")
-    private val prompt = RigSeatChoices(input()).compose(role, null, false)
-    private fun model(user: String) = JSONObject().put("op", "model").put("body", JSONObject().put(
-        "messages", JSONArray().put(JSONObject().put("role", "user").put("content", user))))
+    private val prompt = RigSeatChoices(input()).request(role, null, false)
+    private fun model(user: String) = JSONObject().put("op", "model")
+        .put("system", "host").put("input", user).toString().toByteArray()
 
-    @Test fun hostedTurnRejectsChangedInputAndCannotChargeTwice() {
-        val event = input().toString()
+    @Test fun callbackCannotInvokeModelForLocalOrRepeatPaidRequest() {
         var sent = 0
-        val reply = JSONObject().put("actionId", "hide").put("lineId", "c").toString()
-        fun turn() = RigGameExchange(event, HostChatCall()) { sent++; reply }
-        assertThrows(HostAgentTurnException::class.java) { turn().exchange(model("different seat")) }
-        assertEquals(0, sent)
-        val active = turn()
-        assertEquals(reply, active.exchange(model(event)).getString("local"))
-        assertThrows(HostAgentTurnException::class.java) { active.exchange(model(event)) }
+        val turn = RigGame(HostChatCall()) { message ->
+            assertEquals(GameMessage("host", "event"), message)
+            sent++
+            "reply"
+        }
+        assertThrows(HostAgentTurnException::class.java) { RigGame(HostChatCall()).exchange(model("event")) }
+        assertThrows(HostAgentTurnException::class.java) { turn.exchange("""{"op":"tool"}""".toByteArray()) }
+        assertEquals("reply", JSONObject(turn.exchange(model("event")).decodeToString()).getString("text"))
+        assertThrows(HostAgentTurnException::class.java) { turn.exchange(model("event")) }
         assertEquals(1, sent)
     }
 
@@ -33,30 +34,40 @@ class RigGameTurnTest {
             catalog.withGameProviders("verified").models)
     }
 
-    @Test fun choiceIndexIsBoundToItsOwnLineAndExactSeat() {
+    @Test fun opaqueChoiceIsBoundToItsOwnLineAndExactSeat() {
         val options = RigSeatChoices(input())
-        val answer = options.parse(" 3\n")
+        val entries = options.request(role, null, false).getJSONArray("actions")
+        assertEquals(3, entries.length())
+        val key = entries.getJSONObject(2).getString("id")
+        val answer = options.resolve(key)
         assertEquals("hide", answer.getString("actionId"))
         assertEquals("c", answer.getString("lineId"))
-        for (invalid in listOf("-1", "0", "2.0", "03", "4", "1\n2", "hide", "2 附加信息")) {
-            val failure = assertThrows(HostAgentTurnException::class.java) { options.parse(invalid) }
+        for (invalid in listOf("1", "3", "hide", "option_3", "$key ", " $key")) {
+            val failure = assertThrows(HostAgentTurnException::class.java) { options.resolve(invalid) }
             assertEquals("invalid_action", failure.code)
         }
         val ballot = RigSeatChoices(JSONObject("""{"observation":{},"actions":[{"id":"vote:1","label":"投票"}]}"""))
-        assertEquals(1, ballot.parse("1").length())
-        assertTrue(prompt.user.contains("private-A"))
-        assertFalse(prompt.user.contains("private-B"))
-        assertTrue(options.compose(role, null, true).user.contains("上次选择无效"))
+        assertEquals("vote:1", ballot.request(role, null, false).getJSONArray("actions").getJSONObject(0).getString("id"))
+        assertEquals(1, ballot.resolve("vote:1").length())
+        assertEquals("private-A", prompt.getString("event"))
+        assertFalse(prompt.toString().contains("private-B"))
+        assertFalse(prompt.toString().contains("actionId"))
+        assertTrue(options.request(role, null, true).getString("instruction").contains("上次选择无效"))
     }
 
-    @Test fun onlyBoundSeatChoicesConstrainTheLocalDecoder() {
-        val request = prompt.localRequest(HostChatCall())
-        assertEquals(3, request.choiceCount)
-        assertEquals(3, prompt.copy(context = null).localRequest(HostChatCall()).choiceCount)
-        assertEquals(0, HostPromptComposer.compose(role, PromptTask.DECISION, null).localRequest(HostChatCall()).choiceCount)
-        assertEquals(0, HostPromptComposer.compose(role, PromptTask.CHAT, null).localRequest(HostChatCall()).choiceCount)
-        assertThrows(IllegalArgumentException::class.java) { request.copy(choiceCount = 129) }
-        assertThrows(IllegalArgumentException::class.java) { request.copy(gameTask = PromptTask.CHAT) }
+    @Test fun onlyOriginalActionIdsCanReachGame() {
+        val actions = JSONArray("""[{"id":"vote:1","label":"投票"}]""")
+        val request = gameRequest(role, "局面", actions = actions)
+        val valid = JSONObject().put("text", "vote:1").put("actionId", "vote:1")
+        assertEquals("vote:1", checkedGameReply(request, valid))
+        for (bad in listOf("1", "vote:2", "vote:1 ", "vote:1,wait")) {
+            assertThrows(HostAgentTurnException::class.java) {
+                checkedGameReply(request, JSONObject().put("text", bad).put("actionId", bad))
+            }
+        }
+        assertThrows(HostAgentTurnException::class.java) {
+            checkedGameReply(request, valid.put("actionId", "vote:2"))
+        }
     }
 
     @Test fun oversizedExpandedChoicesDoNotReachProvider() {
@@ -67,26 +78,16 @@ class RigGameTurnTest {
         }.code)
     }
 
-    @Test fun duplicateOrSubstitutedRigCallbacksCannotChargeTheSeat() {
-        var charges = 0
-        fun exchange() = RigGameExchange(prompt, HostChatCall()) { charges++; "2" }
-        assertThrows(HostAgentTurnException::class.java) { exchange().exchange(model("private-B")) }
-        assertThrows(HostAgentTurnException::class.java) { exchange().exchange(JSONObject().put("op", "tool")) }
-        assertEquals(0, charges)
-        val turn = exchange()
-        assertEquals("2", turn.exchange(model(prompt.user)).getString("local"))
-        assertThrows(HostAgentTurnException::class.java) { turn.exchange(model(prompt.user)) }
-        assertEquals(1, charges)
-    }
-
     @Test fun cancellationBeforeOrDuringInferenceNeverReturnsChoice() {
         val call = HostChatCall()
-        val event = model(prompt.user)
+        val event = model(prompt.getString("event"))
         assertThrows(HostChatCancelledException::class.java) {
-            RigGameExchange(prompt, call) { call.cancel(); "1" }.exchange(event)
+            RigGame(call) { call.cancel(); "1" }.exchange(event)
         }
+        val status = RigGame(call).exchange("""{"op":"cancelled"}""".toByteArray())
+        assertTrue(JSONObject(status.decodeToString()).getBoolean("cancelled"))
         assertThrows(HostChatCancelledException::class.java) {
-            RigGameExchange(prompt, call) { error("already cancelled") }.exchange(event)
+            RigGame(call) { error("already cancelled") }.exchange(event)
         }
     }
 }

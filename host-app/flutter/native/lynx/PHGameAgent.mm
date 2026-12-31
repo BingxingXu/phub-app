@@ -7,15 +7,14 @@
 #import "PHGameFiles.h"
 #include <sys/stat.h>
 #import <TargetConditionals.h>
-#if TARGET_OS_IOS
-#import "../../ios/Runner/PHRig.h"
-#endif
 #import <CommonCrypto/CommonDigest.h>
 #include <fcntl.h>
-#include <signal.h>
+#include <dlfcn.h>
+#include "PHGameState.h"
 #include <unistd.h>
 
 namespace {
+NSNumber *nowMs() { return @((int64_t)(NSProcessInfo.processInfo.systemUptime * 1000)); }
 std::string readPrivateFile(NSURL *url, off_t limit = 2097152) {
   int fd = open(url.fileSystemRepresentation,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
   if (fd < 0) return {};
@@ -37,6 +36,7 @@ std::string readPrivateFile(NSURL *url, off_t limit = 2097152) {
 NSDictionary *failure(NSString *code) {
   return @{@"ok":@NO, @"error":@{@"code":code, @"message":@"本次角色操作不可用"}};
 }
+BOOL boundedText(id text, NSUInteger limit);
 BOOL validText(id s) {
   return [s isKindOfClass:NSString.class] &&
     [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length;
@@ -55,7 +55,7 @@ NSArray *actionIDs(NSDictionary *decision) {
   for (NSDictionary *action in actions) {
     if (![action isKindOfClass:NSDictionary.class] || action.count != 2) return nil;
     NSString *key = action[@"id"], *label = action[@"label"];
-    if (!validText(key) || key.length > 40 || !validText(label) || label.length > 50 ||
+    if (!validText(key) || key.length > 40 || !boundedText(label, 50) ||
         [key rangeOfString:@"[^a-zA-Z0-9_-]" options:NSRegularExpressionSearch].location != NSNotFound ||
         [ids containsObject:key]) return nil;
     [ids addObject:key];
@@ -141,29 +141,63 @@ NSURL *gameModel(NSString *key, NSURL *installed, NSURL *bundled) {
         [installed URLByAppendingPathComponent:@"companion-v1"], 32768)));
   } catch (...) { return nil; }
 }
-#if !TARGET_OS_IOS
-NSString *readResult(NSFileHandle *output) {
-  NSMutableData *wire = [NSMutableData data];
-  for (;;) {
-    NSData *piece = output.availableData;
-    if (!piece.length) break;
-    if (wire.length + piece.length > 256 * 1024) return nil;
-    [wire appendData:piece];
-  }
-  NSString *raw = [[NSString alloc] initWithData:wire encoding:NSUTF8StringEncoding];
-  NSMutableString *stream = [NSMutableString string];
-  NSString *result = nil;
-  for (NSString *line in [raw componentsSeparatedByString:@"\n"]) {
-    if (!line.length) continue;
-    NSDictionary *event = object(line, 65536);
-    if (result || ![event[@"text"] isKindOfClass:NSString.class]) return nil;
-    if ([event[@"op"] isEqual:@"delta"]) [stream appendString:event[@"text"]];
-    else if ([event[@"op"] isEqual:@"done"]) result = event[@"text"];
-    else return nil;
-  }
-  return [result isEqual:stream] && validText(result) && result.length <= 4096 ? result : nil;
-}
+// Keep the signed libraries resident while Rust may hold a model. No paths
+// or symbol names supplied by a game are used for loading a library.
+struct GameRuntime {
+  decltype(&phub_game_run) run = nullptr;
+  const void *llama = nullptr;
+  explicit GameRuntime(NSURL *contents) {
+#if TARGET_OS_IOS
+    (void)contents;
+    void *rig = RTLD_DEFAULT, *api = RTLD_DEFAULT;
+#else
+    auto load = [&](NSString *name) {
+      NSURL *url = [contents URLByAppendingPathComponent:name];
+      return dlopen(url.fileSystemRepresentation, RTLD_LOCAL | RTLD_NOW | RTLD_FIRST);
+    };
+    void *rig = load(@"Frameworks/libPHubRig.dylib");
+    void *api = load(@"Frameworks/libPHubLlama.dylib");
 #endif
+    if (rig) run = reinterpret_cast<decltype(run)>(dlsym(rig, "phub_game_run"));
+    if (api) {
+      auto table = reinterpret_cast<const void *(*)()>(dlsym(api, "phub_llama_v2"));
+      if (table) llama = table();
+    }
+  }
+  NSDictionary *perform(NSDictionary *request, NSProgress *token = nil,
+                        NSString *(^provider)(NSString *,NSString *) = nil) const {
+    NSData *payload = encode(request);
+    if (!run || !payload.length || payload.length > RigLimit || token.cancelled) return nil;
+    auto handle = [&](NSDictionary *event) -> NSDictionary * {
+      if ([event[@"op"] isEqual:@"cancelled"]) return @{@"cancelled":@(token.cancelled)};
+      if (token.cancelled || !provider || ![event[@"op"] isEqual:@"model"] ||
+          !validText(event[@"input"]) || !validText(event[@"system"])) return nil;
+      NSString *text = provider(event[@"system"],event[@"input"]);
+      return validText(text) && !token.cancelled ? @{@"text":text} : nil;
+    };
+    auto callback = [](void *ctx, const uint8_t *bytes, size_t count, uint8_t *out, size_t capacity) -> ptrdiff_t {
+      @autoreleasepool {
+        if (count > RigLimit) return -1;
+        NSString *wire = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
+        NSDictionary *reply = (*static_cast<decltype(handle) *>(ctx))(object(wire,RigLimit));
+        NSData *data = reply ? encode(reply) : nil;
+        if (!data.length || data.length > capacity) return -1;
+        memcpy(out,data.bytes,data.length);
+        return data.length;
+      }
+    };
+    NSMutableData *output = [NSMutableData dataWithLength:32768];
+    auto n = run((const uint8_t *)payload.bytes,payload.length,
+                 [request[@"engine"] isEqual:@"local"] ? llama : nullptr,
+                 &handle,callback,(uint8_t *)output.mutableBytes,output.length);
+    if (n <= 0 || (size_t)n > output.length) return nil;
+    return object([[NSString alloc] initWithBytes:output.bytes length:n encoding:NSUTF8StringEncoding],output.length);
+  }
+};
+const GameRuntime &runtime(NSURL *contents) {
+  static const GameRuntime instance(contents);
+  return instance;
+}
 }
 
 @implementation PHGameAgent {
@@ -171,16 +205,15 @@ NSString *readResult(NSFileHandle *output) {
   BOOL (^_foreground)(void);
   PHGameConsent _consent;
   PHGameAnswer _pending;
-#if TARGET_OS_IOS
   NSProgress *_inference;
-#else
-  NSTask *_task;
-#endif
+  phub::GameState _session;
+  NSNumber *_ticket;
   NSString *_handle;
-  NSURL *_lexiconFolder;
+  NSURL *_lexiconFolder, *_accessFile;
+  NSString *_permit;
   NSString *_companionApp, *_companionRole, *_requestID;
   void (^_deliverCompanion)(NSString *);
-  NSString *_companionName, *_companionStyle;
+  NSDictionary *_companionStyle;
   AVSpeechSynthesizer *_speaker;
   phub::GameFeedback _feedback;
   BOOL _listening, _eventPending;
@@ -192,12 +225,72 @@ NSString *readResult(NSFileHandle *output) {
                          consent:(PHGameConsent)consent {
   if ((self = [super init])) {
     _contents = contents;
+    _permit = @"default";
     _foreground = [foreground copy];
     _consent = [consent copy];
   }
   return self;
 }
+// The signed parent also compares this generation when starting a remote
+// request. An off/on cycle cannot revive a stale consent or model result.
+- (NSString *)readPermit {
+  if (!_accessFile) return @"default"; // Independent table session.
+  NSError *error = nil;
+  NSString *value = [NSString stringWithContentsOfURL:_accessFile encoding:NSUTF8StringEncoding error:&error];
+  if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) return @"default";
+  return value.length == 36 && [[[NSUUID alloc] initWithUUIDString:value].UUIDString isEqual:value] ? value : nil;
+}
+- (BOOL)companionAllowed { return _permit != nil; }
+- (void)refreshCompanionAccess {
+  if (!_accessFile) return;
+  NSString *next = [self readPermit];
+  if (next == _permit || [next isEqual:_permit]) return;
+  _permit = next;
+  [self revoke];
+}
+- (void)bindCompanionOwner:(NSString *)owner {
+  if (_accessFile || _closed) return;
+  if (owner.length != 64 || [owner rangeOfString:@"[^a-f0-9]" options:NSRegularExpressionSearch].location != NSNotFound) {
+    _permit = nil;
+    return;
+  }
+  NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                    inDomains:NSUserDomainMask].firstObject;
+  _accessFile = [root URLByAppendingPathComponent:[NSString stringWithFormat:@"PHub/Chat-v1/%@/companion-access-v1",owner]];
+  [self refreshCompanionAccess];
+}
+// _generation fences OS callbacks (including pending consent dialogs).
+// Only the Rust ticket can authorize delivery of the resulting turn.
+- (NSString *)beginTurn:(NSString *)task ttl:(NSInteger)ttl {
+  BOOL feedback = [task isEqual:@"companion"];
+  BOOL active = !_closed && _foreground() && self.companionAllowed && (!feedback || _listening);
+  // A consent dialog can hold the page before inference has a ticket.
+  BOOL busy = _ticket != nil || (feedback && _pending != nil);
+  NSDictionary *step = _session.step(runtime(_contents).run,@"begin",
+      @{@"nowMs":nowMs(), @"active":@(active), @"task":task, @"ttlMs":@(ttl), @"busy":@(busy)});
+  if (![step[@"status"] isEqual:@"accepted"]) return step[@"status"] ?: @"unavailable";
+  if (![step[@"ticket"] isKindOfClass:NSNumber.class]) return @"unavailable";
+  _ticket = step[@"ticket"];
+  return nil;
+}
+- (BOOL)completeTurn {
+  if (!_ticket) return NO;
+  BOOL active = !_closed && _foreground() && [_permit isEqual:[self readPermit]] && (!_eventPending || _listening) &&
+      (!_handle || NSProcessInfo.processInfo.systemUptime < _expires);
+  NSDictionary *step = _session.step(runtime(_contents).run,@"finish",
+      @{@"nowMs":nowMs(), @"ticket":_ticket, @"active":@(active)});
+  _ticket = nil;
+  return [step[@"status"] isEqual:@"accepted"];
+}
 - (void)finish:(NSDictionary *)result {
+  if (_ticket) {
+    if ([result[@"ok"] boolValue]) {
+      if (![self completeTurn]) result = failure(@"cancelled");
+    } else {
+      _session.step(runtime(_contents).run,@"cancel");
+      _ticket = nil;
+    }
+  }
   PHGameAnswer reply = _pending;
   if (_requestID && self.sendCompanion) {
     NSData *cancel = [NSJSONSerialization dataWithJSONObject:@{@"cancel":_requestID} options:0 error:nil];
@@ -208,19 +301,13 @@ NSString *readResult(NSFileHandle *output) {
   _eventPending = NO;
   _pending = nil;
   _generation++;
-#if TARGET_OS_IOS
   [_inference cancel];
   _inference = nil;
-#else
-  if (_task.running) [_task terminate];
-  _task = nil;
-#endif
   if (reply) reply(result);
 }
 - (void)revoke {
   _listening = NO;
   _companionStyle = nil;
-  _companionName = nil;
   [_speaker stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
   _feedback.Reset();
   _handle = nil;
@@ -228,91 +315,109 @@ NSString *readResult(NSFileHandle *output) {
   [self finish:failure(@"cancelled")];
 }
 - (void)setCompanionEngine:(NSString *)engine {
-  if (_companionApp && ![_companionEngine isEqual:engine] && (_listening || _pending)) [self revoke];
+  if (![_companionEngine isEqual:engine] && (_listening || _pending || _handle)) [self revoke];
   _companionEngine = [engine copy];
 }
 - (void)setWeightID:(NSString *)weightID {
-  if (_companionApp && ![_weightID isEqual:weightID] && (_listening || _pending)) [self revoke];
+  if (![_weightID isEqual:weightID] && (_listening || _pending || _handle)) [self revoke];
   _weightID = [weightID copy];
 }
 - (void)close { _closed = YES; [self revoke]; }
 - (BOOL)current:(NSUInteger)generation {
   if (_closed || generation != _generation || !_pending) return NO;
+  if (_accessFile && ![_permit isEqual:[self readPermit]]) { [self refreshCompanionAccess]; return NO; }
   if (!_foreground() || (_handle && NSProcessInfo.processInfo.systemUptime >= _expires)) {
     [self revoke]; return NO;
   }
   return YES;
 }
-- (void)infer:(NSString *)prompt actions:(NSArray *)actions persona:(NSString *)role
-   generation:(NSUInteger)generation decoded:(void (^)(NSString *))decoded {
-  NSString *background = self.searchBackground;
-  if (background.length && background.length <= 320 && prompt.length + background.length < 2000)
-    prompt = [NSString stringWithFormat:@"%@\n%@", background, prompt];
-#if TARGET_OS_IOS
-  if (!PHHasVision()) return [self finish:failure(@"model_missing")];
-  NSURL *bundled = _contents;
+// Rust calls the provider synchronously on its worker. Bridge only the
+// generated prompt to the existing scoped, cancellable account transport.
+- (NSString *)remote:(NSString *)system input:(NSString *)input engine:(NSString *)engine
+          generation:(NSUInteger)generation token:(NSProgress *)token {
+  dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+  __block NSString *answer = nil;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (![self current:generation] || !self.sendCompanion || token.cancelled ||
+        ![self.companionEngine isEqual:engine]) {
+      dispatch_semaphore_signal(ready);
+      return;
+    }
+    self->_requestID = NSUUID.UUID.UUIDString;
+    self->_deliverCompanion = ^(NSString *text) {
+      answer = text;
+      dispatch_semaphore_signal(ready);
+    };
+    NSDictionary *frame = @{@"id":self->_requestID, @"engine":engine, @"role":self->_companionRole, @"permit":self->_permit,
+                            @"persona":system, @"prompt":input};
+    NSString *encoded = [encode(frame) base64EncodedStringWithOptions:0];
+    if (!encoded.length || encoded.length > 16384) {
+      self->_requestID = nil;
+      self->_deliverCompanion = nil;
+      dispatch_semaphore_signal(ready);
+      return;
+    }
+    self.sendCompanion(encoded);
+  });
+  while (!token.cancelled) {
+    if (!dispatch_semaphore_wait(ready,dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC))) return answer;
+  }
+  return nil;
+}
+- (void)turn:(NSString *)event context:(NSDictionary *)context actions:(NSArray *)actions
+     persona:(NSDictionary *)role engine:(NSString *)engine limit:(NSUInteger)limit
+  generation:(NSUInteger)generation decoded:(void (^)(NSString *))decoded {
+  BOOL local = [engine isEqual:@"local"];
+  const auto &api = runtime(_contents);
+  if (!api.run || (local && !api.llama)) return [self finish:failure(@"unavailable")];
   NSProgress *token = [NSProgress progressWithTotalUnitCount:1];
   _inference = token;
-#else
-  NSURL *helper = [_contents URLByAppendingPathComponent:@"Helpers/PHubRig"];
-  NSURL *bundled = [_contents URLByAppendingPathComponent:@"Resources"];
+  NSMutableDictionary *request = [@{@"op":@"turn",@"task":actions ? @"decision" : @"companion",
+    @"event":event,@"engine":engine,@"limit":@(limit)} mutableCopy];
+  for (NSString *key in @[@"name",@"persona",@"override",@"description"]) request[key] = role[key];
+  if (actions) request[@"actions"] = actions;
+  if (context) request[@"context"] = context;
+  NSString *background = self.searchBackground;
+  if (background.length && background.length <= 320)
+    request[@"context"] = [@{@"game":context ?: @{}, @"background":background} copy];
+  NSURL *bundled = _contents;
+#if !TARGET_OS_IOS
+  bundled = [_contents URLByAppendingPathComponent:@"Resources"];
 #endif
   NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                       inDomains:NSUserDomainMask].firstObject;
   NSURL *installed = [support URLByAppendingPathComponent:@"PHub/Models"];
-  NSString *key = self.weightID ?: @"qwen";
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    NSURL *model = gameModel(key, installed, bundled);
-#if TARGET_OS_IOS
+  NSString *key = [self.weightID copy] ?: @"qwen";
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
     if (token.cancelled) return;
-    NSString *result = model ? PHRunGame(model.path, role, prompt, actions, ^BOOL { return token.cancelled; }) : nil;
+    NSString *(^provider)(NSString *,NSString *) = nil;
+    if (local) {
+      NSURL *model = gameModel(key,installed,bundled);
+      if (!model) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if ([self current:generation]) [self finish:failure(@"model_missing")];
+        });
+        return;
+      }
+      request[@"path"] = model.path;
+      request[@"profile"] = [key isEqual:@"miniCPM"] ? @"mini" :
+        [model.lastPathComponent hasPrefix:@"phub-qwen35-08b-v"] ? @"companion" : @"qwen";
+    } else {
+      provider = ^NSString *(NSString *system, NSString *input) {
+        return [self remote:system input:input engine:engine generation:generation token:token];
+      };
+    }
+    NSDictionary *response = runtime(self->_contents).perform(request,token,provider);
     dispatch_async(dispatch_get_main_queue(), ^{
       if (![self current:generation] || token.cancelled) return;
       self->_inference = nil;
-      if (!model) return [self finish:failure(@"model_missing")];
-      if (!validText(result) || result.length > 4096 || (actions && ![actions containsObject:result]))
+      NSString *result = actions ? response[@"actionId"] : response[@"text"];
+      BOOL legal = !actions;
+      for (NSDictionary *option in actions) if ([option[@"id"] isEqual:result]) legal = YES;
+      if (!legal || !boundedText(result,limit) || response[@"error"])
         return [self finish:failure(@"invalid_reply")];
       decoded(result);
     });
-#else
-    dispatch_async(dispatch_get_main_queue(), ^{
-      if (![self current:generation]) return;
-      if (!model) { [self finish:failure(@"model_missing")]; return; }
-      NSMutableDictionary *request = [@{@"file":model.path, @"prompt":prompt,
-        @"persona":role, @"context":@[]} mutableCopy];
-      if (actions) request[@"actions"] = actions;
-      NSMutableData *input = [[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] mutableCopy];
-      [input appendBytes:"\n" length:1];
-      NSTask *task = [NSTask new];
-      task.executableURL = helper;
-      task.environment = @{};
-      NSPipe *send = [NSPipe pipe], *receive = [NSPipe pipe];
-      fcntl(send.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1);
-      task.standardInput = send;
-      task.standardOutput = receive;
-      task.standardError = NSFileHandle.fileHandleWithNullDevice;
-      if (![task launchAndReturnError:nil]) { [self finish:failure(@"unavailable")]; return; }
-      self->_task = task;
-      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *result = nil;
-        @try {
-          [send.fileHandleForWriting writeData:input];
-          [send.fileHandleForWriting closeFile];
-          result = readResult(receive.fileHandleForReading);
-        } @catch (NSException *e) { result = nil; }
-        if (!result && task.running) [task terminate];
-        [task waitUntilExit];
-        dispatch_async(dispatch_get_main_queue(), ^{
-          if (![self current:generation]) return;
-          if (task.terminationStatus || !result || (actions && ![actions containsObject:result])) {
-            [self finish:failure(@"invalid_reply")]; return;
-          }
-          self->_task = nil;
-          decoded(result);
-        });
-      });
-    });
-#endif
   });
 }
 - (void)timeout:(NSUInteger)generation {
@@ -350,31 +455,21 @@ NSString *readResult(NSFileHandle *output) {
 }
 
 - (void)choose:(NSArray *)options frame:(NSDictionary *)frame input:(NSDictionary *)input
-       persona:(NSString *)persona generation:(NSUInteger)generation {
-  // A single action may expose multiple lines. For larger sets select a
-  // group, then refine within that group, never dropping a legal candidate.
-  const NSUInteger width = (options.count + 11) / 12;
-  NSMutableArray *numbers = [NSMutableArray array];
+       persona:(NSDictionary *)persona generation:(NSUInteger)generation {
+  if (options.count > 128) return [self finish:failure(@"invalid_actions")];
   NSMutableArray *choices = [NSMutableArray array];
-  for (NSUInteger i = 0; i < options.count; i += width) {
-    NSString *number = @(numbers.count + 1).stringValue;
-    [numbers addObject:number];
-    [choices addObject:@{@"index":number, @"options":[options subarrayWithRange:
-        NSMakeRange(i, MIN(width, options.count - i))]}];
+  for (NSDictionary *option in options) {
+    NSString *label = option[@"label"];
+    if (option[@"lineId"]) label = [label stringByAppendingFormat:@" · %@",option[@"lineId"]];
+    [choices addObject:@{@"id":@(choices.count + 1).stringValue, @"label":label}];
   }
-  NSMutableDictionary *request = [frame mutableCopy];
-  request[@"choices"] = choices;
-  NSString *role = [persona stringByAppendingString:
-      @"\n只扮演当前席位。根据自己的观察和目标选择最合适的候选组，只输出该组的 index 数字。"];
-  [self infer:json(request) actions:numbers persona:role generation:generation decoded:^(NSString *result) {
-    NSUInteger index = [numbers indexOfObject:result];
-    if (index == NSNotFound) { [self finish:failure(@"invalid_action")]; return; }
-    NSArray *group = choices[index][@"options"];
-    if (group.count > 1) {
-      [self choose:group frame:frame input:input persona:persona generation:generation];
-      return;
-    }
-    NSMutableDictionary *choice = [group.firstObject mutableCopy];
+  [self turn:@"请选择当前席位的操作" context:frame actions:choices persona:persona engine:@"local"
+       limit:64 generation:generation decoded:^(NSString *result) {
+    NSUInteger index = [choices indexOfObjectPassingTest:^BOOL(NSDictionary *item, NSUInteger, BOOL *) {
+      return [item[@"id"] isEqual:result];
+    }];
+    if (index == NSNotFound) return [self finish:failure(@"invalid_action")];
+    NSMutableDictionary *choice = [options[index] mutableCopy];
     [choice removeObjectForKey:@"label"];
     void (^commit)(void) = ^{
       if (!legalChoice(input, choice)) { [self finish:failure(@"invalid_action")]; return; }
@@ -382,10 +477,9 @@ NSString *readResult(NSFileHandle *output) {
     };
     if (![input[@"expression"] isEqual:@"free"]) { commit(); return; }
     NSMutableDictionary *speech = [frame mutableCopy];
-    speech[@"action"] = group.firstObject;
-    [self infer:json(speech) actions:nil persona:[persona stringByAppendingString:
-        @"\n为当前席位的已选动作说一句简短的台词。不要透露私密信息。只输出台词，最多200个字符。"]
-        generation:generation decoded:^(NSString *line) {
+    speech[@"action"] = options[index];
+    [self turn:@"为当前席位的已选动作说一句简短的台词，不要透露私密信息。" context:speech
+        actions:nil persona:persona engine:@"local" limit:200 generation:generation decoded:^(NSString *line) {
       choice[@"reply"] = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
       commit();
     }];
@@ -393,12 +487,12 @@ NSString *readResult(NSFileHandle *output) {
 }
 
 - (void)decideSeat:(NSString *)seatId input:(NSDictionary *)seatInput
-           persona:(NSString *)persona reply:(PHGameAnswer)reply {
+           persona:(NSDictionary *)persona reply:(PHGameAnswer)reply {
   NSAssert(NSThread.isMainThread, @"game agent queue");
   if (_closed) return reply(failure(@"closed"));
   if (!_foreground()) return reply(failure(@"background"));
   if (_pending || _handle) return reply(failure(@"busy"));
-  if (!boundedText(seatId, 2000) || !boundedText(persona, 2000) ||
+  if (!boundedText(seatId, 2000) || !boundedText(persona[@"name"], 120) ||
       ![PHGameAgent validSeatInput:seatInput]) return reply(failure(@"invalid_value"));
   // Snapshot before leaving the caller. Do not retain mutable game objects
   // or any other seat's history, private facts, grants or previous results.
@@ -407,6 +501,8 @@ NSString *readResult(NSFileHandle *output) {
   if (!options.count) return reply(failure(@"inference_failed"));
   NSMutableDictionary *frame = [@{@"seatId":[seatId copy], @"observation":input[@"observation"]} mutableCopy];
   if (input[@"scene"]) frame[@"scene"] = input[@"scene"];
+  NSString *denied = [self beginTurn:@"decision" ttl:60000];
+  if (denied) return reply(failure(denied));
   _pending = [reply copy];
   NSUInteger generation = ++_generation;
   [self timeout:generation];
@@ -415,17 +511,21 @@ NSString *readResult(NSFileHandle *output) {
 
 - (void)configureCompanion:(NSString *)owner appID:(NSString *)appID {
   if (![PHProfile(appID)[@"companion"] boolValue]) return;
+  [self configureGodot:owner appID:appID];
+}
+- (void)configureGodot:(NSString *)owner appID:(NSString *)appID {
+  if (_companionApp || !validText(appID) || owner.length != 64 ||
+      [owner rangeOfString:@"[^a-f0-9]" options:NSRegularExpressionSearch].location != NSNotFound) return;
+  [self bindCompanionOwner:owner];
   _companionApp = [appID copy];
-  if (owner.length != 64 || [owner rangeOfString:@"[^a-f0-9]" options:NSRegularExpressionSearch].location != NSNotFound) return;
   NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                     inDomains:NSUserDomainMask].firstObject;
   _lexiconFolder = [root URLByAppendingPathComponent:[@"PHub/Lexicons/" stringByAppendingString:owner]];
 }
-- (NSString *)companionName { return _companionName ?: @"小皮"; }
+- (NSString *)companionName { return _companionStyle[@"name"] ?: @"小皮"; }
 - (void)selectCompanion {
   _companionRole = @"phub.builtin.xiaopi";
-  _companionName = @"小皮";
-  _companionStyle = @"你是小皮，活泼、体贴。";
+  _companionStyle = @{@"name":@"小皮", @"persona":@"活泼、体贴。"};
   NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                     inDomains:NSUserDomainMask].firstObject;
   NSDictionary *prefs = phub::game::preferences(root,_lexiconFolder.lastPathComponent);
@@ -436,12 +536,7 @@ NSString *readResult(NSFileHandle *output) {
     if (![role isKindOfClass:NSDictionary.class] || ![role[@"id"] isEqual:selected] ||
         !validText(role[@"name"]) || ![role[@"persona"] isKindOfClass:NSString.class]) continue;
     _companionRole = selected;
-    _companionName = [[role[@"name"] componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet]
-                      componentsJoinedByString:@" "];
-    NSString *style = role[@"persona"];
-    if (style.length>480) style = [style substringWithRange:
-        [style rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,480)]];
-    _companionStyle = [NSString stringWithFormat:@"你是%@。%@",_companionName,style];
+    _companionStyle = phub::game::roleFields(role);
     return;
   }
 }
@@ -471,25 +566,40 @@ NSString *readResult(NSFileHandle *output) {
   if (validText(row[@"text"])) deliver(row[@"text"]);
   else [self finish:failure(@"inference_failed")];
 }
-- (void)feedback:(NSString *)raw reply:(PHGameAnswer)reply {
+- (NSString *)submitEvent:(NSString *)event context:(NSDictionary *)context {
+  if (_closed || !_foreground()) return @"closed";
+  [self refreshCompanionAccess];
+  if (!_listening) return @"inactive";
+  __block NSString *status = @"inactive";
+  [self feedback:event context:context reply:^(NSDictionary *result) {
+    NSString *code = result[@"error"][@"code"];
+    if ([result[@"active"] boolValue]) status = @"accepted";
+    else if ([@[@"busy",@"rate_limited"] containsObject:code]) status = code;
+  }];
+  return status;
+}
+- (void)feedback:(NSString *)raw context:(NSDictionary *)context reply:(PHGameAnswer)reply {
   if (!_listening) return reply(failure(@"inactive"));
   if (raw.length > 1800 || !validText(raw)) return reply(failure(@"invalid_event"));
-  NSDictionary *packet = object(raw,7200);
+  NSDictionary *packet = context ? nil : object(raw,7200);
   NSString *prompt = raw;
   NSInteger ttl = 20000;
   if ([packet[@"protocol"] isEqual:@"game.feedback.v1"]) {
-    if (![packet[@"ttlMs"] isKindOfClass:NSNumber.class]) return reply(failure(@"invalid_event"));
+    if (![packet[@"ttlMs"] isKindOfClass:NSNumber.class] ||
+        CFGetTypeID((__bridge CFTypeRef)packet[@"ttlMs"]) == CFBooleanGetTypeID() ||
+        CFNumberIsFloatType((__bridge CFNumberRef)packet[@"ttlMs"])) return reply(failure(@"invalid_event"));
     ttl = [packet[@"ttlMs"] integerValue];
     prompt = packet[@"prompt"];
   }
   if (!validText(prompt) || ttl < 1000 || ttl > 30000)
     return reply(failure(@"invalid_event"));
+  NSString *denied = [self beginTurn:@"companion" ttl:ttl];
+  if (denied) return reply(failure(denied));
   NSString *headline = PHGameHeadline(prompt);
   // Acknowledge only admission. Dictionary entries and inference never reach JS.
   _pending = ^(NSDictionary *) {};
   _eventPending = YES;
   NSUInteger generation = ++_generation;
-  NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + ttl/1000.0;
   reply(@{@"ok":@YES,@"active":@YES});
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,ttl*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
     if (self->_generation == generation) [self finish:failure(@"timeout")];
@@ -512,28 +622,22 @@ NSString *readResult(NSFileHandle *output) {
       if (![self current:generation]) return;
       void (^deliver)(NSString *) = ^(NSString *text) {
         if (![self current:generation]) return;
-        if (NSProcessInfo.processInfo.systemUptime < deadline) [self say:text];
+        if ([self completeTurn]) [self say:text];
         [self finish:@{}];
       };
       if (line.length) deliver(line);
       else {
-        NSString *persona = [self->_companionStyle stringByAppendingString:@"。只回一句简短的中文陪伴，不报数据，不指挥。"];
-        if (!self.companionEngine || [self.companionEngine isEqual:@"local"]) {
-          return [self infer:prompt actions:nil persona:persona generation:generation decoded:deliver];
-        }
-        if (!self.sendCompanion) return [self finish:failure(@"unavailable")];
-        NSString *background = self.searchBackground ?: @"";
-        NSString *event = background.length && background.length <= 320 && background.length + prompt.length < 2000
-          ? [NSString stringWithFormat:@"%@\n%@",background,prompt] : prompt;
-        self->_requestID = NSUUID.UUID.UUIDString;
-        self->_deliverCompanion = [deliver copy];
-        NSDictionary *packet = @{@"id":self->_requestID, @"engine":self.companionEngine, @"role":self->_companionRole,
-                                 @"persona":persona, @"prompt":event};
-        NSData *data = [NSJSONSerialization dataWithJSONObject:packet options:0 error:nil];
-        self.sendCompanion([data base64EncodedStringWithOptions:0]);
+        [self turn:prompt context:context actions:nil persona:self->_companionStyle
+             engine:self.companionEngine ?: @"local" limit:80 generation:generation decoded:deliver];
       }
     });
   });
+}
+// Only a one-off move may reuse the role authorized for this page.
+// Advice and separately granted seat actions retain their own identity.
+- (NSDictionary *)personaForOperation:(NSString *)operation {
+  if (_listening && [operation isEqual:@"act"] && _companionStyle) return _companionStyle;
+  return @{@"name":@"小皮", @"persona":@""};
 }
 - (void)invoke:(NSString *)method arguments:(NSArray<NSString *> *)args reply:(PHGameAnswer)reply {
   NSAssert(NSThread.isMainThread, @"game agent queue");
@@ -542,6 +646,7 @@ NSString *readResult(NSFileHandle *output) {
   if ((!play && ![method isEqual:@"agentCompanion"]) || args.count != (play ? 1 : 2))
     return reply(failure(@"invalid_value"));
   NSString *op = play ? @"play" : args.firstObject, *raw = args.lastObject;
+  [self refreshCompanionAccess];
   if ([@[@"status",@"restore",@"invalidate",@"suspend",@"stop"] containsObject:op]) {
     if ([op isEqual:@"invalidate"] && _listening) {
       [_speaker stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
@@ -553,13 +658,14 @@ NSString *readResult(NSFileHandle *output) {
     if ([_handle isEqual:raw]) [self revoke];
     return reply(@{@"ok":@YES});
   }
+  if (!self.companionAllowed) return reply(failure(@"inactive"));
   if (!_foreground()) return reply(failure(@"background"));
   if (_lexiconFolder && [op isEqual:@"start"] && _listening) {
     [self revoke];
     return reply(@{@"ok":@YES,@"active":@NO});
   }
+  if (_lexiconFolder && [op isEqual:@"event"]) return [self feedback:raw context:nil reply:reply];
   if (_pending) return reply(failure(@"busy"));
-  if (_lexiconFolder && [op isEqual:@"event"]) return [self feedback:raw reply:reply];
   if (_lexiconFolder && [op isEqual:@"start"]) {
     [self selectCompanion];
     _pending = [reply copy];
@@ -590,19 +696,14 @@ NSString *readResult(NSFileHandle *output) {
     }
     actions = actionIDs(packet);
     if (!actions) return reply(failure(@"invalid_actions"));
-    NSData *encoded = [NSJSONSerialization dataWithJSONObject:packet options:0 error:nil];
-    if (encoded.length > 16384) return reply(failure(@"invalid_actions"));
-    prompt = [[NSString alloc] initWithData:encoded encoding:NSUTF8StringEncoding];
+    if (encode(packet).length > 16384) return reply(failure(@"invalid_actions"));
+    actions = packet[@"actions"];
+    prompt = packet[@"observation"];
   } else if (play) {
     if (!validText(raw) || [raw lengthOfBytesUsingEncoding:NSUTF32LittleEndianStringEncoding] > 8000)
       return reply(failure(@"invalid_scenario"));
   } else return reply(failure(@"unavailable"));
-#if TARGET_OS_IOS
-  if (!PHHasVision()) return reply(failure(@"unavailable"));
-#else
-  if (![NSFileManager.defaultManager isExecutableFileAtPath:[_contents URLByAppendingPathComponent:@"Helpers/PHubRig"].path])
-    return reply(failure(@"unavailable"));
-#endif
+  if (!runtime(_contents).run || !runtime(_contents).llama) return reply(failure(@"unavailable"));
   _pending = [reply copy];
   NSUInteger generation = ++_generation;
   void (^answer)(BOOL) = ^(BOOL allowed) {
@@ -615,10 +716,12 @@ NSString *readResult(NSFileHandle *output) {
       [self finish:@{@"ok":@YES, @"handle":self->_handle, @"limit":@5}];
       return;
     }
+    if (self->_ticket) return;
+    NSString *denied = [self beginTurn:@"decision" ttl:60000];
+    if (denied) return [self finish:failure(denied)];
     if (seat) self->_remaining--;
-    NSString *role = actions ? @"你是小皮。根据棋局和候选操作只回复一个可用的操作 id。"
-                             : @"你是小皮。根据当前游戏提供的信息，给出一句简短的中文建议。";
-    [self infer:prompt actions:actions persona:role generation:generation decoded:^(NSString *result) {
+    [self turn:prompt context:nil actions:actions persona:[self personaForOperation:op] engine:@"local"
+         limit:actions ? 64 : 200 generation:generation decoded:^(NSString *result) {
       [self finish:@{@"ok":@YES, (actions ? @"actionId" : @"reply"):result}];
     }];
   };

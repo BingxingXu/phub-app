@@ -7,8 +7,6 @@ python3 -B helpers/review.py "$out"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror helpers/lynx/lifecycle_test.cpp -o "$out/lifecycle"
 "$out/lifecycle"
 echo "Lynx startup lifecycle checks passed"
-"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror helpers/lynx/companion_model_test.cpp -o "$out/companion-model"
-"$out/companion-model"
 [[ -n "${ZIG:-}" ]] || exit 0
 
 archive="${PHUB_LYNX_SDK:-$out/lynx_sdk_windows_x64.zip}"
@@ -23,6 +21,10 @@ if [[ "${PHUB_WINDOWS_MEDIA:-0}" == 1 ]]; then
   flags+=(-DPHUB_WINDOWS_MEDIA -isystem "${JSON_INCLUDE:?Set JSON_INCLUDE as in helpers/media/check.sh}")
   libs+=(.cache/media/{registration,player,bridge,http,policy}.obj
     -lwinhttp -lcrypt32 -lbcrypt -lws2_32 -ladvapi32 -luuid -lgdi32 -lmf -levr -lcomctl32 -lmfplat -lmfplay -lmfuuid)
+fi
+if [[ "${PHUB_WINDOWS_SESSION:-0}" == 1 || -n "${JSON_INCLUDE:-}" ]]; then
+  "$ZIG" c++ "${flags[@]}" -isystem "${JSON_INCLUDE:?Set JSON_INCLUDE as in helpers/media/check.sh}" \
+    -DPHUB_LYNX_GAME=1 -DPHUB_LYNX_PILOT=1 -c helpers/lynx/main.cpp -o "$out/PHubPilot.obj"
 fi
 if [[ "${PHUB_WINDOWS_SESSION:-0}" == 1 ]]; then
   # The standalone probe has no game/session bridge. Compile the integrated

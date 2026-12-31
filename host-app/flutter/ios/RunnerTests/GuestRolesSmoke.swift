@@ -78,46 +78,25 @@ struct GuestRolesSmoke {
     do {
       let store = MacConversations(account: "photos", base: temp)
       let role = MacRole.xiaopi.id
-      let thread = try store.newThread(role)
       let bytes = Data([1, 2, 3])
-      let token = try store.selectChatImage(role, thread: thread, jpeg: bytes)
+      let token = try store.selectChatImage(role, jpeg: bytes)
       let args = ["attachment": token]
-      try rejects(.invalid) { _ = try store.attachment(args, role: role, thread: nil) }
-      let jpeg = try store.attachment(args, role: role, thread: thread)
+      try rejects(.invalid) { _ = try store.attachment(args, role: "other") }
+      let jpeg = try store.attachment(args, role: role)
       precondition(jpeg == bytes)
-      try store.append(role, thread: thread, question: "图片", answer: "回复", image: jpeg)
       store.discardChatImage(token)
-      try rejects(.invalid) { _ = try store.attachment(args, role: role, thread: thread) }
-      let saved = MacConversations(account: "photos", base: temp)
-      let rows = try saved.history(role, thread: thread, limit: 2)
-      precondition(rows[1]["image"] == nil)
-      let query = ["image": rows[0]["image"]!]
-      try rejects(.invalid) { _ = try saved.storedChatImage(query, role: role, thread: nil) }
-      let photo = try saved.storedChatImage(query, role: role, thread: thread)
-      precondition(photo == bytes)
-      try saved.clear(role, thread: thread)
+      try rejects(.invalid) { _ = try store.attachment(args, role: role) }
     }
     let models = MacConversations(account: "models", base: temp)
-    precondition(models.localModel(apple: true, qwen: true) == "apple")
-    try models.selectLocalModel("qwen", apple: true, qwen: true)
+    try models.selectLocalModel("qwen", installed: ["qwen"])
     let restoredModels = MacConversations(account: "models", base: temp)
-    precondition(restoredModels.localModel(apple: true, qwen: false) == "apple")
-    precondition(restoredModels.localModel(apple: true, qwen: true) == "qwen")
-    try rejects(.unavailable) { try restoredModels.selectLocalModel("apple", apple: false, qwen: true) }
-    try restoredModels.selectLocalModel("miniCPM", apple: true, qwen: true, installed: ["miniCPM"])
+    precondition(restoredModels.preferences.localModel == "qwen")
+    try rejects(.unavailable) { try restoredModels.selectLocalModel("apple", installed: ["qwen"]) }
+    try restoredModels.selectLocalModel("miniCPM", installed: ["miniCPM"])
     let restoredChoice = MacConversations(account: "models", base: temp)
-    precondition(restoredChoice.localModel(apple: true, qwen: true, installed: ["miniCPM"]) == "miniCPM")
-    precondition(restoredChoice.localModel(apple: false, qwen: false, installed: ["huihui"]) == "huihui")
-    try rejects(.unavailable) {
-      try restoredChoice.selectLocalModel("vision", apple: true, qwen: true, installed: ["huihui"])
-    }
+    precondition(restoredChoice.preferences.localModel == "miniCPM")
+    try rejects(.unavailable) { try restoredChoice.selectLocalModel("vision", installed: ["huihui"]) }
     let guest = MacConversations(account: "guest", base: temp)
-    precondition(guest.localModel(apple: true, qwen: true) == "apple")
-    let scene = try MacConversations.scene(["scene": "  海边  "])
-    precondition(scene == "海边")
-    try rejects(.invalid) {
-      _ = try MacConversations.scene(["scene": String(repeating: "🌙", count: 2001)])
-    }
     let builtin = MacRole.xiaopi.id
     try rejects(.invalid) { _ = try guest.localRoles(["page": "role.edit", "action": "begin", "id": builtin]) }
     _ = try guest.localRoles(["page": "role.create", "action": "save", "name": "测试", "prompt": "原始"])
@@ -139,36 +118,13 @@ struct GuestRolesSmoke {
     try rejects(.invalid) {
       _ = try guest.localRoles(["page": "roles", "action": "remove", "id": id, "revision": revision])
     }
-    try guest.append(id, question: "历史", answer: "保留")
-    let secondaryThread = try guest.newThread(id)
-    try guest.append(id, thread: secondaryThread, question: "临时", answer: "清除")
     let latest = try guest.localRoles(["page": "role.edit", "action": "begin", "id": id])
     _ = try guest.localRoles(["page": "roles", "action": "remove", "id": id, "revision": latest["revision"] as! String])
     precondition(guest.roles.count == 1)
-    let reopened = MacConversations(account: "guest", base: temp)
-    let archives = reopened.allConversations()
-    precondition(archives.count == 2 && archives.allSatisfy { $0["role"] == nil && $0["thread"] == nil })
-    for var row in archives {
-      let restore = row["text"] as? String == "保留"
-      row["role"] = builtin
-      let moved = try reopened.changeArchive(row, restore: restore)
-      if restore {
-        let restored = try reopened.history(builtin, thread: moved, limit: 2)
-        precondition(restored.last?["text"] == "保留")
-        try reopened.clear(builtin, thread: moved)
-      }
-      try rejects(.invalid) { _ = try reopened.changeArchive(row, restore: restore) }
-    }
-    precondition(reopened.allConversations().isEmpty)
     let a = try guest.saveGuestRole(nil, name: "  本地  ", persona: "  说话简洁  ")
     let b = try guest.saveGuestRole(nil, name: "本地", persona: "在山上")
     precondition(a.id != b.id && a.id.hasPrefix("local:"))
     precondition(a.name == "本地" && a.persona == "说话简洁")
-    try guest.append(a.id, question: "第一问", answer: "第一个角色")
-    try guest.append(b.id, question: "第二问", answer: "第二个角色")
-    try guest.append(builtin, question: "谁？", answer: "小皮")
-    let thread = try guest.newThread(a.id)
-    try guest.append(a.id, thread: thread, question: "独立", answer: "单独回复")
     let edited = try guest.saveGuestRole(a.id, name: "改名", persona: String(repeating: "甲", count: 512))
     precondition(edited.id == a.id && edited.description.count == 60)
     try guest.applyGuestSettings(["engine": "local", "voice": true])
@@ -182,19 +138,6 @@ struct GuestRolesSmoke {
     precondition(again.roles.map(\.id) == [builtin, a.id, b.id])
     precondition(again.roles[1].name == "改名" && !again.roles[1].summary.keys.contains("persona"))
     precondition(other.preferences.roles.isEmpty && !other.preferences.voice)
-    let otherHistory = try other.history(a.id, limit: 50)
-    precondition(otherHistory.isEmpty)
-    for (id, expected) in [(a.id, "第一个角色"), (b.id, "第二个角色"), (builtin, "小皮"), (a.id, "第一个角色")] {
-      let rows = try again.history(id, limit: 50)
-      precondition(rows.count == 2 && rows.last?["text"] == expected)
-    }
-    let separate = try again.history(a.id, thread: thread, limit: 2)
-    precondition(separate.last?["text"] == "单独回复")
-    precondition(again.summaries(again.roles).count == 4)
-    do {
-      try again.clear(b.id, thread: thread)
-      fatalError("another role accepted the thread")
-    } catch is MacConversations.InvalidThread {}
     try rejects(.invalid) { try again.removeGuestRole(builtin) }
     for id in [builtin, "local:missing"] {
       try rejects(.invalid) { try again.saveGuestRole(id, name: "不允许", persona: "改写") }
@@ -205,13 +148,6 @@ struct GuestRolesSmoke {
     }
     try again.removeGuestRole(a.id)
     try rejects(.invalid) { try again.removeGuestRole(a.id) }
-    do {
-      _ = try again.history(a.id, thread: thread, limit: 2)
-      fatalError("removed thread reopened")
-    } catch is MacConversations.InvalidThread {}
-    let removed = try again.history(a.id, limit: 50)
-    let retained = try again.history(b.id, limit: 50)
-    precondition(removed.isEmpty && retained.last?["text"] == "第二个角色")
     for i in again.preferences.roles.count..<MacConversations.guestRoleLimit {
       try again.saveGuestRole(nil, name: "角色\(i)", persona: "边界测试")
     }
@@ -221,27 +157,37 @@ struct GuestRolesSmoke {
     let final = MacConversations(account: "guest", base: temp)
     precondition(final.roles.count == 33 && !final.roles.contains(where: { $0.id == a.id }))
     precondition(!final.preferences.voice && final.roles[1].name == "仍能编辑")
-    let card: [String: Any] = ["id": "public.one", "name": "海风", "prompt": "设定",
+    let card: [String: Any] = ["id": "public.one", "name": "海风", "prompt": "设定", "scenario":"原始场景",
                                "tags": ["海"], "greeting": "欢迎"]
     try final.installCard(card)
+    let installedData = final.roleData(role:final.roles.last!,engine:"local",includeMemories:true)
+    precondition(installedData["original"] as? String == "设定" && installedData["prompt"] as? String == "")
+    precondition(installedData["scenario"] as? String == "原始场景" && installedData["scenarioEdit"] as? String == "")
+    precondition(final.owns("guest") && !final.owns("other-account"))
     try final.installCard(card)
     precondition(final.roles.count == 34)
     try rejects(.invalid) { try final.installCard(["id": "local:one", "name": "冒名"]) }
     let editCard = try final.localRoles(["page": "role.edit", "action": "begin", "id": "public.one"])
-    _ = try final.localRoles(["page": "role.edit", "action": "save", "id": "public.one",
+    precondition(editCard["scenario"] as? String == "原始场景")
+    _ = try final.localRoles(["page": "role.edit", "action": "save", "id": "public.one","scenario":"私密场景",
       "name": "个性化", "prompt": "修改", "greeting": "欢迎回来", "revision": editCard["revision"] as! String])
-    try final.append("public.one", question: "你好", answer: "旧记录")
     let entries = try final.localRoles(["page": "roles", "action": "list"])["rows"] as! [[String: Any]]
     let installed = entries.last!
     precondition(installed["greeting"] as? String == "欢迎回来")
     _ = try final.localRoles(["page": "roles", "action": "remove", "id": "public.one",
                               "reset": false, "revision": installed["revision"] as! String])
     let reload = MacConversations(account: "guest", base: temp)
-    precondition(reload.allConversations().contains { $0["role"] == nil && $0["text"] as? String == "旧记录" })
     try reload.installCard(card)
     precondition(reload.roles.last?.name == "个性化" && reload.roles.last?.original == "设定")
-    let restored = try reload.history("public.one", limit: 2)
-    precondition(restored.last?["text"] == "旧记录")
-    print("Guest roles: create/edit/reopen/switch/delete, independent thread isolation, limits and settings passed")
+    let editedData = reload.roleData(role:reload.roles.last!,engine:"local",includeMemories:true)
+    precondition(editedData["prompt"] as? String == "修改" && editedData["scenarioEdit"] as? String == "私密场景")
+    precondition(editedData["scenario"] as? String == "原始场景" && editedData["history"] == nil)
+    let draftAgain = try reload.localRoles(["page":"role.edit","action":"begin","id":"public.one"])
+    _ = try reload.localRoles(["page":"role.edit","action":"save","id":"public.one","scenario":"","prompt":" ",
+                              "name":"个性化","revision":draftAgain["revision"] as! String])
+    let reset = reload.roleData(role:reload.roles.last!,engine:"local",includeMemories:true)
+    precondition(reset["prompt"] as? String == "" && reset["original"] as? String == "设定")
+    precondition(reset["scenarioEdit"] as? String == "" && reset["scenario"] as? String == "原始场景")
+    print("Guest roles: create/edit/reopen/switch/delete, model selection, attachment scope, limits and settings passed")
   }
 }

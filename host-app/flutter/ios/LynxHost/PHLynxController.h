@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, nullable) void (^stopCoach)(void);
 @property(nonatomic,readonly,nullable) NSString *coachBackground;
 @property(nonatomic, copy, nullable) void (^onCompanion)(NSString *frame);
+- (void)refreshCompanionAccess;
 - (void)receiveCompanionEngine:(NSString *)engine NS_SWIFT_NAME(receiveCompanionEngine(_:));
 - (void)receiveCompanion:(NSString *)frame NS_SWIFT_NAME(receiveCompanion(_:));
 - (void)receiveWeight:(NSString * _Nonnull)key NS_SWIFT_NAME(receiveWeight(_:));

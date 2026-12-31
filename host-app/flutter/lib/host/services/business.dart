@@ -9,11 +9,14 @@ import 'package:path_provider/path_provider.dart';
 
 import 'avatar_runtime.dart';
 import 'chat_state.dart';
+import 'chat_store.dart';
+import 'role_transport.dart';
 import 'refresh_state.dart';
 import 'ble_manager.dart';
 import 'channel.dart' show RecentGame;
 import 'lexicon.dart';
 import 'local_apps.dart';
+import 'role_chat.dart';
 import 'speech_api.dart';
 import 'tiny_asr.dart';
 import 'service_catalog.dart';
@@ -22,6 +25,7 @@ import 'service_worker.dart';
 import 'video_queue.dart';
 
 export 'chat_state.dart' show ChatKey;
+export 'role_chat.dart' show ChatStep, StepPhase;
 
 class ChatRole {
   const ChatRole(
@@ -37,18 +41,19 @@ class ChatRole {
   final String id, name, description;
 }
 
-/// The archive token belongs to a single engine and version of the last message.
-/// A removed role has no live ChatKey but its local history is still recoverable.
 class ArchivedChat {
   const ArchivedChat._(
     this._owner,
-    this._archive,
+    this._shared,
+    this._version,
     this.name,
     this.preview,
     this.updatedAt,
     this.key,
   );
-  final String _owner, _archive, name, preview;
+  final String _owner, name, preview;
+  final ChatKey _shared;
+  final int _version;
   final int updatedAt;
   final ChatKey? key;
 }
@@ -67,6 +72,7 @@ class ChatLine {
     this.role,
     this.text, {
     this.temporary = false,
+    this.steps = const [],
     this.image,
     this.preview,
     this.recording,
@@ -76,6 +82,7 @@ class ChatLine {
   final int durationMs;
   final Uint8List? preview;
   final bool temporary;
+  final List<ChatStep> steps;
   final String role, text;
 }
 
@@ -112,6 +119,8 @@ class StoreItem {
 String businessError(Object e) =>
     switch (e is PlatformException ? e.code : '') {
       'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
+      'local_context' => '本地模型上下文过长，请缩短消息或角色提示词。',
+      'local_inference' => '本地模型生成失败，请检查模型后重试。',
       'vision_missing' => '当前本地模型缺少视觉组件，请安装组件或切换模型。',
       'microphone' => '请允许使用麦克风后再按住说话。',
       'record_short' => '说话时间太短，请重试。',
@@ -139,14 +148,53 @@ String businessError(Object e) =>
       _ => '操作未完成，请重试。',
     };
 
-/// Credentials and persistent data stay native. Never reuse a previous owner's
+/// Never reuse a previous owner’s
 /// handles, in-memory messages or pending operations across an identity change.
 class Business extends ChangeNotifier {
-  Business({MethodChannel? channel})
-    : _port = channel ?? const MethodChannel('phub/business/v1') {
+  Business({
+    MethodChannel? channel,
+    this.createChatTurn = RoleChatTurn.new,
+    this.createTransport = RoleTransport.new,
+    this.createStore,
+  }) : _port = channel ?? const MethodChannel('phub/business/v1') {
     _port.setMethodCallHandler(_incoming);
   }
   final MethodChannel _port;
+  final RoleChatTurn Function() createChatTurn;
+  final RoleTransport Function() createTransport;
+  RoleChatTurn? _agent;
+  final ChatStore Function(String owner, String directory)? createStore;
+  ChatStore? _store;
+  final _roleVoice = <String, bool>{};
+  RoleTransport? _transportForTurn;
+  int _chatVersion = 0;
+  Map<String, String> get _names => {
+    for (final role in roles) role.id: role.name,
+  };
+  final chatStatus = ValueNotifier<List<ChatStep>>(const []);
+
+  void _step(ChatStep next) {
+    final prior = chatStatus.value;
+    final last = prior.lastOrNull;
+    final replace =
+        last != null &&
+        last.phase == StepPhase.running &&
+        last.name == next.name &&
+        last.tool == next.tool;
+    chatStatus.value = List.unmodifiable([
+      ...prior.take(prior.length - (replace ? 1 : 0)),
+      next,
+    ]);
+  }
+
+  void _clearAgent() {
+    _transportForTurn?.close();
+    _transportForTurn = null;
+    _agent?.cancel();
+    _agent = null;
+    chatStatus.value = const [];
+  }
+
   String storageKey = '';
   String _localOwner = '';
   SpeechPreferences speech = SpeechPreferences('');
@@ -264,6 +312,7 @@ class Business extends ChangeNotifier {
         await send(
           text,
           recording: clip['token'] as String,
+          wav: wav,
           durationMs: (wav.length - 44) ~/ 32,
         );
       }
@@ -727,6 +776,7 @@ class Business extends ChangeNotifier {
   ChatLexicon? _library;
   Keywords _keywords = const {};
   bool? _lexiconEnabled;
+  bool? _companionAllowed;
   String? _companionRole;
   List<Map<String, String>>? _companionApps;
   int _lexiconRevision = 0;
@@ -747,10 +797,24 @@ class Business extends ChangeNotifier {
       'enabled': _lexiconEnabled == true,
       'badRow': row,
       if (supports('gameCompanion')) ...{
+        'companionAllowed': ?_companionAllowed,
         'companionRole': _companionRole,
         'companionApps': ?_companionApps,
       },
     };
+    if (args['action'] == 'setCompanionAllowed' && supports('gameCompanion')) {
+      final allowed = args['allowed'];
+      if (allowed is! bool || _companionAllowed == null) {
+        throw PlatformException(code: 'invalid');
+      }
+      final result = await _call<Map>('hostSettings', args);
+      check();
+      if (result['companionAllowed'] != allowed) {
+        throw PlatformException(code: 'unavailable');
+      }
+      _companionAllowed = allowed;
+      return summary();
+    }
     if (args['action'] == 'selectCompanion' && supports('gameCompanion')) {
       final selection = await _call<Map>('hostSettings', args);
       check();
@@ -783,6 +847,7 @@ class Business extends ChangeNotifier {
       });
       check();
     }
+    _companionAllowed = state['companionAllowed'] as bool?;
     _companionRole = state['companionRole'] as String?;
     _companionApps = (state['companionApps'] as List?)
         ?.map((app) => Map<String, String>.from(app as Map))
@@ -863,10 +928,7 @@ class Business extends ChangeNotifier {
   String get partial => streaming.text;
   String draftFor(ChatKey key) => drafts.read(key);
   Iterable<ChatKey> get draftKeys => drafts.keys;
-  Map<String, Object?> _target(ChatKey key) => {
-    'role': key.role,
-    if (key.thread != null) 'thread': key.thread,
-  };
+  Map<String, Object?> _target(ChatKey key) => {'role': key.role};
   String scope = '', name = '', model = '', engine = 'local', roleId = '';
   bool signedIn = false,
       localReady = false,
@@ -940,10 +1002,7 @@ class Business extends ChangeNotifier {
       return null;
     }
     final key = selected;
-    final data = await _call<Uint8List>('chatImage', {
-      ..._target(key),
-      'image': line.image,
-    });
+    final data = await _store!.media(key, line.image!, 'image');
     return selected == key && messages.contains(line) ? data : null;
   }
 
@@ -981,11 +1040,6 @@ class Business extends ChangeNotifier {
     if (call.method == 'stateChanged') {
       await refresh();
       return;
-    }
-    if (call.method != 'delta' || !busy) return;
-    final args = call.arguments as Map;
-    if (args['scope'] == scope && args['requestId'] == _turn) {
-      streaming.append(args['text'] as String);
     }
   }
 
@@ -1051,6 +1105,13 @@ class Business extends ChangeNotifier {
         scope = next;
       }
       storageKey = s['storageKey'] as String? ?? '';
+      final owner = storageKey.isEmpty ? next : storageKey;
+      if (_store?.owner != owner) {
+        final directory = s['chatDirectory'] as String? ?? '';
+        _store =
+            createStore?.call(owner, directory) ??
+            (storageKey.isEmpty ? null : ChatStore(owner, directory));
+      }
       _nativePicker = s['localAppsOwner'] is String;
       _localOwner =
           s['localAppsOwner'] as String? ?? LocalApps.storageOwner(storageKey);
@@ -1075,7 +1136,13 @@ class Business extends ChangeNotifier {
       engine = s['engine'] as String;
       localReady = s['localReady'] == true;
       cloudReady = s['cloudReady'] == true;
-      voice = s['voice'] == true;
+      _roleVoice.clear();
+      for (final row in (s['roles'] as List).cast<Map>()) {
+        if (row['voice'] is bool) {
+          _roleVoice[row['id'] as String] = row['voice'] as bool;
+        }
+      }
+      voice = _roleVoice[roleId] ?? s['voice'] == true;
       roles = cards;
       _capabilities = Set<String>.from(s['capabilities'] as List);
       drafts.bind(next);
@@ -1097,6 +1164,7 @@ class Business extends ChangeNotifier {
         _history++;
         hasMore = loadingHistory = false;
         roleId = cards.firstOrNull?.id ?? '';
+        voice = _roleVoice[roleId] ?? voice;
         messages = [];
         _limit = 50;
       }
@@ -1140,11 +1208,13 @@ class Business extends ChangeNotifier {
     _videoQueue = null;
     _lexiconRevision++;
     _lexiconEnabled = null;
+    _companionAllowed = null;
     _companionRole = null;
     _companionApps = null;
     _keywords = const {};
     score = null;
     if (_replaying != null) unawaited(stopVoice());
+    _clearAgent();
     if (busy) unawaited(_stop(_turn!));
     _catalog.cancel();
     speech = SpeechPreferences('');
@@ -1152,6 +1222,8 @@ class Business extends ChangeNotifier {
     _transcriber?.close();
     _transcriber = null;
     _nativePicker = false;
+    _store = null;
+    _chatVersion = 0;
     _localOwner = storageKey = scope = name = model = roleId = '';
     streaming.clear();
     customReady = false;
@@ -1180,16 +1252,33 @@ class Business extends ChangeNotifier {
     loadingHistory = true;
     _update();
     try {
-      final rows = await _call<List>('history', {
-        ..._target(selected),
-        'limit': _limit,
-      });
+      final key = selected;
+      final store = _store;
+      final local = await store?.read(key, _limit);
       if (revision != _history || busy) return;
+      _chatVersion = local?['id'] as int? ?? 0;
+      final rows = local?['rows'] as List? ?? const [];
+      final previous = messages.where((line) => !line.temporary).toList();
+      final offset = rows.length - previous.length;
+      // Keep completed activity only for an unchanged, matching conversation
+      // suffix when refreshing the current thread or loading older messages.
+      final matches =
+          offset >= 0 &&
+          previous.asMap().entries.every((entry) {
+            final row = rows[offset + entry.key];
+            return row['role'] == entry.value.role &&
+                row['text'] == entry.value.text;
+          });
       messages = [
-        for (final row in rows)
+        for (final (index, row) in rows.indexed)
           ChatLine(
             row['role'] as String,
             row['text'] as String,
+            steps: row['steps'] != null
+                ? storedSteps(row['steps'])
+                : matches && index >= offset
+                ? previous[index - offset].steps
+                : const [],
             image: row['image'] as String?,
             recording: row['recording'] as String?,
             durationMs: int.tryParse('${row['durationMs']}') ?? 0,
@@ -1223,7 +1312,9 @@ class Business extends ChangeNotifier {
     await cancel();
     if (_closed || owner != scope || change != _selection) return;
     removeAttachment();
+    _clearAgent();
     roleId = id;
+    voice = _roleVoice[id] ?? voice;
     _thread = thread;
     _limit = 50;
     streaming.clear();
@@ -1240,9 +1331,7 @@ class Business extends ChangeNotifier {
       throw PlatformException(code: 'unavailable');
     }
     if (busy) throw PlatformException(code: 'busy');
-    final change = ++_selection;
-    final handle = await _call<String>('newThread', {'role': id});
-    if (change != _selection || busy) return false;
+    final handle = createThread();
     await selectRole(id, thread: handle);
     return selected == (role: id, thread: handle);
   }
@@ -1263,6 +1352,7 @@ class Business extends ChangeNotifier {
   Future<void> send(
     String text, {
     String? recording,
+    Uint8List? wav,
     int durationMs = 0,
   }) async {
     text = text.trim();
@@ -1278,9 +1368,10 @@ class Business extends ChangeNotifier {
         (engine != photo.engine || !supports('pickChatImage'))) {
       return;
     }
-    if (_replaying != null) unawaited(stopVoice());
+    if (_replaying != null || voice) unawaited(stopVoice());
     _selection++;
     final request = '${DateTime.now().microsecondsSinceEpoch}-${++_seq}';
+    _clearAgent();
     _turn = request;
     _history++;
     loadingHistory = false;
@@ -1288,6 +1379,14 @@ class Business extends ChangeNotifier {
     streaming.clear();
     if (recording == null) draft = '';
     final previous = messages;
+    final key = selected;
+    final version = _chatVersion;
+    final store = _store;
+    final sourceEngine = engine;
+    final transport = _transportForTurn = createTransport();
+    final question = text.isEmpty ? '请描述这张图片。' : text;
+    Uint8List? jpeg;
+    var private = false;
     messages = [
       ...previous,
       ChatLine(
@@ -1306,48 +1405,195 @@ class Business extends ChangeNotifier {
       if (request != _turn || _closed) return;
       final customVoice = speech.active(SpeechKind.tts);
       final voiceRevision = _voiceRevision;
-      final result = await _call<Map>('send', {
-        if (customVoice != null) 'externalSpeech': true,
-        ..._target(selected),
-        'requestId': request,
-        'text': text.isEmpty ? '请描述这张图片。' : text,
-        if (context.isNotEmpty && supports('chatScene')) 'scene': context,
-        'attachment': ?photo?.token,
-        'recording': ?recording,
-      });
-      if (request != _turn) return;
+      final agent = _agent = createChatTurn();
+      bool current() =>
+          !_closed &&
+          _turn == request &&
+          identical(agent, _agent) &&
+          key == selected &&
+          sourceEngine == engine &&
+          store == _store;
+      final result = await agent.run(
+        {
+          if (customVoice != null) 'externalSpeech': true,
+          ..._target(selected),
+          'requestId': request,
+          'text': text.isEmpty ? '请描述这张图片。' : text,
+          if (context.isNotEmpty && supports('chatScene')) 'scene': context,
+          'attachment': ?photo?.token,
+          'recording': ?recording,
+        },
+        (input) {
+          if (!current()) throw PlatformException(code: 'cancelled');
+          if (private) {
+            return _call<Map>('privateCommand', {
+              ...input,
+              'engine': sourceEngine,
+            });
+          }
+          if (input['toolReply'] case final String reply) {
+            return Future.value({'text': reply});
+          }
+          return transport.generate(
+            input: input,
+            engine: sourceEngine,
+            jpeg: jpeg,
+            access: (refresh) {
+              if (!current()) throw PlatformException(code: 'cancelled');
+              return _call<Map>('modelAccess', {
+                ..._target(key),
+                'engine': sourceEngine,
+                'requestId': request,
+                'hasImage': photo != null,
+                if (refresh) 'refresh': true,
+              });
+            },
+            delta: agent.delta,
+          );
+        },
+        (piece) {
+          if (!current()) return;
+          streaming.append(piece);
+        },
+        (step) {
+          if (current()) _step(step);
+        },
+        readContext: () async {
+          if (!current()) throw PlatformException(code: 'cancelled');
+          final history = previous
+              .where((line) => !line.temporary)
+              .toList()
+              .reversed
+              .take(18)
+              .toList()
+              .reversed;
+          final raw = await _call<Map>('roleData', {
+            ..._target(key),
+            'engine': sourceEngine,
+            'text': question,
+            'hasImage': photo != null,
+            'attachment': ?photo?.token,
+          });
+          if (!current()) throw PlatformException(code: 'cancelled');
+          private = raw['private'] == true;
+          if (private) return raw;
+          if (raw['engine'] != sourceEngine) {
+            throw PlatformException(code: 'cancelled');
+          }
+          jpeg = raw['jpeg'] as Uint8List?;
+          if (photo != null && jpeg == null) {
+            throw PlatformException(code: 'invalid');
+          }
+          var examples = const <String>[];
+          if (raw['keywords'] case final Map entries) {
+            final keywords = <String, List<String>>{
+              for (final item in entries.entries)
+                item.key as String: List<String>.from(item.value),
+            };
+            final library = _library ??= ChatLexicon(
+              await rootBundle.loadString(lexiconAsset),
+            );
+            final persona = [raw['prompt'], raw['original'], raw['description']]
+                .whereType<String>()
+                .firstWhere((s) => s.trim().isNotEmpty, orElse: () => '');
+            examples = library.examples(question, persona, [
+              for (final line in history)
+                if (line.role == 'assistant') line.text,
+            ], keywords);
+          }
+          final search = photo == null
+              ? await transport.search(raw['searchUrl'], question)
+              : null;
+          if (!current()) throw PlatformException(code: 'cancelled');
+          return {
+            ...raw,
+            'history': [
+              for (final line in history)
+                {'role': line.role, 'text': line.text},
+            ],
+            if (search != null) 'search': [search],
+            if (examples.isNotEmpty) 'examples': examples,
+          };
+        },
+      );
+      if (!current()) throw PlatformException(code: 'cancelled');
       final reply = result['text'] as String;
       if (reply.trim().isEmpty) throw const FormatException();
-      if (_photo == photo) _photo = null;
+      String? mediaId;
+      if (store != null && result['temporary'] != true && !private) {
+        mediaId = await store.append(
+          key,
+          version,
+          question,
+          reply,
+          chatStatus.value,
+          jpeg: jpeg,
+          wav: wav,
+          durationMs: durationMs,
+        );
+        if (!current()) return;
+        _chatVersion = int.parse(mediaId.substring(4));
+      }
+      if (_photo == photo) {
+        _photo = null;
+        if (photo != null) unawaited(_discardPhoto(photo.token));
+      }
       messages = [
         ...previous,
         ChatLine(
           'user',
           text,
-          temporary: result['temporary'] == true,
+          temporary: private || result['temporary'] == true,
           preview: photo?.bytes,
-          recording: recording,
+          image: jpeg == null ? null : mediaId,
+          recording: wav != null ? mediaId ?? recording : recording,
           durationMs: durationMs,
         ),
-        ChatLine('assistant', reply, temporary: result['temporary'] == true),
+        ChatLine(
+          'assistant',
+          reply,
+          temporary: private || result['temporary'] == true,
+          steps: chatStatus.value,
+        ),
       ];
-      if (result['temporary'] != true) inboxRevision++;
-      if (customVoice != null &&
+      if (!private && result['temporary'] != true) inboxRevision++;
+      if (!private &&
+          result["temporary"] != true &&
+          voice &&
+          customVoice == null &&
+          voiceRevision == _voiceRevision &&
+          supports('voice')) {
+        unawaited(
+          _call<bool>('speakText', {
+            ..._target(key),
+            'text': reply,
+            'replay': false,
+          }).catchError((_) => false),
+        );
+      }
+      if (!private &&
+          result["temporary"] != true &&
+          customVoice != null &&
           voice &&
           voiceRevision == _voiceRevision &&
           customVoice == speech.active(SpeechKind.tts)) {
         unawaited(_playReply(customVoice, messages.last));
       }
     } catch (e) {
-      if (request != _turn) return;
+      if (_closed || request != _turn) return;
       messages = previous;
+      final pending = chatStatus.value.lastOrNull;
+      if (pending?.phase == StepPhase.running) _step(pending!.failed());
       if (draft.isEmpty) draft = text;
       error = businessError(e);
       if (e is PlatformException && e.code == 'account_changed') {
         unawaited(refresh());
       }
     } finally {
+      transport.close();
+      if (identical(transport, _transportForTurn)) _transportForTurn = null;
       if (request == _turn) {
+        _agent = null;
         _turn = null;
         streaming.clear();
         _update();
@@ -1405,16 +1651,14 @@ class Business extends ChangeNotifier {
     _update();
     try {
       if (line.recording != null) {
-        final wav = await _call<Uint8List>('chatRecording', {
-          ..._target(selected),
-          'recording': line.recording,
-        });
+        final wav = await _store!.media(selected, line.recording!, 'recording');
         if (revision == _voiceRevision && canReplay(line)) {
           await playback.playRecording(wav);
         }
         return;
       }
-      await _call<bool>('replayVoice', {
+      await _call<bool>('speakText', {
+        'replay': true,
         ..._target(selected),
         'text': line.text,
       });
@@ -1447,6 +1691,7 @@ class Business extends ChangeNotifier {
       await stopVoice();
       return;
     }
+    _clearAgent();
     _turn = null;
     streaming.clear();
     if (messages.lastOrNull?.role == 'user') {
@@ -1460,9 +1705,17 @@ class Business extends ChangeNotifier {
   Future<void> setVoice(bool enabled) async {
     final owner = scope;
     try {
-      final saved = await _call<bool>('settings', {'voice': enabled});
+      final role = roleId;
+      final saved = await _call<bool>('settings', {
+        'voice': enabled,
+        if (_roleVoice.containsKey(role)) 'role': role,
+      });
       if (_closed || scope != owner) return;
       if (!saved) throw StateError('Voice setting was not saved');
+      if (_roleVoice.containsKey(role)) {
+        _roleVoice[role] = enabled;
+        if (roleId != role) return;
+      }
       voice = enabled;
       _update();
       if (!enabled) await stopVoice();
@@ -1562,7 +1815,9 @@ class Business extends ChangeNotifier {
 
   Future<List<Conversation>> conversations() async {
     if (!supports('conversations')) return const [];
-    final rows = await _call<List>('conversations');
+    final owner = scope;
+    final rows = await _store?.list(_names) ?? const <Map>[];
+    if (owner != scope) throw PlatformException(code: 'account_changed');
     final byId = {for (final role in roles) role.id: role};
     final seen = <ChatKey>{};
     final entries = <Conversation>[];
@@ -1570,7 +1825,7 @@ class Business extends ChangeNotifier {
       final role = byId[row['role']];
       if (role == null) continue;
       final handle = row['thread'];
-      if (row.containsKey('thread') &&
+      if (handle != null &&
           (!supports('threads') || handle is! String || handle.isEmpty)) {
         continue;
       }
@@ -1590,16 +1845,18 @@ class Business extends ChangeNotifier {
       throw PlatformException(code: 'unavailable');
     }
     final owner = scope;
-    final rows = await _call<List>('allConversations');
+    final rows = await _store?.list(_names, archive: true) ?? const <Map>[];
+    if (owner != scope) throw PlatformException(code: 'account_changed');
     return [
       for (final row in rows.cast<Map>())
         ArchivedChat._(
           owner,
-          row['archive'] as String,
+          (role: row['role'] as String, thread: row['thread'] as String?),
+          row['id'] as int,
           row['name'] as String,
           row['text'] as String,
           row['updatedAt'] as int,
-          row['role'] == null
+          !_names.containsKey(row['role'])
               ? null
               : (role: row['role'] as String, thread: row['thread'] as String?),
         ),
@@ -1614,7 +1871,7 @@ class Business extends ChangeNotifier {
   Future<void> discardConversation(ArchivedChat row) async {
     _checkArchive(row);
     if (row.key case final ChatKey key) return clearConversation(key);
-    await _call<String>('discardConversation', {'archive': row._archive});
+    await _store!.clear(row._shared, revision: row._version);
     inboxRevision++;
     _update();
   }
@@ -1629,12 +1886,10 @@ class Business extends ChangeNotifier {
         !supports('threads')) {
       throw PlatformException(code: 'invalid');
     }
-    final thread = await _call<String>('restoreConversation', {
-      'archive': row._archive,
-      'role': destination.id,
-    });
-    if (thread.isEmpty) throw PlatformException(code: 'invalid');
+    final thread = createThread();
     final target = (role: destination.id, thread: thread);
+    await _store!.move(row._shared, target, row._version);
+    if (row._owner != scope) return false;
     if (row.key case final ChatKey source) {
       drafts.move(source, target);
     }
@@ -1650,13 +1905,13 @@ class Business extends ChangeNotifier {
       throw PlatformException(code: 'invalid');
     }
     if (key == selected && _replaying != null) unawaited(stopVoice());
-    if (!await _call<bool>('clear', _target(key))) {
-      throw PlatformException(code: 'failed');
-    }
+    await _store?.clear(key);
+    if (key == selected) _chatVersion = 0;
     drafts.write(key, '');
     if (_photo?.key == key) removeAttachment();
     inboxRevision++;
     if (key == selected && !busy) {
+      _clearAgent();
       _history++;
       loadingHistory = hasMore = false;
       messages = [];
@@ -1857,6 +2112,7 @@ class Business extends ChangeNotifier {
     _ble?.dispose();
     _videoQueue?.close();
     if (score != null) unawaited(scoreAction('close').catchError((_) {}));
+    _clearAgent();
     if (busy) unawaited(_stop(_turn!));
     _replaying = null;
     _transcriber?.close();
@@ -1866,6 +2122,7 @@ class Business extends ChangeNotifier {
     _closed = true;
     drafts.dispose();
     streaming.dispose();
+    chatStatus.dispose();
     super.dispose();
   }
 }

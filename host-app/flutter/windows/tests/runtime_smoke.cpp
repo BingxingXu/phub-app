@@ -4,8 +4,54 @@
 
 #ifdef PHUB_GODOT_BRIDGE
 #include "../helpers/godot_status.h"
+#include "../../../native/rig-runtime/rig.h"
+
+static bool CheckTransport() {
+  struct Pipe {
+    HANDLE read=nullptr,write=nullptr;
+    bool Open() {
+      DWORD mode=PIPE_NOWAIT;
+      return CreatePipe(&read,&write,nullptr,65536) &&
+             SetNamedPipeHandleState(write,&mode,nullptr,nullptr);
+    }
+    ~Pipe() {
+      if (read) CloseHandle(read);
+      if (write) CloseHandle(write);
+    }
+  } a,b;
+  if (!a.Open() || !b.Open()) return false;
+  using Endpoint=std::unique_ptr<void,decltype(&phub_godot_free)>;
+  Endpoint host(phub_godot_open(reinterpret_cast<uintptr_t>(a.read),reinterpret_cast<uintptr_t>(b.write)),
+                phub_godot_free);
+  Endpoint game(phub_godot_open(reinterpret_cast<uintptr_t>(b.read),reinterpret_cast<uintptr_t>(a.write)),
+                phub_godot_free);
+  if (!host || !game) return false;
+  uint8_t bytes[65536];
+  auto receive=[&](const Endpoint& endpoint,const char* expected) {
+    auto n=phub_godot_read(endpoint.get(),bytes,sizeof(bytes));
+    return n>=0 && std::string(reinterpret_cast<char*>(bytes),static_cast<size_t>(n))==expected;
+  };
+  auto send=[](const Endpoint& endpoint,const std::string& input) {
+    return phub_godot_write(endpoint.get(),reinterpret_cast<const uint8_t*>(input.data()),input.size())==0;
+  };
+  if (!receive(host,"") || !send(game,"PHUB_ENGINE 4.4.1\nPHUB_FRAME 4.4.1\n") ||
+      !receive(host,"PHUB_ENGINE 4.4.1") || !receive(host,"PHUB_FRAME 4.4.1") ||
+      !send(host,"pause\nresume\n") || !receive(game,"pause") || !receive(game,"resume")) return false;
+  // More than one pipe's capacity, including a full frame and a suffix.
+  // Polling the writer retries pending bytes without repeating the prefix.
+  const auto large=std::string(65535,'x');
+  if (!send(game,"prefix\n") || !send(game,large+"\n") || !send(game,"suffix\n") ||
+      !receive(host,"prefix") || !receive(game,"") || !receive(host,large.c_str()) ||
+      !receive(game,"") || !receive(host,"suffix")) return false;
+  game.reset();
+  if (GetFileType(a.write)!=FILE_TYPE_PIPE || !CloseHandle(a.write)) return false;
+  a.write=nullptr;
+  return phub_godot_read(host.get(),bytes,sizeof(bytes))<0;
+}
+
 static bool CheckOrbit() {
   phub::GodotStatus page;
+  page.Line("PHUB_ENGINE 4.4.1");
   page.Line("PHUB_FRAME 4.4.0");
   page.Line("PHUB_PUBLISH {}");
   page.Line(R"(PHUB_PUBLISH {"seq":1,"score":2,"paused":false,"actions":["invalid"],"phase":"playing"})");
@@ -39,6 +85,7 @@ bool Await(phub::RuntimeManager& manager, const std::string& state, DWORD timeou
 // Run in the installed Windows directory. This executable never starts Flutter.
 int main(int argc, char** argv) {
 #ifdef PHUB_GODOT_BRIDGE
+  if (!CheckTransport()) return 21;
   if (!CheckOrbit()) return 20;
 #endif
   phub::RuntimeManager manager;

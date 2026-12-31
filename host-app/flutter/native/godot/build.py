@@ -60,13 +60,17 @@ def prepare(helper, archive, pck=None):
     info(target, 'PHub Godot', 'PHubGodot', 'godot', True)
     for entry, data in packs:
         engine = target / 'Helpers' / (entry['id'] + '.app') / 'Contents'
-        prepare_engine(engine, archive, entry, data)
+        prepare_engine(engine, archive, entry, data, helper.parent.parent / "Frameworks")
 
 
-def prepare_engine(engine, archive, entry, data):
+def prepare_resources(engine, entry, data, frameworks):
     info(engine, entry['title'], 'PHubEngine', 'godot.' + entry['id'], False)
     res = engine / 'Resources'
     (res / 'game.pck').write_bytes(data)
+    # Resolve from each inner game's Resources to the shared signing unit.
+    library = os.path.relpath(frameworks / 'libPHubRig.dylib', res)
+    (res / 'PhubRig.gdextension').write_text((HERE / 'PhubRig.gdextension').read_text().replace(
+        '"libPHubRig.dylib"', f'"{library}"'))
     shutil.copyfile(HERE / 'PhubGame.gd', res / 'PhubGame.gd')
     shutil.copyfile(HERE.parents[1] / 'android/app/src/main/assets/licenses/godot-4.4.1.txt', res / 'LICENSE-Godot.txt')
     (res / 'override.cfg').write_text('[application]\nrun/flush_stdout_on_print=true\n'
@@ -77,6 +81,10 @@ def prepare_engine(engine, archive, entry, data):
     link = engine / 'MacOS/override.cfg'
     if not link.is_symlink():
         link.symlink_to('../Resources/override.cfg')
+
+
+def prepare_engine(engine, archive, entry, data, frameworks):
+    prepare_resources(engine, entry, data, frameworks)
     runtime = engine / 'MacOS/PHubEngine'
     with tempfile.TemporaryDirectory(dir=engine) as workspace:
         fat = Path(workspace) / 'godot_macos_release.universal'

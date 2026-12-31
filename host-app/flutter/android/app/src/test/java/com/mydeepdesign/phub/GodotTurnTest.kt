@@ -1,22 +1,36 @@
 package com.mydeepdesign.phub
 
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class GodotTurnTest {
-    @Test fun localChoiceMustBeOneNumberFromTheCurrentList() {
-        val ballot = GodotBallot(JSONObject("""{"observation":"局面","actions":[{"id":"aim_5","label":"左"},{"id":"aim_0","label":"右"}]}"""))
-        assertEquals(2, ballot.count)
-        assertEquals("aim_0", ballot.resolve("2"))
-        assertEquals("aim_5", ballot.resolve("1"))
-        for (bad in listOf("","0","3","02","1,2","aim_0","选择1"))
-            assertNull(ballot.resolve(bad))
-        assertFalse(ballot.input.contains("aim_"))
+    @Test fun extensionIsPinnedToTheApkAndNeverLoadedFromTheGame() {
+        val descriptor = File("src/main/assets/phub-rig.gdextension").readText()
+        assertTrue(descriptor.contains("entry_symbol = \"phub_godot_init\""))
+        assertEquals("android.arm64 = \"libphub_rig_runtime.so\"", descriptor.substringAfter("[libraries]").trim())
+        assertTrue(descriptor.contains("android_aar_plugin = true"))
+        assertFalse(descriptor.contains("res://"))
     }
 
-    private val turn = GodotTurn()
+    @Test fun serviceOutageIsNotAnInvalidGameAction() {
+        val result = JSONObject().put("error", JSONObject().put("code", "provider_unavailable"))
+        assertEquals("模型服务暂时不可用，已停止帮玩", godotDecisionFailure(result))
+    }
+
+    @Test fun pagePacketsNeverContainModelSelectionOrCredentials() {
+        val role = PromptRole("小雨", "一起玩", null)
+        val actions = JSONArray("""[{"id":"aim_5","label":"左"},{"id":"aim_0","label":"右"}]""")
+        val input = gameRequest(role, "局面", actions = actions)
+        assertEquals("局面", input.getString("event"))
+        assertEquals(actions.toString(), input.getJSONArray("actions").toString())
+        for (field in listOf("path", "profile", "engine", "key", "url", "system", "limit")) {
+            assertFalse(input.has(field))
+        }
+    }
+
     private fun state(seq: Long, vararg ids: String) = JSONObject().put("phase","playing")
         .put("seq",seq).put("score",1).put("paused",true)
         .put("actions",JSONArray().apply { ids.forEach { put(JSONObject().put("id",it)) } })
@@ -30,14 +44,10 @@ class GodotTurnTest {
             assertFalse(moves.requestPause())
             assertNull(moves.paused(state(seq).put("paused", false)))
             val paused = state(seq, "guide")
-            assertTrue(turn.accept(paused))
             val ticket = requireNotNull(moves.paused(paused))
             assertNull(moves.paused(paused))
             assertTrue(moves.complete(ticket))
             assertFalse(moves.complete(ticket))
-            assertTrue(turn.consume(seq, "guide"))
-            assertFalse(turn.consume(seq, "guide"))
-            turn.resume()
         }
     }
 
@@ -56,80 +66,65 @@ class GodotTurnTest {
         assertFalse(moves.busy)
     }
 
-    @Test fun onlyOneCurrentLegalActionDuringPause() {
-        assertTrue(turn.accept(state(1,"flap","wait")))
-        assertTrue(turn.accept(state(2,"flap","wait")))
-        assertFalse(turn.accept(state(1,"retry")))
-        assertFalse(turn.consume(1,"flap"))
-        assertFalse(turn.consume(2,"retry"))
-        assertTrue(turn.consume(2,"flap"))
-        assertFalse(turn.consume(2,"wait"))
-        assertFalse(turn.accept(state(2,"flap")))
-    }
-
-    @Test fun rejectMalformedChoicesAndInvalidateOnResume() {
-        assertFalse(turn.accept(state(1,"flap","flap")))
-        assertFalse(turn.accept(state(1,"/exit")))
-        assertFalse(turn.accept(state(1,"wait").put("score","NaN")))
-        assertTrue(turn.accept(state(1,"wait").put("paused",false)))
-        assertFalse(turn.consume(1,"wait"))
-        assertTrue(turn.accept(state(2,"wait")))
+    @Test fun snapshotCannotForgeStateOrAuthorityAndDenialUpdatesPrivateState() {
+        val seen = mutableListOf<String>()
+        val turn = GodotTurn { request ->
+            val action = request.getString("action")
+            assertEquals("session", request.getString("op"))
+            assertEquals(seen.size, request.optJSONObject("state")?.getInt("token") ?: 0)
+            if (action == "publish") {
+                assertFalse(request.has("active"))
+                assertTrue(request.getJSONObject("snapshot").has("state"))
+            }
+            if (action == "consume") {
+                assertEquals(3L, request.getLong("seq"))
+                assertEquals("left", request.getString("id"))
+                assertFalse(request.getBoolean("active"))
+            }
+            seen += action
+            JSONObject().put("state", JSONObject().put("token", seen.size))
+                .put("status", if (action == "consume") "inactive" else "accepted")
+        }
+        val snapshot = state(3, "left").put("state", JSONObject().put("token", 99)).put("active", true)
+            .put("action", "consume")
+        assertTrue(turn.accept(snapshot))
+        assertFalse(turn.consume(3L, "left", false))
         turn.resume()
-        assertFalse(turn.consume(2,"wait"))
+        assertEquals(listOf("publish", "consume", "resume"), seen)
     }
 
     @Test fun publicStateDoesNotRequireLegacyScoreOrTriggerLegacyFeedback() {
         val state = JSONObject("""{"publicStateVersion":2,"seq":1,"paused":false,"weather":"rain","actions":[]}""")
-        assertTrue(turn.accept(state))
-        assertNull(godotComment(state))
         MiniGameFeedback({ fail("unexpected score") }, { fail("unexpected prompt") }).apply {
             enabled = true
-            accept(state)
+            assertNull(showProgress(state))
         }
-        state.put("seq", 2).put("paused", true)
-        val choice = JSONObject().put("id","wait").put("label","等候")
-        state.put("actions",JSONArray().put(choice))
-        assertFalse(turn.accept(state))
-        state.put("observation","雨还没有停")
-        assertFalse(turn.accept(state.put("publicStateVersion",3)))
-        state.put("publicStateVersion",2)
-        assertFalse(turn.accept(state.put("nested",JSONObject())))
-        state.remove("nested")
-        assertFalse(turn.accept(state.put("paused","true")))
-        state.put("paused",true)
-        assertFalse(turn.accept(state.put("seq",9007199254740992L)))
-        assertTrue(turn.accept(state.put("seq",2)))
-        assertEquals("wait", GodotBallot(state).resolve("1"))
-        assertTrue(turn.consume(2,"wait"))
-        assertFalse(turn.consume(2,"wait"))
     }
 
     private fun packet(id: Int, op: String, data: String) = JSONObject().put("v", 1).put("id", id)
         .put("op", op).put("data", JSONObject(data)).toString()
 
-    @Test fun publishAndExplicitEventShareOneAdmissionAndKeepLocalScore() {
+    @Test fun onlyExplicitEventsUseAdmissionWhileLegacyScoresRemainVisible() {
         var now = 0L
         val requests = mutableListOf<AgentContextTurn>()
-        val page = HostAgentContext(AgentConfig(), "guest", { "guest" }, { now }).apply {
+        val page = fixturePage(AgentConfig(), "guest", { "guest" }, { now }).apply {
             setForeground(true)
             setRole("buddy")
             bind({ requests.add(it) }, {})
         }
         val agent = GodotAgentBridge(page)
         val notes = mutableListOf<String>()
-        var latest: JSONObject? = null
-        val feedback = MiniGameFeedback({ notes.add(it) }, {
-            latest?.let(::godotComment)?.let { page.emitLegacy(it, 20_000) }
-        }).apply { enabled = true }
+        val feedback = MiniGameFeedback({ notes.add(it) }, { fail("legacy score requested a model") })
+            .apply { enabled = true }
         fun publish(seq: Long, score: Int) {
-            latest = state(seq, "retry").put("score", score).put("paused", false).put("phase", "end")
-            assertTrue(turn.accept(latest!!))
-            feedback.accept(latest!!)
+            val snapshot = state(seq, "retry").put("score", score).put("paused", false).put("phase", "end")
+            feedback.showProgress(snapshot)
         }
 
         assertEquals("ok", agent.handle(packet(1, "init", """{"version":1}"""))?.getString("status"))
         publish(1, 1)
-        assertEquals("busy", agent.handle(packet(2, "emit", """{"event":"本局结束"}"""))?.getString("status"))
+        assertTrue(requests.isEmpty())
+        assertEquals("accepted", agent.handle(packet(2, "emit", """{"event":"本局结束"}"""))?.getString("status"))
         assertTrue(page.complete(requests.single()))
         now += 8000
         val response = agent.handle(packet(3, "emit", """{"event":"下局结束","context":{"score":2}}"""))!!
@@ -145,7 +140,7 @@ class GodotTurnTest {
 
     @Test fun replacedProcessIgnoresOldBridgeAndLateInference() {
         val requests = mutableListOf<AgentContextTurn>()
-        fun page() = HostAgentContext(AgentConfig(), "guest", { "guest" }, { 0L }).apply {
+        fun page() = fixturePage(AgentConfig(), "guest", { "guest" }, { 0L }).apply {
             setForeground(true)
             setRole("buddy")
             bind({ requests.add(it) }, {})
@@ -167,7 +162,7 @@ class GodotTurnTest {
     }
 
     @Test fun pausedAgentPacketsCannotActivateTheNewChannelOrModifyConfig() {
-        val page = HostAgentContext(AgentConfig(rules = "原规则"), "guest", { "guest" }, { 0L })
+        val page = fixturePage(AgentConfig(rules = "原规则"), "guest", { "guest" }, { 0L })
         val agent = GodotAgentBridge(page)
         for (raw in listOf(packet(1, "init", """{"version":1,"rules":"迟到"}"""),
             packet(2, "updateContext", """{"score":9}"""), packet(3, "emit", """{"event":"迟到"}"""))) {
@@ -181,11 +176,14 @@ class GodotTurnTest {
         assertFalse(page.usesContextEvents)
     }
 
-    @Test fun zeroScoreIsNotVictory() {
+    @Test fun zeroScoreAndSettlementStayLocal() {
         val event = state(1,"retry").put("score",0).put("observation","本局已结束")
-        assertNull(godotComment(event))
-        val prompt = godotComment(event.put("phase","end"))!!
-        assertTrue(prompt.contains("得分 0") && prompt.contains("本局已结束"))
+        val notes = mutableListOf<String>()
+        val feedback = MiniGameFeedback({ notes.add(it) }, { fail("no score-based prompts") })
+        feedback.enabled = true
+        feedback.showProgress(event)
+        feedback.showProgress(event.put("phase","end"))
+        assertEquals(listOf("得分 0", "本局得分 0"), notes)
         assertEquals("", groundedGameReply("今天终于通关啦！ 🎮"))
         assertEquals("我陪你再试一次。", groundedGameReply("我陪你再试一次。"))
     }

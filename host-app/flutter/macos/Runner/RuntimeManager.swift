@@ -10,13 +10,13 @@ struct MacRuntimeError: Error {
 final class RuntimeManager {
   var onRig: ((String, String, String, @escaping (String) -> Void) -> Void)?
   var onRigClose: ((String) -> Void)?
-  func rigFrame(_ frame: String, app: String, instance: String, write: @escaping (String) -> Void) {
+  func rigFrame(_ frame: String, app: String, instance: String, limit: Int = 96000, write: @escaping (String) -> Void) {
     let parts = frame.split(separator:" ",maxSplits:1)
     guard parts.count == 2, UUID(uuidString:String(parts[0])) != nil, parts[1].count <= 87384,
           let bytes = Data(base64Encoded:String(parts[1])), bytes.count <= 65536,
           let raw = String(data:bytes,encoding:.utf8) else { return }
     onRig?(raw,app,instance) { value in
-      let reply = value.utf8.count <= 96000 ? value : "{\"ok\":false,\"error\":\"too_large\"}"
+      let reply = value.utf8.count <= limit ? value : "{\"ok\":false,\"error\":\"too_large\"}"
       write("rpc " + parts[0] + " " + Data(reply.utf8).base64EncodedString())
     }
   }
@@ -30,13 +30,19 @@ final class RuntimeManager {
   var companionEngine: (() -> String?)?
   var startCompanion: CompanionChannel.Start?
   private func sendModel(_ s: Session) {
-    if s.entry.role == .companion, let engine = companionEngine?() {
+    if s.entry.companion, let engine = companionEngine?() {
       s.companion.cancel()
       write("companion-engine " + engine, to: s)
     }
     write("weight " + (gameWeight?() ?? "qwen"), to: s)
   }
   var gameWeight: (() -> String?)?
+  func refreshCompanionAccess() {
+    for s in latest.values where s.state.live && s.entry.companion {
+      s.companion.cancel()
+      if s.pid > 0 { write("companion-access",to:s) }
+    }
+  }
   func refreshGameWeight() {
     for s in latest.values where s.state == .ready && s.entry.game {
       sendModel(s)
@@ -60,7 +66,8 @@ final class RuntimeManager {
     let bridge: String
     let role: Role
     let title: String?
-    var game: Bool { role == .table || role == .companion }
+    var companion: Bool { helper == "Godot" || (helper == "Lynx" && role == .companion) }
+    var game: Bool { role == .table || companion }
     init(_ helper: String, _ bridge: String, _ role: Role = .standard, title: String? = nil) {
       self.role = role
       self.title = title
@@ -96,6 +103,7 @@ final class RuntimeManager {
     var seq = 0
     var error: String?
     let companion = CompanionChannel()
+    var rigPrefix: String?
     var background = ""
     var progress: String?
     var firstScreen = false
@@ -218,7 +226,7 @@ final class RuntimeManager {
     s.resumeSelection = resume
     let process = s.process
     process.executableURL = executable
-    process.arguments = entry.helper == "Lynx" || entry.helper == "Web" ? [id, storageKey] : [id]
+    process.arguments = entry.helper == "Lynx" || entry.helper == "Web" || entry.helper == "Godot" ? [id, storageKey] : [id]
     // Inherited sandboxes keep the parent's container, but Foundation may
     // otherwise resolve the helper's application support outside that container.
     process.environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(),
@@ -401,6 +409,7 @@ final class RuntimeManager {
   private func updateBackground(_ s: Session) {
     guard s.state == .ready, let owner, s.entry.game else { return }
     sendModel(s)
+    guard s.entry.helper != "Godot" else { return }
     gameBackground?(owner, s.id) { [weak self, weak s] text in
       guard let self, let s, self.owner == owner, self.latest[s.id] === s, s.state == .ready,
         text.utf8.count <= 1024 else { return }
@@ -430,7 +439,7 @@ final class RuntimeManager {
     requestOrder.removeAll()
     owner = nil
     for s in sessions where s.state.live {
-      if s.entry.helper == "Lynx", s.pid > 0 { write("revoke", to: s) }
+      if s.entry.helper == "Lynx" || s.entry.helper == "Godot", s.pid > 0 { write("revoke", to: s) }
       stop(s)
     }
   }
@@ -514,7 +523,7 @@ final class RuntimeManager {
 
   private func write(_ line: String, to s: Session) {
     guard s.state.live, s.pid > 0 else { return }
-    guard s.pending.count + line.utf8.count + 1 <= (line.hasPrefix("rpc ") ? 131072 : 65536) else { return stop(s, failure: "runtime_failed") }
+    guard s.pending.count + line.utf8.count + 1 <= (line.hasPrefix("rpc ") || line.hasPrefix("rpc+ ") ? 131072 : 65536) else { return stop(s, failure: "runtime_failed") }
     s.pending.append(contentsOf: line.utf8)
     s.pending.append(10)
     if !s.waiting { drain(s) }
@@ -570,8 +579,8 @@ final class RuntimeManager {
           s.rejected = false
           if !s.state.live { return }
         } else if !s.rejected {
-          let defaultLimit = s.entry.role == .media ? 32832 : s.entry.role == .companion ? 16400 : 8203
-          let limit = s.line.starts(with: "PHUB rpc ".utf8) ? 87500 :
+          let defaultLimit = s.entry.role == .media ? 32832 : s.entry.companion ? 16400 : 8203
+          let limit = s.line.starts(with: "PHUB rpc ".utf8) || s.line.starts(with: "PHUB rpc+ ".utf8) ? 87500 :
             s.line.starts(with: "PHUB studio ".utf8) ? 87396 : defaultLimit
           if (32...126).contains(byte), s.line.count < limit { s.line.append(byte) }
           else { s.rejected = true }
@@ -587,12 +596,30 @@ final class RuntimeManager {
       if s.state == .ready && s.process.isRunning { onPet?(String(event.dropFirst(4))) }
       return
     }
+    // The Godot helper has 64 KiB line limits, including base64 overhead.
+    // Accept at most one prefix immediately followed by its matching nonce.
+    if event.hasPrefix("rpc+ "), s.entry.helper == "Godot" {
+      let prefix = String(event.dropFirst(5))
+      s.rigPrefix = prefix.utf8.count == 60037 ? prefix : nil
+      return
+    }
     if event.hasPrefix("rpc ") {
-      if s.entry.helper == "Lynx", s.state.live, s.process.isRunning {
-        rigFrame(String(event.dropFirst(4)),app:s.id,instance:s.key) { [weak self,weak s] line in
-          guard let self,let s,self.latest[s.id] === s else { return }
-          self.write(line,to:s)
-        }
+      let godot = s.entry.helper == "Godot"
+      guard (godot || s.entry.helper == "Lynx"), s.state.live, s.process.isRunning else { return }
+      var frame = String(event.dropFirst(4))
+      if let prefix = s.rigPrefix {
+        s.rigPrefix = nil
+        guard frame.hasPrefix(prefix.prefix(37)) else { return }
+        frame = prefix + frame.dropFirst(37)
+      }
+      rigFrame(frame,app:s.id,instance:s.key,limit:godot ? 65535 : 96000) { [weak self,weak s] line in
+        guard let self,let s,self.latest[s.id] === s else { return }
+        if godot && line.utf8.count > 60041 {
+          let head = line.prefix(41)
+          let body = line.dropFirst(41)
+          self.write("rpc+ " + head.dropFirst(4) + body.prefix(60000), to:s)
+          self.write(String(head + body.dropFirst(60000)), to:s)
+        } else { self.write(line,to:s) }
       }
       return
     }
@@ -628,7 +655,7 @@ final class RuntimeManager {
     }
     if event.hasPrefix("permissions ") { return permissionsFrame(event, s) }
     if event.hasPrefix("companion ") {
-      guard s.entry.role == .companion, s.entry.helper == "Lynx", s.state == .ready,
+      guard s.entry.companion, s.state == .ready,
             s.process.isRunning, let start = startCompanion else { return }
       s.companion.receive(String(event.dropFirst(10)), start: start) { [weak self, weak s] reply in
         guard let self, let s, self.latest[s.id] === s, s.state == .ready else { return }

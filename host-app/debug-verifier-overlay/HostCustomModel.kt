@@ -82,6 +82,15 @@ internal class HostCustomModel(activity: Activity, owner: String? = null) {
             }
         }
 
+        internal fun chatCall(body: JSONObject, stream: Boolean,
+                              transport: okhttp3.Call.Factory = okhttp3.Call.Factory { client.hostCall(it) }): okhttp3.Call {
+            val request = Request.Builder().url(url).header("Authorization", "Bearer $key")
+                .header("Accept", if (stream) "text/event-stream" else "application/json")
+                .header("Accept-Encoding", "identity")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            return transport.newCall(request)
+        }
+
         fun send(
             prompt: String,
             scenario: String,
@@ -106,11 +115,7 @@ internal class HostCustomModel(activity: Activity, owner: String? = null) {
                 }
             }
             val body = JSONObject().put("model", model).put("messages", messages).put("stream", onDelta != null)
-            val request = Request.Builder().url(url).header("Authorization", "Bearer $key")
-                .header("Accept", if (onDelta != null) "text/event-stream" else "application/json")
-                .header("Accept-Encoding", "identity")
-                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-            val task = transport.newCall(request)
+            val task = chatCall(body, onDelta != null, transport)
             call?.attach(task)
             try {
                 task.execute().use { response ->

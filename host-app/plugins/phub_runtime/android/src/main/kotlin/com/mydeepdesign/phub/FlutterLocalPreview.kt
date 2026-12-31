@@ -15,6 +15,7 @@ internal object FlutterLocalPreview {
         if (!BuildConfig.DEBUG || activity.packageName !in setOf(
             "com.mydeepdesign.phub.community.minigametest",
             "com.mydeepdesign.phub.community.parity.minigametest",
+            "com.mydeepdesign.phub.community.rigchat.minigametest",
         )) return emptyList()
         return runCatching {
             val samples = activity.assets.open("apps/catalog.json").bufferedReader().use { JSONArray(it.readText()) }

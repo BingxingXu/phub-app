@@ -1,3 +1,4 @@
+#import "../../native/apple/PHRigAccess.h"
 #import "../../native/apple/PHLynxApproval.h"
 #import "PHLynxController.h"
 #import "../../native/apple/PHRecentProgress.h"
@@ -30,7 +31,7 @@ static NSDictionary *gameError(NSString *code) {
 @property(nonatomic) NSUInteger epoch;
 @property(nonatomic, strong) PHGameSession *table;
 @property(nonatomic, strong) PHCoachPipe *coach;
-@property(nonatomic, weak) UIAlertController *prompt;
+@property(nonatomic, weak) UIAlertController *prompt, *companionPrompt;
 @property(nonatomic, copy) void (^pending)(NSString *);
 @property(nonatomic) BOOL closed;
 @property(nonatomic,strong) NSNumber *rigConsent;
@@ -110,9 +111,11 @@ static NSDictionary *gameError(NSString *code) {
     NSString *title = [op isEqual:@"start"] ?
         [NSString stringWithFormat:@"允许%@根据本局事件和已启用的陪玩词典用系统语音陪玩？再次点击陪玩可停止。",weak.agent.companionName] :
         [op isEqual:@"authorizeSeat"] ? @"允许小皮代操作当前席位 3 分钟，最多 5 步？" :
-        [op isEqual:@"act"] ? @"允许小皮选择一次游戏操作？" : @"允许小皮根据本局场景给出一次建议？";
+        [op isEqual:@"act"] ? @"允许本机角色选择一次游戏操作？" : @"允许小皮根据本局场景给出一次建议？";
+    if (!weak || weak.pending) return answer(NO);
     [weak ask:title detail:[([op isEqual:@"start"] ? weak.agent.companionDisclosure : @"仅使用本机模型。") stringByAppendingString:@"离开游戏或撤权时停止。"] options:@[@"允许"]
          reply:^(NSString *value) { answer(value != nil); }];
+    weak.companionPrompt = weak.prompt;
   }];
   if (PHProfile(appID)[@"companion"]) {
     _agent.sendCompanion = ^(NSString *frame) {
@@ -121,7 +124,10 @@ static NSDictionary *gameError(NSString *code) {
     };
     [_agent configureCompanion:owner appID:appID];
   }
-  if (!PHProfile(appID)[@"table"]) return self;
+  if (!PHProfile(appID)[@"table"]) {
+    [_agent bindCompanionOwner:owner];
+    return self;
+  }
   NSURL *root = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                      inDomains:NSUserDomainMask].firstObject;
   _table = [[PHGameSession alloc] initWithRoot:root appID:appID owner:owner release:releaseID
@@ -146,9 +152,9 @@ static NSDictionary *gameError(NSString *code) {
       }];
       return;
     }
-    NSString *persona = [PHGameSession personaForSeat:seat input:input];
+    NSDictionary *persona = [PHGameSession personaForSeat:seat input:input];
     if (!persona) return reply(gameError(@"invalid_value"));
-    [game.agent decideSeat:seat input:input persona:[persona stringByAppendingString:game.table.seatStyle ?: @""] reply:reply];
+    [game.agent decideSeat:seat input:input persona:(game.table.seatStyle ?: persona) reply:reply];
   } progress:^(NSDictionary *event) {
     id<PHGameEvents> view = (id)weak.page.viewIfLoaded;
     if (!weak.visible || ![view respondsToSelector:@selector(sendGlobalEvent:withParams:)]) return;
@@ -187,7 +193,7 @@ static NSDictionary *gameError(NSString *code) {
       if (_agentConsent) return reply(@{@"ok":@YES,@"granted":_agentConsent});
       if (!page.onRig || self.pending || page.presentedViewController) return reply(gameError(@"busy"));
       __weak PHPageAccess *weak = self;
-      return [self ask:@"允许此应用在本次使用 AI 工具？" detail:@"应用可保存自己的 Skill 和文件，向模型发送任务、工具结果和所选素材，接收回答和图片。可能调用应用工具、已开启的搜索及生图服务并多次扣费。关闭应用后授权失效。" options:@[@"允许本次"] reply:^(NSString *value) {
+      return [self ask:PHRigPermission detail:PHRigDisclosure options:@[@"允许本次"] reply:^(NSString *value) {
         weak.agentConsent = @(value != nil);
         reply(@{@"ok":@YES,@"granted":@(value != nil)});
       }];
@@ -195,10 +201,7 @@ static NSDictionary *gameError(NSString *code) {
     if (rig && [args[0] hasPrefix:@"v3:"]) {
       if (!_agentConsent.boolValue || !page.onRig) return reply(gameError(@"denied"));
       if (!self.visible) {
-        // Only service an existing task when the page loses focus.
-        id request = [NSJSONSerialization JSONObjectWithData:[[args[0] substringFromIndex:3] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-        id op = [request isKindOfClass:NSDictionary.class] ? request[@"op"] : nil;
-        if (![@[@"poll", @"cancel", @"resolve"] containsObject:op]) return reply(gameError(@"background"));
+        if (!PHRigBackgroundOperation([[args[0] substringFromIndex:3] dataUsingEncoding:NSUTF8StringEncoding])) return reply(gameError(@"background"));
       }
       page.onRig(_agentApp,[args[0] substringFromIndex:3],^(NSString *json) {
         id data = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -947,7 +950,7 @@ LYNX_UI_METHOD(seek) {
         ![hosts isEqualToSet:[NSSet setWithArray:manifest[@"networkHosts"]]])) return nil;
     if (!media && hosts.count) return nil;
     if (profile[@"table"] && !PHHasVision()) return nil;
-    if (profile[@"storage"] || PHHasVision())
+    if (profile[@"storage"] || PHHasVision() || (profile[@"companion"] && PHHasRig()))
       _game = [[PHPageAccess alloc] initWithPage:self owner:account game:appID release:releaseID];
   } else if (![appID isEqual:@"service-demo"] || hosts.count || manifest.count) return nil;
   __weak PHLynxController *weak = self;
@@ -1097,6 +1100,14 @@ LYNX_UI_METHOD(seek) {
 #endif
 }
 - (NSString *)coachBackground { return _game.agent.searchBackground; }
+- (void)refreshCompanionAccess {
+  if (_game.table) return;
+  [_game.agent refreshCompanionAccess];
+  if (_game.prompt && _game.prompt == _game.companionPrompt) {
+    [_game.prompt dismissViewControllerAnimated:NO completion:nil];
+    [_game answer:nil];
+  }
+}
 - (void)receiveCompanionEngine:(NSString *)engine { _game.agent.companionEngine = engine; }
 - (void)receiveCompanion:(NSString *)frame { [_game.agent receiveCompanion:frame]; }
 - (void)receiveWeight:(NSString *)key {

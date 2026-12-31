@@ -8,6 +8,23 @@ import CryptoKit
 import PHubSpeech
 #endif
 
+// Load only the signed runtime at the fixed path in the app bundle. The
+// library stays open as long as any session can hold a function pointer.
+enum BundledRig {
+  typealias Step = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int) -> Int
+  static let library: UnsafeMutableRawPointer? = {
+    #if PHUB_COACH_TEST || PHUB_PROVIDER_TEST || PHUB_TASK_TEST
+      let binary = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("libPHubRig.dylib")
+    #elseif os(iOS)
+      let binary = Bundle.main.privateFrameworksURL?.appendingPathComponent("PHubRig.framework/PHubRig")
+    #else
+      let binary = Bundle.main.privateFrameworksURL?.appendingPathComponent("libPHubRig.dylib")
+    #endif
+    guard let binary else { return nil }
+    return dlopen(binary.path, RTLD_LOCAL | RTLD_NOW | RTLD_FIRST)
+  }()
+}
+
 struct BusinessError: Error {
   let code: String
   init(_ code: String) { self.code = code }
@@ -662,7 +679,7 @@ extension MacAccount {
           !name.isEmpty else { throw BusinessError("failed") }
     var row: [String: Any] = ["id": id, "name": String(String.UnicodeScalarView(name.unicodeScalars.prefix(120))),
       "tags": Array((raw["tags"] as? [String] ?? []).prefix(40)), "editable": false]
-    for (source, target) in [("description", "description"), ("persona", "prompt"), ("greeting", "greeting")] {
+    for (source, target) in [("description", "description"), ("persona", "prompt"), ("greeting", "greeting"), ("scenario", "scenario")] {
       row[target] = String(String.UnicodeScalarView((raw[source] as? String ?? "").unicodeScalars.prefix(8000)))
     }
     row["portraitHash"] = raw["portraitHash"] as? String

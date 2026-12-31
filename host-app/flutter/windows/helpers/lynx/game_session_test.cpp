@@ -156,8 +156,11 @@ int main() {
     }
     while (result.is_null()) {
       assert(!job.actions.empty());
-      const auto prompt = J::parse(job.prompt);
-      assert(prompt.contains("roleStyle") == (prompt.at("seatId") == "A"));
+      assert((job.seatRole == "private-style") == (job.context.at("seatId") == "A"));
+      assert((job.seatVersion=="version1") == (job.context.at("seatId")=="A"));
+      assert(job.prompt == "private-" + job.context.at("seatId").get<std::string>());
+      assert(job.actions.front().at("id") == "0" && job.actions.front().contains("label"));
+      if (!vote) assert(job.context.at("lineIds").at("1")=="line");
       assert(job.prompt.find("unused-style") == std::string::npos);
       job = {};
       result = table.Complete(host,"0",job);

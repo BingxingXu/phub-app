@@ -1,23 +1,45 @@
-import CryptoKit
 import Foundation
 
+/// Exercise the production market gate using the real reviewed bundle.
 @main
 struct CompatibilityTests {
   static func main() throws {
-    let package = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
-    let digest = SHA256.hash(data: package).map { String(format: "%02x", $0) }.joined()
-    precondition(digest == "2e95411e798deb84658dbb18d75032a5714577df14ba433db3120fe8e7b81942")
-    let candidate = GodotProbe.candidateEngine
-    let pinned = GodotProbe.expectedEngine
-    precondition(GodotProbe.inspect(package, engine: candidate) == .incompatibleEngine)
-    precondition(GodotProbe.inspect(package, engine: pinned) == .requiresDeviceTests)
-    precondition(GodotProbe.inspect(package.prefix(19), engine: pinned) == .invalidHeader)
-    for field in [0, 4, 8, 12, 16] {
-      var badHeader = Data(package.prefix(20))
-      badHeader[field] ^= 1
-      let decision = GodotProbe.inspect(badHeader, engine: pinned)
-      precondition(decision == (field == 0 ? .invalidHeader : .unsupportedPackage))
+    let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+    let service = DeviceMarket(bundle: folder)
+    let game = try required(ReviewedApp.all.first { $0.engine == .Godot && service.catalog(hasLynx: false).contains($0.rawValue) })
+    func check(_ enabled: Bool) {
+      precondition(service.catalog(hasLynx: false).contains(game.rawValue) == enabled)
     }
-    print("orbit-tap.pck \(pinned) / SwiftGodotKit \(candidate): incompatibleEngine, disabled")
+    let pack = service.packages.appendingPathComponent(game.rawValue + "/" + game.files[0])
+    let script = service.orbitEngine.appendingPathComponent("Orbit.gd")
+    let marker = service.orbitEngine.appendingPathComponent("version")
+    let binary = folder.appendingPathComponent("Frameworks/PHubGodot.framework/PHubGodot")
+    for file in [pack, script, marker] {
+      var original = try Data(contentsOf: file)
+      for index in [0, original.count - 1] {
+        original[index] ^= 1
+        try original.write(to: file)
+        check(false)
+        original[index] ^= 1
+        try original.write(to: file)
+        check(true)
+      }
+    }
+    for file in [pack, script, marker, binary] {
+      let backup = file.appendingPathExtension("original")
+      try FileManager.default.moveItem(at: file, to: backup)
+      check(false)
+      try FileManager.default.createSymbolicLink(at: file, withDestinationURL: backup)
+      check(false)
+      try FileManager.default.removeItem(at: file)
+      try FileManager.default.moveItem(at: backup, to: file)
+      check(true)
+    }
+    print("iOS native resource gate passed with real framework, bootstrap and text pack")
+  }
+
+  static func required(_ game: ReviewedApp?) throws -> ReviewedApp {
+    guard let game else { throw DeviceMarket.Failure.invalid }
+    return game
   }
 }

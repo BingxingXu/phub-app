@@ -42,9 +42,9 @@ int main() {
   using List = flutter::EncodableList;
   assert(!PhCounterCommand("/score"));
   assert(!PhCounterCommand("/lap-count_2"));
-  (void)ChatBody(kBuiltin, "", {}, "/unrelated", "");
+  ValidateGameInput("/unrelated");
   for (auto command : {"/score", "/points", "/Lap-count_2", " /SCORE ", "/lap-count_2", "\t/points\n"}) {
-    try { ChatBody(kBuiltin, "", {}, command, ""); assert(false); }
+    try { ValidateGameInput(command); assert(false); }
     catch (const Failure&) {}
   }
   ScoreSession a("owner", *PhCounterCommand("/points")), b("owner", *PhCounterCommand("/Lap-count_2"));

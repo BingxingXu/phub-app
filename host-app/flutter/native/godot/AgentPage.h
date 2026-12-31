@@ -2,6 +2,9 @@
 #import <Foundation/Foundation.h>
 #include <cmath>
 #import "../apple/PHRecentProgress.h"
+#include "../lynx/PHGameState.h"
+#include <TargetConditionals.h>
+#include <dlfcn.h>
 #include <cstring>
 
 // Only fixed status markers and validated numeric progress leave this page.
@@ -41,39 +44,56 @@ static NSString *validateSnapshot(id value) {
     return nil;
 }
 
-// Lifecycle transitions must repeat the current public context. Only a
-// fresh foreground publication may replace it. Host actions are unsupported.
+// Only the validated public projection is available to native controls.
+// The opaque authorization state never shares storage with a game snapshot.
 struct Publication {
+private:
+    GameState session;
+    NSDictionary *step(NSString *action, NSDictionary *fields = nil) {
+#if TARGET_OS_IOS
+        // NativeSmoke also builds this controller without the Rig framework.
+        static auto run = reinterpret_cast<decltype(&phub_game_run)>(dlsym(RTLD_DEFAULT, "phub_game_run"));
+#else
+        auto run = &phub_game_run;
+#endif
+        return session.step(run,action,fields);
+    }
+public:
     int64_t revision = 0;
-    bool paused = false;
+    bool paused = false, versioned = false;
+    NSArray *actions = nil;
     NSDictionary *fields = nil;
 
-    bool accept(NSDictionary *state) {
-        if (!integer(state[@"seq"]) || !boolean(state[@"paused"]) || ![state[@"actions"] isEqual:@[]])
+    bool accept(NSDictionary *snapshot) {
+        // NSJSONSerialization would turn 1.0 into an integer on re-encoding.
+        // Pass a rejected snapshot through Rust too, to disarm stale choices.
+        if (!integer(snapshot[@"seq"]) || (snapshot[@"publicStateVersion"] && !integer(snapshot[@"publicStateVersion"])))
+            snapshot = @{};
+        NSDictionary *reply = step(@"publish",@{@"snapshot":snapshot,@"strict":@YES});
+        if (![reply[@"status"] isEqual:@"accepted"] || ![reply[@"fields"] isKindOfClass:NSDictionary.class])
             return false;
-        int64_t next = [state[@"seq"] longLongValue];
-        bool hidden = [state[@"paused"] boolValue];
-        if (next <= revision || next > 9007199254740991LL || (hidden && paused)) return false;
-        NSMutableDictionary *context = state.mutableCopy;
-        [context removeObjectsForKeys:@[@"seq",@"paused",@"actions"]];
-        if (state[@"publicStateVersion"]) {
-            if (!integer(state[@"publicStateVersion"]) || ![state[@"publicStateVersion"] isEqual:@2]) return false;
-            [context removeObjectForKey:@"publicStateVersion"];
-            if (!context.count) return false;
-        }
-        if (validateSnapshot(context) || (hidden != paused && ![fields isEqual:context])) return false;
-        fields = context.copy;
-        revision = next;
-        paused = hidden;
+        versioned = snapshot[@"publicStateVersion"] != nil;
+        actions = [[NSArray alloc] initWithArray:snapshot[@"actions"] copyItems:YES];
+        fields = reply[@"fields"];
+        revision = [snapshot[@"seq"] longLongValue];
+        paused = [snapshot[@"paused"] boolValue];
         return true;
     }
+
+    bool consume(int64_t seq, NSString *key, bool active) {
+        NSDictionary *r = step(@"consume",@{@"seq":@(seq),@"id":key,@"active":@(active)});
+        return [r[@"status"] isEqual:@"accepted"];
+    }
+    bool resume() { return [step(@"resume")[@"status"] isEqual:@"accepted"]; }
 };
 
 struct AgentPage {
     bool visible = false, closed = false;
     int64_t lastId = 0;
+    bool explicitEvents = false;
     NSDictionary *config = nil;
     NSDictionary *snapshot = nil;
+    NSString *(^emit)(NSString *, NSDictionary *) = nil;
     NSMutableDictionary *pending = [NSMutableDictionary dictionary];
 
     void hide() {
@@ -85,6 +105,7 @@ struct AgentPage {
         closed = true;
         hide();
         config = nil;
+        emit = nil;
     }
 
     NSString *handle(NSString *op, NSDictionary *data) {
@@ -121,8 +142,9 @@ struct AgentPage {
                 if (failure) return failure;
                 snapshot = [data[@"context"] copy];
             }
-            // There is no authorized companion in this offline helper.
-            return @"inactive";
+            explicitEvents = true;
+            if (!emit || [data[@"silent"] boolValue]) return @"inactive";
+            return emit(event, snapshot ?: @{});
         }
         return @"invalid_argument";
     }

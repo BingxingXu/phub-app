@@ -38,9 +38,12 @@ cp "$lynx/Resources/silent-seven/main.lynx.bundle" "$MINIAPP_OUTPUT/silent-seven
 bash native/seven.sh verify >/dev/null
 bash native/seven.sh embed "$base/Resources"
 cp "$work/js/dist/main.lynx.bundle" "$base/Resources/test.bundle"
-cp "$host/Helpers/PHubRig" "$base/Helpers/"
 cp "$lynx/Frameworks/libLynx.dylib" "$base/Frameworks/"
-cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib "$base/Frameworks/"
+cp "$host/Frameworks/"libggml*.dylib "$host/Frameworks/"libllama*.dylib \
+  "$host/Frameworks/"{libPHubRig,libPHubLlama}.dylib "$base/Frameworks/"
+for library in "$host/Frameworks/"libmtmd*.dylib; do
+  if [[ -f "$library" ]]; then cp "$library" "$base/Frameworks/"; fi
+done
 cp -c "$host/Resources/rig-qw08.gguf" "$base/Resources/" ||
   cp "$host/Resources/rig-qw08.gguf" "$base/Resources/"
 cp native/Info.plist "$base/"

@@ -17,7 +17,7 @@ struct DeviceMarketSmoke {
     let catalog = service.catalog(hasLynx: false)
     let stars = "phaser-stars", web = "meow-html"
     let orbit = "orbit-tap"
-    let enabled = ProcessInfo.processInfo.environment["PHUB_IOS_GODOT_WEB"] == "1"
+    let enabled = ProcessInfo.processInfo.environment["PHUB_IOS_GODOT_NATIVE"] == "1"
     precondition(catalog == (enabled ? [stars, web, orbit] : [stars, web]))
 
     // A known directory and manifest must not make substituted bytes launchable.

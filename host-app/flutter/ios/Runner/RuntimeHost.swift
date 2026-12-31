@@ -2,6 +2,13 @@ import CryptoKit
 import UIKit
 import WebKit
 
+// The standalone native smoke host has no account or task service.
+protocol RuntimeRigService: AnyObject {
+  func request(_ raw: String, app: String, instance: String, reply: @escaping (String) -> Void)
+  func close(_ instance: String)
+  func reset()
+}
+
 /// The navigation stack owns the visible page. The task table retains paused
 /// controllers independently of the home page or any Flutter method channel.
 @MainActor
@@ -21,8 +28,22 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
     page.receiveWeight(gameWeight?() ?? "qwen")
   }
   var gameWeight: (() -> String?)?
+  func refreshCompanionAccess() {
+    for (id,page) in cards where !revoked.contains(id) && !closing.contains(id) {
+      if #available(iOS 15.0, *), let game = page as? PHOrbitController {
+        game.refreshCompanionAccess()
+      } else if !ReviewedApp.isTable(id) {
+        (page as? PHLynxController)?.refreshCompanionAccess()
+      }
+    }
+  }
   func refreshGameWeight() {
     for case let page as PHLynxController in cards.values { sendModel(page) }
+    if #available(iOS 15.0, *) {
+      for case let game as PHOrbitController in cards.values {
+        game.receiveEngine(companionEngine?() ?? "local", weight: gameWeight?() ?? "qwen")
+      }
+    }
   }
   var gameBackground: ((String, String, @escaping (String) -> Void) -> Void)?
 
@@ -42,13 +63,18 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
     }
   }
   var openStudio: ((String, @escaping (Bool) -> Void) -> Void)?
-  var rigAgent: RigAgentChannel?
+  var rigAgent: RuntimeRigService?
   func configureStudio(_ page: PHLynxController) {
-    let instance = UUID().uuidString
-    page.onRig = { [weak self] app, raw, reply in
-      self?.rigAgent?.request(raw,app:app,instance:instance,reply:reply)
+    if let service = rigAgent {
+      let instance = UUID().uuidString
+      let owner = gameOwner
+      page.onRig = { [weak self, weak service] app, raw, reply in
+        guard let self, let service, self.rigAgent === service, self.gameOwner == owner
+        else { return reply(#"{"ok":false,"error":"closed"}"#) }
+        service.request(raw,app:app,instance:instance,reply:reply)
+      }
+      page.onRigClose = { [weak service] in service?.close(instance) }
     }
-    page.onRigClose = { [weak self] in self?.rigAgent?.close(instance) }
     page.onStudio = { [weak self, weak page] raw, answer in
       guard let self, let page, let open = self.openStudio, let home = self.home,
             page.viewIfLoaded?.window != nil, page.presentedViewController == nil else { return answer(false) }
@@ -245,6 +271,27 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
       let pack = market.packages.appendingPathComponent(id).appendingPathComponent(product.files[0])
       guard #available(iOS 15.0, *),
             let game = PHOrbitController(engine: market.orbitEngine, package: pack) else { return nil }
+      if let service = rigAgent {
+        let instance = UUID().uuidString
+        let owner = gameOwner
+        game.onRig = { [weak self, weak service, weak game] raw, reply in
+          guard let self, let game, let service, self.rigAgent === service, self.gameOwner == owner,
+                self.cards[id] === game, !self.closing.contains(id), !self.revoked.contains(id)
+          else { return reply(#"{"ok":false,"error":"closed"}"#) }
+          service.request(raw,app:id,instance:instance,reply:reply)
+        }
+        game.onRigClose = { [weak service] in service?.close(instance) }
+      }
+      game.configureOwner(gameOwner, appID: id)
+      game.receiveEngine(companionEngine?() ?? "local", weight: gameWeight?() ?? "qwen")
+      let channel = CompanionChannel()
+      game.onCompanion = { [weak self, weak game] frame in
+        guard let self, let game, self.cards[id] === game, let start = self.startCompanion else { return }
+        channel.receive(frame, start: { request, reply in
+          guard self.topViewController === game, UIApplication.shared.applicationState == .active else { return nil }
+          return start(request, reply)
+        }, send: { [weak game] reply in game?.receiveCompanion(reply) })
+      }
       game.onProgress = progressHandler(id, game)
       game.onFirstFrame = { [weak self, weak game] in self?.renderedFrame(id, game) }
       game.onFailure = { [weak self, weak game] in
@@ -308,9 +355,13 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
       UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeCurrent)),
       UIBarButtonItem(title: "任务", style: .plain, target: self, action: #selector(showTasks))
     ]
-    if let lynx = controller as? PHLynxController, DeviceMarket.storageIDs.contains(id) || PHHasVision() {
+    if let lynx = controller as? PHLynxController, DeviceMarket.storageIDs.contains(id) || PHHasVision() || (PHHasRig() && ReviewedApp.lookup(id)?.role == .companion) {
       controller.navigationItem.rightBarButtonItems?.append(
         UIBarButtonItem(title: "撤权", style: .plain, target: lynx, action: #selector(PHLynxController.pauseAgent)))
+    }
+    if #available(iOS 15.0, *), let game = controller as? PHOrbitController {
+      controller.navigationItem.rightBarButtonItems?.append(UIBarButtonItem(title:"本局助手",style:.plain,
+          target:game,action:#selector(PHOrbitController.showGameControls)))
     }
     showCard(controller)
     DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self, weak controller] in
@@ -377,14 +428,19 @@ final class RuntimeHost: UINavigationController, UINavigationControllerDelegate 
       ["id": "home", "label": "主页", "group": 1],
       ["id": "tasks", "label": "任务", "group": 1],
     ]
-    let mayRevoke = page is PHLynxController && (DeviceMarket.storageIDs.contains(id) || PHHasVision())
+    let mayRevoke = page is PHLynxController && (DeviceMarket.storageIDs.contains(id) || PHHasVision() || (PHHasRig() && ReviewedApp.lookup(id)?.role == .companion))
     if mayRevoke { actions.append(["id": "revoke", "label": "撤权", "group": 1]) }
+    if #available(iOS 15.0, *), page is PHOrbitController {
+      actions.append(["id":"gameControls","label":"本局助手","group":1])
+    }
     detachOverlay = attachOverlay?(page, id, session, actions) { [weak self, weak page] action in
       guard let self, let page, self.topViewController === page, self.instances[id] == session else { return }
       switch action {
       case "home": self.showHome()
       case "tasks": self.showTasks()
       case "close": self.closeCurrent()
+      case "gameControls":
+        if #available(iOS 15.0, *) { (page as? PHOrbitController)?.showGameControls() }
       case "revoke" where mayRevoke: (page as? PHLynxController)?.pauseAgent()
       default: break
       }

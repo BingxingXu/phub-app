@@ -46,6 +46,7 @@ struct SearchConfig {
   std::string address, revision;
   bool enabled = false;
   static SearchConfig Load(const std::string& owner);
+  std::string Endpoint() const;
   bool Save(const std::string& owner, const std::string& url, bool on);
 };
 
@@ -57,6 +58,7 @@ class RigSearch {
                      const std::atomic<bool>& cancelled) noexcept;
 };
 
+std::vector<uint8_t> RigDownload(const std::string& url,const std::atomic<bool>& cancelled);
 std::vector<uint8_t> RigPost(Account account,const std::string& op,const std::string& mime,
                              std::vector<uint8_t> body,const std::atomic<bool>& cancelled,
                              const std::function<void(std::string)>& emit);
@@ -66,14 +68,14 @@ struct CustomModel {
   static CustomModel Load(const std::string& owner);
   void Save(const std::string& owner, std::string url, std::string name, std::string secret);
   std::string Video(const std::string& body,const std::atomic<bool>& cancelled) const;
-  std::string Send(const std::string& persona, const std::vector<Message>& history,
-                   const std::string& prompt, const std::string& scene,
-                   const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg = {}) const;
+  std::string Send(const std::string& system,const std::string& input,
+                   const std::atomic<bool>& cancelled) const;
 };
 
-std::string CloudChat(Account& account, const std::string& model, const std::string& role, const std::string& persona,
-                      const std::vector<Message>& history, const std::string& prompt, const std::string& scene,
-                      const std::atomic<bool>& cancelled, const std::function<void(std::string)>& delta, const std::string& jpeg = {});
+CustomModel CloudAccess(Account& account, const std::string& model, const std::string& role,
+                        const std::atomic<bool>& cancelled, bool refresh);
+std::string CloudChat(Account& account,const std::string& model,const std::string& role,
+                      const std::string& system,const std::string& input,const std::atomic<bool>& cancelled);
 std::string VoiceKey(const std::string& id);
 bool CatalogConfigured();
 std::string ProxyAddress(std::string value);

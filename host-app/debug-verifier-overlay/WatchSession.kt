@@ -99,7 +99,7 @@ internal class WatchSession(
             return
         }
         val prompt = runCatching {
-            HostPromptComposer.compose(PromptRole(selected.name, persona(), null), PromptTask.CHAT, turn.frame)
+            HostPromptComposer.compose(PromptRole(selected.name, persona(), null), turn.frame)
         }.getOrNull()
         if (prompt == null) {
             page.complete(turn)
@@ -283,7 +283,7 @@ internal class WatchSession(
     private fun persona(): String {
         val profile = PromptRole.load(owner,account,selected)
         return """你是${profile.name}。
-${profile.override ?: profile.persona}
+${profile.effective}
 只根据已提供的画面和字幕回答，避免剧透。"""
     }
 

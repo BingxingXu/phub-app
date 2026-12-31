@@ -107,6 +107,7 @@ internal class HostChatAgentPlayback(
     private val accessToken: String?,
     private val route: CompanionRoute,
 ) : HostAgentPlayback {
+    val account get() = route.account
     fun companion(activity: ComponentActivity, appId: String, title: String, scope: String): HostGameCompanion? =
         if (route.admitted(accessToken)) HostGameCompanion(activity, route, appId, title, scope) else null
 

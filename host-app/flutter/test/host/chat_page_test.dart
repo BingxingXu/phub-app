@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'dart:convert';
 
 import 'package:phub_desktop/host/services/speech_api.dart';
@@ -13,8 +14,15 @@ import 'package:phub_desktop/host/services/host_state.dart';
 import 'package:phub_desktop/host/services/business.dart';
 import 'package:phub_desktop/host/pages/chat_page.dart';
 
+import 'model_fixture.dart';
+
 class _VoiceBusiness extends Business {
-  _VoiceBusiness({required super.channel});
+  _VoiceBusiness({
+    required super.channel,
+    required super.createChatTurn,
+    required super.createTransport,
+    required super.createStore,
+  });
   @override
   Future<String> recognizeRecording(
     Uint8List wav,
@@ -25,11 +33,13 @@ class _VoiceBusiness extends Business {
 }
 
 void main() {
+  late FixtureHandler handle;
   final messenger =
       TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   const channel = MethodChannel('phub/chat-test/v1');
   const input = ValueKey('chat-input');
-  late Business business;
+  late ModelFixture agent;
+  late _VoiceBusiness business;
   late String scope;
   late bool voice, local;
   late Completer<Map<String, dynamic>> reply;
@@ -57,7 +67,7 @@ void main() {
     engine = 'local';
     images = false;
     requests = [];
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    handle = (call) async {
       requests.add(call);
       if (call.method == 'history') await delayHistory?.future;
       return switch (call.method) {
@@ -95,9 +105,10 @@ void main() {
         },
         'recordingLevel' => 500,
         'discardChatImage' || 'startRecording' || 'cancelRecording' => true,
-        'chatImage' => photo,
-        'replayVoice' => (playbacks..add(Completer<bool>())).last.future,
-        'send' => (reply = Completer<Map<String, dynamic>>()).future,
+        'mediaRead' => photo,
+        'speakText' => (playbacks..add(Completer<bool>())).last.future,
+        'remote' ||
+        'fixtureGenerate' => (reply = Completer<Map<String, dynamic>>()).future,
         'settings' => () {
           voice = call.arguments['voice'];
           return true;
@@ -109,8 +120,14 @@ void main() {
         'shareText' => true,
         _ => throw UnimplementedError(call.method),
       };
-    });
-    business = _VoiceBusiness(channel: channel);
+    };
+    messenger.setMockMethodCallHandler(channel, handle);
+    business = _VoiceBusiness(
+      channel: channel,
+      createStore: (owner, _) => FixtureStore(owner, handle),
+      createTransport: () => FixtureTransport(handle),
+      createChatTurn: () => agent = ModelFixture(),
+    );
     await business.refresh();
   });
   tearDown(() {
@@ -224,7 +241,7 @@ void main() {
       await t.tap(find.byKey(const ValueKey('chat-send')));
       await t.pump();
       final args =
-          requests.singleWhere((c) => c.method == 'send').arguments as Map;
+          requests.singleWhere((c) => c.method == 'remote').arguments as Map;
       expect(args['attachment'], 'picked');
       expect(args['text'], isNotEmpty);
       reply.completeError(PlatformException(code: 'offline'));
@@ -255,7 +272,7 @@ void main() {
       await press.up();
       await t.pumpAndSettle();
       expect(requests.map((e) => e.method), contains('cancelRecording'));
-      expect(requests.map((e) => e.method), isNot(contains('send')));
+      expect(requests.map((e) => e.method), isNot(contains('fixtureGenerate')));
       expect(business.draft, isEmpty);
     },
   );
@@ -297,7 +314,7 @@ void main() {
     expect(find.text('松手 编辑'), findsOneWidget);
     await press.up();
     await t.pumpAndSettle();
-    expect(requests.map((e) => e.method), isNot(contains('send')));
+    expect(requests.map((e) => e.method), isNot(contains('fixtureGenerate')));
     expect(business.draft, '开头\n语音测试');
     expect(find.byKey(input), findsOneWidget);
   });
@@ -317,7 +334,8 @@ void main() {
     await press.up();
     await t.pump();
     final args =
-        requests.singleWhere((e) => e.method == 'send').arguments as Map;
+        requests.singleWhere((e) => e.method == 'fixtureGenerate').arguments
+            as Map;
     expect(args['text'], '语音测试');
     expect(args['recording'], 'clip');
     expect(args.values.whereType<Uint8List>(), isEmpty);
@@ -361,7 +379,8 @@ void main() {
     await t.tap(find.byKey(const ValueKey('chat-send')));
     await t.pump();
     final send =
-        requests.singleWhere((e) => e.method == 'send').arguments as Map;
+        requests.singleWhere((e) => e.method == 'fixtureGenerate').arguments
+            as Map;
     expect(send.containsKey('scene'), isFalse);
     expect(send['attachment'], 'picked');
     expect(send.values.whereType<Uint8List>(), isEmpty);
@@ -385,7 +404,7 @@ void main() {
       await business.refresh();
       final original = business.messages.first;
       await mount(t, const Size(760, 800));
-      expect(requests.where((c) => c.method == 'chatImage').single.arguments, {
+      expect(requests.where((c) => c.method == 'mediaRead').single.arguments, {
         'scope': 'guest',
         'role': 'xiaopi',
         'image': 'phub-image:1',
@@ -419,8 +438,8 @@ void main() {
       expect(requests.last.arguments, {
         'scope': 'guest',
         'role': 'li',
-        'thread': 'local-thread',
         'text': '回答',
+        'replay': true,
       });
       await tester.tap(play.last);
       await tester.pumpAndSettle();
@@ -542,7 +561,7 @@ void main() {
       await business.selectRole('li');
       expect(
         requests.map((r) => r.method),
-        containsAllInOrder(['replayVoice', 'stopVoice', 'history']),
+        containsAllInOrder(['speakText', 'stopVoice', 'history']),
       );
       expect(business.replaying, isNull);
       await business.replayVoice(old);
@@ -580,18 +599,7 @@ void main() {
     expect(business.draft, contains('猜词'));
     await tester.tap(find.byKey(const ValueKey('chat-send')));
     await tester.pumpAndSettle();
-    final turn = requests.singleWhere((e) => e.method == 'send').arguments;
-    await messenger.handlePlatformMessage(
-      channel.name,
-      const StandardMethodCodec().encodeMethodCall(
-        MethodCall('delta', {
-          'scope': scope,
-          'requestId': turn['requestId'],
-          'text': '第一条线索',
-        }),
-      ),
-      (_) {},
-    );
+    agent.delta('第一条线索');
     await tester.pump();
     expect(find.text('第一条线索'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('chat-stop')));
@@ -646,7 +654,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('发送'));
     expect(settings, 1);
-    expect(requests.where((e) => e.method == 'send'), isEmpty);
+    expect(requests.where((e) => e.method == 'fixtureGenerate'), isEmpty);
   });
   testWidgets('chat header omits delete and settings', (tester) async {
     history = [
@@ -657,6 +665,50 @@ void main() {
     expect(find.byTooltip('清空聊天记录'), findsNothing);
     expect(find.byTooltip('对话设置'), findsNothing);
     expect(find.text('先别删除'), findsOneWidget);
+  });
+
+  testWidgets('Flyer streams a single reply with expandable tool activity', (
+    t,
+  ) async {
+    await mount(t, const Size(390, 800));
+    await t.enterText(find.byKey(input), '现在几点？');
+    await t.testTextInput.receiveAction(TextInputAction.send);
+    await t.pumpAndSettle();
+    final controller = t.widget<Chat>(find.byType(Chat)).chatController;
+    final pending = controller.messages.last;
+    expect(pending, isA<TextStreamMessage>());
+    agent.status(const ChatStep('role-chat', StepPhase.done));
+    agent.status(const ChatStep('local_time', StepPhase.running, tool: true));
+    agent.delta('现在');
+    await t.pump();
+    expect(find.text('Skill · role-chat ✓'), findsOneWidget);
+    expect(find.text('MCP · local_time …'), findsOneWidget);
+    expect(find.text('现在'), findsOneWidget);
+    agent.status(
+      const ChatStep('local_time', StepPhase.done, tool: true, result: '12:43'),
+    );
+    agent.delta('是 12:43');
+    await t.pump();
+    expect(find.text('现在是 12:43'), findsOneWidget);
+    reply.complete({'text': '现在是 12:43'});
+    await t.pumpAndSettle();
+    expect(controller.messages, hasLength(2));
+    expect(controller.messages.last, isA<CustomMessage>());
+    expect(controller.messages.last.id, pending.id);
+    expect(find.text('MCP · local_time …'), findsNothing);
+    expect(
+      t.getSemantics(find.text('Skill · role-chat ✓')).label,
+      'Skill · role-chat ✓',
+    );
+    expect(
+      t.getSemantics(find.text('MCP · local_time ✓')).label,
+      'MCP · local_time ✓',
+    );
+    await t.tap(find.text('MCP · local_time ✓'));
+    await t.pumpAndSettle();
+    expect(find.text('12:43'), findsOneWidget);
+    expect(find.text('现在是 12:43'), findsOneWidget);
+    expect(business.messages.last.steps, hasLength(2));
   });
 
   testWidgets('stream and final score update the same selectable reply', (
@@ -671,19 +723,8 @@ void main() {
     expect(find.byType(ChatAnimatedListReversed), findsOneWidget);
     expect(controller.messages, hasLength(2));
     final id = controller.messages.last.id;
-    final request = requests.singleWhere((e) => e.method == 'send');
     for (final part in ['临时', '分数']) {
-      await messenger.handlePlatformMessage(
-        channel.name,
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('delta', {
-            'scope': scope,
-            'requestId': request.arguments['requestId'],
-            'text': part,
-          }),
-        ),
-        (_) {},
-      );
+      agent.delta(part);
       await tester.pump();
     }
     expect(find.text('临时分数'), findsOneWidget);

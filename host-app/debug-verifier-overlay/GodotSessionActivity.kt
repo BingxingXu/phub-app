@@ -5,7 +5,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.os.*
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -43,15 +42,13 @@ import dev.irisui.buttons.IrisSecondaryButton
 import dev.irisui.core.IrisText
 import dev.irisui.core.IrisTheme
 import kotlinx.coroutines.*
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 
 internal fun godotGames(activity: Activity) = activity.assets.list("godot").orEmpty()
     .filter { it.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}\\.pck")) }
     .map { it.removeSuffix(".pck") }
 
 // Keep the main process schedulable while the separate Godot Activity is visible.
-// The binder carries no capabilities. Only the per-launch Messenger accepts requests.
+// Launch grants one private socket. The service binding carries no capabilities.
 class GodotInferenceService : android.app.Service() {
     private val binding = Binder()
     override fun onBind(intent: Intent): IBinder = binding
@@ -63,8 +60,7 @@ class GodotSessionActivity : ComponentActivity() {
     internal val identity get() = request.identity
     internal val gameTitle get() = request.info.name
     private var sessionId: String? = null
-    private var active: HostChatCall? = null
-    private var serial = 0
+    private var gamePipe: RigGamePipe? = null
     private var unwatchAccount: (() -> Unit)? = null
     private var observer: Messenger? = null
     private var closing = false
@@ -118,7 +114,8 @@ class GodotSessionActivity : ComponentActivity() {
         request = GodotTasks.claim(this) ?: return finishAndRemoveTask()
         applyMiniTaskLabel(gameTitle)
         if (!attach()) return finishAndRemoveTask()
-        unwatchAccount = HostSessionStore(this).watchAccount(identity.signedIn) { closeTask() }
+        val sessions = HostSessionStore(this)
+        unwatchAccount = sessions.watchLogin(identity.signedIn, sessions.load()?.loginId) { closeTask() }
         if (!current()) return finishAndRemoveTask()
         if (request.download == null) {
             launchGame()
@@ -149,8 +146,8 @@ class GodotSessionActivity : ComponentActivity() {
 
     private fun revoke() {
         epoch++
-        active?.cancel()
-        active = null
+        gamePipe?.close()
+        gamePipe = null
         runCatching { observer?.send(Message.obtain(null, ACCOUNT_CHANGED)) }
         observer = null
     }
@@ -179,7 +176,7 @@ class GodotSessionActivity : ComponentActivity() {
         val selection = gameSelection(identity.signedIn)
         val remote = if (selection.engine == "local") null
             else GameRemote(this@GodotSessionActivity, identity.signedIn ?: HOST_GUEST, selection)
-        val model = if (remote != null) null else withContext(Dispatchers.IO) { dialogueLocalModel()?.first }
+        val pinned = if (remote != null) null else withContext(Dispatchers.IO) { dialogueLocalModel() }
         if (ticket != epoch || !current()) { closeTask(); return@launch }
         val endpoint = Messenger(Handler(mainLooper) { msg ->
             if (msg.sendingUid != android.os.Process.myUid() || ticket != epoch) return@Handler true
@@ -198,7 +195,6 @@ class GodotSessionActivity : ComponentActivity() {
                 }
                 GODOT_HIDDEN -> state("background")
                 GODOT_FAILED -> failed("engine_failed")
-                else -> if (model != null || remote != null) handle(msg, model, remote, identity.signedIn)
             }
             true
         })
@@ -217,7 +213,7 @@ class GodotSessionActivity : ComponentActivity() {
                     putString("companionAccount", identity.signedIn)
                     putString("engine", selection.engine)
                     putString("cloudModel", selection.cloudModel)
-                    putString("model", model?.name)
+                    putString("model", pinned?.first?.name)
                     putString("title", request.info.name)
                     putString("version", request.info.version)
                     putString("built", request.info.builtAt)
@@ -226,12 +222,22 @@ class GodotSessionActivity : ComponentActivity() {
                     putString("agentConfig", request.agentConfig.toJson().toString())
                     request.download?.let { putString("download", it.encode()) }
                 }.pack(applicationContext)
+                var client: ParcelFileDescriptor? = null
                 try {
+                    if (pinned != null || remote != null) {
+                        val sockets = ParcelFileDescriptor.createSocketPair()
+                        client = sockets[1]
+                        gamePipe = RigGamePipe.server(sockets[0], selection.engine, pinned,
+                            { ticket == epoch }, remote?.let { it::send })
+                        // Descriptors must live outside pack(), which may marshal large game metadata.
+                        packed.putParcelable("rigPipe", client)
+                    }
                     reply.send(Message.obtain(null, GODOT_GRANTED).apply {
                         data = packed
                         replyTo = endpoint
                     })
                 } finally {
+                    client?.close()
                     packed.getParcelable<ParcelFileDescriptor>("file")?.close()
                 }
             } catch (_: Exception) {
@@ -242,79 +248,6 @@ class GodotSessionActivity : ComponentActivity() {
         })
         runner.launch(Intent(this@GodotSessionActivity, GodotGameActivity::class.java)
             .putExtra("name", gameTitle.take(64)).putExtra("id", id).putExtra("broker", broker))
-    }
-
-    private fun handle(msg: Message, model: LocalFiles?, remote: GameRemote?, signedIn: String?) {
-        if (msg.what == 3) {
-            if (model == null) return
-            val ticket = epoch
-            lifecycleScope.launch(Dispatchers.Default) {
-                runCatching {
-                    val file = model.file(applicationContext)
-                    if (model.verified(file)) LocalEngine.prewarm(file) { ticket == epoch }
-                }
-            }
-            return
-        }
-        val id = msg.arg1
-        if (msg.what == 2) {
-            if (id == serial) active?.cancel()
-            return
-        }
-        val target = msg.replyTo ?: return
-        val body = msg.data
-        if (msg.what != 1) return
-        fun fail(code: String) {
-            runCatching { target.send(Message.obtain().apply {
-                arg1 = id
-                data = Bundle().apply { putString("error", code) }
-            }) }
-        }
-        val prompt = body.getString("prompt") ?: return
-        val input = body.getString("input") ?: return
-        if (remote != null && prompt.length + input.length + body.getString("scene").orEmpty().length +
-            body.getString("previous").orEmpty().length + body.getString("context").orEmpty().length > 65536) return fail("budget_exceeded")
-        if (remote == null && prompt.codePointCount(0, prompt.length) + input.codePointCount(0, input.length) >
-            HostPromptComposer.LOCAL_BUDGET) return fail("budget_exceeded")
-        val count = body.getInt("choiceCount")
-        if (count !in 0..12 || (count != 0 && !body.getBoolean("decision"))) return fail("invalid_actions")
-        val ticket = epoch
-        active?.cancel()
-        val call = HostChatCall()
-        active = call
-        serial = id
-        val decision = body.getBoolean("decision")
-        val request = ChatRequest(prompt, "", listOf(HostChatMessagePayload("user", input)), emptyList(),
-            call, null, gameTask = if (decision) PromptTask.DECISION else PromptTask.COMPANION, choiceCount = count)
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.Default) {
-                runCatching {
-                    if (remote != null) {
-                        val message = GameMessage(prompt, input, body.getString("scene").orEmpty(),
-                            body.getString("previous").orEmpty(), body.getString("context")?.let { org.json.JSONObject(it) })
-                        return@runCatching remote.send(message, call)
-                    }
-                    requireNotNull(model)
-                    val file = model.file(applicationContext)
-                    if (!model.verified(file)) throw unavailableGameModel()
-                    LocalEngine.run(file, request, if (count > 0) 4 else if (decision) 16 else 40) {
-                        Log.i("PhubGodot", "local model=${model.name} decision=$decision tokens=$it")
-                    }
-                }
-            }
-            if (ticket != epoch || active !== call || call.isCancelled ||
-                HostSessionStore(this@GodotSessionActivity).load()?.userId != signedIn) return@launch
-            active = null
-            runCatching {
-                target.send(Message.obtain().apply {
-                    arg1 = id
-                    data = Bundle().apply {
-                        putString("result", result.getOrNull().orEmpty())
-                        putString("error", (result.exceptionOrNull() as? HostAgentTurnException)?.code)
-                    }
-                })
-            }
-        }
     }
 
     override fun onDestroy() {
@@ -381,76 +314,13 @@ internal const val GODOT_GRANTED = 7
 internal const val GODOT_READY = 8
 internal const val GODOT_HIDDEN = 9
 internal const val GODOT_FAILED = 10
-private const val WATCH_ACCOUNT = 4
-private const val ACCOUNT_CHANGED = 5
+internal const val WATCH_ACCOUNT = 4
+internal const val ACCOUNT_CHANGED = 5
 
-internal class GameInference(private val endpoint: Messenger, override val model: String?) : LocalGameInference {
-    private val ids = java.util.concurrent.atomic.AtomicInteger()
-
-    fun watchAccount(changed: () -> Unit) {
-        runCatching {
-            endpoint.send(Message.obtain(null, WATCH_ACCOUNT).apply {
-                replyTo = Messenger(Handler(Looper.getMainLooper()) {
-                    if (it.what == ACCOUNT_CHANGED && it.sendingUid == android.os.Process.myUid()) changed()
-                    true
-                })
-            })
-        }.onFailure { changed() }
-    }
-
-    override fun prewarm() {
-        runCatching { endpoint.send(Message.obtain(null, 3)) }
-    }
-
-    // Called only on the companion worker. A late reply has its own mailbox.
-    override fun generate(prompt: HostPromptInput, call: HostChatCall, decision: Boolean): String {
-        check(model != null)
-        return exchange(call, Bundle().apply {
-            putString("prompt", prompt.system)
-            putString("input", prompt.user)
-            putBoolean("decision", decision)
-            putInt("choiceCount", prompt.choiceCount)
-        })
-    }
-
-    fun remote(message: GameMessage, call: HostChatCall) = exchange(call, Bundle().apply {
-        putString("prompt", message.system)
-        putString("input", message.input)
-        putString("scene", message.scene)
-        putString("previous", message.previous)
-        putString("context", message.context?.toString())
-    })
-
-    private fun exchange(call: HostChatCall, payload: Bundle): String {
-        if (call.isCancelled) throw HostChatCancelledException()
-        val replies = ArrayBlockingQueue<Bundle>(1)
-        val id = ids.incrementAndGet()
-        endpoint.send(Message.obtain(null, 1, id, 0).apply {
-            replyTo = Messenger(Handler(Looper.getMainLooper()) {
-                if (it.sendingUid == android.os.Process.myUid() && it.arg1 == id && !call.isCancelled) {
-                    replies.offer(it.data)
-                }
-                true
-            })
-            data = payload
-        })
-        val until = SystemClock.elapsedRealtime() + 55000
-        while (!call.isCancelled && SystemClock.elapsedRealtime() < until) {
-            val reply = replies.poll(100, TimeUnit.MILLISECONDS) ?: continue
-            if (call.isCancelled) break
-            when (reply.getString("error")) {
-                "budget_exceeded" -> throw localPromptOverflow()
-                "local_model_unavailable" -> throw unavailableGameModel()
-            }
-            return reply.getString("result").orEmpty().trim()
-        }
-        runCatching { endpoint.send(Message.obtain(null, 2, id, 0)) }
-        if (call.isCancelled) throw HostChatCancelledException()
-        throw HostAgentTurnException("inference_timeout", "模型推理超时，请稍后重试")
-    }
-}
-
-internal data class GodotListing(val name: String, val about: String, val version: String, val build: String)
+internal data class GodotListing(
+    val name: String, val about: String, val version: String, val build: String,
+    val deviceOrientation: String?
+)
 
 // Optional APK-owned listing. No network or game-controlled paths are accepted.
 internal fun Activity.godotListing(id: String): GodotListing {
@@ -464,5 +334,6 @@ internal fun Activity.godotListing(id: String): GodotListing {
         (metadata?.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
     return GodotListing(value("name", id.replace('-', ' ').replaceFirstChar { it.uppercase() }),
         value("description", tr(R.string.host_download_missing)), value("version", BuildConfig.VERSION_NAME),
-        value("buildId", "$id@${BuildConfig.VERSION_CODE}"))
+        value("buildId", "$id@${BuildConfig.VERSION_CODE}"),
+        value("deviceOrientation", "").takeIf { it == "landscape" || it == "portrait" })
 }

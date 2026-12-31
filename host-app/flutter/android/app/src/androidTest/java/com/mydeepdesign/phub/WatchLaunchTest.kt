@@ -522,7 +522,7 @@ class WatchLaunchTest {
                     val route = CompanionRoute(CompanionRuntime.LYNX,owner,null,{
                         object : LocalGameInference {
                             override val model = "test"
-                            override fun generate(prompt:HostPromptInput,call:HostChatCall,decision:Boolean) =
+                            override fun generate(request:org.json.JSONObject,call:HostChatCall) =
                                 error("No inference expected")
                         }
                     })

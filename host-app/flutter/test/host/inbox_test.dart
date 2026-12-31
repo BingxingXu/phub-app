@@ -1,4 +1,5 @@
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -10,7 +11,10 @@ import 'package:phub_desktop/host/services/host_state.dart';
 import 'package:phub_desktop/host/shell.dart';
 import 'package:phub_desktop/host/widgets/host_glass.dart';
 
+import 'model_fixture.dart';
+
 void main() {
+  late FixtureHandler handle;
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('phub/business/v1');
   const input = ValueKey('chat-input');
@@ -37,9 +41,7 @@ void main() {
       {'role': 'q', 'text': '最新的回复', 'updatedAt': 2000},
     ];
     clears = [];
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
+    handle = (call) async {
       switch (call.method) {
         case 'state':
           return {
@@ -95,7 +97,7 @@ void main() {
                 e['thread'] == call.arguments['thread'],
           );
           return true;
-        case 'send':
+        case 'fixtureGenerate':
           rows = [
             {'role': 'p', 'text': '持久回复', 'updatedAt': 3000},
           ];
@@ -103,7 +105,8 @@ void main() {
         default:
           return true;
       }
-    });
+    };
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, handle);
   });
   tearDown(
     () =>
@@ -114,7 +117,7 @@ void main() {
     t.view.physicalSize = Size(width, 760);
     addTearDown(t.view.reset);
 
-    await t.pumpWidget(const HostApp());
+    await t.pumpWidget(withModelFixture(HostApp(), handle));
     await t.pumpAndSettle();
   }
 

@@ -7,7 +7,7 @@ import org.junit.Test
 class AgentContextPullTest {
     private var now = 0L
     private val owner = agentPageOwner(null, true)
-    private val page = HostAgentContext(AgentConfig(), owner, { owner }, { now })
+    private val page = fixturePage(AgentConfig(), owner, { owner }, { now })
     private val turns = mutableListOf<AgentContextTurn>()
     private val timers = mutableListOf<() -> Unit>()
     private val ids = mutableListOf<Long>()
@@ -95,7 +95,7 @@ class AgentContextPullTest {
     }
 
     @Test fun legacyPullKeepsOriginalDeadlineAndDropsExpiredTurns() {
-        val legacy = HostAgentContext(AgentConfig(), owner, { owner }, { now })
+        val legacy = fixturePage(AgentConfig(), owner, { owner }, { now })
         legacy.setForeground(true)
         legacy.bind({ turns += it }, {})
         legacy.setRole("buddy")

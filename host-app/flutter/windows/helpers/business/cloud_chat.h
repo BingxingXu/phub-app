@@ -1,128 +1,53 @@
 #pragma once
 #include "roles.h"
+#include "../../../../native/rig-runtime/rig.h"
 #include <counter_config.h>
 #include <nlohmann/json.hpp>
-#include <algorithm>
 
 namespace phub::local {
-inline nlohmann::json ChatBody(const std::string& role, const std::string& persona,
-                               const std::vector<Message>& history, const std::string& prompt,
-                               const std::string& scene, const std::string& model = std::string(),
-                               const std::string& jpeg = {}) {
-  if (model.empty() && role != kBuiltin && !CardId(role)) throw Failure{"unauthorized"};
-  if (prompt.empty() || PhPrivateCommand(prompt) || prompt.size() > 8000 || scene.size() > 8000)
-    throw Failure{"invalid"};
-  auto remaining = 24000 - prompt.size();
-  std::vector<nlohmann::json> messages;
-  for (auto it = history.rbegin(); it != history.rend() && messages.size() < 18; ++it) {
-    if ((it->role != "user" && it->role != "assistant") || it->text.size() > remaining) break;
-    messages.push_back({{"role", it->role}, {"content", it->text}});
-    remaining -= it->text.size();
-  }
-  if (!messages.empty() && messages.back().at("role") == "assistant") messages.pop_back();
-  std::reverse(messages.begin(), messages.end());
-  nlohmann::json content = prompt;
-  if (!jpeg.empty()) {
-    if (jpeg.rfind("data:image/jpeg;base64,", 0) != 0) throw Failure{"invalid_image"};
-    content = nlohmann::json::array({
-        {{"type","text"}, {"text",prompt}},
-        {{"type","image_url"}, {"image_url",{{"url",jpeg}}}}
-    });
-  }
-  messages.push_back({{"role", "user"}, {"content", content}});
-  if (!model.empty()) {
-    if (!scene.empty()) messages.insert(messages.begin(), nlohmann::json{{"role","system"}, {"content","本轮场景：" + scene}});
-    if (!persona.empty()) messages.insert(messages.begin(), nlohmann::json{{"role","system"}, {"content",persona}});
-    return {{"messages", messages}, {"model", model}, {"stream", true}};
-  }
-  nlohmann::json body{{"characterId", role}, {"messages", messages}};
-  if (!persona.empty()) body["systemPrompt"] = persona;
-  if (!scene.empty()) body["scenario"] = scene;
-  return body;
+// Keep private commands local, including counter names from the installed
+// distribution. Only the provider receives the model and the two Rig fields.
+inline void ValidateGameInput(const std::string& input) {
+  if (input.empty() || PhPrivateCommand(input) || input.size()>128*1024) throw Failure{"invalid"};
 }
 
-// Only a complete SSE done event or the explicit JSON reply commits a turn.
-class ChatStream {
+class GameProvider {
   using Json = nlohmann::json;
   const std::atomic<bool>& cancelled;
-  std::function<void(std::string)> emit;
-  std::string buffer, event, payload, answer;
-  bool custom;
-  size_t received = 0;
-  void Piece(const std::string& text) {
-    if (cancelled) throw Failure{"cancelled"};
-    if (answer.size() + text.size() > 65536 || text.find('\0') != std::string::npos) throw Failure{"failed"};
-    if (text.empty()) return;
-    answer += text;
-    emit(text);
-  }
-  void Line(std::string line) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.empty()) {
-      if (event == "error") throw Failure{"failed"};
-      if (custom) {
-        payload.erase(0, payload.find_first_not_of(" \t"));
-        payload.erase(payload.find_last_not_of(" \t") + 1);
-        if (payload == "[DONE]") ended = true;
-        else if (!payload.empty()) {
-          auto row = Json::parse(payload);
-          auto& choices = row.at("choices");
-          if (row.contains("error") || !choices.is_array()) throw Failure{"failed"};
-          if (!choices.empty()) {
-            auto& chunk = choices.at(0).at("delta");
-            if (!chunk.is_object()) throw Failure{"failed"};
-            if (chunk.contains("content") && !chunk.at("content").is_null())
-              Piece(chunk.at("content").get<std::string>());
-          }
-        }
-      } else {
-        if (event == "delta") Piece(Json::parse(payload).at("text").get<std::string>());
-        if (event == "done") ended = true;
-      }
-      event.clear();
-      payload.clear();
-    } else if (line.compare(0, 6, "event:") == 0) {
-      event = line.substr(6);
-      event.erase(0, event.find_first_not_of(" \t"));
-      event.erase(event.find_last_not_of(" \t") + 1);
-    } else if (line.compare(0, 5, "data:") == 0) {
-      if (!payload.empty()) payload += "\n";
-      payload += line.substr(5);
+  const char* route;
+
+  Json Call(Json request) const {
+    Check();
+    request["route"] = route;
+    const auto input = request.dump();
+    std::vector<uint8_t> out(4*1024*1024);
+    const auto n = phub_provider(reinterpret_cast<const uint8_t*>(input.data()),input.size(),
+                                 out.data(),out.size());
+    Check();
+    if (n<=0 || static_cast<size_t>(n)>out.size()) throw Failure{"failed"};
+    auto result = Json::parse(out.data(),out.data()+n);
+    if (result.contains("error")) {
+      for (auto code : {"unauthorized","rate_limited","provider_unavailable","custom_http",
+                        "model","empty_reply","incomplete_stream"})
+        if (result.at("error")==code) throw Failure{code};
+      throw Failure{"failed"};
     }
+    return result;
   }
  public:
-  bool sse = false, ended = false;
-  ChatStream(const std::atomic<bool>& stop, const std::function<void(std::string)>& delta, bool external = false)
-      : cancelled(stop), emit(delta), custom(external) {}
+  GameProvider(const std::atomic<bool>& stop,bool cloud) : cancelled(stop),route(cloud?"cloud":"custom") {}
   void Check() const { if (cancelled) throw Failure{"cancelled"}; }
-  void Feed(const char* data, size_t bytes) {
-    Check();
-    if ((received += bytes) > 1024 * 1024) throw Failure{"failed"};
-    buffer.append(data, bytes);
-    if (!sse) return;
-    size_t start = 0;
-    while (!ended) {
-      auto index = buffer.find('\n', start);
-      if (index == std::string::npos) break;
-      Line(buffer.substr(start, index - start));
-      start = index + 1;
-    }
-    buffer.erase(0, start);
+  Json Body(const std::string& model,const std::string& system,const std::string& input) const {
+    ValidateGameInput(input);
+    if (model.empty() || system.size()>128*1024) throw Failure{"invalid"};
+    auto result=Call({{"op","request"},{"model",model},{"system",system},{"input",input},{"stream",true}});
+    if (!result.at("body").is_object()) throw Failure{"failed"};
+    return std::move(result.at("body"));
   }
-  std::string Finish() {
-    Check();
-    if (!sse) {
-      auto row = Json::parse(buffer);
-      if (row.contains("error")) throw Failure{"failed"};
-      Piece((custom ? row.at("choices").at(0).at("message").at("content") : row.at("reply")).get<std::string>());
-    }
-    else if (!ended) {
-      Line(buffer);
-      if (!ended) Line("");
-      if (!ended) throw Failure{"failed"};
-    }
-    if (answer.find_first_not_of(" \t\r\n") == std::string::npos) throw Failure{"failed"};
-    return answer;
+  std::string Response(uint32_t status,const std::string& body) const {
+    auto result=Call({{"op","response"},{"status",status},{"body",body}});
+    if (status!=200) throw Failure{"failed"};
+    return result.at("text").get<std::string>();
   }
 };
 }  // namespace phub::local

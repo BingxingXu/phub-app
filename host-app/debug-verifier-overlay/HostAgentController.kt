@@ -30,7 +30,7 @@ internal class HostAgentController(
         voice.close()
         val callback = completion
         completion = null
-        job?.cancel()
+        job?.let { it.cancel(); inference.cancel(it) }
         job = null
         sheet?.cancel()
         controls?.stop()
@@ -57,7 +57,7 @@ internal class HostAgentController(
             return done(runCatching { coach.control(op,input) })
         }
         if (op == "abort" && supplied != null && supplied == handle) {
-            job?.cancel()
+            job?.let { it.cancel(); inference.cancel(it) }
             job = null
             sheet?.cancel()
             completion?.invoke(Result.failure(HostChatCancelledException()))

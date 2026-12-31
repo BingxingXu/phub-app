@@ -273,7 +273,7 @@ class MiniGameHostPortTest {
 
     @Test fun agentUsesCurrentAccountVisibilityAndExistingAuthorization() {
         var user = "owner"
-        val page = HostAgentContext(AgentConfig(), user, { user }, { 10_000L })
+        val page = fixturePage(AgentConfig(), user, { user }, { 10_000L })
         var calls = 0
         page.bind({ calls++ }, {})
         page.setForeground(true)

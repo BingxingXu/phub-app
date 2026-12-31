@@ -2,9 +2,6 @@
 #import <Foundation/Foundation.h>
 #include "llama.h"
 #include "benchmark.h"
-#if PHUB_VISION
-#include "apple-vision.h"
-#endif
 #include <algorithm>
 #include <mutex>
 #include <string>
@@ -19,25 +16,8 @@ inline std::string message(const char *role, NSString *text) {
     return std::string("<|im_start|>") + role + "\n" + clean.UTF8String + "<|im_end|>\n";
 }
 
-inline bool actionGrammar(id values, std::string &grammar) {
-    if (![values isKindOfClass:NSArray.class] || ![values count] || [values count] > 12) return false;
-    NSMutableSet *seen = [NSMutableSet set];
-    for (NSString *action in values) {
-        if (![action isKindOfClass:NSString.class] || !action.length || action.length > 40 ||
-            [seen containsObject:action]) return false;
-        for (NSUInteger i = 0; i < action.length; ++i) {
-            unichar c = [action characterAtIndex:i];
-            if (!(('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') ||
-                  ('0' <= c && c <= '9') || c == '-' || c == '_')) return false;
-        }
-        grammar += seen.count ? " | \"" : "root ::= \"";
-        grammar += action.UTF8String;
-        grammar += "\"";
-        [seen addObject:action];
-    }
-    return true;
-}
-
+// Only the private score receipt uses this constrained two-step model.
+// All gameplay ballots and companion turns use phub_game_run.
 struct AppleModel {
     explicit AppleModel(NSDictionary *config) : request(config) {}
     NSDictionary *request;
@@ -46,7 +26,7 @@ struct AppleModel {
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler{nullptr, llama_sampler_free};
     const llama_vocab *vocab = nullptr;
     std::string pending;
-    int remaining = 384;
+    int remaining = 64;
     bool ended = false;
     bool scoring = false;
     bool prepare(NSString *prompt, const std::string &grammar, NSString *instruction = nil) {
@@ -62,7 +42,7 @@ struct AppleModel {
         }
         ctx.reset();
         sampler.reset();
-        remaining = scoring ? 64 : 384;
+        remaining = 64;
         pending.clear();
         auto cp = llama_context_default_params();
         cp.n_ctx = 4096;
@@ -80,49 +60,19 @@ struct AppleModel {
             llama_sampler_chain_add(sampler.get(), filter);
         }
         const auto profile = phub::weightProfile(path.fileSystemRepresentation);
-        if (!scoring && grammar.empty() && profile != phub::Profile::Default)
-            sampler = phub::sampler(vocab, false, nullptr, 0, LLAMA_DEFAULT_SEED, profile);
-        else
-            llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
-        NSString *persona = instruction ?: request[@"persona"];
-        NSArray *history = request[@"context"];
-        if (![persona isKindOfClass:NSString.class] || ![history isKindOfClass:NSArray.class]) return false;
-        std::string system = message("system", persona);
-        std::string question = message("user", prompt) + "<|im_start|>assistant\n<think>\n\n</think>\n\n";
-#if PHUB_VISION
-        phub::VisionInput photo;
-        if (request[@"image"]) {
-            NSData *bytes = [[NSData alloc] initWithBase64EncodedString:request[@"image"] options:0];
-            if (!phub::LoadJPEG(photo, model.get(), request[@"projector"], bytes)) return false;
-        }
-#endif
+        if (!scoring || !instruction) return false;
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
+        std::string input = message("system", instruction) + message("user", prompt) +
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        phub::applyTemplate(input, profile);
         std::vector<llama_token> ids(cp.n_ctx - remaining);
-        for (NSUInteger start = 0; start <= history.count; start += 2) {
-            std::string input = system;
-            for (NSUInteger i = start; i < history.count; ++i) {
-                NSDictionary *m = history[i];
-                if (![m isKindOfClass:NSDictionary.class] || ![m[@"text"] isKindOfClass:NSString.class]) return false;
-                input += message([m[@"role"] isEqual:@"assistant"] ? "assistant" : "user", m[@"text"]);
-            }
-#if PHUB_VISION
-            if (request[@"image"]) {
-                llama_pos past = 0;
-                auto result = photo.Prefill(ctx.get(), input, question, remaining, past);
-                if (result == phub::VisionInput::Status::tooLong) continue;
-                return result == phub::VisionInput::Status::ready;
-            }
-#endif
-            input += question;
-            phub::applyTemplate(input, profile);
-            int n = llama_tokenize(vocab, input.data(), input.size(), ids.data(), ids.size(), true, true);
-            if (n <= 0) continue;
-            for (int i = 0; i < n; i += cp.n_batch) {
-                int count = std::min(n - i, static_cast<int>(cp.n_batch));
-                if (llama_decode(ctx.get(), llama_batch_get_one(ids.data()+i, count))) return false;
-            }
-            return true;
+        int n = llama_tokenize(vocab, input.data(), input.size(), ids.data(), ids.size(), true, true);
+        if (n <= 0) return false;
+        for (int i = 0; i < n; i += cp.n_batch) {
+            int count = std::min(n - i, static_cast<int>(cp.n_batch));
+            if (llama_decode(ctx.get(), llama_batch_get_one(ids.data()+i, count))) return false;
         }
-        return false;
+        return true;
     }
 
     // A token can split a UTF-8 codepoint. Emit only complete strings to the SSE decoder.

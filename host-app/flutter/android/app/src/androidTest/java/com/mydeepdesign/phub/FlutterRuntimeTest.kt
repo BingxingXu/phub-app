@@ -3,6 +3,7 @@ package com.mydeepdesign.phub
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
@@ -134,6 +135,7 @@ class FlutterRuntimeTest {
     private fun capturePage(home: Activity, name: String) {
         if (InstrumentationRegistry.getArguments().getString("pages") != "yes") return
         check(app.packageName in setOf("com.mydeepdesign.phub.community.minigametest",
+                "com.mydeepdesign.phub.community.rigchat.minigametest",
                 "com.mydeepdesign.phub.community.parity.minigametest") && BuildConfig.DEBUG)
         inst.waitForIdleSync()
         SystemClock.sleep(350) // Let the Flutter route transition and glass animation finish.
@@ -177,7 +179,26 @@ class FlutterRuntimeTest {
         }
     }
 
-    /** Exercise the real Dart shell and its native model, not the Rig probe transport. */
+    // Compare the rendered messages against committed Rust turns.
+    private fun sharedHistory(role: String, thread: String = ""): List<HostChatMessage> {
+        val file = File(app.noBackupFilesDir, "role-chat-v1.sqlite3")
+        if (!file.exists()) return emptyList()
+        val owner = HostMediaFiles.digest(HOST_GUEST)
+        return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT id,question,answer FROM turns WHERE owner=? AND role=? AND thread=? ORDER BY id DESC LIMIT 2",
+                arrayOf(owner, role, thread)).use { rows ->
+                val messages = mutableListOf<HostChatMessage>()
+                while (rows.moveToNext()) {
+                    val id = rows.getLong(0)
+                    messages.add(0, HostChatMessage("assistant", rows.getString(2), 0L, id))
+                    messages.add(0, HostChatMessage("user", rows.getString(1), 0L, id))
+                }
+                messages
+            }
+        }
+    }
+
+    /** Exercise the real Dart shell and Rust GGUF model. */
     @Test fun businessShell() {
         assumeTrue("Explicit sandbox test", InstrumentationRegistry.getArguments().getString("shell") == "rig")
         check(BuildConfig.DEBUG && app.packageName.endsWith(".minigametest"))
@@ -187,9 +208,8 @@ class FlutterRuntimeTest {
         }
         requireGuest()
         check(documents().isEmpty() && engines() == 0) { "Existing tasks must remain untouched" }
-        val store = HostChatStore.get(app)
         val roleId = BuiltinRole.card(app).id
-        fun recent() = store.history(HOST_GUEST, HostChatLimits.SCOPE_HOME, roleId, 2)
+        fun recent() = sharedHistory(roleId).takeLast(2)
         val previous = recent().lastOrNull()?.rowId ?: 0L
         val prompt = "只回答数字，七加五等于几？"
         val homes = mutableListOf<Activity>()
@@ -291,10 +311,67 @@ class FlutterRuntimeTest {
         }
     }
 
+    @Test fun directRigChat() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("shell") == "rig")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        val auth = HostSessionStore(app)
+        check(auth.load() == null && auth.lastLocalAccountId() == null)
+        check(documents().isEmpty() && engines() == 0)
+        check(app.getSharedPreferences("chat-settings", 0).getString("rig-engine-$HOST_GUEST", "local") == "local")
+        val role = BuiltinRole.card(app).id
+        fun history() = sharedHistory(role)
+        inst.uiAutomation.serviceInfo
+        val home = launch()
+        fun shown(text: String) = visibleNodes(home).any { it.hasLabel(text, false) }
+        fun field() = visibleNodes(home).singleOrNull { it.isEditable && it.isEnabled }
+        fun ask(prompt: String, status: String): String {
+            val previous = history().lastOrNull()?.rowId ?: 0L
+            await("focus composer") {
+                val input = field() ?: return@await false
+                check(input.text.isNullOrBlank())
+                input.isFocused || input.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, prompt)
+            }
+            await("set prompt") { field()?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) == true }
+            await("draft") { field()?.text?.contains(prompt) == true }
+            click(home, "发送", exact = true)
+            await("agent progress $status") { shown(status) }
+            await("one persisted and visible answer") {
+                // A second SQLite implementation must not try to recover Rust's
+                // active rollback journal through an OPEN_READONLY handle.
+                if (shown("停止生成") || field()?.isEnabled != true) return@await false
+                val rows = history().filter { it.rowId > previous }
+                rows.size == 2 && rows.first().content == prompt && rows.last().role == "assistant" &&
+                    rows.last().content.isNotBlank() && shown(rows.last().content.trim())
+            }
+            // The streaming placeholder and final row have separate semantics trees.
+            await("completed agent activity $status") { shown(status) && !shown("停止生成") }
+            return history().last().content
+        }
+        try {
+            await("entry") { field() != null || shown("与小皮聊天") || shown("最近与小皮的对话") }
+            if (field() == null) click(home, if (shown("最近与小皮的对话")) "最近与小皮的对话" else "与小皮聊天")
+            val answer = ask("只回答数字，七加五等于几？", "Skill · role-chat")
+            check(answer.contains("12") || answer.contains("十二"))
+            trace("DIRECT chat skill=role-chat arithmetic=pass provider=rust-gguf")
+            fun clock() = java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(java.util.Date())
+            val before = clock()
+            val time = ask("现在几点？", "local_time ✓")
+            check(time.contains(before) || time.contains(clock())) { "Clock reply differs from device time" }
+            capturePage(home, "rig-chat")
+            trace("DIRECT chat mcp=local_time ui=pass history=two-turns")
+        } finally {
+            main { if (!home.isDestroyed) home.finish() }
+        }
+    }
+
     @Test fun guestRoleEditors() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("roles") == "yes")
         check(BuildConfig.DEBUG && BuildConfig.PHUB_FLUTTER_HOST &&
-            app.packageName == "com.mydeepdesign.phub.community.parity.minigametest")
+            app.packageName in setOf("com.mydeepdesign.phub.community.parity.minigametest",
+                "com.mydeepdesign.phub.community.rigchat.minigametest"))
         val auth = HostSessionStore(app)
         fun guest() = check(auth.load() == null && auth.lastLocalAccountId() == null)
         guest()
@@ -307,6 +384,11 @@ class FlutterRuntimeTest {
         val home = launch()
         fun editor(label: String, page: String, name: String) {
             guest()
+            // Home imports files and a long press manages shortcuts.
+            // Both creating a blank card and editing it live in the library.
+            click(home, "全部历史与角色管理")
+            await("role library") { visibleNodes(home).any { it.hasLabel("管理角色", true) } }
+            if (page == "role.edit") click(home, original)
             click(home, label, exact = true)
             await("Flutter editor $page") {
                 val nodes = visibleNodes(home)
@@ -331,6 +413,11 @@ class FlutterRuntimeTest {
             check(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, input))
             await("name updated") { visibleNodes(home).any { it.isEditable && it.hasLabel(name, false) } }
             click(home, "保存", true)
+            await("role saved in library") {
+                val nodes = visibleNodes(home)
+                nodes.any { it.hasLabel(name, false) } && nodes.none { it.hasLabel("保存", true) }
+            }
+            main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
             var lastScroll = 0L
             try {
                 await("return to Flutter inbox") {
@@ -355,7 +442,7 @@ class FlutterRuntimeTest {
             trace("ROLE $page saved and refreshed flutter=1")
         }
         try {
-            await("role inbox") { visibleNodes(home).any { it.hasLabel("创建角色", true) } }
+            await("role inbox") { visibleNodes(home).any { it.hasLabel("创建角色", true) || it.hasLabel("导入角色", true) } }
             capturePage(home, "inbox")
             click(home, "全部历史与角色管理")
             await("manage from inbox") { visibleNodes(home).any { it.hasLabel("管理角色", true) } }
@@ -376,7 +463,6 @@ class FlutterRuntimeTest {
             click(home, "聊天", true)
             await("back to inbox") { visibleNodes(home).any { it.hasLabel("我的角色", true) } }
             editor("创建角色", "role.create", original)
-            click(home, "与${original}聊天", exact = true, longPress = true)
             editor("编辑角色", "role.edit", renamed)
             click(home, "与${renamed}聊天", true)
             await("role chat") {
@@ -384,11 +470,56 @@ class FlutterRuntimeTest {
                 nodes.any { it.hasLabel(renamed, true) } && nodes.any { it.isEditable }
             }
             capturePage(home, "roles")
-            trace("ROLE long press edit and direct chat opened")
+            trace("ROLE library create, edit and direct chat opened")
         } finally { main { home.finish() } }
     }
 
-    /** Only navigate to the setting and back. Never change account or configuration. */
+    @Test fun companionPermissionsFromProfile() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("companionSettings") == "yes")
+        check(BuildConfig.DEBUG && app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        val auth = HostSessionStore(app)
+        fun guest() = check(auth.load() == null && auth.lastLocalAccountId() == null)
+        guest()
+        check(documents().isEmpty())
+        inst.uiAutomation.serviceInfo
+        val home = launch()
+        fun visible(label: String) = visibleNodes(home).any { it.hasLabel(label, false) }
+        val title = "允许游戏请求陪玩和代玩"
+        fun toggle() = visibleNodes(home).firstOrNull { node ->
+            node.hasLabel(title, false) && node.isCheckable && node.isEnabled
+        }
+        fun waitFor(expected: Boolean) = await("companion setting $expected") {
+            guest()
+            toggle()?.isChecked == expected
+        }
+        fun back() = main { (home as ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+        try {
+            click(home, "我的", exact = true)
+            click(home, "陪玩词典")
+            waitFor(true)
+            check(visible("与角色聊天共用模型"))
+            click(home, title)
+            waitFor(false)
+            back()
+            await("return to profile") { visible("我的") && !visible(title) }
+            click(home, "陪玩词典")
+            waitFor(false)
+            click(home, title)
+            waitFor(true)
+            click(home, "与角色聊天共用模型")
+            await("shared model page") { visible("对话模型") && !visible(title) }
+            back()
+            waitFor(true)
+            trace("COMPANION settings revoke, reopen, allow, model and return passed")
+        } finally {
+            if (auth.load() == null && auth.lastLocalAccountId() == null && toggle()?.isChecked == false) {
+                click(home, title)
+                waitFor(true)
+            }
+            main { home.finish() }
+        }
+    }
+
     @Test fun guestProfilePages() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("pages") == "yes" && args.getString("shell") == "rig")
@@ -482,7 +613,8 @@ class FlutterRuntimeTest {
         assumeTrue(args.getString("pages") == "yes" && args.getString("shell") == "rig")
         check(BuildConfig.DEBUG && BuildConfig.PHUB_FLUTTER_HOST && BuildConfig.PHUB_RIG)
         check(app.packageName in setOf("com.mydeepdesign.phub.community.minigametest",
-                "com.mydeepdesign.phub.community.parity.minigametest"))
+                "com.mydeepdesign.phub.community.parity.minigametest",
+                "com.mydeepdesign.phub.community.rigchat.minigametest"))
         val guest = HOST_GUEST
         fun requireGuest() {
             check(!app.getSharedPreferences("workbench_host_session", 0).contains("payload"))
@@ -491,25 +623,20 @@ class FlutterRuntimeTest {
         }
         requireGuest()
         check(documents().isEmpty() && engines() == 0)
-        val store = HostChatStore.get(app)
         val role = BuiltinRole.card(app)
-        val thread = HostChatLimits.newSession()
-        val nonce = thread.removePrefix(HostChatLimits.SESSION_PREFIX).take(8)
+        val nonce = java.util.UUID.randomUUID().toString()
+        val thread = "rig:$nonce"
         val question = "练习 $nonce 开始了吗？"
         val answer = "练习 $nonce 已开始。"
         val prompt = "只回答数字，七加五等于几？"
-        fun rows() = store.history(guest, thread, role.id)
-        fun defaultRows() = store.history(guest, HostChatLimits.SCOPE_HOME, role.id)
-        val original = defaultRows()
-        val otherThreads = store.conversations(guest)
-        check(rows().isEmpty() && otherThreads.none { it.scope == thread })
+        val file = File(app.noBackupFilesDir, "role-chat-v1.sqlite3")
+        val owner = HostMediaFiles.digest(guest)
+        fun rows() = sharedHistory(role.id, thread)
+        val original = sharedHistory(role.id)
+        check(rows().isEmpty())
         fun isolated() {
             requireGuest()
-            // Do not include unrelated chat content in assertion failures.
-            check(defaultRows() == original) { "Default home history changed" }
-            check(store.conversations(guest).filterNot { it.scope == thread && it.characterId == role.id } == otherThreads) {
-                "Another thread changed"
-            }
+            check(sharedHistory(role.id) == original) { "Default home history changed" }
         }
         val homes = mutableListOf<Activity>()
         fun composer(home: Activity) = visibleNodes(home).singleOrNull { it.isEditable && it.isEnabled }
@@ -521,8 +648,6 @@ class FlutterRuntimeTest {
             isolated()
             val home = launch().also(homes::add)
             await("thread inbox") { engines() == 1 && visibleNodes(home).any { it.hasLabel("我的角色", false) } }
-            val latest = store.conversations(guest).first()
-            check(latest.scope == thread && latest.characterId == role.id && latest.lastMessage == preview)
             // Always select the actual recent row, including in split view. After a restart
             // another home thread may have the same numeric preview. The newest row is first.
             val label = "最近与${role.name}的对话，$preview"
@@ -536,7 +661,16 @@ class FlutterRuntimeTest {
             return home
         }
         try {
-            store.appendTurn(guest, thread, role, question, answer, System.currentTimeMillis())
+            // Let the real Flutter host initialize Rust storage before seeding this isolated thread.
+            val bootstrap = launch().also(homes::add)
+            await("Rust store initialized") {
+                file.exists() && visibleNodes(bootstrap).any { it.hasLabel("我的角色", false) }
+            }
+            close(bootstrap)
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+                db.execSQL("INSERT INTO turns(owner,role,thread,question,answer,updated,duration,steps) VALUES(?,?,?,?,?,?,0,'[]')",
+                    arrayOf<Any>(owner, role.id, thread, question, answer, System.currentTimeMillis()))
+            }
             val seed = rows()
             check(seed.map { it.content } == listOf(question, answer))
             inst.uiAutomation.serviceInfo
@@ -545,7 +679,7 @@ class FlutterRuntimeTest {
                 listOf("分享这条回复", "分享这条消息", "清空聊天记录", "对话设置").any { node.hasLabel(it, true) }
             }) { "Removed chat actions are visible" }
             if (args.getString("replayVoice") == "yes") {
-                val initial = store.voiceEnabled(guest, HostChatLimits.SCOPE_HOME)
+                val initial = app.getSharedPreferences("chat-settings", 0).getBoolean("rig-voice-$guest", true)
                 fun shown(label: String) = visibleNodes(home).any { it.hasLabel(label, true) }
                 val play = "朗读这条回复"
                 val stop = "停止朗读"
@@ -560,7 +694,7 @@ class FlutterRuntimeTest {
                 await("completion of spoken reply") { shown(play) && !shown(stop) }
                 val duration = SystemClock.elapsedRealtime() - start
                 check(duration >= 350 && !shown("设置")) { "Manual TTS failed" }
-                check(initial == store.voiceEnabled(guest, HostChatLimits.SCOPE_HOME))
+                check(initial == app.getSharedPreferences("chat-settings", 0).getBoolean("rig-voice-$guest", true))
                 check(rows() == seed)
                 isolated()
                 trace("VOICE replay stopped completedMs=$duration setting=unchanged history=unchanged")
@@ -603,7 +737,10 @@ class FlutterRuntimeTest {
             try {
                 homes.filterNot { main { it.isDestroyed } }.forEach { close(it) }
             } finally {
-                store.clearThread(guest, thread, role.id)
+                if (file.exists()) SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+                    it.delete("turns", "owner=? AND role=? AND thread=?", arrayOf(
+                        owner, role.id, thread))
+                }
                 check(rows().isEmpty())
                 isolated()
             }
@@ -647,13 +784,45 @@ class FlutterRuntimeTest {
         return Renderer(topId, pid, activity, expected)
     }
 
+    // The embedded apps page opens the downloaded item's details sheet.
+    // The separate task list still exposes explicit open/focus/close buttons.
+    private fun openFixture(home: Activity, title: String, resume: Boolean = false) {
+        await("fixture $title") { visibleNodes(home).any { it.hasLabel(title, false) } }
+        val action = if (resume) "继续 $title" else "打开 $title"
+        if (visibleNodes(home).any { it.hasLabel(action, false) }) {
+            click(home, action)
+        } else {
+            click(home, title)
+            click(home, "打开应用", exact = true)
+        }
+    }
+
+    /** Keep the ordinary Flutter UI attached throughout the user's game turn. */
+    internal fun withGameFromHome(title: String, local: Boolean, exercise: () -> Unit) {
+        check(app.packageName == "com.mydeepdesign.phub.community.rigchat.minigametest")
+        check(documents().isEmpty())
+        inst.uiAutomation.serviceInfo
+        val home = launch()
+        try {
+            if (local) check(home.dialogueLocalModel()?.first == LocalFiles.qwen)
+            openApps(home)
+            openFixture(home, title)
+            exercise()
+            await("return to downloaded games") {
+                visibleNodes(home).any { it.hasLabel(title, false) }
+            }
+        } finally {
+            main { home.finish() }
+        }
+    }
+
     @Test fun sessionOutlivesFlutter() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("Opt-in Flutter test requires -e runtime", args.containsKey("runtime"))
         check(app.packageName.endsWith(".minigametest") && BuildConfig.DEBUG)
         val runtime = requireNotNull(args.getString("runtime"))
         val title = when (runtime) {
-            "lynx" -> "ICE-X · 信号突围"
+            "lynx" -> args.getString("lynxTitle", "ICE-X · 信号突围")
             "webview" -> "黑猫换牌"
             "phaser" -> tr(R.string.phaser_stars_name)
             "godot" -> "点亮星环"
@@ -675,7 +844,7 @@ class FlutterRuntimeTest {
             require(hostHold in 0L..30_000L)
             SystemClock.sleep(hostHold)
             openApps(first)
-            click(first, "打开 $title")
+            openFixture(first, title)
             await("session registered") {
                 val event = main { registry.snapshot() }.singleOrNull { candidate ->
                     baseline.none { it["sessionId"] == candidate["sessionId"] }
@@ -703,12 +872,18 @@ class FlutterRuntimeTest {
             assertNotSame(first, second)
             await("reattached") { engines() == 1 && state(session) == "background" }
             openApps(second)
-            click(second, "继续 $title")
+            openFixture(second, title, resume = true)
             await("original task focused") { visible() }
             trace("FOCUSED $details engines=${engines()}")
             manager.appTasks.single { it.taskInfo?.documentId() == second.taskId }.moveToFront()
             await("return to Flutter") { main { second.hasWindowFocus() } && state(session) == "background" }
-            click(second, "关闭 $title")
+            await("apps after focus") { visibleNodes(second).any { it.hasLabel(title, false) } }
+            if (visibleNodes(second).any { it.hasLabel("关闭 $title", false) }) {
+                click(second, "关闭 $title")
+            } else {
+                // The embedded download card does not expose a close button.
+                main { registry.close(session.id, session.generation) }
+            }
             await("session closed") {
                 state(session) == "closed" && documents().none { it.documentId() == renderer.task }
             }

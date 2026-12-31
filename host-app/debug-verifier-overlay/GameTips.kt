@@ -8,13 +8,10 @@ import org.json.JSONObject
  * no game action, authorization, callback into the game or synthetic model success.
  */
 internal class GameTips private constructor(private val lines: List<String>) {
-    fun prompt(role: PromptRole): HostPromptInput {
+    fun request(role: PromptRole): JSONObject {
         val choices = JSONArray()
-        lines.forEachIndexed { i, text -> choices.put(JSONObject().put("id",i+1).put("label",text)) }
-        val input = JSONObject().put("observation", "选择最符合你性格、能帮玩家看清当前局面的那句提示。")
-            .put("actions", choices).toString()
-        val frame = AgentFrame(AgentConfig(), emptyMap(), emptyList(), input)
-        return HostPromptComposer.compose(role, PromptTask.DECISION, frame).copy(choiceCount = lines.size)
+        lines.forEachIndexed { i, text -> choices.put(JSONObject().put("id", (i + 1).toString()).put("label", text)) }
+        return gameRequest(role, "选择最符合你性格、能帮玩家看清当前局面的那句提示。", actions = choices)
     }
 
     fun resolve(answer: String): String {

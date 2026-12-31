@@ -12,8 +12,8 @@ typedef void (^PHSessionChoose)(NSString *seatID, BOOL human, NSDictionary *seat
 /// The host binds the model and persona to the verified release and seat.
 @interface PHGameSession : NSObject
 // Only populated synchronously while dispatching a model seat to the native runner.
-@property(nonatomic, readonly) NSString *seatStyle;
-+ (NSString *)personaForSeat:(NSString *)seat input:(NSDictionary *)input;
+@property(nonatomic, readonly) NSDictionary *seatStyle;
++ (NSDictionary *)personaForSeat:(NSString *)seat input:(NSDictionary *)input;
 + (NSArray<NSString *> *)actionLabels:(NSDictionary *)input;
 + (NSString *)consentMessage:(NSDictionary *)summary;
 - (instancetype)init NS_UNAVAILABLE;

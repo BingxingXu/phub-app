@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <filesystem>
 #include <functional>
+#include <memory>
 
 namespace phub::local {
 using Path = std::filesystem::path;
@@ -31,6 +32,7 @@ bool RemovableWeight(int index);
 void RemoveWeight(int index);
 bool RefreshWeights(const std::atomic<bool>& cancelled);
 ModelSpeed BenchmarkVerified(const std::atomic<bool>& cancelled, int index = 0);
+std::string TaskDirectory();
 std::string ModelDirectory();
 std::string VoiceDirectory();
 int FetchVoice(const char* url, int64_t offset, int64_t size, void* transfer);
@@ -39,17 +41,18 @@ std::string ReadVoice(const std::string& owner, const std::string& id);
 void WriteVoice(const std::string& owner, const std::string& id, const std::string& bytes);
 Path ChooseModel(HWND window, int index = 0);
 std::vector<uint8_t> PickAvatar(HWND window, Photo* photo = nullptr);
-std::string JpegURL(const std::vector<uint8_t>& bytes, bool chat = false);
+std::string JpegURL(const std::vector<uint8_t>& bytes);
 std::vector<uint8_t> AvatarPreview(const std::string& url);
 bool ModelPresent(int index = 0);
 void Install(const Path& source, const std::atomic<bool>& cancelled, int index = 0);
-std::string RunGame(const std::string& prompt, const std::vector<std::string>& actions,
-                    const std::atomic<bool>& cancelled, const std::string& companionStyle = std::string(), int index = 0);
-std::string RunVerified(const std::vector<Message>& history, const std::string& prompt,
-                        const std::atomic<bool>& cancelled,
-                        const std::function<void(std::string)>& delta,
-                        const std::string& persona, const std::string& scene, const Photo* image = nullptr,
-                        const ScoreRead& read = ScoreRead(), int index = 0);
+struct VerifiedModel {
+  std::string path, profile, projector;
+  // Keep the verified files read-only across the return to Flutter and Rust.
+  std::shared_ptr<void> modelHandle, projectorHandle;
+};
+VerifiedModel VerifyModel(int index, bool vision, const std::atomic<bool>& cancelled);
+std::string ReadVerifiedScore(int index, const std::string& prompt, const std::atomic<bool>& cancelled,
+                              const ScoreRead& read);
 std::string Preference(const std::string& page, const std::string* next = nullptr);
 std::string ReadPackage(const std::string& owner, const std::string& id, std::string& revision);
 void RemovePackage(const std::string& owner, const std::string& id, const std::string& revision);
@@ -69,6 +72,7 @@ std::vector<uint8_t> PickLexicon(HWND window,bool hook=false);
 using HookSources = std::map<std::string,std::string>;
 HookSources VideoHooks(const std::string& owner, const std::string& id=std::string(), const std::string& source=std::string(),
                        const std::vector<std::string>& replace={});
+CompanionAccess CompanionSettings(const std::string& owner,const bool* next=nullptr);
 Lexicon LexiconSettings(const std::string& owner, const std::string& action, bool enabled,
                         const std::vector<uint8_t>& csv);
 struct Visit {
@@ -82,7 +86,5 @@ std::string RecordVisit(const std::string& owner, const std::string& id, const s
 std::string ReadSession();
 void ReplaceSession(const std::string& text, const std::function<bool()>& current);
 Guest LoadGuest(const std::string& owner);
-std::vector<uint8_t> ChatImage(const std::string& owner, const Target& target, const std::string& id);
-void UpdateGuest(const std::string& owner, const std::function<void(Guest&)>& change,
-                 const Photo* photo = nullptr);
+void UpdateGuest(const std::string& owner, const std::function<void(Guest&)>& change);
 }  // namespace phub::local
