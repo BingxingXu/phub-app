@@ -112,8 +112,10 @@ internal class FlutterAccount(
             "revoke" -> {
                 val appId = args["appId"] as? String ?: invalid()
                 val permission = args["permission"] as? String ?: invalid()
-                if (permission !in HostAppAuthPolicy.scopes) invalid()
+                HostCore.call("grantRequest", JSONObject().put("action", action)
+                    .put("appId", appId).put("permission", permission))
                 grants.revoke(appId, permission)
+                return mapOf("ok" to true)
             }
             else -> invalid()
         }

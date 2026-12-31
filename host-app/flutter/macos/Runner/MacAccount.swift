@@ -384,7 +384,7 @@ final class MacAccount {
   var pages: [String] {
     var result = ["accountPages", "profile.account"]
     if release != nil { result += ["role.directory", "profile.storage"] }
-    if configured { result += session == nil ? ["login"] : ["profile.profile", "profile.redeem"] }
+    if configured { result += session == nil ? ["login"] : ["profile.profile", "profile.redeem", "profile.auth"] }
     return result
   }
 
@@ -410,6 +410,14 @@ final class MacAccount {
     if page == "login" { return loginPage(args, action: action, completion: done) }
     guard let user = session, let release else { return done(.failure(BusinessError("unauthorized"))) }
     do {
+      if page == "profile.auth" {
+        let plan = try BundledRig.host("grantRequest", args)
+        guard let path = plan["path"] as? String, let method = plan["method"] as? String,
+              let query = plan["query"] as? String else { throw BusinessError("invalid") }
+        var components = URLComponents()
+        components.percentEncodedQuery = query.isEmpty ? nil : query
+        return catalogRequest(path, query: components.queryItems ?? [], signed: true, method: method, completion: done)
+      }
       if page == "profile.profile" && action == "pick" {
         let expected = revision
         return pick { url in
@@ -899,7 +907,7 @@ extension MacAccount {
   }
 
   private func catalogRequest(_ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
-                              signed: Bool, retry: Bool = true, rejected: String? = nil, mediaLimit: Int? = nil, completion: @escaping PageReply) {
+                              signed: Bool, method: String = "GET", retry: Bool = true, rejected: String? = nil, mediaLimit: Int? = nil, completion: @escaping PageReply) {
     let modelAPI = path == "models" || path == "newapi-credentials"
     let route = path == "models" ? "rest/v1/ai_models" :
       (path == "newapi-credentials" ? "functions/v1/newapi-credentials" : "api/host/" + path)
@@ -919,6 +927,7 @@ extension MacAccount {
       }
       var request = URLRequest(url: url, timeoutInterval: mediaLimit == nil ? 25 : 8)
       request.setValue(mediaLimit == nil ? "application/json" : "*/*", forHTTPHeaderField: "Accept")
+      request.httpMethod = method
       if modelAPI { request.setValue(self.key, forHTTPHeaderField: "apikey") }
       if signed { request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization") }
       if let body {
@@ -945,7 +954,7 @@ extension MacAccount {
           return completion(.failure(BusinessError("offline")))
         }
         if signed && Self.refreshRejected(status, retry) {
-          return self.catalogRequest(path, query: query, body: body, signed: true, retry: false, rejected: access, mediaLimit: mediaLimit, completion: completion)
+          return self.catalogRequest(path, query: query, body: body, signed: true, method: method, retry: false, rejected: access, mediaLimit: mediaLimit, completion: completion)
         }
         if path == "models", status == 200, let data, data.count <= 2 * 1024 * 1024,
            let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {

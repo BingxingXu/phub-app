@@ -50,8 +50,9 @@ class ChatRecorder {
     if (_active != null) return false;
     final capture = _active = _Capture();
     try {
-      if (!await capture.device.hasPermission())
+      if (!await capture.device.hasPermission()) {
         throw PlatformException(code: 'microphone');
+      }
       if (capture.cancelled) return false;
       final stream = await capture.device.startStream(
         const RecordConfig(
@@ -96,8 +97,9 @@ class ChatRecorder {
 
   Future<({String token, Uint8List wav})> finish() async {
     final capture = _active;
-    if (capture == null || !capture.ready)
+    if (capture == null || !capture.ready) {
       throw PlatformException(code: 'cancelled');
+    }
     capture.ready = false;
     try {
       await capture.device.stop();

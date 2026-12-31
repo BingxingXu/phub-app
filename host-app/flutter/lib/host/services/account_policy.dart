@@ -18,8 +18,10 @@ class AccountPolicy {
   final _grants = <(String, String, String)>{};
   final _busy = <String>{};
   int _generation = 0;
+  String? _googleOwner, _marketOwner;
   void reset() {
     _generation++;
+    _googleOwner = _marketOwner = null;
     _grants.clear();
   }
 
@@ -96,6 +98,10 @@ class AccountPolicy {
         }.contains(action)) {
           invalid();
         }
+        if (action == 'read') _googleOwner = null;
+        if (action == 'google' && _googleOwner != owner) {
+          throw PlatformException(code: 'google_unavailable');
+        }
         if (action == 'password' || action == 'signup' || action == 'recover') {
           final email = args['email'];
           if (email is! String || !validEmail(email.trim())) invalid();
@@ -116,7 +122,7 @@ class AccountPolicy {
           }
         }
       } else if (action == 'marketLogin') {
-        if (args['enabled'] is! bool) invalid();
+        if (_marketOwner != owner || args['enabled'] is! bool) invalid();
         request['enabled'] = args['enabled'];
       } else if (action == 'revoke') {
         final id = args['appId'], permission = args['permission'];
@@ -130,12 +136,30 @@ class AccountPolicy {
         invalid();
       }
       final snapshot = page == 'profile.auth' && action != 'marketLogin';
-      if (snapshot) _grants.clear();
-      final result = Map<String, dynamic>.from(await send(request));
+      if (snapshot) {
+        _grants.clear();
+        _marketOwner = null;
+      }
+      var result = Map<String, dynamic>.from(await send(request));
+      if (generation != _generation) {
+        throw PlatformException(code: 'account_changed');
+      }
+      if (page == 'login' && action == 'read' && result['google'] == true) {
+        _googleOwner = owner;
+      }
+      if (snapshot && action == 'revoke' && !result.containsKey('grants')) {
+        if (result['ok'] != true) throw PlatformException(code: 'failed');
+        // Only refresh the read. Never repeat a committed revocation.
+        result = Map<String, dynamic>.from(
+          await send({'page': page, 'action': 'read'}),
+        );
+      }
       if (generation != _generation) {
         throw PlatformException(code: 'account_changed');
       }
       if (snapshot) {
+        if (result['grants'] is! List) throw PlatformException(code: 'failed');
+        if (result['marketLogin'] is bool) _marketOwner = owner;
         final rows = <Map<String, Object>>[];
         for (final row
             in (result['grants'] as List? ?? const []).whereType<Map>()) {

@@ -138,6 +138,7 @@ String businessError(Object e) => switch (e is PlatformException
   'rate_limited' => '模型请求过于频繁，请稍后重试。',
   'provider_unavailable' => '模型服务暂不可用，请切换模型或稍后重试。',
   'custom_http' => '模型服务拒绝了请求，请检查模型设置。',
+  'model' || 'reply_limit' => '模型服务暂不可用，请切换模型或稍后重试。',
   'incomplete_reply' => '模型未返回完整回复，请稍后重试。',
   'seat_taken' => '该席位已分配给其他角色，请先解除原绑定。',
   'local_context' => '本地模型上下文过长，请缩短消息或角色提示词。',
@@ -820,8 +821,9 @@ class Business extends ChangeNotifier {
   Future<Map<String, dynamic>> openMarket(String tab) {
     final owner = scope;
     return _browser.open(tab, signedIn, (next) async {
-      if (owner != scope || !supports('webMarket'))
+      if (owner != scope || !supports('webMarket')) {
         throw PlatformException(code: 'account_changed');
+      }
       return Map<String, dynamic>.from(
         await _call<Map>('webMarket', {'tab': next}),
       );
@@ -845,15 +847,17 @@ class Business extends ChangeNotifier {
       } else if (!signedIn) {
         throw PlatformException(code: 'unauthorized');
       } else if (action == 'install') {
-        if (!_deviceInstall.consume(args['id']))
+        if (!_deviceInstall.consume(args['id'])) {
           throw PlatformException(code: 'service_invalid');
+        }
       } else {
         _deviceInstall.revoke();
       }
       final generation = _deviceInstall.generation;
       final result = Map<String, dynamic>.from(await _call<Map>(method, args));
-      if (generation != _deviceInstall.generation)
+      if (generation != _deviceInstall.generation) {
         throw PlatformException(code: 'cancelled');
+      }
       if (action == 'resolve' || action == 'resolveMarket') {
         _deviceInstall.offer(result['ticket'] as String);
       }

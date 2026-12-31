@@ -424,3 +424,22 @@ fn video_job_cannot_cancel_newer_or_unrelated_work() {
     req["stage"] = json!("analysis");
     assert_eq!(core("videoJob", req)["allow"], false);
 }
+
+#[test]
+fn auth_grants_are_bounded_to_the_selected_permission() {
+    let path = |id: &str, scope: &str| {
+        core(
+            "grantRequest",
+            json!({"action":"revoke","appId":id,"permission":scope}),
+        )
+    };
+    assert_eq!(
+        core("grantRequest", json!({"action":"read"}))["path"],
+        "auth/grants"
+    );
+    assert_eq!(path(ID, "auth_base")["query"], "");
+    assert_eq!(path(ID, "auth_user")["path"], format!("auth/grants/{ID}"));
+    assert_eq!(path(ID, "auth_user")["query"], "scope=auth_user");
+    assert_eq!(path(ID, "auth_user&scope=auth_base")["error"], "invalid");
+    assert_eq!(path("../apps", "auth_base")["error"], "invalid");
+}

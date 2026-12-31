@@ -1441,6 +1441,17 @@ struct WindowsBusiness::Impl {
           return result->Success(CatalogRows(completed.directory, completed.id));
         }
         const auto& page = completed.page;
+        if (page.page == "profile.auth") {
+          if (page.action == "revoke") return result->Success(Value(Map{{Value("ok"), Value(true)}}));
+          List rows;
+          for (const auto& grant : page.grants) {
+            List scopes;
+            for (const auto& item : grant.scopes) scopes.emplace_back(item);
+            rows.emplace_back(Map{{Value("appId"),Value(grant.id)}, {Value("name"),Value(grant.name)},
+                                   {Value("granted"),Value(scopes)}});
+          }
+          return result->Success(Value(Map{{Value("grants"),Value(rows)}}));
+        }
         if (page.page == "profile.network") {
           auto state = NetworkSettings();
           state.emplace(Value("tested"), Value(page.tested));
@@ -1598,6 +1609,7 @@ struct WindowsBusiness::Impl {
       if (account.SignedIn()) {
         capabilities.emplace_back("profile.profile");
         capabilities.emplace_back("profile.redeem");
+        capabilities.emplace_back("profile.auth");
       } else {
         capabilities.emplace_back("login");
       }
@@ -2406,6 +2418,9 @@ struct WindowsBusiness::Impl {
           next->page.bio = Text(args, "bio");
           next->page.version = Text(args, "version");
           next->page.remove = args.count(Value("remove")) && Argument<bool>(args, "remove");
+        } else if (page == "profile.auth" && action == "revoke") {
+          next->page.app_id = Text(args, "appId");
+          next->page.permission = Text(args, "permission");
         } else if (page == "profile.redeem" && action == "redeem") {
           next->page.code = Text(args, "code");
         } else if (action != "read") throw Failure{"invalid"};

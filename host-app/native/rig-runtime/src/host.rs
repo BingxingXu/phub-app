@@ -5,6 +5,23 @@ type Result<T> = std::result::Result<T, &'static str>;
 fn string(value: &Value) -> Result<&str> {
     value.as_str().ok_or("invalid")
 }
+fn grant_request(v: &Value) -> Result<Value> {
+    if v["action"] == "read" {
+        return Ok(json!({"path":"auth/grants","method":"GET","query":""}));
+    }
+    let id = string(&v["appId"])?;
+    if v["action"] != "revoke" || !uuid(id) || id.bytes().any(|c| c.is_ascii_uppercase()) {
+        return Err("invalid");
+    }
+    let query = match string(&v["permission"])? {
+        "auth_base" => String::new(),
+        scope @ ("auth_user" | "auth_phone" | "auth_email" | "auth_union") => {
+            format!("scope={scope}")
+        }
+        _ => return Err("invalid"),
+    };
+    Ok(json!({"path":format!("auth/grants/{id}"),"method":"DELETE","query":query}))
+}
 fn uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| {
@@ -426,6 +443,7 @@ pub fn run(v: &Value) -> Result<Value> {
         "refresh" => Ok(json!({"refresh":expired(v,v["force"]==true)?})),
         "copy" => copy(v),
         "downloadCommit" => download_commit(v),
+        "grantRequest" => grant_request(v),
         "marketRequest" => market_request(v),
         "marketItems" => market_items(v),
         "catalog" => catalog(v),

@@ -245,6 +245,69 @@ void main() {
     expect(requests('hostManagement'), hasLength(1));
   });
 
+  test('grant changes are sent once and reload the current account', () async {
+    state['capabilities'] = ['accountPages', 'profile.auth'];
+    await business.refresh();
+    var calls = 0;
+    native['hostAccount'] = (_) {
+      calls++;
+      if (calls == 2) return {'ok': true};
+      return {
+        'grants': [
+          if (calls == 1)
+            {
+              'appId': 'one',
+              'name': 'App',
+              'granted': ['auth_base'],
+            },
+        ],
+      };
+    };
+    await business.androidCall('hostAccount', {
+      'page': 'profile.auth',
+      'action': 'read',
+    });
+    final value = await business.androidCall('hostAccount', {
+      'page': 'profile.auth',
+      'action': 'revoke',
+      'appId': 'one',
+      'permission': 'auth_base',
+    });
+    expect(value['grants'], isEmpty);
+    expect(calls, 3);
+    await expectLater(
+      business.androidCall('hostAccount', {
+        'page': 'profile.auth',
+        'action': 'marketLogin',
+        'enabled': true,
+      }),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(calls, 3);
+  });
+
+  test(
+    'Google login cannot be requested when the login page did not offer it',
+    () async {
+      state['capabilities'] = ['accountPages', 'login'];
+      state['signedIn'] = false;
+      await business.refresh();
+      native['hostAccount'] = (_) => {'google': false};
+      await business.androidCall('hostAccount', {
+        'page': 'login',
+        'action': 'read',
+      });
+      await expectLater(
+        business.androidCall('hostAccount', {
+          'page': 'login',
+          'action': 'google',
+        }),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(requests('hostAccount'), hasLength(1));
+    },
+  );
+
   test('only the current grant list authorizes revocation', () async {
     state['capabilities'] = ['flutterPages'];
     await business.refresh();

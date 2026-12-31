@@ -1094,6 +1094,22 @@ void AccountPage::Run(Account& account) {
       models.emplace_back(row.at("id").get<std::string>(), row.at("label").get<std::string>());
     return;
   }
+  if (page == "profile.auth") {
+    const auto plan = HostCore("grantRequest", {{"action",action},{"appId",app_id},{"permission",permission}});
+    auto path = "/api/host/" + plan.at("path").get<std::string>();
+    const auto query = plan.at("query").get<std::string>();
+    if (!query.empty()) path += "?" + query;
+    const auto rows = Authorized(account,Wide(path).c_str(),Wide(plan.at("method").get<std::string>()).c_str(),nullptr);
+    if (action == "revoke") {
+      if (!rows.value("ok",false)) throw Failure{"failed"};
+    } else {
+      if (!rows.at("grants").is_array()) throw Failure{"failed"};
+      for (const auto& row : rows.at("grants"))
+        grants.push_back({row.at("appId").get<std::string>(),row.at("name").get<std::string>(),
+                          row.at("granted").get<std::vector<std::string>>()});
+    }
+    return;
+  }
   auto fetch = [&](const wchar_t* path, const wchar_t* verb, const Json& body) {
     auto result = Authorized(account, path, verb, body);
     if (result.value("id", "") != account.id) throw Failure{"account_changed"};

@@ -18,21 +18,24 @@ class MarketBrowser {
     MarketDialog show,
   ) async {
     if (_busy) throw PlatformException(code: 'busy');
-    if (tab != 'resume' && !_tabs.contains(tab))
+    if (tab != 'resume' && !_tabs.contains(tab)) {
       throw PlatformException(code: 'invalid');
+    }
     _busy = true;
     try {
       for (var attempt = 0; attempt < 2; attempt++) {
         final result = await show(tab);
         if (result.isEmpty) return {};
         final current = result['tab'];
-        if (current != null && !_tabs.contains(current))
+        if (current != null && !_tabs.contains(current)) {
           throw PlatformException(code: 'invalid');
+        }
         final action = result['action'];
         if (action == 'loginDisabled') return {'action': 'loginDisabled'};
         if (action == 'renew' || action == 'login') {
-          if (current is! String || result.length != 2)
+          if (current is! String || result.length != 2) {
             throw PlatformException(code: 'invalid');
+          }
           if (!signedIn) return {'action': 'login', 'tab': current};
           tab = current;
           continue;
@@ -54,8 +57,9 @@ class MarketBrowser {
                     !_version.hasMatch(version)))) {
           throw PlatformException(code: 'invalid');
         }
-        if (kind != 'app' && !signedIn)
+        if (kind != 'app' && !signedIn) {
           throw PlatformException(code: 'unauthorized');
+        }
         return result;
       }
       throw PlatformException(code: 'unauthorized');
