@@ -121,6 +121,26 @@ class FlutterRuntimeTest {
 
     private fun openApps(home: Activity) = click(home, "应用", exact = true)
 
+    // A new engine or a popping route can replace the semantics tree between
+    // ACTION_CLICK and the Flutter frame. Only reselect an unselected shell
+    // tab. Never replay a form submission, role edit or account operation.
+    private fun selectTab(home: Activity, tab: String, marker: String) {
+        var nextAttempt = 0L
+        var attempts = 0
+        await("tab $tab -> $marker") {
+            val nodes = visibleNodes(home)
+            val button = nodes.firstOrNull { it.hasLabel(tab, true) && it.isClickable && it.isEnabled }
+                ?: return@await false
+            if (nodes.any { it.hasLabel(marker, false) }) return@await true
+            val now = SystemClock.elapsedRealtime()
+            if (!button.isSelected && attempts < 3 && now >= nextAttempt) {
+                if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) attempts++
+                nextAttempt = now + 1000
+            }
+            false
+        }
+    }
+
     // Capture only the Flutter renderer, never the device display or other app windows.
     private fun View.flutterRenderer(): View? {
         if (!isShown || width == 0 || height == 0) return null
@@ -551,7 +571,8 @@ class FlutterRuntimeTest {
             check(session.userId == fresh.userId && session.loginId == fresh.loginId &&
                 session.refreshToken != fresh.refreshToken && store.load() == fresh)
             trace("P1 refresh rotation persisted")
-            openApps(home)
+            await("signed-in inbox") { shown("我的角色") }
+            selectTab(home, "应用", "最近使用")
             click(home, "应用市场")
             await("signed in offers") {
                 shown("探索市场") && visibleNodes(home).any { it.hasLabel("下载", true) || it.hasLabel("打开", true) }
@@ -719,8 +740,7 @@ class FlutterRuntimeTest {
                 Triple("我的", "账号管理", "profile"),
             )) {
                 guest()
-                click(home, tab, true)
-                await("tab $tab") { visibleNodes(home).any { it.hasLabel(marker, false) } }
+                selectTab(home, tab, marker)
                 capturePage(home, file)
                 if (tab == "我的") check(visibleNodes(home).none { it.hasLabel("管理角色", false) })
             }
