@@ -257,10 +257,13 @@ void main() {
       find.descendant(of: panel, matching: find.byType(Divider)),
       findsOneWidget,
     );
-    for (final title in ['接星星', '第二个']) {
-      await t.drag(find.text(title), const Offset(-145, 0));
+    for (final id in ['app', 'second']) {
+      final row = find.byKey(ValueKey(id));
+      await t.drag(row, const Offset(-145, 0));
       await t.pumpAndSettle();
-      expect(find.text('删除').hitTestable(), findsOneWidget);
+      final exposed = find.text('删除').hitTestable();
+      expect(exposed, findsOneWidget);
+      expect(find.descendant(of: row, matching: exposed), findsOneWidget);
     }
     await t.tap(find.text('删除').hitTestable());
     await t.pumpAndSettle();
